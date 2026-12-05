@@ -96,6 +96,8 @@ builder.Services.AddSingleton<ISessionAuthorisationService, SessionAuthorisation
 builder.Services.AddSingleton<SignallingConnectionTracker>();
 builder.Services.AddSingleton(sp => EmailOptions.Load(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<IEmailSender, ConfiguredEmailSender>();
+builder.Services.AddScoped<EmailTemplateService>();
+builder.Services.AddScoped<EmailNotificationService>();
 
 builder.Services.AddScoped<IDeviceChallengeStore, EfDeviceChallengeStore>();
 builder.Services.AddScoped<ISessionParticipantAuthorizer, SessionParticipantAuthorizer>();

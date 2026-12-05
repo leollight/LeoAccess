@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using LeoAccess.Backend.Configuration;
 using LeoAccess.Backend.Services;
 using LeoAccess.Contracts.Authentication;
+using LeoAccess.Contracts.EmailNotifications;
 using LeoAccess.Infrastructure.Persistence;
 using LeoAccess.Security;
 
@@ -34,6 +35,8 @@ public sealed class AuthController : ControllerBase
     private readonly SecurityOptions _securityOptions;
     private readonly RelayOptions _relayOptions;
     private readonly IEmailSender _emailSender;
+    private readonly EmailTemplateService _emailTemplates;
+    private readonly EmailNotificationService _emailNotifications;
     private readonly IHostEnvironment _env;
     private readonly IConfiguration _configuration;
     private readonly ControlPlaneNotifier _notifier;
@@ -49,6 +52,8 @@ public sealed class AuthController : ControllerBase
         SecurityOptions securityOptions,
         RelayOptions relayOptions,
         IEmailSender emailSender,
+        EmailTemplateService emailTemplates,
+        EmailNotificationService emailNotifications,
         IHostEnvironment env,
         IConfiguration configuration,
         ControlPlaneNotifier notifier,
@@ -63,6 +68,8 @@ public sealed class AuthController : ControllerBase
         _securityOptions = securityOptions;
         _relayOptions = relayOptions;
         _emailSender = emailSender;
+        _emailTemplates = emailTemplates;
+        _emailNotifications = emailNotifications;
         _env = env;
         _configuration = configuration;
         _notifier = notifier;
@@ -84,6 +91,133 @@ public sealed class AuthController : ControllerBase
         _configuration["Branding:OrganisationName"]
         ?? Environment.GetEnvironmentVariable("ORGANISATION_NAME")
         ?? "Leo Access";
+
+    private string GetSupportEmail() =>
+        _configuration["Branding:SupportEmail"]
+        ?? Environment.GetEnvironmentVariable("SUPPORT_EMAIL")
+        ?? "support@leoaccess.online";
+
+    private async Task SendRegistrationNotificationsAsync(
+        UserEntity user,
+        HostCreditTransactionEntity? initialCreditTransaction,
+        CancellationToken ct)
+    {
+        var baseUrl = await _emailTemplates.ResolveBaseUrlAsync(Request, ct);
+        var now = DateTimeOffset.UtcNow;
+        var variables = EmailTemplateCatalog.BuildUserVariables(
+            user.DisplayName, user.Username, user.Email, user.Id, baseUrl, GetSupportEmail(), now);
+
+        await _emailNotifications.SendAsync(
+            new EmailNotificationEvent(
+                EmailTemplateKeys.Welcome,
+                $"welcome:{user.Id:N}",
+                user.Email,
+                user.Id,
+                variables),
+            ct);
+
+        await _emailNotifications.SendAsync(
+            new EmailNotificationEvent(
+                EmailTemplateKeys.AccountCreated,
+                $"account-created:{user.Id:N}",
+                user.Email,
+                user.Id,
+                variables),
+            ct);
+
+        if (initialCreditTransaction is { Delta: > 0 })
+        {
+            var credits = initialCreditTransaction.Delta;
+            var fundedVariables = new Dictionary<string, string>(variables, StringComparer.OrdinalIgnoreCase)
+            {
+                ["amount"] = credits.ToString(),
+                ["currency"] = "Host credits",
+                ["balance"] = initialCreditTransaction.BalanceAfter.ToString(),
+                ["previous_balance"] = (initialCreditTransaction.BalanceAfter - credits).ToString(),
+                ["transaction_reference"] = initialCreditTransaction.Id.ToString(),
+                ["reason"] = initialCreditTransaction.Reason
+            };
+            await _emailNotifications.SendAsync(
+                new EmailNotificationEvent(
+                    EmailTemplateKeys.AccountFunded,
+                    $"account-funded:{initialCreditTransaction.Id:N}",
+                    user.Email,
+                    user.Id,
+                    fundedVariables),
+                ct);
+        }
+    }
+
+    private async Task SendPasswordResetNotificationAsync(
+        UserEntity user,
+        Guid resetTokenId,
+        string rawResetToken,
+        DateTimeOffset expiresAtUtc,
+        CancellationToken ct)
+    {
+        var baseUrl = await _emailTemplates.ResolveBaseUrlAsync(Request, ct);
+        if (string.IsNullOrWhiteSpace(baseUrl))
+            return;
+
+        var now = DateTimeOffset.UtcNow;
+        var variables = EmailTemplateCatalog.BuildUserVariables(
+            user.DisplayName, user.Username, user.Email, user.Id, baseUrl, GetSupportEmail(), now);
+        variables["reset_link"] =
+            $"{baseUrl.TrimEnd('/')}/reset-password?token={Uri.EscapeDataString(rawResetToken)}";
+
+        await _emailNotifications.SendAsync(
+            new EmailNotificationEvent(
+                EmailTemplateKeys.PasswordReset,
+                $"password-reset:{resetTokenId:N}",
+                user.Email,
+                user.Id,
+                variables),
+            ct);
+    }
+
+    private async Task SendPasswordChangedNotificationAsync(
+        UserEntity user,
+        string dedupeSuffix,
+        CancellationToken ct)
+    {
+        var baseUrl = await _emailTemplates.ResolveBaseUrlAsync(Request, ct);
+        var now = DateTimeOffset.UtcNow;
+        var variables = EmailTemplateCatalog.BuildUserVariables(
+            user.DisplayName, user.Username, user.Email, user.Id, baseUrl, GetSupportEmail(), now);
+
+        await _emailNotifications.SendAsync(
+            new EmailNotificationEvent(
+                EmailTemplateKeys.PasswordChanged,
+                $"password-changed:{user.Id:N}:{dedupeSuffix}",
+                user.Email,
+                user.Id,
+                variables),
+            ct);
+    }
+
+    private async Task SendUsernameChangedNotificationAsync(
+        UserEntity user,
+        string previousUsername,
+        string newUsername,
+        Guid auditId,
+        CancellationToken ct)
+    {
+        var baseUrl = await _emailTemplates.ResolveBaseUrlAsync(Request, ct);
+        var now = DateTimeOffset.UtcNow;
+        var variables = EmailTemplateCatalog.BuildUserVariables(
+            user.DisplayName, newUsername, user.Email, user.Id, baseUrl, GetSupportEmail(), now);
+        variables["previous_username"] = previousUsername;
+        variables["new_username"] = newUsername;
+
+        await _emailNotifications.SendAsync(
+            new EmailNotificationEvent(
+                EmailTemplateKeys.UsernameChanged,
+                $"username-changed:{user.Id:N}:{auditId:N}",
+                user.Email,
+                user.Id,
+                variables),
+            ct);
+    }
 
     [HttpGet("status")]
     [AllowAnonymous]
@@ -696,13 +830,12 @@ public sealed class AuthController : ControllerBase
         await _db.SaveChangesAsync(cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
 
-        var baseUrl = await AccountEmailComposer.ResolveTrustedPublicBaseUrlAsync(_db, _relayOptions, Request, _env.IsDevelopment(), cancellationToken);
-        if (!string.IsNullOrWhiteSpace(baseUrl))
-        {
-            var resetEmail = AccountEmailComposer.BuildPasswordResetMessage(
-                user.Email, user.DisplayName, baseUrl, rawResetToken, resetExpiresAt, GetOrganisationName());
-            await _emailSender.SendAsync(resetEmail, cancellationToken);
-        }
+        await SendPasswordResetNotificationAsync(
+            user,
+            audit.Id,
+            rawResetToken,
+            resetExpiresAt,
+            cancellationToken);
 
         return Ok(new AuthActionMessageDto(true, genericMessage, "forgot_password_accepted"));
     }
@@ -775,6 +908,8 @@ public sealed class AuthController : ControllerBase
         await _db.SaveChangesAsync(cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
 
+        await SendPasswordChangedNotificationAsync(record.User, $"reset:{audit.Id:N}", cancellationToken);
+
         return Ok(new AuthActionMessageDto(
             true,
             "Your password has been updated and all existing sessions have been signed out. You can now sign in with your new password.",
@@ -823,6 +958,7 @@ public sealed class AuthController : ControllerBase
 
         UserEntity createdUser;
         ControllerActivationKeyEntity redeemedKey;
+        HostCreditTransactionEntity? initialCreditTransaction = null;
         var (rawVerifyToken, verifyHash) = _tokenService.IssuePrefixedOpaqueToken("VER");
         var verifyExpiresAt = now.AddMinutes(Math.Clamp(_securityOptions.EmailVerificationTokenLifetimeMinutes, 5, 60 * 72));
 
@@ -911,7 +1047,7 @@ public sealed class AuthController : ControllerBase
             };
 
             _db.Users.Add(createdUser);
-            _creditService.PrepareInitialAllocation(
+            initialCreditTransaction = _creditService.PrepareInitialAllocation(
                 createdUser,
                 keyEntity.InitialHostCredits,
                 $"Initial Host credits allocated via activation key {redeemedKey.KeyPreview}.",
@@ -944,6 +1080,7 @@ public sealed class AuthController : ControllerBase
         }
 
         var emailSent = await TrySendVerificationEmailAsync(createdUser, rawVerifyToken, verifyExpiresAt, cancellationToken);
+        await SendRegistrationNotificationsAsync(createdUser, initialCreditTransaction, cancellationToken);
 
         if (IsEmailVerificationEnforced)
         {
@@ -1559,6 +1696,37 @@ public sealed class AuthController : ControllerBase
             return Unauthorized();
 
         var previousName = user.DisplayName;
+        var previousUsername = string.IsNullOrWhiteSpace(user.Username)
+            ? (user.Email.Contains('@') ? user.Email[..user.Email.IndexOf('@')] : user.Email)
+            : user.Username;
+        var requestedUsername = request.NewUsername?.Trim();
+        string? cleanNewUsername = null;
+
+        if (!string.IsNullOrWhiteSpace(requestedUsername)
+            && !string.Equals(requestedUsername, user.Username, StringComparison.Ordinal))
+        {
+            if (requestedUsername.Any(char.IsControl))
+                return BadRequest(new AuthErrorResponseDto("Username cannot contain control characters.", "invalid_username"));
+            if (!System.Text.RegularExpressions.Regex.IsMatch(
+                    requestedUsername,
+                    @"^[A-Za-z0-9][A-Za-z0-9._-]{1,62}[A-Za-z0-9]$",
+                    System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+            {
+                return BadRequest(new AuthErrorResponseDto(
+                    "Username must be 3-64 characters and use letters, numbers, dots, hyphens, or underscores.",
+                    "invalid_username"));
+            }
+
+            var lowered = requestedUsername.ToLowerInvariant();
+            var duplicate = await _db.Users
+                .AsNoTracking()
+                .AnyAsync(u => u.Id != user.Id && u.Username.ToLower() == lowered, cancellationToken);
+            if (duplicate)
+                return Conflict(new AuthErrorResponseDto("That username is already in use.", "username_taken"));
+
+            cleanNewUsername = requestedUsername;
+        }
+
         user.DisplayName = cleanDisplayName;
         var now = DateTimeOffset.UtcNow;
         var audit = new AuditEventEntity
@@ -1571,8 +1739,35 @@ public sealed class AuthController : ControllerBase
             OccurredAt = now
         };
         _db.AuditEvents.Add(audit);
+
+        AuditEventEntity? usernameAudit = null;
+        if (cleanNewUsername is not null)
+        {
+            user.Username = cleanNewUsername;
+            usernameAudit = new AuditEventEntity
+            {
+                Id = Guid.NewGuid(),
+                EventType = "UsernameChanged",
+                ActorUserId = user.Id,
+                ActorEmail = user.Email,
+                Summary = $"User '{user.Email}' changed username from '{previousUsername}' to '{cleanNewUsername}'.",
+                OccurredAt = now
+            };
+            _db.AuditEvents.Add(usernameAudit);
+        }
+
         await _db.SaveChangesAsync(cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
+        if (usernameAudit is not null)
+        {
+            await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(usernameAudit), cancellationToken);
+            await SendUsernameChangedNotificationAsync(
+                user,
+                previousUsername,
+                cleanNewUsername!,
+                usernameAudit.Id,
+                cancellationToken);
+        }
 
         return Ok(new UserDto(
             user.Id,
@@ -1672,6 +1867,8 @@ public sealed class AuthController : ControllerBase
         _db.AuditEvents.Add(audit);
         await _db.SaveChangesAsync(cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
+
+        await SendPasswordChangedNotificationAsync(user, $"change:{audit.Id:N}", cancellationToken);
 
         var (accessToken, expiresAt, _) = _tokenService.IssueUserToken(user.Id, user.Email, user.Role, user.SecurityStamp);
         var changedPwUsername = string.IsNullOrWhiteSpace(user.Username)

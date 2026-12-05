@@ -110,6 +110,37 @@ system described in `LEO-ACCESS-Design.md`.
 8. Restart the backend with PostgreSQL: agents reconnect automatically within 60 s.
 9. Install on the same PC again after uninstall: enrolment reuses the existing device row.
 
+## 8A. Email notifications and templates
+
+LEO ACCESS sends all transactional mail through the existing `IEmailSender` → Brevo SMTP relay.
+Production uses `smtp-relay.brevo.com:587` with STARTTLS and the authenticated sender
+`notifications@leoaccess.online` (name `LEO ACCESS`). SMTP credentials live only in
+`/etc/leoaccess/leoaccess.env` (mode `600`, root-owned).
+
+- Administrator dashboard: **Email Notifications** (WPF Controller, Administrator-only).
+- Template storage: `email_templates`; delivery/dedupe ledger: `email_delivery_logs`.
+- Seven templates: Welcome, Account Created, Password Reset, Account Funded, Username Changed,
+  Administrator Granted, Password Changed.
+- Mandatory templates (cannot be disabled): Password Reset, Account Funded, Username Changed,
+  Administrator Granted, Password Changed. Administrators can still edit wording, preview, send a
+  test, and restore defaults.
+- Dynamic variables are HTML-escaped for user-supplied values. Password-reset links remain
+  single-use and expiring; reset tokens are never stored in audit or delivery logs.
+- Account-funded mail is sent only after the credit transaction commits and uses the transaction
+  id as a dedupe key. Event retries with the same key are suppressed.
+- Administrator grants use the single-Administrator transfer action (`POST
+  /api/users/{id}/transfer-administrator`): the previous Administrator becomes a Controller, both
+  security stamps rotate, both refresh tokens are revoked, and the event is audited and emailed.
+- `SUPPORT_EMAIL` (optional) controls the `{{support_email}}` template variable. If unset,
+  `support@leoaccess.online` is used.
+
+SMTP acceptance is recorded as `AcceptedBySmtp`; Brevo SMTP does not return a final delivered /
+bounced event. Check the Brevo dashboard for final delivery status. Do not describe an email as
+delivered solely from the SMTP 250 response.
+
+When adding new PostgreSQL tables in a future migration, grant `leoaccess_app` the required table
+DML privileges (see `GrantEmailNotificationTablePermissions`).
+
 ## 8. Known limitations / indicators
 
 - Camera hardware LED cannot be suppressed in software; camera is exclusive with other apps.

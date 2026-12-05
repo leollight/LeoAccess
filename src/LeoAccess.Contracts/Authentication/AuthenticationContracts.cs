@@ -63,7 +63,8 @@ public sealed record ResendEmailTwoFactorRequestDto(
     string Email);
 
 public sealed record UpdateProfileRequestDto(
-    string DisplayName);
+    string DisplayName,
+    string? NewUsername = null);
 
 public sealed record ChangePasswordRequestDto(
     string CurrentPassword,

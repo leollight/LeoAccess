@@ -11,6 +11,7 @@ using LeoAccess.Contracts.Configuration;
 using LeoAccess.Contracts.Credits;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Diagnostics;
+using LeoAccess.Contracts.EmailNotifications;
 using LeoAccess.Contracts.Network;
 using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Sessions;
@@ -33,7 +34,8 @@ public enum AdminNavSection
     Settings = 8,
     Help = 9,
     Network = 10,
-    Profile = 11
+    Profile = 11,
+    EmailNotifications = 12
 }
 
 public sealed record InvitationViewItem(
@@ -276,6 +278,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public ObservableCollection<ActivationKeySummaryDto> ActivationKeys { get; } = new();
     public ObservableCollection<AdminNetworkDeviceSummaryDto> FilteredNetworkDevices { get; } = new();
     public ObservableCollection<NetworkHistoryEntryDto> FilteredNetworkHistory { get; } = new();
+    public ObservableCollection<EmailTemplateSummaryDto> EmailTemplates { get; } = new();
+    public ObservableCollection<EmailDeliveryLogDto> EmailDeliveries { get; } = new();
 
     public SessionClient SessionClient => _sessionClient;
 
@@ -308,7 +312,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         {
             if (value == AdminNavSection.Invitations && !CanManageInvitations)
                 return;
-            if (value is AdminNavSection.Users or AdminNavSection.Audit or AdminNavSection.Network && !IsAdmin)
+            if (value is AdminNavSection.Users or AdminNavSection.Audit or AdminNavSection.Network or AdminNavSection.EmailNotifications && !IsAdmin)
                 return;
             if (SetField(ref _currentSection, value))
                 OnPropertyChanged(nameof(CurrentSectionTitle));
@@ -326,6 +330,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         AdminNavSection.Permissions => "Permissions & Unattended Grants",
         AdminNavSection.Audit => "Security & Connectivity Audit Log",
         AdminNavSection.Network => "Network Diagnostics & IP Audit",
+        AdminNavSection.EmailNotifications => "Email Notifications",
         AdminNavSection.Settings => "Controller Security & Trust",
         AdminNavSection.Help => "Help, Troubleshooting & Support",
         _ => "LeoAccess Controller"
@@ -594,7 +599,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
         if (CurrentSection == AdminNavSection.Invitations && !CanManageInvitations)
             CurrentSection = AdminNavSection.Overview;
-        else if (!IsAdmin && CurrentSection is AdminNavSection.Users or AdminNavSection.Audit or AdminNavSection.Network)
+        else if (!IsAdmin && CurrentSection is AdminNavSection.Users or AdminNavSection.Audit or AdminNavSection.Network or AdminNavSection.EmailNotifications)
             CurrentSection = AdminNavSection.Overview;
 
         if (!IsSignedIn)
@@ -2285,6 +2290,117 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         if (perms == DevicePermissionBundles.ViewAndAudio)
             return "ViewAndAudio (Screen, Audio)";
         return perms.ToString();
+    }
+
+    public async Task<IReadOnlyList<EmailTemplateSummaryDto>> LoadEmailTemplatesAsync(CancellationToken ct = default)
+    {
+        EnsureAdminRole();
+        var templates = await _sessionClient.GetEmailTemplatesAsync(ct);
+        _dispatchUi(() =>
+        {
+            EmailTemplates.Clear();
+            foreach (var template in templates)
+                EmailTemplates.Add(template);
+        });
+        StatusBannerText = $"Loaded {templates.Count} email notification templates.";
+        return templates;
+    }
+
+    public async Task<EmailTemplateDto> GetEmailTemplateAsync(string key, CancellationToken ct = default)
+    {
+        EnsureAdminRole();
+        return await _sessionClient.GetEmailTemplateAsync(key, ct);
+    }
+
+    public async Task<EmailTemplateDto> SaveEmailTemplateAsync(
+        string key,
+        string subject,
+        string htmlBody,
+        bool isEnabled,
+        CancellationToken ct = default)
+    {
+        EnsureAdminRole();
+        var updated = await _sessionClient.UpdateEmailTemplateAsync(
+            key,
+            new UpdateEmailTemplateRequestDto(subject, htmlBody, isEnabled),
+            ct);
+        StatusBannerText = $"Saved email template '{updated.Key}'.";
+        return updated;
+    }
+
+    public async Task<RenderedEmailPreviewDto> PreviewEmailTemplateAsync(
+        string key,
+        string? subject,
+        string? htmlBody,
+        CancellationToken ct = default)
+    {
+        EnsureAdminRole();
+        return await _sessionClient.PreviewEmailTemplateAsync(
+            key,
+            new PreviewEmailTemplateRequestDto(subject, htmlBody),
+            ct);
+    }
+
+    public async Task<SendTemplateTestEmailResponseDto> SendEmailTemplateTestAsync(
+        string key,
+        string recipientEmail,
+        string? subject,
+        string? htmlBody,
+        CancellationToken ct = default)
+    {
+        EnsureAdminRole();
+        var result = await _sessionClient.SendTemplateTestEmailAsync(
+            key,
+            new SendTemplateTestEmailRequestDto(recipientEmail, subject, htmlBody),
+            ct);
+        StatusBannerText = result.Accepted
+            ? $"Test email for '{key}' accepted by the mail relay for {result.RecipientEmail}."
+            : $"Test email for '{key}' failed: {result.ErrorMessage}";
+        return result;
+    }
+
+    public async Task<EmailTemplateDto> RestoreDefaultEmailTemplateAsync(string key, CancellationToken ct = default)
+    {
+        EnsureAdminRole();
+        var restored = await _sessionClient.RestoreDefaultEmailTemplateAsync(key, ct);
+        StatusBannerText = $"Restored default wording for '{key}'.";
+        return restored;
+    }
+
+    public async Task<IReadOnlyList<EmailDeliveryLogDto>> LoadEmailDeliveriesAsync(
+        string? templateKey = null,
+        int take = 50,
+        CancellationToken ct = default)
+    {
+        EnsureAdminRole();
+        var logs = await _sessionClient.ListEmailDeliveriesAsync(templateKey, take, ct);
+        _dispatchUi(() =>
+        {
+            EmailDeliveries.Clear();
+            foreach (var log in logs)
+                EmailDeliveries.Add(log);
+        });
+        return logs;
+    }
+
+    public async Task<TransferAdministratorResponseDto> TransferAdministratorAsync(
+        Guid targetUserId,
+        CancellationToken ct = default)
+    {
+        EnsureAdminRole();
+        var target = _allUsers.FirstOrDefault(u => u.Id == targetUserId);
+        if (!await EnsureStepUpVerifiedAsync(
+                "Transfer Administrator Access",
+                $"Transfer the single Administrator role to '{target?.Email ?? targetUserId.ToString()}'? Your own account will become a Controller and both accounts will be signed out.",
+                ct))
+        {
+            throw new OperationCanceledException("Administrator transfer cancelled.");
+        }
+
+        var result = await _sessionClient.TransferAdministratorAsync(targetUserId, ct);
+        StatusBannerText =
+            $"Administrator access transferred to {result.PromotedUserEmail}.";
+        return result;
     }
 
     private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)

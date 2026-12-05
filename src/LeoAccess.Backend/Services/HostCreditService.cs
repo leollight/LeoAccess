@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Credits;
+using LeoAccess.Contracts.EmailNotifications;
 using LeoAccess.Infrastructure.Persistence;
 using LeoAccess.Security;
 
@@ -13,19 +14,19 @@ public sealed class HostCreditService
     private static readonly SemaphoreSlim WalletLock = new(1, 1);
 
     private readonly ApplicationDbContext _db;
-    private readonly IEmailSender _emailSender;
-    private readonly IConfiguration _configuration;
+    private readonly EmailTemplateService _emailTemplates;
+    private readonly EmailNotificationService _emailNotifications;
     private readonly ControlPlaneNotifier _notifier;
 
     public HostCreditService(
         ApplicationDbContext db,
-        IEmailSender emailSender,
-        IConfiguration configuration,
+        EmailTemplateService emailTemplates,
+        EmailNotificationService emailNotifications,
         ControlPlaneNotifier notifier)
     {
         _db = db;
-        _emailSender = emailSender;
-        _configuration = configuration;
+        _emailTemplates = emailTemplates;
+        _emailNotifications = emailNotifications;
         _notifier = notifier;
     }
 
@@ -179,23 +180,59 @@ public sealed class HostCreditService
 
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), ct);
 
-        var org = _configuration["Branding:OrganisationName"] ?? Environment.GetEnvironmentVariable("ORGANISATION_NAME") ?? "Leo Access";
-        var msg = AccountEmailComposer.BuildHostCreditsIssuedMessage(
-            targetUser.Email,
-            targetUser.DisplayName,
+        var notification = await SendAccountFundedNotificationAsync(
+            targetUser,
             credits,
             targetUser.HostCreditBalance,
+            targetUser.HostCreditBalance - credits,
+            tx.Id,
             cleanReason,
-            adminEmail,
-            org);
-        var sendResult = await _emailSender.SendAsync(msg, ct);
+            ct);
 
         return (StatusCodes.Status200OK, null, new IssueHostCreditsResponseDto(
             targetUser.Id,
             credits,
             targetUser.HostCreditBalance,
-            sendResult.Sent,
+            notification,
             ToDto(tx)));
+    }
+
+    public async Task<bool> SendAccountFundedNotificationAsync(
+        UserEntity user,
+        int credits,
+        int newBalance,
+        int previousBalance,
+        Guid transactionId,
+        string reason,
+        CancellationToken ct = default)
+    {
+        var baseUrl = await _emailTemplates.ResolveBaseUrlAsync(null, ct);
+        var now = DateTimeOffset.UtcNow;
+        var variables = EmailTemplateCatalog.BuildUserVariables(
+            user.DisplayName,
+            user.Username,
+            user.Email,
+            user.Id,
+            baseUrl,
+            _emailTemplates.SupportEmail,
+            now);
+        variables["amount"] = credits.ToString();
+        variables["currency"] = "Host credits";
+        variables["balance"] = newBalance.ToString();
+        variables["previous_balance"] = previousBalance.ToString();
+        variables["transaction_reference"] = transactionId.ToString();
+        variables["reason"] = string.IsNullOrWhiteSpace(reason) ? "Host credit allocation" : reason.Trim();
+
+        var result = await _emailNotifications.SendAsync(
+            new EmailNotificationEvent(
+                EmailTemplateKeys.AccountFunded,
+                $"account-funded:{transactionId:N}",
+                user.Email,
+                user.Id,
+                variables),
+            ct);
+
+        return result.Sent;
     }
 
     /// <summary>
@@ -359,6 +396,7 @@ public sealed class HostCreditService
 
         HostCreditTransactionEntity tx;
         AuditEventEntity audit;
+        UserEntity redeemedUser;
         int creditsAdded;
         int newBalance;
 
@@ -371,6 +409,8 @@ public sealed class HostCreditService
 
             if (!AppRoles.IsController(user.Role))
                 return (StatusCodes.Status403Forbidden, "Only Controller accounts redeem Host credit codes.", null);
+
+            redeemedUser = user;
 
             var codeEntity = await _db.CreditRedemptionCodes
                 .FirstOrDefaultAsync(c => c.CodeHash == suppliedHash, ct);
@@ -459,6 +499,14 @@ public sealed class HostCreditService
         }
 
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), ct);
+        await SendAccountFundedNotificationAsync(
+            redeemedUser,
+            creditsAdded,
+            newBalance,
+            newBalance - creditsAdded,
+            tx.Id,
+            tx.Reason,
+            ct);
         return (StatusCodes.Status200OK, null, new RedeemCreditCodeResponseDto(creditsAdded, newBalance, ToDto(tx)));
     }
 }

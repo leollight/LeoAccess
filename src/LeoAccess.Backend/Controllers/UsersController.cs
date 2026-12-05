@@ -8,6 +8,7 @@ using LeoAccess.Backend.Services;
 using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Credits;
 using LeoAccess.Contracts.Devices;
+using LeoAccess.Contracts.EmailNotifications;
 using LeoAccess.Contracts.Sessions;
 using LeoAccess.Infrastructure.Persistence;
 using LeoAccess.Security;
@@ -23,6 +24,8 @@ public sealed class UsersController : ControllerBase
     private readonly IPasswordHasher _passwordHasher;
     private readonly ITokenService _tokenService;
     private readonly IEmailSender _emailSender;
+    private readonly EmailTemplateService _emailTemplates;
+    private readonly EmailNotificationService _emailNotifications;
     private readonly RelayOptions _relayOptions;
     private readonly SecurityOptions _securityOptions;
     private readonly IHostEnvironment _env;
@@ -36,6 +39,8 @@ public sealed class UsersController : ControllerBase
         IPasswordHasher passwordHasher,
         ITokenService tokenService,
         IEmailSender emailSender,
+        EmailTemplateService emailTemplates,
+        EmailNotificationService emailNotifications,
         RelayOptions relayOptions,
         SecurityOptions securityOptions,
         IHostEnvironment env,
@@ -48,6 +53,8 @@ public sealed class UsersController : ControllerBase
         _passwordHasher = passwordHasher;
         _tokenService = tokenService;
         _emailSender = emailSender;
+        _emailTemplates = emailTemplates;
+        _emailNotifications = emailNotifications;
         _relayOptions = relayOptions;
         _securityOptions = securityOptions;
         _env = env;
@@ -160,7 +167,7 @@ public sealed class UsersController : ControllerBase
         Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value, out var actorId);
 
         _db.Users.Add(user);
-        _creditService.PrepareInitialAllocation(
+        var initialCreditTransaction = _creditService.PrepareInitialAllocation(
             user,
             request.InitialHostCredits,
             "Initial Host credits allocated on Administrator account creation.",
@@ -199,6 +206,18 @@ public sealed class UsersController : ControllerBase
             var org = _configuration["Branding:OrganisationName"] ?? Environment.GetEnvironmentVariable("ORGANISATION_NAME") ?? "Leo Access";
             var verifyMsg = AccountEmailComposer.BuildEmailVerificationMessage(user.Email, user.DisplayName, baseUrl, rawVerifyToken, verifyExpiresAt, org);
             await _emailSender.SendAsync(verifyMsg, cancellationToken);
+        }
+
+        if (initialCreditTransaction is { Delta: > 0 })
+        {
+            await _creditService.SendAccountFundedNotificationAsync(
+                user,
+                initialCreditTransaction.Delta,
+                initialCreditTransaction.BalanceAfter,
+                initialCreditTransaction.BalanceAfter - initialCreditTransaction.Delta,
+                initialCreditTransaction.Id,
+                initialCreditTransaction.Reason,
+                cancellationToken);
         }
 
         return Created(string.Empty, ToUserDto(user));
@@ -253,6 +272,133 @@ public sealed class UsersController : ControllerBase
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
 
         return Ok(ToUserDto(user));
+    }
+
+    /// <summary>
+    /// Atomically transfers the single Administrator role to an existing verified Controller.
+    /// The previous Administrator becomes a Controller, both security stamps rotate, and both
+    /// accounts' refresh tokens are revoked so the promotion/demotion cannot be bypassed by
+    /// stale tokens. The transition is recorded in the audit log and the promoted user receives
+    /// the Administrator Granted notification.
+    /// </summary>
+    [HttpPost("{id:guid}/transfer-administrator")]
+    [RequireStepUp]
+    public async Task<ActionResult<TransferAdministratorResponseDto>> TransferAdministrator(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var actorIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        if (!Guid.TryParse(actorIdStr, out var actorId))
+            return Unauthorized();
+
+        var target = await _db.Users.FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
+        if (target is null)
+            return NotFound(new { error = "User not found." });
+
+        var currentAdmin = await _db.Users.FirstOrDefaultAsync(
+            u => u.Id == actorId && u.Role == AppRoles.Administrator,
+            cancellationToken);
+        if (currentAdmin is null)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Only the current Administrator may transfer Administrator access." });
+
+        if (target.Id == currentAdmin.Id)
+            return Conflict(new { error = "This account is already the Administrator." });
+
+        if (target.IsDisabled)
+            return Conflict(new { error = "A suspended account cannot become Administrator." });
+        if (!AppRoles.IsController(target.Role))
+            return Conflict(new { error = "Only an active Controller account can be promoted to Administrator." });
+        if (!target.EmailVerified)
+            return Conflict(new { error = "The target Controller must verify their email address before becoming Administrator." });
+
+        var now = DateTimeOffset.UtcNow;
+        var actorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? currentAdmin.Email;
+        AuditEventEntity? demotionAudit = null;
+        AuditEventEntity? promotionAudit = null;
+
+        await using var transaction = _db.Database.IsRelational()
+            ? await _db.Database.BeginTransactionAsync(cancellationToken)
+            : null;
+
+        try
+        {
+            // Save the demotion first: the database's filtered unique index permits exactly one
+            // Administrator, so the old and new Administrators cannot be written in one batch.
+            currentAdmin.Role = AppRoles.Controller;
+            currentAdmin.SecurityStamp = Guid.NewGuid().ToString("N");
+
+            var affectedTokens = await _db.RefreshTokens
+                .Where(t => (t.UserId == currentAdmin.Id || t.UserId == target.Id) && t.RevokedAt == null)
+                .ToListAsync(cancellationToken);
+            foreach (var token in affectedTokens)
+                token.RevokedAt = now;
+
+            demotionAudit = new AuditEventEntity
+            {
+                Id = Guid.NewGuid(),
+                EventType = "AdministratorPrivilegesTransferred",
+                ActorUserId = currentAdmin.Id,
+                ActorEmail = actorEmail,
+                Summary = $"Administrator role transferred from {currentAdmin.Email} to {target.Email}.",
+                OccurredAt = now
+            };
+            _db.AuditEvents.Add(demotionAudit);
+            await _db.SaveChangesAsync(cancellationToken);
+
+            target.Role = AppRoles.Administrator;
+            target.SecurityStamp = Guid.NewGuid().ToString("N");
+            promotionAudit = new AuditEventEntity
+            {
+                Id = Guid.NewGuid(),
+                EventType = "AdministratorPrivilegesGranted",
+                ActorUserId = currentAdmin.Id,
+                ActorEmail = actorEmail,
+                Summary = $"Granted Administrator privileges to {target.Email} (previous Administrator: {currentAdmin.Email}).",
+                OccurredAt = now
+            };
+            _db.AuditEvents.Add(promotionAudit);
+            await _db.SaveChangesAsync(cancellationToken);
+
+            if (transaction is not null)
+                await transaction.CommitAsync(cancellationToken);
+        }
+        catch
+        {
+            if (transaction is not null)
+                await transaction.RollbackAsync(cancellationToken);
+            throw;
+        }
+
+        if (demotionAudit is not null)
+            await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(demotionAudit), cancellationToken);
+        if (promotionAudit is not null)
+            await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(promotionAudit), cancellationToken);
+
+        var baseUrl = await _emailTemplates.ResolveBaseUrlAsync(Request, cancellationToken);
+        var variables = EmailTemplateCatalog.BuildUserVariables(
+            target.DisplayName,
+            target.Username,
+            target.Email,
+            target.Id,
+            baseUrl,
+            _emailTemplates.SupportEmail,
+            DateTimeOffset.UtcNow);
+
+        await _emailNotifications.SendAsync(
+            new EmailNotificationEvent(
+                EmailTemplateKeys.AdministratorGranted,
+                $"administrator-granted:{target.Id:N}:{now.UtcTicks}",
+                target.Email,
+                target.Id,
+                variables),
+            cancellationToken);
+
+        return Ok(new TransferAdministratorResponseDto(
+            target.Id,
+            target.Email,
+            currentAdmin.Id,
+            currentAdmin.Email,
+            now));
     }
 
     [HttpPatch("{id:guid}/status")]

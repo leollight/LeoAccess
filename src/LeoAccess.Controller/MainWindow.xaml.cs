@@ -13,6 +13,7 @@ using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Credits;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Diagnostics;
+using LeoAccess.Contracts.EmailNotifications;
 using LeoAccess.Contracts.Input;
 using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Sessions;
@@ -289,7 +290,7 @@ public partial class MainWindow : Window
     {
         if (section == AdminNavSection.Invitations && !_adminVm.CanManageInvitations)
             section = AdminNavSection.Overview;
-        else if (section is AdminNavSection.Users or AdminNavSection.Audit or AdminNavSection.Network && !_adminVm.IsAdmin)
+        else if (section is AdminNavSection.Users or AdminNavSection.Audit or AdminNavSection.Network or AdminNavSection.EmailNotifications && !_adminVm.IsAdmin)
             section = AdminNavSection.Overview;
 
         _adminVm.CurrentSection = section;
@@ -303,6 +304,7 @@ public partial class MainWindow : Window
         PermissionsView.Visibility = section == AdminNavSection.Permissions ? Visibility.Visible : Visibility.Collapsed;
         AuditView.Visibility = section == AdminNavSection.Audit ? Visibility.Visible : Visibility.Collapsed;
         NetworkView.Visibility = section == AdminNavSection.Network ? Visibility.Visible : Visibility.Collapsed;
+        EmailNotificationsView.Visibility = section == AdminNavSection.EmailNotifications ? Visibility.Visible : Visibility.Collapsed;
         SettingsView.Visibility = section == AdminNavSection.Settings ? Visibility.Visible : Visibility.Collapsed;
         HelpView.Visibility = section == AdminNavSection.Help ? Visibility.Visible : Visibility.Collapsed;
         ProfileView.Visibility = section == AdminNavSection.Profile ? Visibility.Visible : Visibility.Collapsed;
@@ -316,6 +318,7 @@ public partial class MainWindow : Window
         HighlightNavButton(NavPermissionsButton, section == AdminNavSection.Permissions);
         HighlightNavButton(NavAuditButton, section == AdminNavSection.Audit);
         HighlightNavButton(NavNetworkButton, section == AdminNavSection.Network);
+        HighlightNavButton(NavEmailNotificationsButton, section == AdminNavSection.EmailNotifications);
         HighlightNavButton(NavSettingsButton, section == AdminNavSection.Settings);
         HighlightNavButton(NavHelpButton, section == AdminNavSection.Help);
         HighlightNavButton(NavProfileButton, section == AdminNavSection.Profile);
@@ -324,6 +327,8 @@ public partial class MainWindow : Window
             HelpDiagnosticsOutputBox.Text = _adminVm.BuildRedactedDiagnosticsReport(GetCurrentAppVersion());
         else if (section == AdminNavSection.Network && _adminVm.IsAdmin)
             _ = _adminVm.RefreshNetworkDiagnosticsAsync();
+        else if (section == AdminNavSection.EmailNotifications && _adminVm.IsAdmin)
+            _ = LoadEmailNotificationsSectionAsync();
         else if (section == AdminNavSection.Profile)
             SyncProfileFields();
     }
@@ -450,14 +455,20 @@ public partial class MainWindow : Window
     private void SyncProfileFields()
     {
         var displayName = _sessionClient.SignedInDisplayName ?? string.Empty;
+        var username = _sessionClient.SignedInUsername ?? string.Empty;
         var email = _sessionClient.SignedInEmail ?? string.Empty;
         var role = _sessionClient.SignedInRole ?? string.Empty;
-        ProfileSummaryNameText.Text = string.IsNullOrWhiteSpace(displayName) ? "—" : displayName;
-        ProfileSummaryEmailText.Text = string.IsNullOrWhiteSpace(email) ? "—" : email;
+        ProfileSummaryNameText.Text = string.IsNullOrWhiteSpace(displayName) ? "-" : displayName;
+        ProfileSummaryEmailText.Text = string.IsNullOrWhiteSpace(email) ? "-" : email;
         ProfileSummaryRoleText.Text = string.IsNullOrWhiteSpace(role) ? "Signed Out" : $"Role: {role}";
         ProfileRoleReadOnlyBox.Text = role;
         if (string.IsNullOrWhiteSpace(ProfileDisplayNameBox.Text) || ProfileDisplayNameBox.Text != displayName)
             ProfileDisplayNameBox.Text = displayName;
+        if (ProfileUsernameBox is not null
+            && (string.IsNullOrWhiteSpace(ProfileUsernameBox.Text) || ProfileUsernameBox.Text != username))
+        {
+            ProfileUsernameBox.Text = username;
+        }
 
         var email2Fa = _sessionClient.SignedInEmailTwoFactorEnabled;
         EmailTwoFactorStatusText.Text = email2Fa
@@ -505,6 +516,7 @@ public partial class MainWindow : Window
         NavUsersButton.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         NavAuditButton.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         NavNetworkButton.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
+        NavEmailNotificationsButton.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         ServerMigrationCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         if (isAdmin && _adminVm.ServerMigrationStatus is { } mig)
         {
@@ -650,6 +662,9 @@ public partial class MainWindow : Window
     }
 
     private string? _pendingVerificationEmail;
+    private EmailTemplateDto? _selectedEmailTemplate;
+    private bool _loadingEmailTemplate;
+    private string _selectedEmailTemplateKey = string.Empty;
 
     private void BeginUi(Action action)
     {
@@ -988,20 +1003,26 @@ public partial class MainWindow : Window
     private async void ProfileSaveNameButton_Click(object sender, RoutedEventArgs e)
     {
         var nextName = ProfileDisplayNameBox.Text.Trim();
+        var nextUsername = ProfileUsernameBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(nextName))
         {
             ShowTemporaryGlobalError("Display name cannot be empty.");
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(nextUsername))
+        {
+            ShowTemporaryGlobalError("Username cannot be empty.");
             return;
         }
         ProfileSaveNameButton.IsEnabled = false;
         ProfileActionStatusText.Text = string.Empty;
         try
         {
-            await _sessionClient.UpdateProfileAsync(nextName);
+            await _sessionClient.UpdateProfileAsync(nextName, nextUsername);
             SyncProfileFields();
             SyncChromeFromViewModel();
-            ShowTemporaryProfileStatus("Display name updated.");
-            SetActivityStatus("Display name updated.");
+            ShowTemporaryProfileStatus("Profile updated.");
+            SetActivityStatus("Profile updated.");
         }
         catch (Exception ex)
         {
@@ -1381,6 +1402,306 @@ public partial class MainWindow : Window
         finally
         {
             CheckUpdatesButton.IsEnabled = true;
+        }
+    }
+
+    private async Task LoadEmailNotificationsSectionAsync()
+    {
+        try
+        {
+            var templates = await _adminVm.LoadEmailTemplatesAsync();
+            EmailTemplatesList.ItemsSource = templates;
+
+            if (EmailTemplatesList.SelectedItem is null && templates.Count > 0)
+                EmailTemplatesList.SelectedItem = templates[0];
+            else if (_selectedEmailTemplateKey.Length > 0)
+                SelectEmailTemplateByKey(_selectedEmailTemplateKey);
+
+            await RefreshEmailDeliveriesAsync();
+        }
+        catch (Exception ex)
+        {
+            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
+    }
+
+    private async Task ReloadEmailTemplatesAsync(string? selectKey)
+    {
+        var templates = await _adminVm.LoadEmailTemplatesAsync();
+        EmailTemplatesList.ItemsSource = templates;
+        var match = templates.FirstOrDefault(
+            t => string.Equals(t.Key, selectKey, StringComparison.OrdinalIgnoreCase));
+        if (match is not null)
+            EmailTemplatesList.SelectedItem = match;
+        else if (templates.Count > 0)
+            EmailTemplatesList.SelectedItem = templates[0];
+    }
+
+    private void SelectEmailTemplateByKey(string key)
+    {
+        if (EmailTemplatesList.ItemsSource is not IEnumerable<EmailTemplateSummaryDto> templates)
+            return;
+        var match = templates.FirstOrDefault(
+            t => string.Equals(t.Key, key, StringComparison.OrdinalIgnoreCase));
+        if (match is not null)
+            EmailTemplatesList.SelectedItem = match;
+    }
+
+    private async void RefreshEmailTemplatesButton_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshEmailTemplatesButton.IsEnabled = false;
+        try
+        {
+            await LoadEmailNotificationsSectionAsync();
+        }
+        finally
+        {
+            RefreshEmailTemplatesButton.IsEnabled = true;
+        }
+    }
+
+    private async void RefreshEmailDeliveriesButton_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshEmailDeliveriesButton.IsEnabled = false;
+        try
+        {
+            await RefreshEmailDeliveriesAsync();
+        }
+        catch (Exception ex)
+        {
+            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
+        finally
+        {
+            RefreshEmailDeliveriesButton.IsEnabled = true;
+        }
+    }
+
+    private async Task RefreshEmailDeliveriesAsync()
+    {
+        var logs = await _adminVm.LoadEmailDeliveriesAsync(_selectedEmailTemplateKey, 50);
+        EmailDeliveriesList.ItemsSource = logs;
+    }
+
+    private async void EmailTemplatesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingEmailTemplate)
+            return;
+        if (EmailTemplatesList.SelectedItem is not EmailTemplateSummaryDto summary)
+            return;
+        if (string.Equals(_selectedEmailTemplateKey, summary.Key, StringComparison.Ordinal)
+            && _selectedEmailTemplate is not null)
+            return;
+
+        _selectedEmailTemplateKey = summary.Key;
+        _loadingEmailTemplate = true;
+        try
+        {
+            var template = await _adminVm.GetEmailTemplateAsync(summary.Key);
+            _selectedEmailTemplate = template;
+            EmailTemplateHeaderText.Text = template.Name;
+            EmailTemplateUpdatedText.Text =
+                $"Last updated {template.UpdatedAt:yyyy-MM-dd HH:mm:ss} UTC by {template.UpdatedByEmail}";
+            EmailTemplateMandatoryBadge.Visibility = Visibility.Visible;
+            EmailTemplateMandatoryText.Text = template.IsMandatory
+                ? "SECURITY / FINANCIAL — ALWAYS ON"
+                : "OPTIONAL — CAN BE DISABLED";
+            EmailTemplateMandatoryBadge.Background = template.IsMandatory
+                ? (Brush)FindResource("WarningBgBrush")
+                : (Brush)FindResource("InfoBgBrush");
+            EmailTemplateMandatoryBadge.BorderBrush = template.IsMandatory
+                ? (Brush)FindResource("WarningBorderBrush")
+                : (Brush)FindResource("InfoBorderBrush");
+            EmailTemplateMandatoryText.Foreground = template.IsMandatory
+                ? (Brush)FindResource("WarningTextBrush")
+                : (Brush)FindResource("InfoTextBrush");
+
+            EmailTemplateEnabledCheckBox.IsEnabled = !template.IsMandatory;
+            EmailTemplateEnabledCheckBox.IsChecked = template.IsEnabled || template.IsMandatory;
+            EmailTemplateSubjectBox.Text = template.Subject;
+            EmailTemplateBodyBox.Text = template.HtmlBody;
+            EmailTemplateVariablesList.ItemsSource = template.Variables;
+            EmailTemplateSaveStatusText.Text = string.Empty;
+            EmailTemplateTestRecipientBox.Text = _sessionClient.SignedInEmail ?? string.Empty;
+            await RefreshEmailDeliveriesAsync();
+        }
+        catch (Exception ex)
+        {
+            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
+        finally
+        {
+            _loadingEmailTemplate = false;
+        }
+    }
+
+    private void EmailTemplateEnabledCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_selectedEmailTemplate?.IsMandatory == true)
+        {
+            EmailTemplateEnabledCheckBox.IsChecked = true;
+            EmailTemplateEnabledCheckBox.IsEnabled = false;
+        }
+    }
+
+    private void InsertEmailVariableButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (EmailTemplateVariablesList.SelectedItem is not EmailTemplateVariableDto variable)
+        {
+            ShowTemporaryGlobalError("Select a template variable first.");
+            return;
+        }
+
+        var insertion = $"{{{{{variable.Name}}}}}";
+        var start = EmailTemplateBodyBox.SelectionStart;
+        var length = EmailTemplateBodyBox.SelectionLength;
+        var text = EmailTemplateBodyBox.Text ?? string.Empty;
+        EmailTemplateBodyBox.Text = text.Remove(start, length).Insert(start, insertion);
+        EmailTemplateBodyBox.CaretIndex = start + insertion.Length;
+        EmailTemplateBodyBox.Focus();
+    }
+
+    private async void PreviewEmailTemplateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedEmailTemplate is null)
+        {
+            ShowTemporaryGlobalError("Select an email template first.");
+            return;
+        }
+
+        PreviewEmailTemplateButton.IsEnabled = false;
+        try
+        {
+            var preview = await _adminVm.PreviewEmailTemplateAsync(
+                _selectedEmailTemplate.Key,
+                EmailTemplateSubjectBox.Text,
+                EmailTemplateBodyBox.Text);
+            var window = new EmailPreviewWindow(
+                _selectedEmailTemplate.Name,
+                preview.Subject,
+                preview.HtmlBody)
+            {
+                Owner = this
+            };
+            window.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
+        finally
+        {
+            PreviewEmailTemplateButton.IsEnabled = true;
+        }
+    }
+
+    private async void SaveEmailTemplateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedEmailTemplate is null)
+        {
+            ShowTemporaryGlobalError("Select an email template first.");
+            return;
+        }
+
+        SaveEmailTemplateButton.IsEnabled = false;
+        EmailTemplateSaveStatusText.Text = string.Empty;
+        try
+        {
+            var key = _selectedEmailTemplate.Key;
+            var saved = await _adminVm.SaveEmailTemplateAsync(
+                key,
+                EmailTemplateSubjectBox.Text,
+                EmailTemplateBodyBox.Text,
+                EmailTemplateEnabledCheckBox.IsChecked == true);
+            _selectedEmailTemplate = saved;
+            _selectedEmailTemplateKey = saved.Key;
+            await ReloadEmailTemplatesAsync(key);
+            EmailTemplateSaveStatusText.Text = "Template saved successfully.";
+            SetActivityStatus($"Email template '{key}' saved.");
+        }
+        catch (Exception ex)
+        {
+            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
+        finally
+        {
+            SaveEmailTemplateButton.IsEnabled = true;
+        }
+    }
+
+    private async void RestoreEmailTemplateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedEmailTemplate is null)
+            return;
+        if (!_confirmationService.Confirm(
+                "Restore Default Email Template",
+                $"Restore the default subject and body for '{_selectedEmailTemplate.Name}'? Current custom wording will be replaced.",
+                isDestructive: true))
+        {
+            return;
+        }
+
+        RestoreEmailTemplateButton.IsEnabled = false;
+        try
+        {
+            var key = _selectedEmailTemplate.Key;
+            var restored = await _adminVm.RestoreDefaultEmailTemplateAsync(key);
+            _selectedEmailTemplate = restored;
+            _selectedEmailTemplateKey = restored.Key;
+            await ReloadEmailTemplatesAsync(key);
+            EmailTemplateSaveStatusText.Text = "Default template restored.";
+            SetActivityStatus($"Default email template '{key}' restored.");
+        }
+        catch (Exception ex)
+        {
+            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
+        finally
+        {
+            RestoreEmailTemplateButton.IsEnabled = true;
+        }
+    }
+
+    private async void SendEmailTemplateTestButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedEmailTemplate is null)
+        {
+            ShowTemporaryGlobalError("Select an email template first.");
+            return;
+        }
+
+        var recipient = EmailTemplateTestRecipientBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(recipient))
+        {
+            ShowTemporaryGlobalError("Enter a recipient email address for the test.");
+            return;
+        }
+
+        SendEmailTemplateTestButton.IsEnabled = false;
+        EmailTemplateTestStatusText.Text = "Sending test through Brevo SMTP...";
+        try
+        {
+            var result = await _adminVm.SendEmailTemplateTestAsync(
+                _selectedEmailTemplate.Key,
+                recipient,
+                EmailTemplateSubjectBox.Text,
+                EmailTemplateBodyBox.Text);
+            EmailTemplateTestStatusText.Text = result.Accepted
+                ? $"Accepted by the Brevo SMTP relay for {result.RecipientEmail}. Check the mailbox and the delivery log."
+                : $"Test failed: {result.ErrorMessage}";
+            EmailTemplateTestStatusText.Foreground = result.Accepted
+                ? (Brush)FindResource("SuccessBrush")
+                : (Brush)FindResource("DangerBrush");
+            await RefreshEmailDeliveriesAsync();
+        }
+        catch (Exception ex)
+        {
+            EmailTemplateTestStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            EmailTemplateTestStatusText.Foreground = (Brush)FindResource("DangerBrush");
+        }
+        finally
+        {
+            SendEmailTemplateTestButton.IsEnabled = true;
         }
     }
 
@@ -2399,6 +2720,46 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
+        }
+    }
+
+    private async void TransferAdministratorButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (UsersList.SelectedItem is not UserDto u)
+        {
+            ShowTemporaryGlobalError("Select a verified Controller account first.");
+            return;
+        }
+
+        if (!_confirmationService.Confirm(
+                "Transfer Administrator Access",
+                $"Transfer the single Administrator role to {u.Email}?\n\n" +
+                "Your account will become a Controller, both accounts will be signed out, and the target user will receive an Administrator Granted email. " +
+                "This action is recorded in the audit log.",
+                isDestructive: true))
+        {
+            return;
+        }
+
+        TransferAdministratorButton.IsEnabled = false;
+        try
+        {
+            var result = await _adminVm.TransferAdministratorAsync(u.Id);
+            await SignOutProgrammaticallyAsync();
+            SetActivityStatus(
+                $"Administrator access transferred to {result.PromotedUserEmail}. Sign in again with that account.");
+        }
+        catch (OperationCanceledException)
+        {
+            SetActivityStatus("Administrator transfer cancelled.");
+        }
+        catch (Exception ex)
+        {
+            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
+        finally
+        {
+            TransferAdministratorButton.IsEnabled = true;
         }
     }
 

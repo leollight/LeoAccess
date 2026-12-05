@@ -311,6 +311,12 @@
                                             <TextBlock Text="Network &amp; IPs" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Button>
+                                    <Button x:Name="NavEmailNotificationsButton" Style="{StaticResource NavButtonStyle}" Click="NavButton_Click" Tag="EmailNotifications">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path Data="M3,5 H21 V19 H3 Z M3,7 L12,13 L21,7" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7" Width="16" Height="16" Stretch="Uniform" Margin="0,0,10,0"/>
+                                            <TextBlock Text="Email Notifications" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
                                     <Button x:Name="NavSettingsButton" Style="{StaticResource NavButtonStyle}" Click="NavButton_Click" Tag="Settings">
                                         <StackPanel Orientation="Horizontal">
                                             <Path Data="M12,8 A4,4 0 1 0 12,16 A4,4 0 1 0 12,8 Z M12,2 V4 M12,20 V22 M4.9,4.9 L6.3,6.3 M17.7,17.7 L19.1,19.1 M2,12 H4 M20,12 H22 M4.9,19.1 L6.3,17.7 M17.7,6.3 L19.1,4.9" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7" Width="16" Height="16" Stretch="Uniform" Margin="0,0,10,0"/>
@@ -993,6 +999,7 @@
                                                 <ComboBoxItem Content="Controller" IsSelected="True"/>
                                             </ComboBox>
                                             <Button x:Name="UpdateUserRoleButton" Content="Update Role" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="UpdateUserRoleButton_Click"/>
+                                            <Button x:Name="TransferAdministratorButton" Content="Transfer Administrator" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="TransferAdministratorButton_Click" ToolTip="Atomically transfer the single Administrator role to the selected verified Controller"/>
                                             <TextBox x:Name="EditUserQuotaBox" Width="55" Text="10" Margin="0,0,6,6" ToolTip="Max Host Quota"/>
                                             <Button x:Name="UpdateUserQuotaButton" Content="Set Quota" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="UpdateUserQuotaButton_Click"/>
                                             <Button x:Name="ToggleUserDisableButton" Content="Suspend / Restore" Style="{StaticResource DangerButtonStyle}" Margin="0,0,6,6" Click="ToggleUserDisableButton_Click"/>
@@ -1324,6 +1331,134 @@
                     </Border>
                 </Grid>
 
+                <!-- 9. EMAIL NOTIFICATION TEMPLATE MANAGEMENT (ADMINISTRATOR ONLY) -->
+                <ScrollViewer x:Name="EmailNotificationsView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,14">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button x:Name="RefreshEmailTemplatesButton" Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="RefreshEmailTemplatesButton_Click"/>
+                                <Button x:Name="RefreshEmailDeliveriesButton" Content="Delivery Log" Style="{StaticResource SecondaryButtonStyle}" Click="RefreshEmailDeliveriesButton_Click"/>
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="Email Notifications" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                <TextBlock Text="Manage the branded transactional emails sent through the existing Brevo SMTP relay. Mandatory security and financial notifications cannot be disabled." FontSize="12" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </DockPanel>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="270"/>
+                                <ColumnDefinition Width="14"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0" Style="{StaticResource CardStyle}" Padding="10">
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Top" Text="TEMPLATES" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource MutedTextBrush}" Margin="4,2,0,8"/>
+                                    <ListBox x:Name="EmailTemplatesList" SelectionChanged="EmailTemplatesList_SelectionChanged" BorderThickness="0" Background="Transparent">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Margin="2,7">
+                                                    <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                                    <TextBlock Text="{Binding Description}" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+                                                        <Border Background="{DynamicResource InfoBgBrush}" BorderBrush="{DynamicResource InfoBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="6,1" Margin="0,0,5,0">
+                                                            <TextBlock Text="{Binding IsMandatory, StringFormat='Mandatory: {0}'}" FontSize="9.5" Foreground="{DynamicResource InfoTextBrush}"/>
+                                                        </Border>
+                                                        <TextBlock Text="{Binding UpdatedAt, StringFormat='Updated {0:yyyy-MM-dd HH:mm} UTC'}" FontSize="9.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                </DockPanel>
+                            </Border>
+
+                            <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <Border Style="{StaticResource CardStyle}" Margin="0,0,0,12">
+                                        <StackPanel>
+                                            <DockPanel Margin="0,0,0,10">
+                                                <Border x:Name="EmailTemplateMandatoryBadge" DockPanel.Dock="Right" Background="{DynamicResource WarningBgBrush}" BorderBrush="{DynamicResource WarningBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="10,3" VerticalAlignment="Center">
+                                                    <TextBlock x:Name="EmailTemplateMandatoryText" Text="SECURITY / FINANCIAL — ALWAYS ON" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource WarningTextBrush}"/>
+                                                </Border>
+                                                <StackPanel>
+                                                    <TextBlock x:Name="EmailTemplateHeaderText" Text="Select a template" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                    <TextBlock x:Name="EmailTemplateUpdatedText" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,0"/>
+                                                </StackPanel>
+                                            </DockPanel>
+
+                                            <CheckBox x:Name="EmailTemplateEnabledCheckBox" Content="Notification enabled" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" Checked="EmailTemplateEnabledCheckBox_Changed" Unchecked="EmailTemplateEnabledCheckBox_Changed"/>
+
+                                            <TextBlock Text="Subject" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            <TextBox x:Name="EmailTemplateSubjectBox" Height="32" Margin="0,4,0,10"/>
+
+                                            <TextBlock Text="HTML body" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            <TextBox x:Name="EmailTemplateBodyBox" Height="300" Margin="0,4,0,10" AcceptsReturn="True" AcceptsTab="True" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="11.5"/>
+
+                                            <DockPanel Margin="0,0,0,10">
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                                    <Button x:Name="InsertEmailVariableButton" Content="Insert Variable" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="InsertEmailVariableButton_Click"/>
+                                                    <Button x:Name="PreviewEmailTemplateButton" Content="Preview" Style="{StaticResource SecondaryButtonStyle}" Click="PreviewEmailTemplateButton_Click"/>
+                                                </StackPanel>
+                                                <TextBlock Text="Allowed variables (select one to insert):" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
+                                            </DockPanel>
+                                            <ListBox x:Name="EmailTemplateVariablesList" Height="94" Margin="0,0,0,12" BorderBrush="{DynamicResource CardBorderBrush}">
+                                                <ListBox.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <StackPanel Orientation="Horizontal" Margin="2,2">
+                                                            <TextBlock Text="{Binding Name}" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource PrimaryBrush}" Width="160"/>
+                                                            <TextBlock Text="{Binding Description}" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}"/>
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </ListBox.ItemTemplate>
+                                            </ListBox>
+
+                                            <WrapPanel>
+                                                <Button x:Name="SaveEmailTemplateButton" Content="Save Template" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,6" Click="SaveEmailTemplateButton_Click"/>
+                                                <Button x:Name="RestoreEmailTemplateButton" Content="Restore Default" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,6" Click="RestoreEmailTemplateButton_Click"/>
+                                            </WrapPanel>
+                                            <TextBlock x:Name="EmailTemplateSaveStatusText" FontSize="11.5" Foreground="{DynamicResource SuccessBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Style="{StaticResource CardStyle}" Margin="0,0,0,12">
+                                        <StackPanel>
+                                            <TextBlock Text="Send Test Email" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
+                                            <TextBlock Text="Test sends use the currently saved subject/body and the same Brevo SMTP relay. They are marked [TEST] and recorded in the delivery log." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBox x:Name="EmailTemplateTestRecipientBox" Width="300" Height="32" Margin="0,0,8,0" ToolTip="Recipient email address"/>
+                                                <Button x:Name="SendEmailTemplateTestButton" Content="Send Test" Style="{StaticResource PrimaryButtonStyle}" Click="SendEmailTemplateTestButton_Click"/>
+                                            </StackPanel>
+                                            <TextBlock x:Name="EmailTemplateTestStatusText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Style="{StaticResource CardStyle}">
+                                        <StackPanel>
+                                            <DockPanel Margin="0,0,0,8">
+                                                <TextBlock Text="Recent Delivery Log" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                                <TextBlock Text="SMTP acceptance only — final delivery/bounce status is available in Brevo." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                            </DockPanel>
+                                            <ListView x:Name="EmailDeliveriesList" Height="180" SelectionMode="Single">
+                                                <ListView.View>
+                                                    <GridView>
+                                                        <GridViewColumn Header="Created (UTC)" Width="135" DisplayMemberBinding="{Binding CreatedAt}"/>
+                                                        <GridViewColumn Header="Template" Width="135" DisplayMemberBinding="{Binding TemplateKey}"/>
+                                                        <GridViewColumn Header="Recipient" Width="190" DisplayMemberBinding="{Binding RecipientEmail}"/>
+                                                        <GridViewColumn Header="Status" Width="125" DisplayMemberBinding="{Binding Status}"/>
+                                                        <GridViewColumn Header="Test" Width="50" DisplayMemberBinding="{Binding IsTest}"/>
+                                                    </GridView>
+                                                </ListView.View>
+                                            </ListView>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Grid>
+                    </StackPanel>
+                </ScrollViewer>
+
                 <!-- 9. SETTINGS, APPEARANCE & UPDATES VIEW -->
                 <ScrollViewer x:Name="SettingsView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
@@ -1514,7 +1649,7 @@
                             <Button x:Name="ProfileSignOutButton" DockPanel.Dock="Right" Content="Sign Out" Style="{StaticResource DangerButtonStyle}" Click="SettingsSignOutButton_Click"/>
                             <StackPanel>
                                 <TextBlock x:Name="ProfilePageHeadingText" Text="My Profile" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                <TextBlock Text="Update your display name (used as your inviter name on Host invitations), request a verified email change, or change your password." FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,0"/>
+                                <TextBlock Text="Update your username and display name, request a verified email change, or change your password." FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,0"/>
                             </StackPanel>
                         </DockPanel>
 
@@ -1550,11 +1685,13 @@
                             <Border Grid.Column="0" Style="{StaticResource CardStyle}">
                                 <StackPanel>
                                     <TextBlock Text="Change Username / Display Name" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
+                                    <TextBlock Text="Username" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}"/>
+                                    <TextBox x:Name="ProfileUsernameBox" Margin="0,4,0,10" Height="32"/>
                                     <TextBlock Text="Display Name" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}"/>
                                     <TextBox x:Name="ProfileDisplayNameBox" Margin="0,4,0,10" Height="32"/>
                                     <TextBlock Text="Assigned Role (Read-Only)" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}"/>
                                     <TextBox x:Name="ProfileRoleReadOnlyBox" IsReadOnly="True" IsEnabled="False" Margin="0,4,0,12" Height="32"/>
-                                    <Button x:Name="ProfileSaveNameButton" Content="Save Display Name" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Click="ProfileSaveNameButton_Click"/>
+                                    <Button x:Name="ProfileSaveNameButton" Content="Save Profile" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Click="ProfileSaveNameButton_Click"/>
                                 </StackPanel>
                             </Border>
 

@@ -236,7 +236,7 @@ public sealed class Stage2G16AuthRecoveryAndEmailTests
         Assert.Equal(HttpStatusCode.Forbidden, ctrlBlockedLogin.StatusCode);
 
         // Test expired verification token -> 410 Gone
-        var ctrlToken1 = ExtractTokenFromEmail(factory.EmailCapture.SentMessages.Last(m => m.ToAddress == "controller1@example.com"), "verify-email");
+        var ctrlToken1 = ExtractTokenFromEmail(factory.EmailCapture.SentMessages.Last(m => m.ToAddress == "controller1@example.com" && m.Category == "EmailVerification"), "verify-email");
         using (var scope = factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
@@ -251,7 +251,7 @@ public sealed class Stage2G16AuthRecoveryAndEmailTests
         // Resend verification email -> issues fresh token, old invalidated, verifies cleanly
         var resendRes = await anon.PostAsJsonAsync("/api/auth/resend-verification", new ResendVerificationRequestDto("controller1@example.com"), WebJson);
         Assert.Equal(HttpStatusCode.OK, resendRes.StatusCode);
-        var ctrlToken2 = ExtractTokenFromEmail(factory.EmailCapture.SentMessages.Last(m => m.ToAddress == "controller1@example.com"), "verify-email");
+        var ctrlToken2 = ExtractTokenFromEmail(factory.EmailCapture.SentMessages.Last(m => m.ToAddress == "controller1@example.com" && m.Category == "EmailVerification"), "verify-email");
         Assert.NotEqual(ctrlToken1, ctrlToken2);
 
         var okVerify = await anon.PostAsJsonAsync("/api/auth/verify-email", new VerifyEmailRequestDto(ctrlToken2), WebJson);

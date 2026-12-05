@@ -549,6 +549,34 @@ public sealed class EmailTwoFactorChallengeEntity
     public UserEntity User { get; set; } = null!;
 }
 
+public sealed class EmailTemplateEntity
+{
+    public Guid Id { get; set; }
+    public string TemplateKey { get; set; } = string.Empty;
+    public string Subject { get; set; } = string.Empty;
+    public string HtmlBody { get; set; } = string.Empty;
+    public bool IsEnabled { get; set; } = true;
+    public bool IsMandatory { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public string UpdatedByEmail { get; set; } = string.Empty;
+}
+
+public sealed class EmailDeliveryLogEntity
+{
+    public Guid Id { get; set; }
+    public string DedupeKey { get; set; } = string.Empty;
+    public string TemplateKey { get; set; } = string.Empty;
+    public Guid? UserId { get; set; }
+    public string RecipientEmail { get; set; } = string.Empty;
+    public string Status { get; set; } = string.Empty;
+    public int AttemptCount { get; set; }
+    public string? ErrorMessage { get; set; }
+    public bool IsTest { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public DateTimeOffset? SentAt { get; set; }
+}
+
 public sealed class NetworkObservationEntity
 {
     public Guid Id { get; set; }
@@ -601,6 +629,8 @@ public sealed class ApplicationDbContext : DbContext
     public DbSet<HostCreditTransactionEntity> HostCreditTransactions => Set<HostCreditTransactionEntity>();
     public DbSet<CreditRedemptionCodeEntity> CreditRedemptionCodes => Set<CreditRedemptionCodeEntity>();
     public DbSet<EmailTwoFactorChallengeEntity> EmailTwoFactorChallenges => Set<EmailTwoFactorChallengeEntity>();
+    public DbSet<EmailTemplateEntity> EmailTemplates => Set<EmailTemplateEntity>();
+    public DbSet<EmailDeliveryLogEntity> EmailDeliveryLogs => Set<EmailDeliveryLogEntity>();
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
@@ -1169,6 +1199,31 @@ public sealed class ApplicationDbContext : DbContext
                 .WithMany(u => u.EmailTwoFactorChallenges)
                 .HasForeignKey(x => x.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<EmailTemplateEntity>(e =>
+        {
+            e.ToTable("email_templates");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.TemplateKey).HasMaxLength(64).IsRequired();
+            e.Property(x => x.Subject).HasMaxLength(300).IsRequired();
+            e.Property(x => x.HtmlBody).IsRequired();
+            e.Property(x => x.UpdatedByEmail).HasMaxLength(256).IsRequired();
+            e.HasIndex(x => x.TemplateKey).IsUnique();
+        });
+
+        modelBuilder.Entity<EmailDeliveryLogEntity>(e =>
+        {
+            e.ToTable("email_delivery_logs");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.DedupeKey).HasMaxLength(200).IsRequired();
+            e.Property(x => x.TemplateKey).HasMaxLength(64).IsRequired();
+            e.Property(x => x.RecipientEmail).HasMaxLength(256).IsRequired();
+            e.Property(x => x.Status).HasMaxLength(32).IsRequired();
+            e.Property(x => x.ErrorMessage).HasMaxLength(1024);
+            e.HasIndex(x => x.DedupeKey).IsUnique();
+            e.HasIndex(x => x.CreatedAt);
+            e.HasIndex(x => new { x.TemplateKey, x.CreatedAt });
         });
     }
 }

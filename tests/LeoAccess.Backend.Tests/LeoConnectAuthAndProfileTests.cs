@@ -154,7 +154,7 @@ public sealed class LeoAccessAuthAndProfileTests
             "/api/users",
             new CreateUserRequestDto(initialEmail, "Old Name", AppRoles.Controller, pass1),
             WebJson)).EnsureSuccessStatusCode();
-        var ctrlVerifyMsg = Assert.Single(factory.EmailCapture.SentMessages, m => m.ToAddress == initialEmail);
+        var ctrlVerifyMsg = Assert.Single(factory.EmailCapture.SentMessages, m => m.ToAddress == initialEmail && m.Category == "EmailVerification");
         var ctrlVerifyToken = ExtractTokenFromEmail(ctrlVerifyMsg, "verify-email");
         (await anon.PostAsJsonAsync("/api/auth/verify-email", new VerifyEmailRequestDto(ctrlVerifyToken), WebJson)).EnsureSuccessStatusCode();
 

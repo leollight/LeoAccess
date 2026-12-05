@@ -17,6 +17,7 @@ using LeoAccess.Contracts.Configuration;
 using LeoAccess.Contracts.Credits;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Diagnostics;
+using LeoAccess.Contracts.EmailNotifications;
 using LeoAccess.Contracts.Input;
 using LeoAccess.Contracts.Network;
 using LeoAccess.Contracts.Permissions;
@@ -491,9 +492,11 @@ public sealed class SessionClient : IAsyncDisposable
     public Task<UserDto> GetCurrentUserAsync(CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<UserDto>(HttpMethod.Get, "/api/auth/me", payload: null, ct);
 
-    public async Task<UserDto> UpdateProfileAsync(string displayName, CancellationToken ct = default)
+    public async Task<UserDto> UpdateProfileAsync(string displayName, string? newUsername = null, CancellationToken ct = default)
     {
-        var payload = new UpdateProfileRequestDto((displayName ?? string.Empty).Trim());
+        var payload = new UpdateProfileRequestDto(
+            (displayName ?? string.Empty).Trim(),
+            string.IsNullOrWhiteSpace(newUsername) ? null : newUsername.Trim());
         UserDto updated;
         try
         {
@@ -514,7 +517,7 @@ public sealed class SessionClient : IAsyncDisposable
         }
 
         if (_auth is not null)
-            _auth = _auth with { DisplayName = updated.DisplayName };
+            _auth = _auth with { DisplayName = updated.DisplayName, Username = updated.Username };
         return updated;
     }
 
@@ -1252,6 +1255,79 @@ public sealed class SessionClient : IAsyncDisposable
 
     public Task<UserDto> UpdateUserRoleAsync(Guid userId, string role, CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<UserDto>(HttpMethod.Patch, $"/api/users/{userId}/role", new UpdateUserRoleDto(role), ct);
+
+    public Task<TransferAdministratorResponseDto> TransferAdministratorAsync(Guid userId, CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<TransferAdministratorResponseDto>(
+            HttpMethod.Post,
+            $"/api/users/{userId}/transfer-administrator",
+            payload: null,
+            ct);
+
+    public Task<IReadOnlyList<EmailTemplateSummaryDto>> GetEmailTemplatesAsync(CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<IReadOnlyList<EmailTemplateSummaryDto>>(
+            HttpMethod.Get,
+            "/api/email-notifications/templates",
+            payload: null,
+            ct);
+
+    public Task<EmailTemplateDto> GetEmailTemplateAsync(string key, CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<EmailTemplateDto>(
+            HttpMethod.Get,
+            $"/api/email-notifications/templates/{Uri.EscapeDataString(key)}",
+            payload: null,
+            ct);
+
+    public Task<EmailTemplateDto> UpdateEmailTemplateAsync(
+        string key,
+        UpdateEmailTemplateRequestDto request,
+        CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<EmailTemplateDto>(
+            HttpMethod.Put,
+            $"/api/email-notifications/templates/{Uri.EscapeDataString(key)}",
+            request,
+            ct);
+
+    public Task<RenderedEmailPreviewDto> PreviewEmailTemplateAsync(
+        string key,
+        PreviewEmailTemplateRequestDto request,
+        CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<RenderedEmailPreviewDto>(
+            HttpMethod.Post,
+            $"/api/email-notifications/templates/{Uri.EscapeDataString(key)}/preview",
+            request,
+            ct);
+
+    public Task<SendTemplateTestEmailResponseDto> SendTemplateTestEmailAsync(
+        string key,
+        SendTemplateTestEmailRequestDto request,
+        CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<SendTemplateTestEmailResponseDto>(
+            HttpMethod.Post,
+            $"/api/email-notifications/templates/{Uri.EscapeDataString(key)}/test",
+            request,
+            ct);
+
+    public Task<EmailTemplateDto> RestoreDefaultEmailTemplateAsync(string key, CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<EmailTemplateDto>(
+            HttpMethod.Post,
+            $"/api/email-notifications/templates/{Uri.EscapeDataString(key)}/restore-default",
+            payload: null,
+            ct);
+
+    public Task<IReadOnlyList<EmailDeliveryLogDto>> ListEmailDeliveriesAsync(
+        string? templateKey = null,
+        int take = 50,
+        CancellationToken ct = default)
+    {
+        var path = $"/api/email-notifications/deliveries?take={Math.Clamp(take, 1, 200)}";
+        if (!string.IsNullOrWhiteSpace(templateKey))
+            path += $"&templateKey={Uri.EscapeDataString(templateKey.Trim())}";
+        return SendJsonAuthorizedAsync<IReadOnlyList<EmailDeliveryLogDto>>(
+            HttpMethod.Get,
+            path,
+            payload: null,
+            ct);
+    }
 
     public Task<UserDto> UpdateUserStatusAsync(Guid userId, bool isDisabled, CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<UserDto>(HttpMethod.Patch, $"/api/users/{userId}/status", new UpdateUserStatusDto(isDisabled), ct);

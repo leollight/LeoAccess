@@ -95,7 +95,10 @@ builder.Services.AddSingleton<IDeviceIdentityService, DeviceIdentityService>();
 builder.Services.AddSingleton<ISessionAuthorisationService, SessionAuthorisationService>();
 builder.Services.AddSingleton<SignallingConnectionTracker>();
 builder.Services.AddSingleton(sp => EmailOptions.Load(sp.GetRequiredService<IConfiguration>()));
+builder.Services.AddSingleton<EmailRuntimeSettings>();
 builder.Services.AddSingleton<IEmailSender, ConfiguredEmailSender>();
+builder.Services.AddScoped<EmailProviderSettingsService>();
+builder.Services.AddHostedService<EmailSettingsWarmupService>();
 builder.Services.AddScoped<EmailTemplateService>();
 builder.Services.AddScoped<EmailNotificationService>();
 
@@ -317,9 +320,9 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
 
                     var user = await db.Users.AsNoTracking()
                         .FirstOrDefaultAsync(u => u.Id == userId, context.HttpContext.RequestAborted);
-                    if (user is null || user.IsDisabled)
+                    if (user is null || user.IsDisabled || user.IsDeleted)
                     {
-                        context.Fail("User account is missing or disabled.");
+                        context.Fail("User account is missing, disabled, or deleted.");
                         return;
                     }
 
@@ -328,7 +331,12 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
                     var enforceEmailVerification = !env.IsDevelopment() || securityOpts.RequireEmailVerification;
                     if (enforceEmailVerification && !user.EmailVerified)
                     {
-                        context.Fail("Email address must be verified before signing in or accessing LeoAccess.");
+                        context.Fail("Email address must be verified before signing in or accessing LEO ACCESS.");
+                        return;
+                    }
+                    if (user.ActivatedAt is null)
+                    {
+                        context.Fail("Account activation with an Administrator-issued key is required.");
                         return;
                     }
 
@@ -362,7 +370,7 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("UserAuthenticated", policy =>
         policy.RequireAuthenticatedUser()
             .RequireClaim("participant_type", "user")
-            .RequireRole(AppRoles.Administrator, AppRoles.Controller));
+            .RequireRole(AppRoles.Administrator, AppRoles.User));
 
     options.AddPolicy("DeviceAuthenticated", policy =>
         policy.RequireAuthenticatedUser()

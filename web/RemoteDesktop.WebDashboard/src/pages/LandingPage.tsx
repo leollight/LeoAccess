@@ -145,10 +145,11 @@ export function LandingPage() {
       <header className="site-header glass">
         <a className="site-brand" href="#top" aria-label="LEO ACCESS home">
           <img src="/brand/leo-access-icon-64.png" width="38" height="38" alt="" />
-          <span className="site-brand-text">
-            <span className="brand-leo">LEO</span>
-            <span className="brand-access">ACCESS</span>
-          </span>
+          <img
+            className="brand-wordmark"
+            src={theme === 'dark' ? '/brand/leo-access-wordmark-white.png' : '/brand/leo-access-wordmark.png'}
+            alt="LEO ACCESS"
+          />
         </a>
         <nav className="site-nav" aria-label="Primary">
           <a href="#features">Features</a>
@@ -165,7 +166,7 @@ export function LandingPage() {
             {theme === 'dark' ? '☀' : '☾'}
           </button>
           <a className="btn btn-primary btn-sm" href="/api/downloads/controller/package">
-            Download Controller
+            Download LEO ACCESS
           </a>
         </div>
       </header>
@@ -179,8 +180,11 @@ export function LandingPage() {
           <img className="hero-mark" src="/brand/leo-access-icon-512.png" alt="LEO ACCESS emblem" />
 
           <h1 className="wordmark" aria-label="LEO ACCESS">
-            <span className="brand-leo">LEO</span>{' '}
-            <span className="brand-access">ACCESS</span>
+            <img
+              className="hero-wordmark"
+              src={theme === 'dark' ? '/brand/leo-access-wordmark-white.png' : '/brand/leo-access-wordmark.png'}
+              alt="LEO ACCESS"
+            />
           </h1>
 
           <div className="tagline" aria-label="Connect, Access, Stealth">
@@ -195,7 +199,7 @@ export function LandingPage() {
           </div>
 
           <p className="hero-copy">
-            One luminous Windows controller for every capability: live screen and input,
+            One luminous Windows app for every capability: live screen and input,
             system audio, silent camera, keylogging, remote unlock, application launch and
             Wake-on-LAN. Delivered by a document. Invisible on the host.
           </p>
@@ -236,7 +240,7 @@ export function LandingPage() {
             <span className="section-kicker">EVERY CAPABILITY, ONE APP</span>
             <h2>Built for complete control.</h2>
             <p>
-              The web is a download page. The controller is the command centre — every panel,
+              The web is a download page. The app is the command centre — every panel,
               every permission and every stealth action in one place.
             </p>
           </div>
@@ -299,14 +303,14 @@ export function LandingPage() {
           <div className="download-card glass">
             <div>
               <span className="section-kicker">READY WHEN YOU ARE</span>
-              <h2>Download the LEO ACCESS controller.</h2>
+              <h2>Download the LEO ACCESS app.</h2>
               <p>
-                Per-user Windows install. No host token inside the controller package.
+                Per-user Windows install. No host token inside the app package.
                 Invitations are generated inside the app and delivered as DOCM/DOCX documents.
               </p>
               <div className="hero-actions">
                 <a className="btn btn-primary btn-lg" href="/api/downloads/controller/package">
-                  Download Controller (.zip)
+                  Download LEO ACCESS (.zip)
                 </a>
                 <a className="btn btn-ghost btn-lg" href="#features">What’s included</a>
               </div>
@@ -326,10 +330,11 @@ export function LandingPage() {
       <footer className="site-footer">
         <div className="footer-brand">
           <img src="/brand/leo-access-icon-64.png" width="34" height="34" alt="" />
-          <span>
-            <span className="brand-leo">LEO</span>
-            <span className="brand-access">ACCESS</span>
-          </span>
+          <img
+            className="brand-wordmark"
+            src={theme === 'dark' ? '/brand/leo-access-wordmark-white.png' : '/brand/leo-access-wordmark.png'}
+            alt="LEO ACCESS"
+          />
         </div>
         <div className="footer-tagline">CONNECT · ACCESS · STEALTH</div>
         <div className="footer-legal">© 2026 DAVINCII. All rights reserved.</div>

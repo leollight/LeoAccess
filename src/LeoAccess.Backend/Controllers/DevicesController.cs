@@ -102,7 +102,7 @@ public sealed class DevicesController : ControllerBase
         }
         else if (string.Equals(scope, "mine", StringComparison.OrdinalIgnoreCase))
         {
-            // Prompt 2 & Prompt 5 Host Separation: Administrator's main Computers dashboard excludes Controller-owned Hosts.
+            // Prompt 2 & Prompt 5 Host Separation: Administrator's main Computers dashboard excludes User-owned Hosts.
             query = query.Where(d => d.OwnerUserId == null || d.OwnerUserId == callerId);
         }
 

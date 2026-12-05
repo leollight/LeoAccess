@@ -388,7 +388,7 @@ public sealed class SignallingHub : Hub
         var verification = await EnsureActiveMembershipAsync(ack.SessionId);
         if (!string.Equals(verification.ParticipantRole, "ControllerUser", StringComparison.Ordinal))
         {
-            throw new HubException("Only the authenticated Controller user may report decoded/rendered media acknowledgements.");
+            throw new HubException("Only the authenticated User may report decoded/rendered media acknowledgements.");
         }
 
         await Clients.OthersInGroup(SessionGroupName(ack.SessionId))
@@ -436,7 +436,7 @@ public sealed class SignallingHub : Hub
         var verification = await EnsureActiveMembershipAsync(input.SessionId);
         if (!string.Equals(verification.ParticipantRole, "ControllerUser", StringComparison.Ordinal))
         {
-            throw new HubException("Only the authenticated Controller user may transmit remote input.");
+            throw new HubException("Only the authenticated User may transmit remote input.");
         }
 
         if (!RemoteInputSessionGuard.IsPermissionGrantedForEvent(input.Kind, verification.EffectivePermissions))
@@ -477,7 +477,7 @@ public sealed class SignallingHub : Hub
 
         var verification = await EnsureActiveMembershipAsync(state.SessionId);
         if (!string.Equals(verification.ParticipantRole, "ControllerUser", StringComparison.Ordinal))
-            throw new HubException("Only the authenticated Controller user may report remote control state.");
+            throw new HubException("Only the authenticated User may report remote control state.");
 
         if (state.ControlActive &&
             (!verification.EffectivePermissions.HasFlag(DevicePermission.ControlMouse)
@@ -668,6 +668,28 @@ public sealed class SignallingHub : Hub
 
         await Clients.OthersInGroup(SessionGroupName(diagnostics.SessionId))
             .SendAsync("ReceiveCaptureDiagnostics", diagnostics);
+    }
+
+    public async Task ForwardHostCursor(HostCursorPositionDto cursor)
+    {
+        if (cursor is null
+            || cursor.SessionId == Guid.Empty
+            || !double.IsFinite(cursor.NormalizedX)
+            || !double.IsFinite(cursor.NormalizedY)
+            || cursor.NormalizedX is < 0 or > 1
+            || cursor.NormalizedY is < 0 or > 1)
+        {
+            throw new HubException("Host cursor position payload is invalid.");
+        }
+
+        var verification = await EnsureActiveMembershipAsync(cursor.SessionId);
+        if (!string.Equals(verification.ParticipantRole, "HostDevice", StringComparison.Ordinal))
+            throw new HubException("Only the authenticated host device may publish cursor position.");
+        if (!verification.EffectivePermissions.HasFlag(LeoAccess.Contracts.Permissions.DevicePermission.ViewScreen))
+            throw new HubException("Host cursor telemetry requires ViewScreen permission.");
+
+        await Clients.OthersInGroup(SessionGroupName(cursor.SessionId))
+            .SendAsync("ReceiveHostCursor", cursor);
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)

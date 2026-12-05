@@ -30,55 +30,57 @@ public interface IEmailSender
 
 public sealed class ConfiguredEmailSender : IEmailSender
 {
-    private readonly EmailOptions _options;
+    private readonly EmailRuntimeSettings _runtime;
     private readonly ILogger<ConfiguredEmailSender> _logger;
 
-    public ConfiguredEmailSender(EmailOptions options, ILogger<ConfiguredEmailSender> logger)
+    public ConfiguredEmailSender(EmailRuntimeSettings runtime, ILogger<ConfiguredEmailSender> logger)
     {
-        _options = options;
+        _runtime = runtime;
         _logger = logger;
     }
 
-    public string DeliveryMode => _options.ResolvedDeliveryMode;
+    public string DeliveryMode => _runtime.Current.ResolvedDeliveryMode;
 
-    public bool IsConfigured => _options.IsConfigured;
+    public bool IsConfigured => _runtime.Current.IsConfigured;
 
     public async Task<EmailSendResult> SendAsync(EmailMessage message, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(message);
-        var mode = _options.ResolvedDeliveryMode;
+        var options = await _runtime.GetOptionsAsync(ct: ct);
+        var mode = options.ResolvedDeliveryMode;
 
         if (string.Equals(mode, "FilePickup", StringComparison.OrdinalIgnoreCase))
         {
-            return await WritePickupFileAsync(message, ct);
+            return await WritePickupFileAsync(options, message, ct);
         }
 
         if (string.Equals(mode, "Smtp", StringComparison.OrdinalIgnoreCase))
         {
-            return await SendViaSmtpAsync(message, ct);
+            var result = await SmtpEmailTransport.SendAsync(options, message, _logger, ct);
+            return result;
         }
 
         _logger.LogWarning(
-            "Email delivery skipped for category '{Category}' to recipient '{Recipient}': email delivery is not configured (set SMTP_HOST and SMTP_FROM_ADDRESS, or EMAIL_DELIVERY_MODE=FilePickup for local development).",
+            "Email delivery skipped for category '{Category}' to recipient '{Recipient}': email delivery is not configured.",
             message.Category,
             MaskEmailForLog(message.ToAddress));
         return new EmailSendResult(false, "Disabled", "Email delivery is not configured on this server.");
     }
 
-    private async Task<EmailSendResult> WritePickupFileAsync(EmailMessage message, CancellationToken ct)
+    private async Task<EmailSendResult> WritePickupFileAsync(EmailOptions options, EmailMessage message, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(_options.PickupDirectory))
+        if (string.IsNullOrWhiteSpace(options.PickupDirectory))
             return new EmailSendResult(false, "FilePickup", "EMAIL_PICKUP_DIR is not configured.");
 
-        Directory.CreateDirectory(_options.PickupDirectory);
+        Directory.CreateDirectory(options.PickupDirectory);
         var stamp = DateTimeOffset.UtcNow.ToString("yyyyMMddTHHmmssfffZ");
         var safeCat = SanitizeFileNameSegment(message.Category);
-        var filePath = Path.Combine(_options.PickupDirectory, $"{stamp}-{safeCat}-{Guid.NewGuid():N}.json");
+        var filePath = Path.Combine(options.PickupDirectory, $"{stamp}-{safeCat}-{Guid.NewGuid():N}.json");
 
         var envelope = new
         {
             sentAtUtc = DateTimeOffset.UtcNow,
-            from = $"{_options.FromName} <{_options.EffectiveFromAddress}>",
+            from = $"{options.FromName} <{options.EffectiveFromAddress}>",
             to = message.ToAddress,
             subject = message.Subject,
             category = message.Category,
@@ -95,18 +97,40 @@ public sealed class ConfiguredEmailSender : IEmailSender
         return new EmailSendResult(true, "FilePickup");
     }
 
-    private async Task<EmailSendResult> SendViaSmtpAsync(EmailMessage message, CancellationToken ct)
+    private static string SanitizeFileNameSegment(string? value)
     {
-        if (string.IsNullOrWhiteSpace(_options.SmtpHost) || string.IsNullOrWhiteSpace(_options.EffectiveFromAddress))
-        {
+        if (string.IsNullOrWhiteSpace(value))
+            return "email";
+        var chars = value.Where(c => char.IsLetterOrDigit(c) || c == '-' || c == '_').ToArray();
+        return chars.Length == 0 ? "email" : new string(chars);
+    }
+
+    private static string MaskEmailForLog(string email)
+    {
+        var at = email.IndexOf('@');
+        if (at <= 1) return "***";
+        return $"{email[0]}***{email[at..]}";
+    }
+}
+
+public static class SmtpEmailTransport
+{
+    public static async Task<EmailSendResult> SendAsync(
+        EmailOptions options,
+        EmailMessage message,
+        ILogger logger,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(options.SmtpHost) || string.IsNullOrWhiteSpace(options.EffectiveFromAddress))
             return new EmailSendResult(false, "Smtp", "SMTP_HOST and SMTP_FROM_ADDRESS must be configured.");
-        }
 
         try
         {
             using var mail = new MailMessage
             {
-                From = new MailAddress(_options.EffectiveFromAddress, string.IsNullOrWhiteSpace(_options.FromName) ? "Leo Access" : _options.FromName),
+                From = new MailAddress(
+                    options.EffectiveFromAddress,
+                    string.IsNullOrWhiteSpace(options.FromName) ? "LEO ACCESS" : options.FromName),
                 Subject = message.Subject,
                 Body = message.PlainTextBody,
                 IsBodyHtml = false,
@@ -116,50 +140,41 @@ public sealed class ConfiguredEmailSender : IEmailSender
             mail.To.Add(new MailAddress(message.ToAddress));
             mail.AlternateViews.Add(AlternateView.CreateAlternateViewFromString(message.HtmlBody, Encoding.UTF8, "text/html"));
 
-            using var smtp = new SmtpClient(_options.SmtpHost.Trim(), _options.SmtpPort)
+            using var smtp = new SmtpClient(options.SmtpHost.Trim(), options.SmtpPort)
             {
-                EnableSsl = _options.UseSsl,
+                EnableSsl = options.UseSsl,
                 DeliveryMethod = SmtpDeliveryMethod.Network,
-                Timeout = Math.Clamp(_options.TimeoutSeconds, 5, 120) * 1000
+                Timeout = Math.Clamp(options.TimeoutSeconds, 5, 120) * 1000
             };
 
-            if (!string.IsNullOrWhiteSpace(_options.SmtpUsername))
+            if (!string.IsNullOrWhiteSpace(options.SmtpUsername))
             {
                 smtp.UseDefaultCredentials = false;
-                smtp.Credentials = new NetworkCredential(_options.SmtpUsername, _options.SmtpPassword ?? string.Empty);
+                smtp.Credentials = new NetworkCredential(options.SmtpUsername, options.SmtpPassword ?? string.Empty);
             }
 
             await smtp.SendMailAsync(mail, ct);
 
-            _logger.LogInformation(
+            logger.LogInformation(
                 "Email ({Category}) dispatched via SMTP host '{SmtpHost}:{SmtpPort}' to recipient '{Recipient}'.",
                 message.Category,
-                _options.SmtpHost,
-                _options.SmtpPort,
+                options.SmtpHost,
+                options.SmtpPort,
                 MaskEmailForLog(message.ToAddress));
             return new EmailSendResult(true, "Smtp");
         }
         catch (Exception ex)
         {
-            // Never log SMTP credentials or message body/tokens.
             var safeMessage = AuditSecretRedactor.Sanitize(ex.Message);
-            _logger.LogError(
+            logger.LogError(
                 "SMTP delivery failed for category '{Category}' via '{SmtpHost}:{SmtpPort}' to '{Recipient}': {Error}",
                 message.Category,
-                _options.SmtpHost,
-                _options.SmtpPort,
+                options.SmtpHost,
+                options.SmtpPort,
                 MaskEmailForLog(message.ToAddress),
                 safeMessage);
             return new EmailSendResult(false, "Smtp", "Email delivery could not be completed due to an SMTP transport error.");
         }
-    }
-
-    private static string SanitizeFileNameSegment(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return "email";
-        var chars = value.Where(c => char.IsLetterOrDigit(c) || c == '-' || c == '_').ToArray();
-        return chars.Length == 0 ? "email" : new string(chars);
     }
 
     private static string MaskEmailForLog(string email)
@@ -452,7 +467,7 @@ $@"<!DOCTYPE html>
         var plain =
 $@"Hello {displayName},
 
-Your administrator ({issuedByEmail}) has issued {creditsIssued} additional Host credit(s) to your {org} Controller account.
+Your administrator ({issuedByEmail}) has issued {creditsIssued} additional Host credit(s) to your {org} User account.
 
 Credits issued: +{creditsIssued}
 New Host-credit balance: {newBalance}

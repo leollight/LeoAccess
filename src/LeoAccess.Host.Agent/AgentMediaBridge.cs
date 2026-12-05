@@ -1,6 +1,7 @@
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Permissions;
@@ -30,6 +31,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
     private readonly Func<string?> _accessToken;
     private readonly Func<AnswerDto, Task> _sendAnswer;
     private readonly Func<IceCandidateDto, Task> _sendIce;
+    private readonly Func<HostCursorPositionDto, Task> _sendCursor;
     private readonly Func<WebRtcNegotiationStateDto, Task> _reportState;
     private readonly AgentLogger _log;
     private readonly RemoteInputSessionGuard _input;
@@ -38,12 +40,14 @@ public sealed class AgentMediaBridge : IAsyncDisposable
     private WebRtcHostMediaSession? _session;
     private Guid _sessionId;
     private DevicePermission _permissions;
+    private CancellationTokenSource? _cursorCts;
 
     public AgentMediaBridge(
         HttpClient http,
         Func<string?> accessToken,
         Func<AnswerDto, Task> sendAnswer,
         Func<IceCandidateDto, Task> sendIce,
+        Func<HostCursorPositionDto, Task> sendCursor,
         Func<WebRtcNegotiationStateDto, Task> reportState,
         AgentLogger log)
     {
@@ -51,6 +55,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
         _accessToken = accessToken;
         _sendAnswer = sendAnswer;
         _sendIce = sendIce;
+        _sendCursor = sendCursor;
         _reportState = reportState;
         _log = log;
         _input = new RemoteInputSessionGuard(new Win32SendInputExecutor());
@@ -135,6 +140,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                 }
 
                 _log.Info($"WebRTC session {offer.SessionId} created (relayOnly={relayOnly}, audio={audioSource is not null}).");
+                StartCursorLoop();
             }
 
             await _session.ApplyRemoteOfferAndCreateAnswerAsync(offer.Sdp);
@@ -191,6 +197,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
     {
         try
         {
+            StopCursorLoop();
             _input.RevokeSession();
             if (_session is not null)
             {
@@ -208,6 +215,90 @@ public sealed class AgentMediaBridge : IAsyncDisposable
             _permissions = DevicePermission.None;
         }
     }
+
+    private void StartCursorLoop()
+    {
+        StopCursorLoop();
+        if (_sessionId == Guid.Empty || !_permissions.HasFlag(DevicePermission.ViewScreen))
+            return;
+
+        var sessionId = _sessionId;
+        _cursorCts = new CancellationTokenSource();
+        var token = _cursorCts.Token;
+        _ = Task.Run(async () =>
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(33));
+            try
+            {
+                while (await timer.WaitForNextTickAsync(token))
+                {
+                    if (sessionId != _sessionId || _sessionId == Guid.Empty)
+                        break;
+
+                    var width = GetSystemMetrics(SmCxScreen);
+                    var height = GetSystemMetrics(SmCyScreen);
+                    if (width <= 0 || height <= 0 || !GetCursorPos(out var point))
+                        continue;
+
+                    var visible = point.X >= 0 && point.Y >= 0 && point.X <= width - 1 && point.Y <= height - 1;
+                    var x = Math.Clamp((double)point.X / width, 0, 1);
+                    var y = Math.Clamp((double)point.Y / height, 0, 1);
+                    try
+                    {
+                        await _sendCursor(new HostCursorPositionDto(
+                            sessionId,
+                            x,
+                            y,
+                            visible,
+                            DateTimeOffset.UtcNow));
+                    }
+                    catch
+                    {
+                        // Cursor telemetry is best-effort; the video/control session must continue.
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Host cursor telemetry stopped: {ex.Message}");
+            }
+        }, token);
+    }
+
+    private void StopCursorLoop()
+    {
+        try
+        {
+            _cursorCts?.Cancel();
+            _cursorCts?.Dispose();
+        }
+        catch
+        {
+        }
+        finally
+        {
+            _cursorCts = null;
+        }
+    }
+
+    private const int SmCxScreen = 0;
+    private const int SmCyScreen = 1;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point
+    {
+        public int X;
+        public int Y;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out Point point);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
 
     private async Task<IceServerConfigDto> FetchIceConfigAsync(Guid sessionId)
     {

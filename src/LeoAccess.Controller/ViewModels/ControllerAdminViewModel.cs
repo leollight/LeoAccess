@@ -35,7 +35,8 @@ public enum AdminNavSection
     Help = 9,
     Network = 10,
     Profile = 11,
-    EmailNotifications = 12
+    EmailNotifications = 12,
+    EmailConfiguration = 13
 }
 
 public sealed record InvitationViewItem(
@@ -291,7 +292,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public bool CanInitiateControl => IsSignedIn && (IsAdmin || IsController);
 
     public string SignedInSummary => IsSignedIn
-        ? $"{_sessionClient.SignedInEmail} ({_sessionClient.SignedInRole}{( _sessionClient.SignedInMfaEnabled ? ", MFA" : ", No MFA")})"
+        ? $"{_sessionClient.SignedInEmail} ({_sessionClient.SignedInRole})"
         : "Not signed in";
 
     public ControllerTrustStatus CurrentControllerTrustStatus => _sessionClient.CurrentControllerTrustStatus;
@@ -312,7 +313,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         {
             if (value == AdminNavSection.Invitations && !CanManageInvitations)
                 return;
-            if (value is AdminNavSection.Users or AdminNavSection.Audit or AdminNavSection.Network or AdminNavSection.EmailNotifications && !IsAdmin)
+            if (value is AdminNavSection.Users or AdminNavSection.Audit or AdminNavSection.Network or AdminNavSection.EmailNotifications or AdminNavSection.EmailConfiguration && !IsAdmin)
                 return;
             if (SetField(ref _currentSection, value))
                 OnPropertyChanged(nameof(CurrentSectionTitle));
@@ -331,9 +332,10 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         AdminNavSection.Audit => "Security & Connectivity Audit Log",
         AdminNavSection.Network => "Network Diagnostics & IP Audit",
         AdminNavSection.EmailNotifications => "Email Notifications",
-        AdminNavSection.Settings => "Controller Security & Trust",
+        AdminNavSection.EmailConfiguration => "Email Configuration",
+        AdminNavSection.Settings => "User Security & Trust",
         AdminNavSection.Help => "Help, Troubleshooting & Support",
-        _ => "LeoAccess Controller"
+        _ => "LEO ACCESS"
     };
 
     public bool HasPendingApprovals => PendingDevicesCount > 0;
@@ -599,7 +601,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
         if (CurrentSection == AdminNavSection.Invitations && !CanManageInvitations)
             CurrentSection = AdminNavSection.Overview;
-        else if (!IsAdmin && CurrentSection is AdminNavSection.Users or AdminNavSection.Audit or AdminNavSection.Network or AdminNavSection.EmailNotifications)
+        else if (!IsAdmin && CurrentSection is AdminNavSection.Users or AdminNavSection.Audit or AdminNavSection.Network or AdminNavSection.EmailNotifications or AdminNavSection.EmailConfiguration)
             CurrentSection = AdminNavSection.Overview;
 
         if (!IsSignedIn)
@@ -1220,6 +1222,32 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         return updated;
     }
 
+    public async Task<DeleteUserAccountResponseDto> DeleteUserAsync(Guid userId, string? reason = null, CancellationToken ct = default)
+    {
+        EnsureAdminRole();
+        var target = _allUsers.FirstOrDefault(u => u.Id == userId);
+        if (!await EnsureStepUpVerifiedAsync(
+                "Delete User Account",
+                $"Permanently delete '{target?.Email ?? userId.ToString()}'? Financial and audit records are retained.",
+                ct))
+        {
+            throw new OperationCanceledException("Account deletion cancelled.");
+        }
+
+        var result = await _sessionClient.DeleteUserAccountAsync(userId, reason, ct);
+        _dispatchUi(() =>
+        {
+            var existing = FilteredUsers.FirstOrDefault(u => u.Id == userId);
+            if (existing is not null)
+                FilteredUsers.Remove(existing);
+            var all = AllUsers.FirstOrDefault(u => u.Id == userId);
+            if (all is not null)
+                AllUsers.Remove(all);
+        });
+        StatusBannerText = $"Deleted User account {result.Email}.";
+        return result;
+    }
+
     public async Task<UserDto> SetUserDisabledAsync(Guid userId, bool isDisabled, CancellationToken ct = default)
     {
         EnsureAdminRole();
@@ -1261,7 +1289,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public async Task<UserDto> UpdateUserQuotaAsync(Guid userId, int maxHostQuota, CancellationToken ct = default)
     {
         EnsureAdminRole();
-        if (!await EnsureStepUpVerifiedAsync("Update Host Quota", "Confirm your identity to change this Controller's Host quota.", ct))
+        if (!await EnsureStepUpVerifiedAsync("Update Host Quota", "Confirm your identity to change this User's Host quota.", ct))
             throw new OperationCanceledException("Quota update cancelled.");
         var updated = await _sessionClient.UpdateUserQuotaAsync(userId, Math.Clamp(maxHostQuota, 0, 1000), ct);
         UpsertUser(updated);
@@ -1296,6 +1324,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         int maxUses,
         int? hostQuotaOverride,
         int initialHostCredits = 5,
+        string? assignedEmail = null,
         CancellationToken ct = default)
     {
         EnsureAdminRole();
@@ -1303,7 +1332,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         DismissError();
         try
         {
-            if (!await EnsureStepUpVerifiedAsync("Create Activation Key", "Confirm your identity to issue a new Controller activation key.", ct))
+            if (!await EnsureStepUpVerifiedAsync("Create Activation Key", "Confirm your identity to issue a new User activation key.", ct))
                 throw new OperationCanceledException("Activation key creation cancelled.");
 
             var created = await _sessionClient.CreateActivationKeyAsync(
@@ -1312,7 +1341,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
                     ExpiresInMinutes: Math.Clamp(expiresInHours, 1, 720) * 60,
                     MaxUses: Math.Clamp(maxUses, 1, 500),
                     MaxHostQuota: Math.Clamp(hostQuotaOverride ?? 10, 0, 1000),
-                    AssignedEmail: null,
+                    AssignedEmail: assignedEmail,
                     Note: string.IsNullOrWhiteSpace(note) ? null : note.Trim(),
                     InitialHostCredits: Math.Clamp(initialHostCredits, 0, 100000)),
                 ct);
@@ -1323,7 +1352,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
                 _allActivationKeys.Insert(0, created.Key);
                 ApplyActivationKeyViews();
             }
-            StatusBannerText = $"Created Controller activation key ({created.Key.KeyPreview}) with {created.Key.InitialHostCredits} initial Host credit(s).";
+            StatusBannerText = $"Created User activation key ({created.Key.KeyPreview}) with {created.Key.InitialHostCredits} initial wallet credit(s).";
             return created;
         }
         finally
@@ -1347,12 +1376,12 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         return detail;
     }
 
-    public async Task<IssueHostCreditsResponseDto> IssueHostCreditsAsync(Guid userId, int quantity, string reason, CancellationToken ct = default)
+    public async Task<IssueHostCreditsResponseDto> IssueHostCreditsAsync(Guid userId, int quantity, string reason, string? idempotencyKey = null, CancellationToken ct = default)
     {
         EnsureAdminRole();
         if (!await EnsureStepUpVerifiedAsync("Issue Host Credits", $"Confirm your identity to issue +{quantity} Host credit(s).", ct))
             throw new OperationCanceledException("Credit issuance cancelled.");
-        var result = await _sessionClient.IssueHostCreditsAsync(userId, quantity, reason, ct);
+        var result = await _sessionClient.IssueHostCreditsAsync(userId, quantity, reason, idempotencyKey, ct);
         await LoadControllerAccountDetailsAsync(userId, ct);
         await RefreshAllAsync(ct);
         StatusBannerText = $"Issued +{quantity} Host credit(s) (new balance: {result.NewBalance}, email notification sent: {result.EmailNotificationSent}).";
@@ -1450,7 +1479,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public async Task RevokeActivationKeyAsync(Guid keyId, CancellationToken ct = default)
     {
         EnsureAdminRole();
-        if (!await EnsureStepUpVerifiedAsync("Revoke Activation Key", "Confirm your identity to revoke this Controller activation key.", ct))
+        if (!await EnsureStepUpVerifiedAsync("Revoke Activation Key", "Confirm your identity to revoke this User activation key.", ct))
             throw new OperationCanceledException("Activation key revocation cancelled.");
         var updated = await _sessionClient.RevokeActivationKeyAsync(keyId, ct);
         lock (_collectionSync)
@@ -1539,7 +1568,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         UpsertControllerDevice(updated);
         OnPropertyChanged(nameof(CurrentControllerTrustStatus));
         OnPropertyChanged(nameof(TrustStatusBadgeText));
-        StatusBannerText = $"Approved Controller device '{updated.DeviceName}'.";
+        StatusBannerText = $"Approved User workstation '{updated.DeviceName}'.";
         return updated;
     }
 
@@ -1549,20 +1578,20 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         var target = _allControllerDevices.FirstOrDefault(c => c.Id == controllerId);
         var label = target?.DeviceName ?? controllerId.ToString();
         if (!_confirm.Confirm(
-            "Revoke Trusted Controller Device",
-            $"Revoke Controller device '{label}'?\n\nIts active sessions will terminate immediately and it will be blocked from initiating new sessions.",
+            "Revoke Trusted User Workstation",
+            $"Revoke User workstation '{label}'?\n\nIts active sessions will terminate immediately and it will be blocked from initiating new sessions.",
             isDestructive: true))
         {
-            throw new OperationCanceledException("Controller revocation cancelled.");
+            throw new OperationCanceledException("User workstation revocation cancelled.");
         }
 
-        await EnsureStepUpVerifiedAsync("Revoke Controller Device", $"Revoke Controller '{label}'.", ct);
+        await EnsureStepUpVerifiedAsync("Revoke User Workstation", $"Revoke User workstation '{label}'.", ct);
         var updated = await _sessionClient.RevokeControllerDeviceAsync(controllerId, ct);
         UpsertControllerDevice(updated);
         await RefreshAllAsync(ct);
         OnPropertyChanged(nameof(CurrentControllerTrustStatus));
         OnPropertyChanged(nameof(TrustStatusBadgeText));
-        StatusBannerText = $"Revoked Controller device '{updated.DeviceName}'.";
+        StatusBannerText = $"Revoked User workstation '{updated.DeviceName}'.";
         return updated;
     }
 
@@ -2015,6 +2044,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             var term = UserSearchText.Trim();
             query = query.Where(u =>
                 u.Email.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || (u.Username ?? string.Empty).Contains(term, StringComparison.OrdinalIgnoreCase)
                 || u.DisplayName.Contains(term, StringComparison.OrdinalIgnoreCase));
         }
 
@@ -2067,7 +2097,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
                 : $"{a.SubjectType} authentication failed from {a.RemoteIp}: {AuditSecretRedactor.Sanitize(a.FailureReason)}";
             combined.Add(new AuditTimelineEntry(
                 a.OccurredAt,
-                "Auth & MFA",
+                "Auth & Security",
                 a.Succeeded ? "AuthEventSuccess" : "AuthEventFailure",
                 a.SubjectIdentifier,
                 summary,
@@ -2173,7 +2203,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         sb.AppendLine($"Application Version  : {appVersion}");
         sb.AppendLine($"OS Version           : {Environment.OSVersion.VersionString} (Build {Environment.OSVersion.Version.Build})");
         sb.AppendLine($"Workstation Name     : {_sessionClient.ControllerDeviceName}");
-        sb.AppendLine($"Controller Device ID : {_sessionClient.ControllerDeviceId}");
+        sb.AppendLine($"User Device ID : {_sessionClient.ControllerDeviceId}");
         sb.AppendLine($"Key Fingerprint      : {(string.IsNullOrWhiteSpace(_sessionClient.ControllerKeyFingerprint) ? "(uninitialized)" : _sessionClient.ControllerKeyFingerprint)}");
         sb.AppendLine($"Signed In            : {IsSignedIn}");
         sb.AppendLine($"Trust Status         : {(IsSignedIn ? CurrentControllerTrustStatus.ToString() : "SignedOut")}");
@@ -2208,7 +2238,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private void EnsureCanInviteRole()
     {
         if (!CanManageInvitations)
-            throw new UnauthorizedAccessException("Authorised Controller or Administrator role is required to create invitations.");
+            throw new UnauthorizedAccessException("Authorised User or Administrator role is required to create invitations.");
     }
 
     public static string FormatTransportCandidateSummary(ControllerMediaDiagnosticsSnapshot snapshot, bool includeRelayAddress)
@@ -2261,7 +2291,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             || eventType.Contains("StepUpReauth", StringComparison.OrdinalIgnoreCase)
             || eventType.Contains("User", StringComparison.OrdinalIgnoreCase))
         {
-            return "Auth & MFA";
+            return "Auth & Security";
         }
 
         if (eventType.Contains("Permission", StringComparison.OrdinalIgnoreCase))
@@ -2367,6 +2397,35 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         return restored;
     }
 
+    public async Task<EmailProviderSettingsDto> LoadEmailProviderSettingsAsync(CancellationToken ct = default)
+    {
+        EnsureAdminRole();
+        return await _sessionClient.GetEmailProviderSettingsAsync(ct);
+    }
+
+    public async Task<EmailProviderSettingsDto> SaveEmailProviderSettingsAsync(
+        UpdateEmailProviderSettingsRequestDto request,
+        CancellationToken ct = default)
+    {
+        EnsureAdminRole();
+        if (!await EnsureStepUpVerifiedAsync(
+                "Save Email Configuration",
+                "Confirm your identity to update the SMTP provider used for automated notifications.",
+                ct))
+        {
+            throw new OperationCanceledException("Email configuration update cancelled.");
+        }
+        var settings = await _sessionClient.UpdateEmailProviderSettingsAsync(request, ct);
+        StatusBannerText = "Email provider settings saved.";
+        return settings;
+    }
+
+    public async Task<EmailProviderTestResultDto> TestEmailProviderAsync(string recipientEmail, CancellationToken ct = default)
+    {
+        EnsureAdminRole();
+        return await _sessionClient.TestEmailProviderAsync(recipientEmail, ct);
+    }
+
     public async Task<IReadOnlyList<EmailDeliveryLogDto>> LoadEmailDeliveriesAsync(
         string? templateKey = null,
         int take = 50,
@@ -2391,7 +2450,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         var target = _allUsers.FirstOrDefault(u => u.Id == targetUserId);
         if (!await EnsureStepUpVerifiedAsync(
                 "Transfer Administrator Access",
-                $"Transfer the single Administrator role to '{target?.Email ?? targetUserId.ToString()}'? Your own account will become a Controller and both accounts will be signed out.",
+                $"Promote the selected User to Administrator. Target: '{target?.Email ?? targetUserId.ToString()}'? Your own account will become a Controller and both accounts will be signed out.",
                 ct))
         {
             throw new OperationCanceledException("Administrator transfer cancelled.");

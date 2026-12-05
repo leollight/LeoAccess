@@ -521,7 +521,7 @@ public sealed class AccountPagesController : ControllerBase
 {errBlock}
 <form method=""post"" action=""/reset-password"" autocomplete=""off"">
   <input type=""hidden"" name=""token"" value=""{WebUtility.HtmlEncode(rawToken)}""/>
-  <label for=""newPassword"">New password (at least 8 characters, including a letter and a number or symbol)</label>
+  <label for=""newPassword"">New password (at least 8 characters with uppercase, lowercase, a number and a special symbol)</label>
   <input id=""newPassword"" name=""newPassword"" type=""password"" required minlength=""8"" maxlength=""256"" autocomplete=""new-password""/>
   <label for=""confirmPassword"">Confirm new password</label>
   <input id=""confirmPassword"" name=""confirmPassword"" type=""password"" required minlength=""8"" maxlength=""256"" autocomplete=""new-password""/>

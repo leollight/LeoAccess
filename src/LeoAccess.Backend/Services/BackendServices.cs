@@ -133,11 +133,11 @@ public sealed class SessionParticipantAuthorizer : ISessionParticipantAuthorizer
         var controllerUser = await _db.Users.AsNoTracking()
             .FirstOrDefaultAsync(u => u.Id == session.ControllerUserId, cancellationToken);
         if (controllerUser is null || controllerUser.IsDisabled)
-            return new(false, string.Empty, string.Empty, "Controller user account is missing or disabled.");
+            return new(false, string.Empty, string.Empty, "User account is missing or disabled.");
 
         var enforceEmailVerification = !_env.IsDevelopment() || _securityOptions.RequireEmailVerification;
         if (enforceEmailVerification && !controllerUser.EmailVerified)
-            return new(false, string.Empty, string.Empty, "Controller user email address has not been verified.");
+            return new(false, string.Empty, string.Empty, "User email address has not been verified.");
 
         var grant = await _db.DevicePermissions.AsNoTracking()
             .FirstOrDefaultAsync(p => p.UserId == controllerUser.Id && p.DeviceId == session.HostDeviceId, cancellationToken);
@@ -159,7 +159,7 @@ public sealed class SessionParticipantAuthorizer : ISessionParticipantAuthorizer
             effectivePermissions,
             controllerIsAdmin))
         {
-            return new(false, string.Empty, string.Empty, "Controller user no longer holds active ViewScreen or unattended permission for this device.");
+            return new(false, string.Empty, string.Empty, "User no longer holds active ViewScreen or unattended permission for this device.");
         }
 
         var participantType = principal.FindFirst("participant_type")?.Value;

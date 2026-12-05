@@ -167,6 +167,7 @@ public sealed class SessionClient : IAsyncDisposable
     public event Action<HubConnectionState>? HubStateChanged;
     public event Action<CaptureFramePreviewDto>? CapturedFrameReceived;
     public event Action<CaptureDiagnosticsDto>? CaptureDiagnosticsReceived;
+    public event Action<HostCursorPositionDto>? HostCursorReceived;
     public event Action<OfferDto>? OfferReceived;
     public event Action<AnswerDto>? AnswerReceived;
     public event Action<IceCandidateDto>? IceCandidateReceived;
@@ -178,6 +179,7 @@ public sealed class SessionClient : IAsyncDisposable
     public event Action<ControllerMediaDiagnosticsSnapshot>? WebRtcDiagnosticsUpdated;
     public event Action<SessionRecoveryProgressDto>? RecoveryProgressChanged;
     public event Action<string>? SessionEnded;
+    public event Action<string>? SessionInvalidated;
     public event Action<string>? StatusMessage;
 
     public bool IsSignedIn => _auth is not null;
@@ -883,9 +885,19 @@ public sealed class SessionClient : IAsyncDisposable
             && !string.IsNullOrWhiteSpace(_auth.RefreshToken))
         {
             response.Dispose();
-            await RefreshSessionAsync(ct);
-            response = await SendOnceAsync();
+            try
+            {
+                await RefreshSessionAsync(ct);
+                response = await SendOnceAsync();
+            }
+            catch
+            {
+                response = await SendOnceAsync();
+            }
         }
+
+        if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            SessionInvalidated?.Invoke("Your session is no longer valid. Sign in again with your updated credentials.");
 
         return response;
     }
@@ -1132,11 +1144,11 @@ public sealed class SessionClient : IAsyncDisposable
     public Task<ControllerAccountDetailDto> GetControllerAccountDetailsAsync(Guid userId, CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<ControllerAccountDetailDto>(HttpMethod.Get, $"/api/users/{userId}/details", payload: null, ct);
 
-    public Task<IssueHostCreditsResponseDto> IssueHostCreditsAsync(Guid userId, int quantity, string reason, CancellationToken ct = default) =>
+    public Task<IssueHostCreditsResponseDto> IssueHostCreditsAsync(Guid userId, int quantity, string reason, string? idempotencyKey = null, CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<IssueHostCreditsResponseDto>(
             HttpMethod.Post,
             $"/api/users/{userId}/credits",
-            new IssueHostCreditsRequestDto(quantity, reason),
+            new IssueHostCreditsRequestDto(quantity, reason, idempotencyKey),
             ct);
 
     public Task<ServerMigrationStatusDto> GetServerMigrationStatusAsync(CancellationToken ct = default) =>
@@ -1329,8 +1341,35 @@ public sealed class SessionClient : IAsyncDisposable
             ct);
     }
 
+    public Task<EmailProviderSettingsDto> GetEmailProviderSettingsAsync(CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<EmailProviderSettingsDto>(HttpMethod.Get, "/api/email-settings", payload: null, ct);
+
+    public Task<EmailProviderSettingsDto> UpdateEmailProviderSettingsAsync(
+        UpdateEmailProviderSettingsRequestDto request,
+        CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<EmailProviderSettingsDto>(HttpMethod.Put, "/api/email-settings", request, ct);
+
+    public Task<EmailProviderTestResultDto> TestEmailProviderAsync(
+        string recipientEmail,
+        CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<EmailProviderTestResultDto>(
+            HttpMethod.Post,
+            "/api/email-settings/test",
+            new TestEmailProviderRequestDto(recipientEmail),
+            ct);
+
     public Task<UserDto> UpdateUserStatusAsync(Guid userId, bool isDisabled, CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<UserDto>(HttpMethod.Patch, $"/api/users/{userId}/status", new UpdateUserStatusDto(isDisabled), ct);
+
+    public Task<DeleteUserAccountResponseDto> DeleteUserAccountAsync(
+        Guid userId,
+        string? reason = null,
+        CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<DeleteUserAccountResponseDto>(
+            HttpMethod.Delete,
+            $"/api/users/{userId}",
+            new DeleteUserAccountRequestDto(reason),
+            ct);
 
     public Task<UserDto> UpdateUserQuotaAsync(Guid userId, int maxHostQuota, CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<UserDto>(HttpMethod.Patch, $"/api/users/{userId}/quota", new UpdateUserQuotaDto(maxHostQuota), ct);
@@ -1347,6 +1386,85 @@ public sealed class SessionClient : IAsyncDisposable
     public Task<ActivationKeySummaryDto> RevokeActivationKeyAsync(Guid keyId, CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<ActivationKeySummaryDto>(HttpMethod.Post, $"/api/activation-keys/{keyId}/revoke", payload: null, ct);
 
+    public async Task<UsernameAvailabilityDto> CheckUsernameAsync(
+        string backendBaseUrl,
+        string username,
+        CancellationToken ct = default)
+    {
+        var baseUrl = string.IsNullOrWhiteSpace(backendBaseUrl) ? _backendBaseUrl : backendBaseUrl.Trim().TrimEnd('/');
+        if (string.IsNullOrWhiteSpace(baseUrl))
+            throw new InvalidOperationException("The application server is not configured.");
+        return await _httpClient.GetFromJsonAsync<UsernameAvailabilityDto>(
+            $"{baseUrl}/api/auth/username-available?username={Uri.EscapeDataString(username.Trim())}",
+            JsonOptions,
+            ct)
+            ?? new UsernameAvailabilityDto(false, "Username availability could not be checked.", username.Trim().ToLowerInvariant());
+    }
+
+    public async Task<AuthActionMessageDto> RegisterUserAccountAsync(
+        string backendBaseUrl,
+        RegisterAccountRequestDto request,
+        CancellationToken ct = default)
+    {
+        var baseUrl = string.IsNullOrWhiteSpace(backendBaseUrl) ? _backendBaseUrl : backendBaseUrl.Trim().TrimEnd('/');
+        if (string.IsNullOrWhiteSpace(baseUrl))
+            throw new InvalidOperationException("The application server is not configured.");
+
+        using var res = await _httpClient.PostAsJsonAsync($"{baseUrl}/api/auth/register", request, JsonOptions, ct);
+        if (!res.IsSuccessStatusCode)
+        {
+            var err = await res.Content.ReadAsStringAsync(ct);
+            throw CreateAuthException((int)res.StatusCode, err, "Account registration failed");
+        }
+
+        return await res.Content.ReadFromJsonAsync<AuthActionMessageDto>(JsonOptions, ct)
+            ?? new AuthActionMessageDto(true, "Account created. Check your email to verify the address.");
+    }
+
+    public async Task<LoginResponseDto> ActivateUserAccountAndSignInAsync(
+        string backendBaseUrl,
+        ActivateUserAccountRequestDto request,
+        CancellationToken ct = default)
+    {
+        if (!Uri.TryCreate(backendBaseUrl, UriKind.Absolute, out _))
+            throw new InvalidOperationException("Enter a valid server URL.");
+
+        var normalizedBaseUrl = backendBaseUrl.Trim().TrimEnd('/');
+        using var res = await _httpClient.PostAsJsonAsync(
+            $"{normalizedBaseUrl}/api/auth/activate-account",
+            request,
+            JsonOptions,
+            ct);
+        if (!res.IsSuccessStatusCode)
+        {
+            var err = await res.Content.ReadAsStringAsync(ct);
+            throw CreateAuthException((int)res.StatusCode, err, "Account activation failed");
+        }
+
+        var auth = await res.Content.ReadFromJsonAsync<LoginResponseDto>(JsonOptions, ct)
+            ?? throw new InvalidOperationException("Empty account activation response.");
+        if (string.IsNullOrWhiteSpace(auth.AccessToken))
+            throw new InvalidOperationException(auth.Message ?? "Account activation did not return a session.");
+
+        _backendBaseUrl = normalizedBaseUrl;
+        var cfg = _configStore.Load();
+        cfg.BackendBaseUrl = _backendBaseUrl;
+        _configStore.Save(cfg);
+
+        _controllerDeviceId = cfg.ControllerDeviceId;
+        _controllerDeviceName = string.IsNullOrWhiteSpace(cfg.ControllerDeviceName)
+            ? Environment.MachineName
+            : cfg.ControllerDeviceName;
+        _controllerKeyFingerprint = cfg.ControllerKeyFingerprint;
+
+        _auth = auth;
+        await _configStore.DiscoverRuntimeConfigAsync(_httpClient, _backendBaseUrl, _auth.AccessToken, ct);
+        await EnsureControlHubConnectedAsync(ct);
+        await RegisterCurrentControllerDeviceBestEffortAsync(ct);
+        StatusMessage?.Invoke($"Signed in as {_auth.Email} ({_auth.Role}).");
+        return _auth;
+    }
+
     public async Task<LoginResponseDto> ActivateControllerAccountAsync(
         ActivateControllerAccountRequestDto request,
         string? backendBaseUrl = null,
@@ -1354,13 +1472,13 @@ public sealed class SessionClient : IAsyncDisposable
     {
         var baseUrl = string.IsNullOrWhiteSpace(backendBaseUrl) ? _backendBaseUrl : backendBaseUrl.Trim().TrimEnd('/');
         if (string.IsNullOrWhiteSpace(baseUrl))
-            throw new InvalidOperationException("Backend base URL is required to activate a Controller account.");
+            throw new InvalidOperationException("Backend base URL is required to activate a User account.");
 
         using var res = await _httpClient.PostAsJsonAsync($"{baseUrl}/api/auth/activate-controller", request, JsonOptions, ct);
         if (!res.IsSuccessStatusCode)
         {
             var err = await res.Content.ReadAsStringAsync(ct);
-            throw CreateAuthException((int)res.StatusCode, err, "Controller activation failed");
+            throw CreateAuthException((int)res.StatusCode, err, "User activation failed");
         }
 
         return await res.Content.ReadFromJsonAsync<LoginResponseDto>(JsonOptions, ct)
@@ -1385,7 +1503,7 @@ public sealed class SessionClient : IAsyncDisposable
 
         if (auth.EmailVerificationRequired || string.IsNullOrWhiteSpace(auth.AccessToken))
         {
-            StatusMessage?.Invoke(auth.Message ?? "Controller account created. Verify your email address before signing in.");
+            StatusMessage?.Invoke(auth.Message ?? "User account created. Verify your email address before signing in.");
             return auth;
         }
 
@@ -1399,7 +1517,7 @@ public sealed class SessionClient : IAsyncDisposable
         await _configStore.DiscoverRuntimeConfigAsync(_httpClient, _backendBaseUrl, _auth.AccessToken, ct);
         await EnsureControlHubConnectedAsync(ct);
         await RegisterCurrentControllerDeviceBestEffortAsync(ct);
-        StatusMessage?.Invoke($"Activated and signed in as {_auth.Email} ({_auth.Role}) — Controller trust: {_currentControllerTrustStatus}.");
+        StatusMessage?.Invoke($"Activated and signed in as {_auth.Email} ({_auth.Role}) — User workstation trust: {_currentControllerTrustStatus}.");
         return _auth;
     }
 
@@ -1519,7 +1637,7 @@ public sealed class SessionClient : IAsyncDisposable
                         || retryEx.Message.Contains("controller_revoked", StringComparison.OrdinalIgnoreCase)))
                 {
                     _currentControllerTrustStatus = ControllerTrustStatus.Revoked;
-                    StatusMessage?.Invoke("Warning: this Controller device has been revoked by an administrator.");
+                    StatusMessage?.Invoke("Warning: this User workstation has been revoked by an administrator.");
                     return;
                 }
                 catch
@@ -1533,7 +1651,7 @@ public sealed class SessionClient : IAsyncDisposable
                 || msg.Contains("controller_revoked", StringComparison.OrdinalIgnoreCase))
             {
                 _currentControllerTrustStatus = ControllerTrustStatus.Revoked;
-                StatusMessage?.Invoke("Warning: this Controller device has been revoked by an administrator.");
+                StatusMessage?.Invoke("Warning: this User workstation has been revoked by an administrator.");
             }
         }
         catch
@@ -1618,7 +1736,7 @@ public sealed class SessionClient : IAsyncDisposable
             await StopWebRtcMediaSessionAsync();
             _activeSessionId = null;
             _activeSessionPermissions = DevicePermission.None;
-            SessionEnded?.Invoke("Current Controller device revoked by administrator.");
+            SessionEnded?.Invoke("Current User workstation revoked by administrator.");
         }
         return dto;
     }
@@ -1822,7 +1940,7 @@ public sealed class SessionClient : IAsyncDisposable
         }
 
         var nextState = currentState == SessionState.Created ? SessionState.Cancelled : SessionState.Revoked;
-        var cleanReason = string.IsNullOrWhiteSpace(reason) ? "Terminated by Windows Controller" : reason.Trim();
+        var cleanReason = string.IsNullOrWhiteSpace(reason) ? "Terminated by LEO ACCESS User" : reason.Trim();
 
         using var req = new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/sessions/{sessionId}/transition")
         {
@@ -1959,7 +2077,7 @@ public sealed class SessionClient : IAsyncDisposable
             CanCancel: false,
             CanRetryNow: sid != Guid.Empty,
             RequiresNewConnection: false));
-        StatusMessage?.Invoke("Automatic reconnection cancelled by Controller.");
+        StatusMessage?.Invoke("Automatic reconnection cancelled by User.");
     }
 
     public async Task<bool> RetryReconnectNowAsync(CancellationToken ct = default)
@@ -2530,7 +2648,7 @@ public sealed class SessionClient : IAsyncDisposable
                     _activeSessionPermissions = DevicePermission.None;
                     CancelActiveRecovery();
                     _ = Task.Run(() => StopWebRtcMediaSessionAsync());
-                    SessionEnded?.Invoke("Current Controller device revoked by administrator.");
+                    SessionEnded?.Invoke("Current User workstation revoked by administrator.");
                 }
             }
             ControllerDeviceUpdated?.Invoke(ctrl);
@@ -2549,6 +2667,12 @@ public sealed class SessionClient : IAsyncDisposable
             if (_activeSessionId is not Guid activeId || activeId == Guid.Empty || diag.SessionId != activeId)
                 return;
             CaptureDiagnosticsReceived?.Invoke(diag);
+        });
+        _hubConnection.On<HostCursorPositionDto>("ReceiveHostCursor", cursor =>
+        {
+            if (_activeSessionId is not Guid activeId || activeId == Guid.Empty || cursor.SessionId != activeId)
+                return;
+            HostCursorReceived?.Invoke(cursor);
         });
         _hubConnection.On<OfferDto>("ReceiveOffer", offer =>
         {
@@ -3054,6 +3178,14 @@ public sealed class SessionClient : IAsyncDisposable
             var err = await res.Content.ReadAsStringAsync(ct);
             var statusCode = (int)res.StatusCode;
             var structured = TryExtractErrorMessage(err);
+
+            if (statusCode == 401
+                && !err.Contains("incorrect_password", StringComparison.OrdinalIgnoreCase)
+                && !err.Contains("mfa_required", StringComparison.OrdinalIgnoreCase))
+            {
+                SessionInvalidated?.Invoke(
+                    "Your session is no longer valid. Sign in again with your updated credentials.");
+            }
 
             if (statusCode == 403)
             {

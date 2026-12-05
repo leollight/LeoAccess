@@ -6,8 +6,6 @@ interface BrandLogoProps {
 
 export function BrandLogo({ variant = 'light', size = 'md', subtitle }: BrandLogoProps) {
   const iconPx = size === 'lg' ? 46 : size === 'sm' ? 30 : 36;
-  const titleSize = size === 'lg' ? '1.35rem' : size === 'sm' ? '0.98rem' : '1.12rem';
-  const textColor = variant === 'dark' ? '#ffffff' : '#0b1b3b';
   const subColor = variant === 'dark' ? '#94a3b8' : '#64748b';
 
   return (
@@ -24,9 +22,11 @@ export function BrandLogo({ variant = 'light', size = 'md', subtitle }: BrandLog
         }}
       />
       <div style={{ lineHeight: 1.15 }}>
-        <div style={{ fontWeight: 800, fontSize: titleSize, color: textColor, letterSpacing: '-0.02em' }}>
-          LEO ACCESS
-        </div>
+        <img
+          src={variant === 'dark' ? '/brand/leo-access-wordmark-white.png' : '/brand/leo-access-wordmark.png'}
+          alt="LEO ACCESS"
+          style={{ height: iconPx * 0.62, width: 'auto', display: 'block' }}
+        />
         {subtitle && (
           <div style={{ fontSize: '0.73rem', color: subColor, fontWeight: 500, marginTop: 2 }}>
             {subtitle}

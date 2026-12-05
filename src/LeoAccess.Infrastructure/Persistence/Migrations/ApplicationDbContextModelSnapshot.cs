@@ -165,7 +165,7 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)")
-                        .HasDefaultValue("Controller");
+                        .HasDefaultValue("User");
 
                     b.Property<int>("UsedCount")
                         .HasColumnType("integer");
@@ -179,7 +179,7 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
 
                     b.ToTable("controller_activation_keys", null, t =>
                         {
-                            t.HasCheckConstraint("CK_controller_activation_keys_TargetRole_ControllerOnly", "\"TargetRole\" = 'Controller'");
+                            t.HasCheckConstraint("CK_controller_activation_keys_TargetRole_UserOnly", "\"TargetRole\" = 'User'");
                         });
                 });
 
@@ -744,6 +744,65 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.HasIndex("TemplateKey", "CreatedAt");
 
                     b.ToTable("email_delivery_logs", (string)null);
+                });
+
+            modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.EmailProviderSettingsEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("EncryptedPassword")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("FromAddress")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("FromName")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("Host")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<int>("Port")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SecurityMode")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int>("TimeoutSeconds")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("UpdatedByEmail")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<bool>("UseDatabaseSettings")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Username")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("email_provider_settings", (string)null);
                 });
 
             modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.EmailTemplateEntity", b =>
@@ -1758,6 +1817,9 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("DisplayName")
                         .IsRequired()
                         .HasMaxLength(128)
@@ -1789,6 +1851,11 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasDefaultValue(0);
 
+                    b.Property<bool>("IsDeleted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("IsDisabled")
                         .HasColumnType("boolean");
 
@@ -1813,7 +1880,7 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)")
-                        .HasDefaultValue("Controller");
+                        .HasDefaultValue("User");
 
                     b.Property<string>("SecurityStamp")
                         .IsRequired()
@@ -1834,16 +1901,16 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.HasIndex("Email")
                         .IsUnique();
 
-                    b.HasIndex("Role")
-                        .IsUnique()
-                        .HasDatabaseName("IX_users_SingleAdministrator")
-                        .HasFilter("\"Role\" = 'Administrator'");
+                    b.HasIndex("Role");
 
-                    b.HasIndex("Username");
+                    b.HasIndex("Username")
+                        .IsUnique();
 
                     b.ToTable("users", null, t =>
                         {
-                            t.HasCheckConstraint("CK_users_Role_Valid", "\"Role\" IN ('Administrator', 'Controller')");
+                            t.HasCheckConstraint("CK_users_Role_Valid", "\"Role\" IN ('Administrator', 'User')");
+
+                            t.HasCheckConstraint("CK_users_Username_Lowercase", "\"Username\" = LOWER(\"Username\")");
                         });
                 });
 

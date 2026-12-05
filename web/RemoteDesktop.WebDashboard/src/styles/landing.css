@@ -134,6 +134,8 @@ main,
 .site-brand img { border-radius: 10px; display: block; }
 
 .site-brand-text { display: inline-flex; gap: 5px; }
+.brand-wordmark { height: 24px; width: auto; display: block; }
+.hero-wordmark { width: min(680px, 82vw); height: auto; display: block; filter: drop-shadow(0 12px 26px rgba(18,59,206,0.18)); }
 
 .brand-leo {
   color: #0b4fd8;

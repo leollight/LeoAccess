@@ -73,6 +73,9 @@
     <SolidColorBrush x:Key="DangerHoverBrush" Color="#E84353"/>
     <SolidColorBrush x:Key="DangerBgBrush" Color="#42141B"/>
     <SolidColorBrush x:Key="DangerBorderBrush" Color="#8B2B36"/>
+    <SolidColorBrush x:Key="ToggleTrackOffBrush" Color="#475569"/>
+    <SolidColorBrush x:Key="ToggleTrackOnBrush" Color="#4C8DFF"/>
+    <SolidColorBrush x:Key="ToggleThumbBrush" Color="#F8FBFF"/>
 
     <DropShadowEffect x:Key="CardGlow" Color="#00AFFF" BlurRadius="30" ShadowDepth="0" Opacity="0.22"/>
     <DropShadowEffect x:Key="PrimaryGlow" Color="#1769FF" BlurRadius="20" ShadowDepth="0" Opacity="0.40"/>

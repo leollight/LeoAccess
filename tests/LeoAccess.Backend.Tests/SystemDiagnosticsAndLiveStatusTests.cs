@@ -216,7 +216,7 @@ public sealed class SystemDiagnosticsAndLiveStatusTests
             var ctrlStart = await controller.PostAsJsonAsync("/api/diagnostics/runs", new { });
             Assert.Equal(HttpStatusCode.Accepted, ctrlStart.StatusCode);
             var ctrlRun = (await ctrlStart.Content.ReadFromJsonAsync<DiagnosticRunDto>(WebJson))!;
-            Assert.Equal("Controller", ctrlRun.Scope);
+            Assert.Equal("User", ctrlRun.Scope);
             Assert.Equal(5, ctrlRun.TotalChecks);
             var ctrlDone = await WaitForDiagnosticRunAsync(controller, ctrlRun.RunId);
             Assert.Equal(100, ctrlDone.ProgressPercent);

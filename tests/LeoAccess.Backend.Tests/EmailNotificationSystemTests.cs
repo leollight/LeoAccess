@@ -156,7 +156,7 @@ public sealed class EmailNotificationSystemTests
         var list = await admin.GetFromJsonAsync<IReadOnlyList<EmailTemplateSummaryDto>>(
             "/api/email-notifications/templates", WebJson);
         Assert.NotNull(list);
-        Assert.Equal(7, list!.Count);
+        Assert.Equal(10, list!.Count);
         Assert.Contains(list, t => t.Key == EmailTemplateKeys.PasswordReset && t.IsMandatory);
 
         var reset = await admin.GetFromJsonAsync<EmailTemplateDto>(
@@ -438,6 +438,59 @@ public sealed class EmailNotificationSystemTests
                 adminLogin.UserId,
                 (await db.Users.SingleAsync(u => u.Role == AppRoles.Administrator)).Id);
         }
+    }
+
+    [Fact]
+    [Trait("Category", "EmailNotifications")]
+    public async Task AdminEmailProviderSettings_EncryptPasswordAndHideItFromFrontend()
+    {
+        await using var factory = new BackendTestFactory(
+            authRateLimitPermitCount: 200,
+            requireEmailVerification: false,
+            cooldownSeconds: 0);
+        var (admin, _) = await SetupAdminAsync(factory);
+
+        var initial = await admin.GetFromJsonAsync<EmailProviderSettingsDto>("/api/email-settings", WebJson);
+        Assert.NotNull(initial);
+
+        var update = await admin.PutAsJsonAsync("/api/email-settings", new UpdateEmailProviderSettingsRequestDto(
+            "smtp.example.test",
+            587,
+            "smtp-user@example.test",
+            "ProviderSecret#2026!",
+            EmailSecurityModes.StartTls,
+            "notifications@example.test",
+            "LEO ACCESS Test",
+            30), WebJson);
+        update.EnsureSuccessStatusCode();
+        var settings = (await update.Content.ReadFromJsonAsync<EmailProviderSettingsDto>(WebJson))!;
+        Assert.True(settings.HasPassword);
+        Assert.Equal("smtp.example.test", settings.Host);
+        Assert.DoesNotContain("ProviderSecret", JsonSerializer.Serialize(settings));
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var row = await db.EmailProviderSettings.SingleAsync();
+            Assert.False(string.IsNullOrWhiteSpace(row.EncryptedPassword));
+            Assert.DoesNotContain("ProviderSecret#2026!", row.EncryptedPassword, StringComparison.Ordinal);
+            Assert.Equal("notifications@example.test", row.FromAddress);
+        }
+
+        // A blank password preserves the encrypted credential.
+        var updateWithoutPassword = await admin.PutAsJsonAsync("/api/email-settings", new UpdateEmailProviderSettingsRequestDto(
+            "smtp2.example.test",
+            587,
+            "smtp-user@example.test",
+            null,
+            EmailSecurityModes.StartTls,
+            "notifications@example.test",
+            "LEO ACCESS Test",
+            30), WebJson);
+        updateWithoutPassword.EnsureSuccessStatusCode();
+        var second = (await updateWithoutPassword.Content.ReadFromJsonAsync<EmailProviderSettingsDto>(WebJson))!;
+        Assert.True(second.HasPassword);
+        Assert.Equal("smtp2.example.test", second.Host);
     }
 
     [Fact]

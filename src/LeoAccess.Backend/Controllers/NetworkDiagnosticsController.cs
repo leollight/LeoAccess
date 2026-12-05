@@ -216,7 +216,7 @@ public sealed class NetworkDiagnosticsController : ControllerBase
         if (!Guid.TryParse(userIdStr, out var callerId) || callerId == Guid.Empty)
             return Unauthorized();
 
-        // Strictly privacy-preserving: returns caller's own Controller workstation status ONLY (zero IPs, zero other Controllers).
+        // Strictly privacy-preserving: returns caller's own Controller workstation status ONLY (zero IPs, zero other Users).
         var onlineCutoff = DateTimeOffset.UtcNow.AddMinutes(-15);
         var mine = await _db.ControllerDevices
             .AsNoTracking()
@@ -268,8 +268,8 @@ public sealed class NetworkDiagnosticsController : ControllerBase
             _tracker.HasActiveDeviceConnection(device.Id));
         var isOnline = effectiveStatus is DeviceStatus.Online or DeviceStatus.InSession;
 
-        // Authorised Controller may see the Host's genuine status, Direct-vs-TURN mode, and public IP when available;
-        // private LAN IPs, proxy headers, TURN internals, and other Controllers' IPs remain strictly Administrator-only.
+        // Authorised User may see the Host's genuine status, Direct-vs-TURN mode, and public IP when available;
+        // private LAN IPs, proxy headers, TURN internals, and other Users' IPs remain strictly Administrator-only.
         return Ok(new ControllerHostNetworkDto(
             device.Id,
             device.DisplayName,

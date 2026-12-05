@@ -318,6 +318,11 @@ public sealed class AgentRuntime
                 if (_hub is not null)
                     await _hub.InvokeAsync("ForwardIceCandidate", candidate);
             },
+            sendCursor: async cursor =>
+            {
+                if (_hub is not null)
+                    await _hub.InvokeAsync("ForwardHostCursor", cursor);
+            },
             reportState: async state =>
             {
                 if (_hub is not null)

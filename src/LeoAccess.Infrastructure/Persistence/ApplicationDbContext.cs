@@ -14,10 +14,12 @@ public sealed class UserEntity
     public string Username { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;
     public string PasswordHash { get; set; } = string.Empty;
-    public string Role { get; set; } = AppRoles.Controller;
+    public string Role { get; set; } = AppRoles.User;
     public bool MfaEnabled { get; set; }
     public bool EmailTwoFactorEnabled { get; set; }
     public bool IsDisabled { get; set; }
+    public bool IsDeleted { get; set; }
+    public DateTimeOffset? DeletedAt { get; set; }
     public bool EmailVerified { get; set; }
     public DateTimeOffset? EmailVerifiedAt { get; set; }
     public string SecurityStamp { get; set; } = Guid.NewGuid().ToString("N");
@@ -577,6 +579,22 @@ public sealed class EmailDeliveryLogEntity
     public DateTimeOffset? SentAt { get; set; }
 }
 
+public sealed class EmailProviderSettingsEntity
+{
+    public int Id { get; set; } = 1;
+    public bool UseDatabaseSettings { get; set; } = true;
+    public string Host { get; set; } = string.Empty;
+    public int Port { get; set; } = 587;
+    public string Username { get; set; } = string.Empty;
+    public string EncryptedPassword { get; set; } = string.Empty;
+    public string SecurityMode { get; set; } = "StartTls";
+    public string FromAddress { get; set; } = string.Empty;
+    public string FromName { get; set; } = "LEO ACCESS";
+    public int TimeoutSeconds { get; set; } = 30;
+    public DateTimeOffset UpdatedAt { get; set; }
+    public string UpdatedByEmail { get; set; } = string.Empty;
+}
+
 public sealed class NetworkObservationEntity
 {
     public Guid Id { get; set; }
@@ -631,55 +649,33 @@ public sealed class ApplicationDbContext : DbContext
     public DbSet<EmailTwoFactorChallengeEntity> EmailTwoFactorChallenges => Set<EmailTwoFactorChallengeEntity>();
     public DbSet<EmailTemplateEntity> EmailTemplates => Set<EmailTemplateEntity>();
     public DbSet<EmailDeliveryLogEntity> EmailDeliveryLogs => Set<EmailDeliveryLogEntity>();
+    public DbSet<EmailProviderSettingsEntity> EmailProviderSettings => Set<EmailProviderSettingsEntity>();
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
-        EnforceRoleAndSingleAdministratorInvariants();
+        EnforceUserRoleInvariants();
         return base.SaveChanges(acceptAllChangesOnSuccess);
     }
 
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
-        await EnforceRoleAndSingleAdministratorInvariantsAsync(cancellationToken);
+        await EnforceUserRoleInvariantsAsync(cancellationToken);
         return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
-    private void EnforceRoleAndSingleAdministratorInvariants()
+    private void EnforceUserRoleInvariants()
     {
-        ValidateChangedEntities(out var candidateAdmins);
-        if (candidateAdmins.Count == 0)
-            return;
-
-        if (candidateAdmins.Count > 1)
-            throw new DbUpdateException("Single-Administrator constraint violation: only one Administrator account may exist.");
-
-        var candidateId = candidateAdmins[0];
-        var existingOtherAdmin = Users.AsNoTracking()
-            .Any(u => u.Role == AppRoles.Administrator && u.Id != candidateId);
-        if (existingOtherAdmin)
-            throw new DbUpdateException("Single-Administrator constraint violation: an Administrator account already exists.");
+        ValidateChangedEntities();
     }
 
-    private async Task EnforceRoleAndSingleAdministratorInvariantsAsync(CancellationToken cancellationToken)
+    private async Task EnforceUserRoleInvariantsAsync(CancellationToken cancellationToken)
     {
-        ValidateChangedEntities(out var candidateAdmins);
-        if (candidateAdmins.Count == 0)
-            return;
-
-        if (candidateAdmins.Count > 1)
-            throw new DbUpdateException("Single-Administrator constraint violation: only one Administrator account may exist.");
-
-        var candidateId = candidateAdmins[0];
-        var existingOtherAdmin = await Users.AsNoTracking()
-            .AnyAsync(u => u.Role == AppRoles.Administrator && u.Id != candidateId, cancellationToken);
-        if (existingOtherAdmin)
-            throw new DbUpdateException("Single-Administrator constraint violation: an Administrator account already exists.");
+        await Task.CompletedTask;
+        ValidateChangedEntities();
     }
 
-    private void ValidateChangedEntities(out List<Guid> candidateAdmins)
+    private void ValidateChangedEntities()
     {
-        candidateAdmins = new List<Guid>();
-
         foreach (var entry in ChangeTracker.Entries<UserEntity>())
         {
             if (entry.State is not (EntityState.Added or EntityState.Modified))
@@ -687,15 +683,10 @@ public sealed class ApplicationDbContext : DbContext
 
             var role = entry.Entity.Role;
             if (!string.Equals(role, AppRoles.Administrator, StringComparison.Ordinal)
-                && !string.Equals(role, AppRoles.Controller, StringComparison.Ordinal))
+                && !string.Equals(role, AppRoles.User, StringComparison.Ordinal))
             {
                 throw new DbUpdateException(
-                    $"Invalid user role '{role}'. Only '{AppRoles.Administrator}' and '{AppRoles.Controller}' are permitted.");
-            }
-
-            if (string.Equals(role, AppRoles.Administrator, StringComparison.Ordinal))
-            {
-                candidateAdmins.Add(entry.Entity.Id);
+                    $"Invalid user role '{role}'. Only '{AppRoles.Administrator}' and '{AppRoles.User}' are permitted.");
             }
         }
 
@@ -704,10 +695,10 @@ public sealed class ApplicationDbContext : DbContext
             if (entry.State is not (EntityState.Added or EntityState.Modified))
                 continue;
 
-            if (!string.Equals(entry.Entity.TargetRole, AppRoles.Controller, StringComparison.Ordinal))
+            if (!string.Equals(entry.Entity.TargetRole, AppRoles.User, StringComparison.Ordinal))
             {
                 throw new DbUpdateException(
-                    $"Invalid activation key target role '{entry.Entity.TargetRole}'. Activation keys may only provision '{AppRoles.Controller}' accounts.");
+                    $"Invalid activation key target role '{entry.Entity.TargetRole}'. Activation keys may only provision '{AppRoles.User}' accounts.");
             }
         }
     }
@@ -720,25 +711,24 @@ public sealed class ApplicationDbContext : DbContext
         {
             e.ToTable("users", t =>
             {
-                t.HasCheckConstraint("CK_users_Role_Valid", "\"Role\" IN ('Administrator', 'Controller')");
+                t.HasCheckConstraint("CK_users_Role_Valid", "\"Role\" IN ('Administrator', 'User')");
+                t.HasCheckConstraint("CK_users_Username_Lowercase", "\"Username\" = LOWER(\"Username\")");
             });
             e.HasKey(x => x.Id);
             e.Property(x => x.Email).HasMaxLength(256).IsRequired();
             e.Property(x => x.Username).HasMaxLength(64).IsRequired().HasDefaultValue(string.Empty);
             e.Property(x => x.DisplayName).HasMaxLength(128).IsRequired();
             e.Property(x => x.PasswordHash).HasMaxLength(512).IsRequired();
-            e.Property(x => x.Role).HasMaxLength(32).IsRequired().HasDefaultValue(AppRoles.Controller);
+            e.Property(x => x.Role).HasMaxLength(32).IsRequired().HasDefaultValue(AppRoles.User);
             e.Property(x => x.EmailTwoFactorEnabled).HasDefaultValue(false);
             e.Property(x => x.EmailVerified).HasDefaultValue(false);
+            e.Property(x => x.IsDeleted).HasDefaultValue(false);
             e.Property(x => x.SecurityStamp).HasMaxLength(64).IsRequired().HasDefaultValue(string.Empty);
             e.Property(x => x.MaxHostQuota).HasDefaultValue(10);
             e.Property(x => x.HostCreditBalance).HasDefaultValue(0);
             e.HasIndex(x => x.Email).IsUnique();
-            e.HasIndex(x => x.Username);
-            e.HasIndex(x => x.Role)
-                .HasDatabaseName("IX_users_SingleAdministrator")
-                .IsUnique()
-                .HasFilter("\"Role\" = 'Administrator'");
+            e.HasIndex(x => x.Username).IsUnique();
+            e.HasIndex(x => x.Role);
         });
 
         modelBuilder.Entity<SystemBootstrapEntity>(e =>
@@ -1082,13 +1072,13 @@ public sealed class ApplicationDbContext : DbContext
         {
             e.ToTable("controller_activation_keys", t =>
             {
-                t.HasCheckConstraint("CK_controller_activation_keys_TargetRole_ControllerOnly", "\"TargetRole\" = 'Controller'");
+                t.HasCheckConstraint("CK_controller_activation_keys_TargetRole_UserOnly", "\"TargetRole\" = 'User'");
             });
             e.HasKey(x => x.Id);
             e.Property(x => x.KeyHash).HasMaxLength(128).IsRequired();
             e.Property(x => x.KeyPreview).HasMaxLength(32).IsRequired();
             e.Property(x => x.IssuedByEmail).HasMaxLength(256).IsRequired();
-            e.Property(x => x.TargetRole).HasMaxLength(32).IsRequired().HasDefaultValue(AppRoles.Controller);
+            e.Property(x => x.TargetRole).HasMaxLength(32).IsRequired().HasDefaultValue(AppRoles.User);
             e.Property(x => x.AssignedEmail).HasMaxLength(256);
             e.Property(x => x.InitialHostCredits).HasDefaultValue(10);
             e.Property(x => x.RevokedByEmail).HasMaxLength(256);
@@ -1224,6 +1214,19 @@ public sealed class ApplicationDbContext : DbContext
             e.HasIndex(x => x.DedupeKey).IsUnique();
             e.HasIndex(x => x.CreatedAt);
             e.HasIndex(x => new { x.TemplateKey, x.CreatedAt });
+        });
+
+        modelBuilder.Entity<EmailProviderSettingsEntity>(e =>
+        {
+            e.ToTable("email_provider_settings");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Host).HasMaxLength(256).IsRequired();
+            e.Property(x => x.Username).HasMaxLength(256).IsRequired();
+            e.Property(x => x.EncryptedPassword).IsRequired();
+            e.Property(x => x.SecurityMode).HasMaxLength(32).IsRequired();
+            e.Property(x => x.FromAddress).HasMaxLength(256).IsRequired();
+            e.Property(x => x.FromName).HasMaxLength(128).IsRequired();
+            e.Property(x => x.UpdatedByEmail).HasMaxLength(256).IsRequired();
         });
     }
 }

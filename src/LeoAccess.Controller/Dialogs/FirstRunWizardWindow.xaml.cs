@@ -140,14 +140,14 @@ public partial class FirstRunWizardWindow : Window
                     ModeCreateAccountRadio.Visibility = Visibility.Collapsed;
                     ModeCreateAccountRadio.IsEnabled = false;
                     ModeSignInRadio.IsChecked = true;
-                    AccountSubText.Text = "Sign in with your Administrator or Controller account, or activate a new Controller account using an Administrator-issued activation key.";
+                    AccountSubText.Text = "Sign in with your Administrator or User account, or activate a new User account using an Administrator-issued activation key.";
                 }
             }
         }
         catch
         {
             ModeCreateAccountRadio.Visibility = Visibility.Collapsed;
-            AccountSubText.Text = "Sign in with an existing account or activate a Controller account using an activation key.";
+            AccountSubText.Text = "Sign in with an existing account or activate a User account using an activation key.";
         }
     }
 
@@ -169,7 +169,7 @@ public partial class FirstRunWizardWindow : Window
         WizardAuthenticateButton.Content = createMode
             ? "Create Administrator Account"
             : activateMode
-                ? "Activate Controller Account"
+                ? "Activate User Account"
                 : "Sign In";
     }
 
@@ -234,7 +234,7 @@ public partial class FirstRunWizardWindow : Window
                 var activationKey = WizardActivationKeyBox.Text.Trim();
                 if (string.IsNullOrWhiteSpace(activationKey))
                 {
-                    throw new InvalidOperationException("Enter the Controller Activation Key issued by your Administrator.");
+                    throw new InvalidOperationException("Enter the User Activation Key issued by your Administrator.");
                 }
 
                 var displayName = string.IsNullOrWhiteSpace(WizardDisplayNameBox.Text) ? email : WizardDisplayNameBox.Text.Trim();
@@ -255,7 +255,7 @@ public partial class FirstRunWizardWindow : Window
 
                 _state.Email = _sessionClient.SignedInEmail ?? email;
                 _state.IsSignedInOrRegistered = true;
-                WizardAuthStatusText.Text = $"Controller account activated and signed in as {_state.Email}!";
+                WizardAuthStatusText.Text = $"User account activated and signed in as {_state.Email}!";
                 return;
             }
 

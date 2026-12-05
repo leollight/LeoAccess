@@ -39,6 +39,13 @@ public sealed record CaptureFramePreviewDto(
     string JpegBase64,
     DateTimeOffset CapturedAtUtc);
 
+public sealed record HostCursorPositionDto(
+    Guid SessionId,
+    double NormalizedX,
+    double NormalizedY,
+    bool Visible,
+    DateTimeOffset CapturedAtUtc);
+
 public sealed record CaptureDiagnosticsDto(
     Guid SessionId,
     string ProviderName,

@@ -360,7 +360,7 @@ public sealed class Stage2GProductPolishTests
                                 // Theme toggle persists Dark preference cleanly
                                 ctrlWindow.ToggleTheme(AppThemeMode.Dark);
                                 Assert.Equal("Dark", cfg.Load().Theme);
-                                Assert.Equal("Light Theme", ctrlWindow.ThemeToggleButton.Content);
+                                Assert.True(ctrlWindow.ThemeToggleSwitch.IsChecked == true);
 
                                 // Help & Diagnostics navigation + redacted Copy Diagnostics
                                 ctrlWindow.NavigateToSection(AdminNavSection.Help);

@@ -68,11 +68,11 @@ public sealed class UsersController : ControllerBase
     {
         if (!string.IsNullOrWhiteSpace(requested))
         {
-            var trimmed = requested.Trim();
+            var trimmed = requested.Trim().ToLowerInvariant();
             return trimmed.Length <= 64 ? trimmed : trimmed[..64];
         }
         var at = email.IndexOf('@');
-        var local = at > 0 ? email[..at] : email;
+        var local = (at > 0 ? email[..at] : email).ToLowerInvariant();
         return local.Length <= 64 ? local : local[..64];
     }
 
@@ -92,13 +92,16 @@ public sealed class UsersController : ControllerBase
             string.IsNullOrWhiteSpace(u.Username) ? ResolveUsername(null, u.Email) : u.Username,
             u.ActivatedAt ?? u.CreatedAt,
             u.HostCreditBalance,
-            u.EmailTwoFactorEnabled);
+            u.EmailTwoFactorEnabled,
+            u.IsDeleted,
+            u.DeletedAt);
 
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<UserDto>>> ListUsers(CancellationToken cancellationToken)
     {
         var entities = await _db.Users
             .AsNoTracking()
+            .Where(u => !u.IsDeleted)
             .OrderBy(u => u.CreatedAt)
             .ToListAsync(cancellationToken);
         return Ok(entities.Select(ToUserDto).ToList());
@@ -128,7 +131,7 @@ public sealed class UsersController : ControllerBase
         {
             return StatusCode(StatusCodes.Status403Forbidden, new
             {
-                error = "Only one Administrator account may exist. Creating a second Administrator account is strictly prohibited."
+                error = "Create User accounts here; promote an existing User to Administrator from their account."
             });
         }
 
@@ -231,45 +234,77 @@ public sealed class UsersController : ControllerBase
         CancellationToken cancellationToken)
     {
         var requestedRole = request.Role?.Trim() ?? string.Empty;
-        if (AppRoles.IsAdminEscalationAttempt(requestedRole))
-        {
-            return StatusCode(StatusCodes.Status403Forbidden, new
-            {
-                error = "Promoting any account to Administrator is prohibited; only the single provisioned Administrator account may exist."
-            });
-        }
-
-        if (!AppRoles.IsController(requestedRole))
+        if (!AppRoles.IsValidUserAccountRole(requestedRole))
         {
             return BadRequest(new
             {
-                error = $"Invalid role '{request.Role}'. Supported user roles are '{AppRoles.Administrator}' (single provisioned account) and '{AppRoles.Controller}'."
+                error = $"Invalid role '{request.Role}'. Supported account roles are '{AppRoles.Administrator}' and '{AppRoles.User}'."
             });
         }
 
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
-        if (user is null)
+        if (user is null || user.IsDeleted)
             return NotFound(new { error = "User not found." });
 
-        if (AppRoles.IsAdministrator(user.Role))
+        var normalizedRole = AppRoles.IsAdministrator(requestedRole)
+            ? AppRoles.Administrator
+            : AppRoles.User;
+        if (string.Equals(user.Role, normalizedRole, StringComparison.Ordinal))
+            return Ok(ToUserDto(user));
+
+        if (AppRoles.IsAdministrator(user.Role) && !AppRoles.IsAdministrator(normalizedRole))
         {
-            return Conflict(new { error = "Cannot demote or reassign the sole Administrator account." });
+            var activeAdmins = await _db.Users.CountAsync(
+                u => u.Role == AppRoles.Administrator && !u.IsDisabled && !u.IsDeleted,
+                cancellationToken);
+            if (activeAdmins <= 1)
+                return Conflict(new { error = "At least one active Administrator account must remain." });
         }
 
         var oldRole = user.Role;
-        user.Role = AppRoles.Controller;
+        user.Role = normalizedRole;
+        user.SecurityStamp = Guid.NewGuid().ToString("N");
+        var activeRefreshTokens = await _db.RefreshTokens
+            .Where(t => t.UserId == user.Id && t.RevokedAt == null)
+            .ToListAsync(cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+        foreach (var token in activeRefreshTokens)
+            token.RevokedAt = now;
+
         var actorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
         var audit = new AuditEventEntity
         {
             Id = Guid.NewGuid(),
-            EventType = "UserRoleUpdated",
+            EventType = normalizedRole == AppRoles.Administrator
+                ? "AdministratorPrivilegesGranted"
+                : "AdministratorPrivilegesRevoked",
             ActorEmail = actorEmail,
-            Summary = $"Confirmed role for {user.Email} ({oldRole} -> {user.Role}).",
-            OccurredAt = DateTimeOffset.UtcNow
+            Summary = $"Changed role for {user.Email} ({oldRole} -> {user.Role}); rotated security stamp and revoked {activeRefreshTokens.Count} refresh token(s).",
+            OccurredAt = now
         };
         _db.AuditEvents.Add(audit);
         await _db.SaveChangesAsync(cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
+
+        var baseUrl = await _emailTemplates.ResolveBaseUrlAsync(Request, cancellationToken);
+        var variables = EmailTemplateCatalog.BuildUserVariables(
+            user.DisplayName,
+            user.Username,
+            user.Email,
+            user.Id,
+            baseUrl,
+            _emailTemplates.SupportEmail,
+            now);
+        await _emailNotifications.SendAsync(
+            new EmailNotificationEvent(
+                normalizedRole == AppRoles.Administrator
+                    ? EmailTemplateKeys.AdministratorGranted
+                    : EmailTemplateKeys.AdministratorRevoked,
+                $"role-changed:{user.Id:N}:{audit.Id:N}",
+                user.Email,
+                user.Id,
+                variables),
+            cancellationToken);
 
         return Ok(ToUserDto(user));
     }
@@ -307,7 +342,7 @@ public sealed class UsersController : ControllerBase
         if (target.IsDisabled)
             return Conflict(new { error = "A suspended account cannot become Administrator." });
         if (!AppRoles.IsController(target.Role))
-            return Conflict(new { error = "Only an active Controller account can be promoted to Administrator." });
+            return Conflict(new { error = "Only an active User account can be promoted to Administrator." });
         if (!target.EmailVerified)
             return Conflict(new { error = "The target Controller must verify their email address before becoming Administrator." });
 
@@ -409,21 +444,31 @@ public sealed class UsersController : ControllerBase
         CancellationToken cancellationToken)
     {
         var callerIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
-        if (Guid.TryParse(callerIdStr, out var callerId) && callerId == id && request.IsDisabled)
-            return Conflict(new { error = "You cannot suspend or disable the active Administrator account." });
-
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
-        if (user is null)
+        if (user is null || user.IsDeleted)
             return NotFound(new { error = "User not found." });
 
         if (request.IsDisabled && AppRoles.IsAdministrator(user.Role))
         {
-            return Conflict(new { error = "Cannot suspend or disable the sole Administrator account." });
+            var activeAdmins = await _db.Users.CountAsync(
+                u => u.Role == AppRoles.Administrator && !u.IsDisabled && !u.IsDeleted && u.Id != user.Id,
+                cancellationToken);
+            if (activeAdmins == 0)
+                return Conflict(new { error = "At least one active Administrator account must remain." });
+        }
+        if (request.IsDisabled && Guid.TryParse(callerIdStr, out var callerId) && callerId == id)
+        {
+            var otherAdmins = await _db.Users.CountAsync(
+                u => u.Role == AppRoles.Administrator && !u.IsDisabled && !u.IsDeleted && u.Id != id,
+                cancellationToken);
+            if (otherAdmins == 0)
+                return Conflict(new { error = "You cannot suspend the last active Administrator account." });
         }
 
         var now = DateTimeOffset.UtcNow;
         var actorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
         user.IsDisabled = request.IsDisabled;
+        var reason = request.IsDisabled ? "Account suspended by Administrator" : "Account restored by Administrator";
 
         var revokedSessions = new List<SessionEntity>();
         var restoredHosts = new List<DeviceEntity>();
@@ -436,7 +481,7 @@ public sealed class UsersController : ControllerBase
             foreach (var t in tokens)
                 t.RevokedAt = now;
 
-            // Immediately terminate any active sessions initiated by the suspended Controller.
+            // Immediately terminate any active sessions initiated by the suspended user.
             revokedSessions = await _db.Sessions
                 .Include(s => s.HostDevice)
                 .Where(s => s.ControllerUserId == user.Id
@@ -448,13 +493,12 @@ public sealed class UsersController : ControllerBase
                     && s.State != SessionState.Revoked)
                 .ToListAsync(cancellationToken);
 
-            const string suspendReason = "Controller account suspended by Administrator";
             foreach (var s in revokedSessions)
             {
                 var prev = s.State;
                 s.State = SessionState.Revoked;
                 s.EndedAt = now;
-                s.EndReason = suspendReason;
+                s.EndReason = reason;
                 _db.SessionEvents.Add(new SessionEventEntity
                 {
                     Id = Guid.NewGuid(),
@@ -462,7 +506,7 @@ public sealed class UsersController : ControllerBase
                     PreviousState = prev,
                     NewState = SessionState.Revoked,
                     ActorIdentity = actorEmail,
-                    Note = suspendReason,
+                    Note = reason,
                     OccurredAt = now
                 });
                 if (s.HostDevice is not null && s.HostDevice.Status == DeviceStatus.InSession)
@@ -476,28 +520,158 @@ public sealed class UsersController : ControllerBase
         var audit = new AuditEventEntity
         {
             Id = Guid.NewGuid(),
-            EventType = request.IsDisabled ? "ControllerSuspended" : "ControllerReactivated",
+            EventType = request.IsDisabled ? "UserSuspended" : "UserReactivated",
+            ActorUserId = Guid.TryParse(callerIdStr, out var auditCallerId) && auditCallerId != Guid.Empty ? auditCallerId : null,
             ActorEmail = actorEmail,
             Summary = request.IsDisabled
-                ? $"Suspended Controller account {user.Email} and terminated {revokedSessions.Count} active session(s)."
-                : $"Reactivated Controller account {user.Email}.",
+                ? $"Suspended User account {user.Email} and terminated {revokedSessions.Count} active session(s)."
+                : $"Reactivated User account {user.Email}.",
             OccurredAt = now
         };
         _db.AuditEvents.Add(audit);
         await _db.SaveChangesAsync(cancellationToken);
 
         foreach (var host in restoredHosts.DistinctBy(h => h.Id))
-        {
             await _notifier.NotifyDeviceUpdatedAsync(EntityMappers.ToDto(host), cancellationToken);
-        }
         foreach (var s in revokedSessions)
         {
-            await _notifier.NotifySessionRevokedAsync(s.Id, s.EndReason ?? "Controller suspended", cancellationToken);
+            await _notifier.NotifySessionRevokedAsync(s.Id, s.EndReason ?? "User suspended", cancellationToken);
             await _notifier.NotifySessionUpdatedAsync(EntityMappers.ToDto(s), cancellationToken);
         }
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
 
+        if (request.IsDisabled)
+        {
+            var baseUrl = await _emailTemplates.ResolveBaseUrlAsync(Request, cancellationToken);
+            var variables = EmailTemplateCatalog.BuildUserVariables(
+                user.DisplayName, user.Username, user.Email, user.Id, baseUrl, _emailTemplates.SupportEmail, now);
+            variables["reason"] = "Account suspended by an Administrator.";
+            await _emailNotifications.SendAsync(
+                new EmailNotificationEvent(
+                    EmailTemplateKeys.AccountSuspended,
+                    $"account-suspended:{user.Id:N}:{audit.Id:N}",
+                    user.Email,
+                    user.Id,
+                    variables),
+                cancellationToken);
+        }
+
         return Ok(ToUserDto(user));
+    }
+
+    [HttpDelete("{id:guid}")]
+    [RequireStepUp]
+    public async Task<IActionResult> DeleteUserAccount(
+        Guid id,
+        [FromBody] DeleteUserAccountRequestDto? request,
+        CancellationToken cancellationToken)
+    {
+        var callerIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        if (Guid.TryParse(callerIdStr, out var callerId) && callerId == id)
+            return Conflict(new { error = "You cannot delete the account currently signed in." });
+
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
+        if (user is null || user.IsDeleted)
+            return NotFound(new { error = "User not found." });
+
+        if (AppRoles.IsAdministrator(user.Role))
+        {
+            var otherAdmins = await _db.Users.CountAsync(
+                u => u.Role == AppRoles.Administrator && !u.IsDisabled && !u.IsDeleted && u.Id != id,
+                cancellationToken);
+            if (otherAdmins == 0)
+                return Conflict(new { error = "At least one active Administrator account must remain." });
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var actorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
+        var originalEmail = user.Email;
+        var originalUsername = user.Username;
+        var originalDisplayName = user.DisplayName;
+        var originalId = user.Id;
+        var reason = string.IsNullOrWhiteSpace(request?.Reason)
+            ? "Account permanently deleted by Administrator"
+            : request.Reason.Trim();
+
+        user.IsDeleted = true;
+        user.IsDisabled = true;
+        user.DeletedAt = now;
+        user.SecurityStamp = Guid.NewGuid().ToString("N");
+        user.Email = $"deleted+{user.Id:N}@invalid.leoaccess";
+        user.Username = $"deleted_{user.Id:N}";
+        user.DisplayName = "Deleted User";
+        user.PasswordHash = _passwordHasher.HashPassword(Guid.NewGuid().ToString("N"));
+        user.EmailVerified = false;
+        user.EmailVerifiedAt = null;
+
+        var tokens = await _db.RefreshTokens
+            .Where(t => t.UserId == user.Id && t.RevokedAt == null)
+            .ToListAsync(cancellationToken);
+        foreach (var token in tokens)
+            token.RevokedAt = now;
+
+        var sessions = await _db.Sessions
+            .Include(s => s.HostDevice)
+            .Where(s => s.ControllerUserId == user.Id
+                && s.State != SessionState.Completed
+                && s.State != SessionState.Rejected
+                && s.State != SessionState.TimedOut
+                && s.State != SessionState.Cancelled
+                && s.State != SessionState.Failed
+                && s.State != SessionState.Revoked)
+            .ToListAsync(cancellationToken);
+        foreach (var session in sessions)
+        {
+            var previous = session.State;
+            session.State = SessionState.Revoked;
+            session.EndedAt = now;
+            session.EndReason = reason;
+            _db.SessionEvents.Add(new SessionEventEntity
+            {
+                Id = Guid.NewGuid(),
+                SessionId = session.Id,
+                PreviousState = previous,
+                NewState = SessionState.Revoked,
+                ActorIdentity = actorEmail,
+                Note = reason,
+                OccurredAt = now
+            });
+            if (session.HostDevice is { Status: DeviceStatus.InSession })
+                session.HostDevice.Status = DeviceStatus.Online;
+        }
+
+        var audit = new AuditEventEntity
+        {
+            Id = Guid.NewGuid(),
+            EventType = "UserDeleted",
+            ActorEmail = actorEmail,
+            Summary = $"Soft-deleted User account {originalEmail} (Username={originalUsername}); anonymized login identifiers, preserved financial/audit records. Reason: {reason}.",
+            OccurredAt = now
+        };
+        _db.AuditEvents.Add(audit);
+        await _db.SaveChangesAsync(cancellationToken);
+        await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
+
+        var baseUrl = await _emailTemplates.ResolveBaseUrlAsync(Request, cancellationToken);
+        var variables = EmailTemplateCatalog.BuildUserVariables(
+            originalDisplayName,
+            originalUsername,
+            originalEmail,
+            originalId,
+            baseUrl,
+            _emailTemplates.SupportEmail,
+            now);
+        variables["reason"] = reason;
+        await _emailNotifications.SendAsync(
+            new EmailNotificationEvent(
+                EmailTemplateKeys.AccountDeleted,
+                $"account-deleted:{originalId:N}:{audit.Id:N}",
+                originalEmail,
+                originalId,
+                variables),
+            cancellationToken);
+
+        return Ok(new DeleteUserAccountResponseDto(true, originalId, originalEmail));
     }
 
     [HttpPost("{id:guid}/unlock")]
@@ -596,13 +770,35 @@ public sealed class UsersController : ControllerBase
 
         var wallet = await _creditService.GetWalletAsync(user.Id, cancellationToken);
 
+        var controllerLastSeen = await _db.ControllerDevices
+            .AsNoTracking()
+            .Where(c => c.UserId == user.Id)
+            .Select(c => (DateTimeOffset?)c.LastSeenAt)
+            .MaxAsync(cancellationToken);
+        var hostLastSeen = hostEntities
+            .Select(d => d.LastSeenAt ?? d.LastOnlineAt)
+            .Where(d => d is not null)
+            .Max();
+        var lastOnline = new[] { controllerLastSeen, hostLastSeen }.Where(d => d is not null).Max();
+        var isOnline = await _db.Sessions.AsNoTracking().AnyAsync(
+            s => s.ControllerUserId == user.Id
+                 && s.State != SessionState.Completed
+                 && s.State != SessionState.Rejected
+                 && s.State != SessionState.TimedOut
+                 && s.State != SessionState.Cancelled
+                 && s.State != SessionState.Failed
+                 && s.State != SessionState.Revoked,
+            cancellationToken);
+
         return Ok(new ControllerAccountDetailDto(
             ToUserDto(user),
             user.ActivatedAt ?? user.CreatedAt,
             keyPreview,
             user.HostCreditBalance,
             hosts,
-            wallet.Transactions));
+            wallet.Transactions,
+            lastOnline,
+            isOnline));
     }
 
     [HttpPost("{id:guid}/credits")]
@@ -624,6 +820,7 @@ public sealed class UsersController : ControllerBase
             request.Reason,
             adminId,
             adminEmail,
+            request.IdempotencyKey,
             cancellationToken);
 
         if (result is null)

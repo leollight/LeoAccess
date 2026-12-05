@@ -88,7 +88,7 @@ public sealed class Stage2G15ControllerAndInstallerTests
         Assert.Equal(1, state.StepIndex);
 
         state.AccountMode = SetupAccountMode.ActivateControllerAccount;
-        Assert.Equal("Activate Your Controller Account", state.CurrentStepTitle);
+        Assert.Equal("Activate Your User Account", state.CurrentStepTitle);
         Assert.False(state.TryAdvance(out var notActivatedErr));
         Assert.Contains("activation key", notActivatedErr, StringComparison.OrdinalIgnoreCase);
 

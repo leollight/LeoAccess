@@ -520,66 +520,28 @@ public sealed class MasterSpecVerificationTests
 
     [Fact]
     [Trait("Category", "MasterSpec")]
-    public async Task Prompt7_OptionalEmailTwoFactor_OtpFlow_AttemptLimit_ResendLimit_AndAntiEnumeration()
+    public async Task EmailTwoFactorToggle_IsRetainedButSignInNoLongerChallenges()
     {
         await using var factory = new BackendTestFactory(turnConfigured: true, authRateLimitPermitCount: 200);
         var (admin, _) = await SetupAdminAsync(factory, "twofa-admin@example.com", "TwoFaPass#2026!");
         using var anon = factory.CreateClient();
 
-        // 1. Enable optional Email 2FA in account security settings
         var toggleRes = await admin.PostAsJsonAsync("/api/auth/email-2fa/toggle",
             new ToggleEmailTwoFactorRequestDto(true, "TwoFaPass#2026!"), WebJson);
         Assert.Equal(HttpStatusCode.OK, toggleRes.StatusCode);
         var updatedUser = (await toggleRes.Content.ReadFromJsonAsync<UserDto>(WebJson))!;
         Assert.True(updatedUser.EmailTwoFactorEnabled);
 
-        // 2. Login without OTP triggers 6-digit Email 2FA challenge & sends email
+        // The retired Email 2FA flow must not challenge or email on sign-in.
         factory.EmailCapture.Clear();
-        var challengeRes = await anon.PostAsJsonAsync("/api/auth/login",
+        var login = await anon.PostAsJsonAsync("/api/auth/login",
             new LoginRequestDto("twofa-admin@example.com", "TwoFaPass#2026!"), WebJson);
-        Assert.Equal(HttpStatusCode.Unauthorized, challengeRes.StatusCode);
-        var challengeJson = await challengeRes.Content.ReadFromJsonAsync<JsonElement>(WebJson);
-        Assert.Equal("email_2fa_required", challengeJson.GetProperty("code").GetString());
-        var challengeId = challengeJson.GetProperty("emailTwoFactorChallengeId").GetGuid();
-
-        var otpEmail = Assert.Single(factory.EmailCapture.SentMessages, m => m.ToAddress == "twofa-admin@example.com");
-        var codeMatch = Regex.Match(otpEmail.PlainTextBody, @"\b(\d{6})\b");
-        Assert.True(codeMatch.Success, $"Expected 6-digit OTP in email:\n{otpEmail.PlainTextBody}");
-        var validCode = codeMatch.Groups[1].Value;
-
-        // 3. Anti-enumeration: unknown email on resend returns generic accepted response without leaking user existence
-        var unknownResend = await anon.PostAsJsonAsync("/api/auth/email-2fa/resend",
-            new ResendEmailTwoFactorRequestDto(Guid.NewGuid(), "nonexistent@example.com"), WebJson);
-        Assert.Equal(HttpStatusCode.OK, unknownResend.StatusCode);
-
-        // 4. Valid 6-digit OTP completes sign-in cleanly (200 OK)
-        var successLogin = await anon.PostAsJsonAsync("/api/auth/login",
-            new LoginRequestDto("twofa-admin@example.com", "TwoFaPass#2026!", EmailTwoFactorCode: validCode, EmailTwoFactorChallengeId: challengeId), WebJson);
-        Assert.Equal(HttpStatusCode.OK, successLogin.StatusCode);
-        var completed = (await successLogin.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        var completed = (await login.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
         Assert.False(string.IsNullOrWhiteSpace(completed.AccessToken));
-
-        // 5. Fresh challenge -> 5 wrong OTP attempts lock the challenge (429 TooManyRequests)
-        factory.EmailCapture.Clear();
-        var secondChallengeRes = await anon.PostAsJsonAsync("/api/auth/login",
-            new LoginRequestDto("twofa-admin@example.com", "TwoFaPass#2026!"), WebJson);
-        Assert.Equal(HttpStatusCode.Unauthorized, secondChallengeRes.StatusCode);
-        var secondJson = await secondChallengeRes.Content.ReadFromJsonAsync<JsonElement>(WebJson);
-        var secondChallengeId = secondJson.GetProperty("emailTwoFactorChallengeId").GetGuid();
-        var secondEmail = Assert.Single(factory.EmailCapture.SentMessages, m => m.ToAddress == "twofa-admin@example.com");
-        var secondCode = Regex.Match(secondEmail.PlainTextBody, @"\b(\d{6})\b").Groups[1].Value;
-
-        var wrongCode = secondCode == "000000" ? "111111" : "000000";
-        for (var i = 1; i <= 4; i++)
-        {
-            var badAttempt = await anon.PostAsJsonAsync("/api/auth/login",
-                new LoginRequestDto("twofa-admin@example.com", "TwoFaPass#2026!", EmailTwoFactorCode: wrongCode, EmailTwoFactorChallengeId: secondChallengeId), WebJson);
-            Assert.Equal(HttpStatusCode.Unauthorized, badAttempt.StatusCode);
-        }
-        var fifthAttempt = await anon.PostAsJsonAsync("/api/auth/login",
-            new LoginRequestDto("twofa-admin@example.com", "TwoFaPass#2026!", EmailTwoFactorCode: wrongCode, EmailTwoFactorChallengeId: secondChallengeId), WebJson);
-        Assert.Equal(HttpStatusCode.TooManyRequests, fifthAttempt.StatusCode);
+        Assert.Empty(factory.EmailCapture.SentMessages);
     }
+
 
     [Fact]
     [Trait("Category", "MasterSpec")]

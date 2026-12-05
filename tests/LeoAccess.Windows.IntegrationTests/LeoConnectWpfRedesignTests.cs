@@ -81,6 +81,10 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Equal(Visibility.Collapsed, win.AuthenticatedShellGrid.Visibility);
                     Assert.Equal(Visibility.Collapsed, win.ActivityFooterBorder.Visibility);
                     Assert.DoesNotContain("Ready. Configure backend URL", win.ActivityStatusText.Text, StringComparison.OrdinalIgnoreCase);
+                    Assert.Equal(Visibility.Collapsed, win.BackendUrlBox.Visibility);
+                    Assert.NotNull(win.ServerUrlSettingsBox);
+                    Assert.NotNull(win.ThemeToggleSwitch);
+                    Assert.NotNull(win.NavSignOutButton);
 
                     // 2. Controller cannot sign into Administrator portal
                     await win.SignInProgrammaticallyAsync(backend.BaseUrl, ctrlEmail, ctrlPass, expectedRole: AppRoles.Administrator);
@@ -93,24 +97,26 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.True(client.IsSignedIn);
                     Assert.Equal(Visibility.Collapsed, win.AuthShellGrid.Visibility);
                     Assert.Equal(Visibility.Visible, win.AuthenticatedShellGrid.Visibility);
-                    Assert.Contains("Controller Workspace", win.RoleWorkspaceBadgeText.Text, StringComparison.Ordinal);
+                    Assert.Contains("User Workspace", win.RoleWorkspaceBadgeText.Text, StringComparison.Ordinal);
                     Assert.Equal(Visibility.Collapsed, win.NavUsersButton.Visibility);
                     Assert.Equal(Visibility.Collapsed, win.NavAuditButton.Visibility);
                     Assert.Equal(Visibility.Collapsed, win.NavNetworkButton.Visibility);
+                    Assert.Equal(Visibility.Collapsed, win.EmailConfigurationCard.Visibility);
+                    Assert.Equal(Visibility.Collapsed, win.ServerNetworkCard.Visibility);
 
                     // 4. Sidebar audit: "My Profile" is the 2nd menu item, and internal technical / account footer text is absent
                     var navButtons = win.SidebarNavStack.Children.OfType<System.Windows.Controls.Button>().ToList();
                     Assert.True(navButtons.Count >= 2);
                     Assert.Same(win.NavOverviewButton, navButtons[0]);
-                    Assert.Same(win.NavProfileButton, navButtons[1]);
-                    Assert.Equal("My Profile", win.NavProfileLabel.Text);
+                    Assert.Same(win.NavLeoAccessButton, navButtons[1]);
+                    Assert.Null(win.FindName("NavProfileButton"));
                     Assert.Null(win.FindName("SignedInUserRoleText"));
                     Assert.Null(win.FindName("MediaStatusText"));
 
-                    // 5. My Profile section displays account details & updates display name via backend API
+                    // 5. User Profile is reached through Settings and displays account details
                     win.NavigateToSection(AdminNavSection.Profile);
                     Assert.Equal(Visibility.Visible, win.ProfileView.Visibility);
-                    Assert.Equal("My Profile", win.ProfilePageHeadingText.Text);
+                    Assert.Equal("User Profile", win.ProfilePageHeadingText.Text);
                     Assert.Equal(ctrlEmail, win.ProfileSummaryEmailText.Text);
                     var updated = await client.UpdateProfileAsync("Updated Controller Name");
                     Assert.Equal("Updated Controller Name", updated.DisplayName);
@@ -119,8 +125,9 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Null(win.FindName("HostDesignerView"));
                     Assert.Null(win.FindName("NavHostDesignerButton"));
                     Assert.NotNull(win.FindName("RememberMeCheckBox"));
-                    Assert.NotNull(win.FindName("ToggleEmailTwoFactorButton"));
-                    Assert.NotNull(win.FindName("RedeemCreditCodeBox"));
+                    Assert.Null(win.FindName("ToggleEmailTwoFactorButton"));
+                    Assert.Null(win.FindName("RedeemCreditCodeBox"));
+                    Assert.NotNull(win.FindName("FundWalletButton"));
                     Assert.Equal(Visibility.Collapsed, win.ServerMigrationCard.Visibility);
 
                     // 7. Sign out hides dashboard immediately & restores Leo Access Auth screen
@@ -136,6 +143,11 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Equal(Visibility.Visible, win.NavUsersButton.Visibility);
                     Assert.Equal(Visibility.Visible, win.NavAuditButton.Visibility);
                     Assert.Equal(Visibility.Visible, win.NavNetworkButton.Visibility);
+                    Assert.Equal(Visibility.Visible, win.EmailConfigurationCard.Visibility);
+                    Assert.Equal(Visibility.Visible, win.ServerNetworkCard.Visibility);
+                    win.NavigateToSection(AdminNavSection.EmailConfiguration);
+                    Assert.Equal(Visibility.Visible, win.EmailConfigurationView.Visibility);
+                    Assert.Equal(Visibility.Collapsed, win.SettingsView.Visibility);
                     win.NavigateToSection(AdminNavSection.Settings);
                     Assert.Equal(Visibility.Visible, win.ServerMigrationCard.Visibility);
                 }

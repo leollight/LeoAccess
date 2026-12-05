@@ -90,6 +90,24 @@ public static class EmailTemplateCatalog
         Var("login_link", true), Var("support_email"), Var("date"), Var("time")
     ];
 
+    private static readonly EmailTemplateVariableDefinition[] AdministratorRevokedVariables =
+    [
+        Var("user_name", true), Var("username"), Var("email"), Var("account_id"),
+        Var("support_email"), Var("date"), Var("time")
+    ];
+
+    private static readonly EmailTemplateVariableDefinition[] AccountSuspendedVariables =
+    [
+        Var("user_name", true), Var("username"), Var("email"), Var("account_id"),
+        Var("reason"), Var("support_email"), Var("date"), Var("time")
+    ];
+
+    private static readonly EmailTemplateVariableDefinition[] AccountDeletedVariables =
+    [
+        Var("user_name", true), Var("username"), Var("email"), Var("account_id"),
+        Var("support_email"), Var("date"), Var("time")
+    ];
+
     private static readonly EmailTemplateVariableDefinition[] PasswordChangedVariables =
     [
         Var("user_name", true), Var("username"), Var("email"), Var("account_id"),
@@ -101,7 +119,7 @@ public static class EmailTemplateCatalog
         new(
             EmailTemplateKeys.Welcome,
             "Welcome Email",
-            "Sent immediately after a Controller completes self-service registration.",
+            "Sent immediately after a User completes registration and activation.",
             IsMandatory: false,
             DefaultSubject: "Welcome to LEO ACCESS, {{user_name}}",
             DefaultHtmlBody: BuildWelcomeBody(),
@@ -109,7 +127,7 @@ public static class EmailTemplateCatalog
         new(
             EmailTemplateKeys.AccountCreated,
             "Account Created Confirmation",
-            "Confirms that registration succeeded and the Controller account is ready.",
+            "Confirms that registration and account activation succeeded.",
             IsMandatory: false,
             DefaultSubject: "Your LEO ACCESS account is ready",
             DefaultHtmlBody: BuildAccountCreatedBody(),
@@ -125,7 +143,7 @@ public static class EmailTemplateCatalog
         new(
             EmailTemplateKeys.AccountFunded,
             "Account Funded",
-            "Sent after a Host-credit transaction has committed and the balance is updated.",
+            "Sent after a wallet transaction has committed and the balance is updated.",
             IsMandatory: true,
             DefaultSubject: "LEO ACCESS account funded: +{{amount}} {{currency}}",
             DefaultHtmlBody: BuildAccountFundedBody(),
@@ -141,11 +159,19 @@ public static class EmailTemplateCatalog
         new(
             EmailTemplateKeys.AdministratorGranted,
             "Administrator Access Granted",
-            "Sent when an account is upgraded to the single Administrator role.",
+            "Sent when a User is promoted to Administrator.",
             IsMandatory: true,
             DefaultSubject: "You now have Administrator access to LEO ACCESS",
             DefaultHtmlBody: BuildAdministratorGrantedBody(),
             Variables: AdministratorGrantedVariables),
+        new(
+            EmailTemplateKeys.AdministratorRevoked,
+            "Administrator Access Removed",
+            "Sent when an Administrator is demoted to User.",
+            IsMandatory: true,
+            DefaultSubject: "Your LEO ACCESS Administrator access was removed",
+            DefaultHtmlBody: BuildAdministratorRevokedBody(),
+            Variables: AdministratorRevokedVariables),
         new(
             EmailTemplateKeys.PasswordChanged,
             "Password Changed",
@@ -153,7 +179,23 @@ public static class EmailTemplateCatalog
             IsMandatory: true,
             DefaultSubject: "Your LEO ACCESS password was changed",
             DefaultHtmlBody: BuildPasswordChangedBody(),
-            Variables: PasswordChangedVariables)
+            Variables: PasswordChangedVariables),
+        new(
+            EmailTemplateKeys.AccountSuspended,
+            "Account Suspended",
+            "Sent when an account is suspended or restored.",
+            IsMandatory: true,
+            DefaultSubject: "Your LEO ACCESS account has been suspended",
+            DefaultHtmlBody: BuildAccountSuspendedBody(),
+            Variables: AccountSuspendedVariables),
+        new(
+            EmailTemplateKeys.AccountDeleted,
+            "Account Deleted",
+            "Final notification after a User account is permanently removed.",
+            IsMandatory: true,
+            DefaultSubject: "Your LEO ACCESS account has been deleted",
+            DefaultHtmlBody: BuildAccountDeletedBody(),
+            Variables: AccountDeletedVariables)
     ];
 
     private static EmailTemplateVariableDefinition Var(string name, bool required = false) =>
@@ -370,7 +412,7 @@ public static class EmailTemplateCatalog
         "#1769ff", "#00c8ff", "Welcome aboard", "Your LEO ACCESS journey starts here.",
         $"""
 <p style="margin:0 0 16px;font-size:14.5px;line-height:1.75;color:#334155;">Hello <strong>[[user_name]]</strong>,</p>
-<p style="margin:0 0 18px;font-size:14px;line-height:1.75;color:#334155;">Welcome to LEO ACCESS. Your Controller account has been created successfully and your luminous command centre is ready.</p>
+<p style="margin:0 0 18px;font-size:14px;line-height:1.75;color:#334155;">Welcome to LEO ACCESS. Your User account has been created successfully and your luminous command centre is ready.</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f7faff;border:1px solid #e2ecfa;border-radius:12px;padding:8px 16px;margin:0 0 8px;">
 {DetailRow("Username", "[[username]]")}
 {DetailRow("Email", "[[email]]")}
@@ -380,13 +422,13 @@ public static class EmailTemplateCatalog
 {Button("[[login_link]]", "Open LEO ACCESS", "#1769ff", "#00c8ff")}
 <p style="margin:0;font-size:12px;line-height:1.7;color:#64748b;">Need help? Contact <a href="mailto:[[support_email]]" style="color:#1769ff;text-decoration:none;font-weight:600;">[[support_email]]</a>.</p>
 """,
-        """Keep your Controller workstation trusted and never share activation keys or Host invitations.""");
+        """Keep your User workstation trusted and never share activation keys or Host invitations.""");
 
     private static string BuildAccountCreatedBody() => BuildShell(
         "#1769ff", "#00c8ff", "Account confirmed", "Your LEO ACCESS account is ready.",
         $"""
 <p style="margin:0 0 16px;font-size:14.5px;line-height:1.75;color:#334155;">Hello <strong>[[user_name]]</strong>,</p>
-<p style="margin:0 0 18px;font-size:14px;line-height:1.75;color:#334155;">Registration completed successfully. Your Controller account is active and ready for secure remote access.</p>
+<p style="margin:0 0 18px;font-size:14px;line-height:1.75;color:#334155;">Registration completed successfully. Your User account is active and ready for secure remote access.</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f7faff;border:1px solid #e2ecfa;border-radius:12px;padding:8px 16px;margin:0 0 8px;">
 {DetailRow("Account", "[[email]]")}
 {DetailRow("Username", "[[username]]")}
@@ -470,6 +512,48 @@ public static class EmailTemplateCatalog
 <p style="margin:0;font-size:12px;line-height:1.7;color:#64748b;">Existing sessions were rotated for security. Sign in again to use Administrator privileges.</p>
 """,
         """LEO ACCESS enforces exactly one Administrator account. This change was recorded in the audit log.""");
+
+    private static string BuildAdministratorRevokedBody() => BuildShell(
+        "#b91c1c", "#f97316", "Privilege change", "Administrator access has been removed.",
+        """
+<p style="margin:0 0 16px;font-size:14.5px;line-height:1.75;color:#334155;">Hello <strong>[[user_name]]</strong>,</p>
+<p style="margin:0 0 18px;font-size:14px;line-height:1.75;color:#334155;">Your LEO ACCESS account has been changed from <strong>Administrator</strong> to the standard <strong>User</strong> role.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:8px 16px;margin:0 0 18px;">
+<tr><td style="padding:9px 0;border-bottom:1px solid #ffedd5;font-size:12.5px;color:#9a3412;width:42%;">Account</td><td style="padding:9px 0;border-bottom:1px solid #ffedd5;font-size:13px;font-weight:700;color:#7c2d12;">[[email]]</td></tr>
+<tr><td style="padding:9px 0;border-bottom:1px solid #ffedd5;font-size:12.5px;color:#9a3412;">Username</td><td style="padding:9px 0;border-bottom:1px solid #ffedd5;font-size:13px;font-weight:700;color:#7c2d12;">[[username]]</td></tr>
+<tr><td style="padding:9px 0;font-size:12.5px;color:#9a3412;">Changed</td><td style="padding:9px 0;font-size:13px;font-weight:700;color:#7c2d12;">[[date]] at [[time]]</td></tr>
+</table>
+<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:12px 14px;font-size:12px;line-height:1.7;color:#991b1b;">
+<strong>Security notice:</strong> Existing sessions were rotated. Sign in again to use your standard User account. Contact <a href="mailto:[[support_email]]" style="color:#b91c1c;text-decoration:none;font-weight:700;">[[support_email]]</a> if you believe this change is incorrect.
+</div>
+""",
+        """Administrator privilege changes are recorded in the LEO ACCESS audit log.""");
+
+    private static string BuildAccountSuspendedBody() => BuildShell(
+        "#b45309", "#f59e0b", "Account status", "Your LEO ACCESS account has been suspended.",
+        """
+<p style="margin:0 0 16px;font-size:14.5px;line-height:1.75;color:#334155;">Hello <strong>[[user_name]]</strong>,</p>
+<p style="margin:0 0 18px;font-size:14px;line-height:1.75;color:#334155;">Access to your LEO ACCESS account has been suspended by an Administrator. Your account records, wallet history, and audit trail are preserved.</p>
+<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:12px 14px;font-size:12px;line-height:1.7;color:#92400e;">
+<strong>Reason:</strong> [[reason]]<br/>
+<strong>Suspended:</strong> [[date]] at [[time]] UTC
+</div>
+<p style="margin:16px 0 0;font-size:12px;line-height:1.7;color:#64748b;">Contact <a href="mailto:[[support_email]]" style="color:#b45309;text-decoration:none;font-weight:700;">[[support_email]]</a> if you need assistance restoring access.</p>
+""",
+        """Suspension preserves the account and its financial/audit records.""");
+
+    private static string BuildAccountDeletedBody() => BuildShell(
+        "#991b1b", "#ef4444", "Final notification", "Your LEO ACCESS account has been deleted.",
+        """
+<p style="margin:0 0 16px;font-size:14.5px;line-height:1.75;color:#334155;">Hello <strong>[[user_name]]</strong>,</p>
+<p style="margin:0 0 18px;font-size:14px;line-height:1.75;color:#334155;">Your LEO ACCESS account has been permanently removed and can no longer sign in. Required financial and audit records have been retained securely.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#fef2f2;border:1px solid #fecaca;border-radius:12px;padding:8px 16px;margin:0 0 18px;">
+<tr><td style="padding:9px 0;border-bottom:1px solid #fee2e2;font-size:12.5px;color:#991b1b;width:42%;">Account</td><td style="padding:9px 0;border-bottom:1px solid #fee2e2;font-size:13px;font-weight:700;color:#7f1d1d;">[[email]]</td></tr>
+<tr><td style="padding:9px 0;font-size:12.5px;color:#991b1b;">Deleted</td><td style="padding:9px 0;font-size:13px;font-weight:700;color:#7f1d1d;">[[date]] at [[time]] UTC</td></tr>
+</table>
+<p style="margin:0;font-size:12px;line-height:1.7;color:#64748b;">Questions? Contact <a href="mailto:[[support_email]]" style="color:#991b1b;text-decoration:none;font-weight:700;">[[support_email]]</a>.</p>
+""",
+        """This is the final account notification. Required transaction and audit records remain retained.""");
 
     private static string BuildPasswordChangedBody() => BuildShell(
         "#1d4ed8", "#38bdf8", "Security confirmation", "Your password has been changed.",

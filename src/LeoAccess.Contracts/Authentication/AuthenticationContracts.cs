@@ -1,20 +1,24 @@
 namespace LeoAccess.Contracts.Authentication;
 
 /// <summary>
-/// Canonical three-role platform hierarchy: Administrator (single account), Controller, and Host.
-/// No Operator, Viewer, Technician, or secondary Administrator roles exist.
+/// Canonical two-account role model: Administrator and User. Host is the device participant role.
+/// Legacy "Controller" is an alias for User so existing records and source references migrate safely.
 /// </summary>
 public static class AppRoles
 {
     public const string Administrator = "Administrator";
-    public const string Controller = "Controller";
+    public const string User = "User";
+    public const string Controller = User;
     public const string Host = "Host";
 
     public static bool IsAdministrator(string? role) =>
         string.Equals(role?.Trim(), Administrator, StringComparison.OrdinalIgnoreCase);
 
-    public static bool IsController(string? role) =>
-        string.Equals(role?.Trim(), Controller, StringComparison.OrdinalIgnoreCase);
+    public static bool IsUser(string? role) =>
+        string.Equals(role?.Trim(), User, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(role?.Trim(), "Controller", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsController(string? role) => IsUser(role);
 
     public static bool IsHost(string? role) =>
         string.Equals(role?.Trim(), Host, StringComparison.OrdinalIgnoreCase);
@@ -29,7 +33,7 @@ public static class AppRoles
     }
 
     public static bool IsValidUserAccountRole(string? role) =>
-        IsAdministrator(role) || IsController(role);
+        IsAdministrator(role) || IsUser(role);
 }
 
 public sealed record AuthStatusDto(
@@ -86,7 +90,8 @@ public sealed record VerifyEmailResponseDto(
     bool Verified,
     string Status,
     string Message,
-    string? Email = null);
+    string? Email = null,
+    bool ActivationRequired = false);
 
 public sealed record ResendVerificationRequestDto(string Email);
 
@@ -146,12 +151,42 @@ public sealed record UserDto(
     string? Username = null,
     DateTimeOffset? ActivatedAt = null,
     int HostCreditBalance = 0,
-    bool EmailTwoFactorEnabled = false);
+    bool EmailTwoFactorEnabled = false,
+    bool IsDeleted = false,
+    DateTimeOffset? DeletedAt = null,
+    DateTimeOffset? LastOnlineAt = null);
 
 public sealed record UpdateUserQuotaDto(int MaxHostQuota);
 
+public sealed record RegisterAccountRequestDto(
+    string Username,
+    string Email,
+    string Password,
+    string? ConfirmPassword = null);
+
+public sealed record UsernameAvailabilityDto(
+    bool Available,
+    string Message,
+    string NormalizedUsername);
+
+public sealed record ActivateUserAccountRequestDto(
+    string Email,
+    string ActivationKey);
+
+public sealed record DeleteUserAccountRequestDto(
+    string? Reason = null);
+
+public sealed record DeleteUserAccountResponseDto(
+    bool Deleted,
+    Guid UserId,
+    string Email);
+
+public sealed record SuspendUserAccountRequestDto(
+    bool IsDisabled,
+    string? Reason = null);
+
 public sealed record CreateActivationKeyRequestDto(
-    string TargetRole = AppRoles.Controller,
+    string TargetRole = AppRoles.User,
     int ExpiresInMinutes = 1440,
     int MaxUses = 1,
     int MaxHostQuota = 10,
@@ -187,7 +222,6 @@ public sealed record ActivateControllerAccountRequestDto(
     string Password,
     string? RequestedRole = null,
     string? Username = null);
-
 public sealed record CreateUserRequestDto(
     string Email,
     string DisplayName,

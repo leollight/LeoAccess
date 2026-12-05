@@ -42,7 +42,7 @@ public sealed class FirstRunWizardState
         1 => AccountMode switch
         {
             SetupAccountMode.CreateAdminAccount => "Initial Platform Administrator Provisioning",
-            SetupAccountMode.ActivateControllerAccount => "Activate Your Controller Account",
+            SetupAccountMode.ActivateControllerAccount => "Activate Your User Account",
             _ => "Sign In to Your Account"
         },
         2 => "Name This Computer",
@@ -121,8 +121,8 @@ public sealed class FirstRunWizardState
                 {
                     error = AccountMode switch
                     {
-                        SetupAccountMode.CreateAdminAccount => "Complete initial Administrator setup or switch to Sign In / Activate Controller before continuing.",
-                        SetupAccountMode.ActivateControllerAccount => "Activate your Controller account with your activation key or switch to Sign In before continuing.",
+                        SetupAccountMode.CreateAdminAccount => "Complete initial Administrator setup or switch to Sign In / Activate User before continuing.",
+                        SetupAccountMode.ActivateControllerAccount => "Activate your User account with your activation key or switch to Sign In before continuing.",
                         _ => "Please sign in first to connect this computer to your account."
                     };
                     return false;

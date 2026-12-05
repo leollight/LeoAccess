@@ -1,0 +1,103 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using LeoAccess.Backend.Services;
+using LeoAccess.Contracts.Authentication;
+using LeoAccess.Contracts.Credits;
+using LeoAccess.Infrastructure.Persistence;
+using Xunit;
+
+namespace LeoAccess.Backend.Tests;
+
+public sealed class UserAccountManagementTests
+{
+    private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    [Fact]
+    [Trait("Category", "PeopleAccounts")]
+    public async Task FundingLimits_Suspension_RestorationAndSafeDeletion_PreserveFinancialRecords()
+    {
+        await using var factory = new BackendTestFactory(
+            turnConfigured: true,
+            authRateLimitPermitCount: 200,
+            requireEmailVerification: false,
+            cooldownSeconds: 0,
+            publicBaseUrl: "https://rdp.accounts.example");
+        using var anon = factory.CreateClient();
+        using var admin = factory.CreateClient();
+        var setup = await anon.PostAsJsonAsync("/api/auth/setup", new AdminSetupRequestDto(
+            "accounts-admin@example.com", "Accounts Admin", "AdminPass#2026!"), WebJson);
+        setup.EnsureSuccessStatusCode();
+        var adminAuth = (await setup.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
+        admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminAuth.AccessToken);
+
+        var create = await admin.PostAsJsonAsync("/api/users", new CreateUserRequestDto(
+            "managed.user@example.com", "Managed User", AppRoles.User, "ManagedPass#2026!", InitialHostCredits: 3), WebJson);
+        create.EnsureSuccessStatusCode();
+        var user = (await create.Content.ReadFromJsonAsync<UserDto>(WebJson))!;
+
+        var login = await anon.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
+            "managed.user@example.com", "ManagedPass#2026!"), WebJson);
+        login.EnsureSuccessStatusCode();
+
+        // Server-side 1..30 credit limit.
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await admin.PostAsJsonAsync($"/api/users/{user.Id}/credits", new IssueHostCreditsRequestDto(0, "zero"), WebJson)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await admin.PostAsJsonAsync($"/api/users/{user.Id}/credits", new IssueHostCreditsRequestDto(31, "too many"), WebJson)).StatusCode);
+        var funded = await admin.PostAsJsonAsync($"/api/users/{user.Id}/credits", new IssueHostCreditsRequestDto(30, "maximum funding"), WebJson);
+        Assert.Equal(HttpStatusCode.OK, funded.StatusCode);
+        var issued = (await funded.Content.ReadFromJsonAsync<IssueHostCreditsResponseDto>(WebJson))!;
+        Assert.Equal(30, issued.CreditsIssued);
+        Assert.Equal(33, issued.NewBalance);
+
+        // Suspend: access blocked, records preserved, notification email emitted.
+        factory.EmailCapture.Clear();
+        var suspend = await admin.PatchAsJsonAsync($"/api/users/{user.Id}/status", new UpdateUserStatusDto(true), WebJson);
+        Assert.Equal(HttpStatusCode.OK, suspend.StatusCode);
+        var blockedLogin = await anon.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
+            "managed.user@example.com", "ManagedPass#2026!"), WebJson);
+        Assert.Equal(HttpStatusCode.Forbidden, blockedLogin.StatusCode);
+        Assert.Contains(factory.EmailCapture.SentMessages, m => m.Category == "AccountSuspended");
+
+        var restore = await admin.PatchAsJsonAsync($"/api/users/{user.Id}/status", new UpdateUserStatusDto(false), WebJson);
+        Assert.Equal(HttpStatusCode.OK, restore.StatusCode);
+        var restoredLogin = await anon.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
+            "managed.user@example.com", "ManagedPass#2026!"), WebJson);
+        Assert.Equal(HttpStatusCode.OK, restoredLogin.StatusCode);
+
+        // Permanent deletion is soft/anonymized and preserves financial records.
+        factory.EmailCapture.Clear();
+        var delete = await admin.SendAsync(new HttpRequestMessage(HttpMethod.Delete, $"/api/users/{user.Id}")
+        {
+            Content = JsonContent.Create(new DeleteUserAccountRequestDto("Retention test"), options: WebJson)
+        });
+        Assert.Equal(HttpStatusCode.OK, delete.StatusCode);
+        var deleted = (await delete.Content.ReadFromJsonAsync<DeleteUserAccountResponseDto>(WebJson))!;
+        Assert.True(deleted.Deleted);
+        Assert.Contains(factory.EmailCapture.SentMessages, m => m.Category == "AccountDeleted");
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var row = await db.Users.SingleAsync(u => u.Id == user.Id);
+            Assert.True(row.IsDeleted);
+            Assert.True(row.IsDisabled);
+            Assert.StartsWith("deleted+", row.Email);
+            Assert.StartsWith("deleted_", row.Username);
+            Assert.Equal(2, await db.HostCreditTransactions.CountAsync(t => t.UserId == user.Id));
+            Assert.Contains(await db.AuditEvents.ToListAsync(), a => a.EventType == "UserDeleted");
+        }
+
+        var deletedLogin = await anon.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
+            "managed.user@example.com", "ManagedPass#2026!"), WebJson);
+        Assert.Equal(HttpStatusCode.Unauthorized, deletedLogin.StatusCode);
+    }
+}

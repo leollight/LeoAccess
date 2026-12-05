@@ -18,8 +18,10 @@ public static class UserFriendlyErrorMapper
                 "invalid_credentials" => "We couldn't sign you in with those details. Check your email address and password, or use Forgot password.",
                 "incorrect_password" => "Incorrect password. Please try again.",
                 "email_not_verified" => "Please verify your email address before signing in. Check your inbox for the verification link or click Resend Verification Email.",
+                "activation_required" => "Your email is verified. Enter your Administrator-issued activation key to activate your account.",
+                "account_already_active" => "This account is already active. You can sign in now.",
                 "account_locked" => "This account is temporarily locked due to too many failed sign-in attempts. Wait a few minutes or reset your password.",
-                "account_disabled" => "This account has been disabled. Contact your Administrator for assistance.",
+                "account_disabled" => "This account has been suspended. Contact your Administrator for assistance.",
                 "wrong_portal_role" => AuditSecretRedactor.Sanitize(authEx.Message),
                 "session_expired" => "Your session has expired. Please sign in again.",
                 "rate_limited" => "Too many requests were sent too quickly. Wait a moment and try again.",
@@ -80,13 +82,19 @@ public static class UserFriendlyErrorMapper
             || sanitized.Contains("Name or service not known", StringComparison.OrdinalIgnoreCase)
             || sanitized.Contains("Unable to connect", StringComparison.OrdinalIgnoreCase))
         {
-            return "Unable to reach your LeoAccess server. Make sure the server is running and the server address in Setup/Settings is correct.";
+            return "Unable to reach your LEO ACCESS server. Make sure the server is running and the server address in Settings is correct.";
         }
 
         if (sanitized.Contains("email_not_verified", StringComparison.OrdinalIgnoreCase)
             || sanitized.Contains("verify your email", StringComparison.OrdinalIgnoreCase))
         {
             return "Please verify your email address before signing in. Check your inbox for the verification link or click Resend Verification Email.";
+        }
+
+        if (sanitized.Contains("activation_required", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("activation key", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Your email is verified. Enter your Administrator-issued activation key to activate your account.";
         }
 
         if (sanitized.Contains("session_expired", StringComparison.OrdinalIgnoreCase)
@@ -135,7 +143,7 @@ public static class UserFriendlyErrorMapper
         if (sanitized.Contains("Backend Server URL", StringComparison.OrdinalIgnoreCase)
             || sanitized.Contains("Backend URL", StringComparison.OrdinalIgnoreCase))
         {
-            return "No server address is configured yet. Open the Setup Wizard or Settings to enter your LeoAccess server address.";
+            return "No server address is configured yet. Open Settings → Server & Network Configuration.";
         }
 
         return sanitized;

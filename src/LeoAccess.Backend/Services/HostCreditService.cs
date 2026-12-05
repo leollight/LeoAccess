@@ -120,10 +120,11 @@ public sealed class HostCreditService
         string reason,
         Guid adminUserId,
         string adminEmail,
+        string? idempotencyKey = null,
         CancellationToken ct = default)
     {
-        if (credits is <= 0 or > 10_000)
-            return (StatusCodes.Status400BadRequest, "Credit quantity must be between 1 and 10,000.", null);
+        if (credits is <= 0 or > 30)
+            return (StatusCodes.Status400BadRequest, "Credit quantity must be between 1 and 30.", null);
 
         var cleanReason = string.IsNullOrWhiteSpace(reason) ? "Administrator Host-credit allocation" : reason.Trim();
         if (cleanReason.Length > 512)
@@ -139,10 +140,29 @@ public sealed class HostCreditService
         {
             targetUser = await _db.Users.FirstOrDefaultAsync(u => u.Id == targetUserId, ct);
             if (targetUser is null)
-                return (StatusCodes.Status404NotFound, "Controller account was not found.", null);
+                return (StatusCodes.Status404NotFound, "User account was not found.", null);
 
             if (!AppRoles.IsController(targetUser.Role))
-                return (StatusCodes.Status400BadRequest, "Host credits apply only to Controller accounts.", null);
+                return (StatusCodes.Status400BadRequest, "Host credits apply only to User accounts.", null);
+
+            if (!string.IsNullOrWhiteSpace(idempotencyKey))
+            {
+                var dedupe = $"admin-issue:{idempotencyKey.Trim()}";
+                var existing = await _db.HostCreditTransactions
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(t => t.IdempotencyKey == dedupe, ct);
+                if (existing is not null)
+                {
+                    if (existing.UserId != targetUserId)
+                        return (StatusCodes.Status409Conflict, "Idempotency key belongs to a different account.", null);
+                    return (StatusCodes.Status200OK, null, new IssueHostCreditsResponseDto(
+                        targetUser.Id,
+                        existing.Delta,
+                        targetUser.HostCreditBalance,
+                        true,
+                        ToDto(existing)));
+                }
+            }
 
             targetUser.HostCreditBalance += credits;
             var txId = Guid.NewGuid();
@@ -153,7 +173,9 @@ public sealed class HostCreditService
                 Delta = credits,
                 BalanceAfter = targetUser.HostCreditBalance,
                 TransactionType = HostCreditTransactionType.AdminIssuance,
-                IdempotencyKey = $"admin-issue:{txId}",
+                IdempotencyKey = string.IsNullOrWhiteSpace(idempotencyKey)
+                    ? $"admin-issue:{txId}"
+                    : $"admin-issue:{idempotencyKey.Trim()}",
                 Reason = cleanReason,
                 ActorUserId = adminUserId == Guid.Empty ? null : adminUserId,
                 ActorEmail = adminEmail,
@@ -283,7 +305,7 @@ public sealed class HostCreditService
                 ActorEmail = controller.Email,
                 TargetDeviceId = session.HostDeviceId,
                 SessionId = session.Id,
-                Summary = $"Consumed 1 Host credit for Controller {controller.Email} on session {session.Id} (Remaining={controller.HostCreditBalance}).",
+                Summary = $"Consumed 1 Host credit for User {controller.Email} on session {session.Id} (Remaining={controller.HostCreditBalance}).",
                 OccurredAt = now
             };
 
@@ -309,7 +331,7 @@ public sealed class HostCreditService
         string adminEmail,
         CancellationToken ct = default)
     {
-        var credits = Math.Clamp(request.Credits, 1, 10_000);
+        var credits = Math.Clamp(request.Credits, 1, 30);
         var hours = Math.Clamp(request.ExpiresInHours, 1, 24 * 365);
         var note = string.IsNullOrWhiteSpace(request.Note)
             ? null
@@ -408,7 +430,7 @@ public sealed class HostCreditService
                 return (StatusCodes.Status401Unauthorized, "User account is unavailable.", null);
 
             if (!AppRoles.IsController(user.Role))
-                return (StatusCodes.Status403Forbidden, "Only Controller accounts redeem Host credit codes.", null);
+                return (StatusCodes.Status403Forbidden, "Only User accounts redeem Host credit codes.", null);
 
             redeemedUser = user;
 
@@ -485,7 +507,7 @@ public sealed class HostCreditService
                 EventType = "CreditCodeRedeemed",
                 ActorUserId = user.Id,
                 ActorEmail = user.Email,
-                Summary = $"Controller {user.Email} redeemed code {codeEntity.CodePreview} (+{creditsAdded} credits, NewBalance={newBalance}).",
+                Summary = $"User {user.Email} redeemed code {codeEntity.CodePreview} (+{creditsAdded} credits, NewBalance={newBalance}).",
                 OccurredAt = now
             };
 

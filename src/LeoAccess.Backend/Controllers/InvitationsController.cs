@@ -211,7 +211,7 @@ public sealed class InvitationsController : ControllerBase
                 return Unauthorized(new { error = "Caller account is missing or disabled." });
 
             if (req.OwnerUserId.HasValue && req.OwnerUserId.Value != callerUserId)
-                return StatusCode(StatusCodes.Status403Forbidden, new { error = "Controllers can only issue Host invitations bound to their own account." });
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = "Users can only issue Host invitations bound to their own account." });
 
             // Prompt 3: When a Controller's Host-credit balance reaches 0, prevent creating new Host invitations
             // with a clear message while leaving existing active sessions undisturbed.
@@ -239,7 +239,7 @@ public sealed class InvitationsController : ControllerBase
             {
                 return StatusCode(StatusCodes.Status409Conflict, new
                 {
-                    error = $"Controller Host quota reached ({activeHosts} active Host(s) + {activeInviteSlots} open invitation slot(s) + {requestedMaxUses} requested / limit {caller.MaxHostQuota})."
+                    error = $"User Host quota reached ({activeHosts} active Host(s) + {activeInviteSlots} open invitation slot(s) + {requestedMaxUses} requested / limit {caller.MaxHostQuota})."
                 });
             }
         }

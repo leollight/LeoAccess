@@ -15,6 +15,8 @@
     <Resource Include="Assets\leo-access.ico" />
     <Resource Include="Assets\leo-access-emblem.png" />
     <Resource Include="Assets\leo-access-lion.png" />
+    <Resource Include="Assets\leo-access-wordmark.png" />
+    <Resource Include="Assets\leo-access-wordmark-white.png" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="LeoAccess.Windows.IntegrationTests" />

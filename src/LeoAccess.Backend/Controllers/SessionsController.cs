@@ -271,8 +271,8 @@ public sealed class SessionsController : ControllerBase
             if (ctrlDevice is not null && ctrlDevice.TrustStatus != ControllerTrustStatus.Trusted)
             {
                 var denyMsg = ctrlDevice.TrustStatus == ControllerTrustStatus.Revoked
-                    ? "Controller device trust has been revoked by an administrator."
-                    : "Controller device is pending administrator approval.";
+                    ? "user workstation trust has been revoked by an administrator."
+                    : "user workstation is pending administrator approval.";
                 _db.AuditEvents.Add(new AuditEventEntity
                 {
                     Id = Guid.NewGuid(),

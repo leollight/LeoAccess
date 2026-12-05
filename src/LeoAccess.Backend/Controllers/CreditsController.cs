@@ -66,8 +66,8 @@ public sealed class CreditsController : ControllerBase
         [FromBody] CreateCreditCodeRequestDto request,
         CancellationToken cancellationToken)
     {
-        if (request is null || request.Credits is <= 0 or > 10_000)
-            return BadRequest(new { error = "Credits must be between 1 and 10,000." });
+        if (request is null || request.Credits is <= 0 or > 30)
+            return BadRequest(new { error = "Credits must be between 1 and 30." });
 
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
         Guid.TryParse(userIdStr, out var adminUserId);

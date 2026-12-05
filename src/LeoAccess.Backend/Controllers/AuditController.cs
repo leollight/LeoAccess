@@ -117,7 +117,7 @@ public sealed class AuditController : ControllerBase
 
         // Prompt 2 & Prompt 5 Host Separation:
         // Admin's primary Computers dashboard shows ONLY Administrator-owned Hosts (OwnerUserId == null || OwnerUserId == callerId).
-        // Controller-owned Hosts are managed inside People & Accounts -> Select Controller -> Hosts.
+        // User-owned Hosts are managed inside People & Accounts -> Select Controller -> Hosts.
         var devicesQuery = _db.Devices.Include(d => d.Keys).AsNoTracking();
         if (!isAdmin)
             devicesQuery = devicesQuery.Where(d => d.OwnerUserId == callerId || permittedDeviceIds.Contains(d.Id));

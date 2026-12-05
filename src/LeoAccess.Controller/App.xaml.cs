@@ -44,7 +44,6 @@ public partial class App : Application
         var cfg = configStore.Load();
         ThemeManager.ApplyTheme(ThemeManager.ParseTheme(cfg.Theme));
 
-        var skipWizard = e.Args.Any(a => string.Equals(a, "--skip-wizard", StringComparison.OrdinalIgnoreCase));
         var mainWindow = new MainWindow(
             sessionClient: null,
             configStore: configStore,
@@ -53,10 +52,5 @@ public partial class App : Application
             stepUpAuthPrompt: null);
         MainWindow = mainWindow;
         mainWindow.Show();
-
-        if (!skipWizard && !cfg.FirstRunCompleted)
-        {
-            mainWindow.OpenFirstRunWizardIfNeeded();
-        }
     }
 }

@@ -33,7 +33,8 @@ public sealed record HostCreditWalletDto(
 
 public sealed record IssueHostCreditsRequestDto(
     int Credits,
-    string Reason);
+    string Reason,
+    string? IdempotencyKey = null);
 
 public sealed record IssueHostCreditsResponseDto(
     Guid UserId,
@@ -77,4 +78,6 @@ public sealed record ControllerAccountDetailDto(
     string? ActivatedViaKeyPreview,
     int HostCreditBalance,
     IReadOnlyList<DeviceDto> Hosts,
-    IReadOnlyList<HostCreditTransactionDto> CreditHistory);
+    IReadOnlyList<HostCreditTransactionDto> CreditHistory,
+    DateTimeOffset? LastOnlineAt = null,
+    bool IsOnline = false);

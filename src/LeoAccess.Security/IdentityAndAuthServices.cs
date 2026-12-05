@@ -51,17 +51,21 @@ public static class PasswordPolicyValidator
             return false;
         }
 
-        var hasLetter = false;
-        var hasDigitOrSymbol = false;
+        var hasUpper = false;
+        var hasLower = false;
+        var hasDigit = false;
+        var hasSymbol = false;
         foreach (var ch in password)
         {
-            if (char.IsLetter(ch)) hasLetter = true;
-            else if (char.IsDigit(ch) || !char.IsWhiteSpace(ch)) hasDigitOrSymbol = true;
+            if (char.IsUpper(ch)) hasUpper = true;
+            else if (char.IsLower(ch)) hasLower = true;
+            else if (char.IsDigit(ch)) hasDigit = true;
+            else if (!char.IsWhiteSpace(ch) && !char.IsControl(ch)) hasSymbol = true;
         }
 
-        if (!hasLetter || !hasDigitOrSymbol)
+        if (!hasUpper || !hasLower || !hasDigit || !hasSymbol)
         {
-            error = "Password must include at least one letter and at least one number or symbol.";
+            error = "Password must include at least one uppercase letter, one lowercase letter, one number, and one special symbol.";
             return false;
         }
 

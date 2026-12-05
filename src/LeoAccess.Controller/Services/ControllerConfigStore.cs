@@ -12,7 +12,8 @@ namespace LeoAccess.Controller.Services;
 
 public sealed class ControllerConfiguration
 {
-    public string BackendBaseUrl { get; set; } = string.Empty;
+    public const string DefaultBackendBaseUrl = "https://connect.leoaccess.online";
+    public string BackendBaseUrl { get; set; } = DefaultBackendBaseUrl;
     public string? PreviousBackendBaseUrl { get; set; }
     public long LastAppliedConfigVersion { get; set; }
     public Guid ControllerDeviceId { get; set; } = Guid.Empty;
@@ -109,6 +110,12 @@ public sealed class ControllerConfigStore
 
         if (EnsureControllerIdentityInitialized(path, config))
             changed = true;
+
+        if (string.IsNullOrWhiteSpace(config.BackendBaseUrl))
+        {
+            config.BackendBaseUrl = ControllerConfiguration.DefaultBackendBaseUrl;
+            changed = true;
+        }
 
         if (changed)
             Save(config);
@@ -246,7 +253,7 @@ public sealed class ControllerConfigStore
     {
         if (string.IsNullOrWhiteSpace(backendBaseUrl) || !Uri.TryCreate(backendBaseUrl, UriKind.Absolute, out _))
         {
-            throw new InvalidOperationException("Enter a valid Backend Server URL in Controller settings before connecting.");
+            throw new InvalidOperationException("Enter a valid Backend Server URL in LEO ACCESS settings before connecting.");
         }
 
         using var req = new HttpRequestMessage(HttpMethod.Get, $"{backendBaseUrl.TrimEnd('/')}/api/config/runtime");

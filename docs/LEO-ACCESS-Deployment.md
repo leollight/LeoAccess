@@ -141,6 +141,54 @@ delivered solely from the SMTP 250 response.
 When adding new PostgreSQL tables in a future migration, grant `leoaccess_app` the required table
 DML privileges (see `GrantEmailNotificationTablePermissions`).
 
+## 8B. Two-role accounts, registration and activation
+
+LEO ACCESS has exactly two user-account roles: **Administrator** and **User**. The legacy
+`Controller` role is migrated to `User` by the `TwoRoleAccountsUserRegistrationAndEmailSettings`
+migration. Multiple Administrators are supported; an existing Administrator promotes a User from
+**People & Accounts**. Direct API creation/activation-key provisioning of Administrator remains
+prohibited.
+
+Self-registration is a four-stage flow:
+
+1. `POST /api/auth/register` with username, email, password, and confirmation. Usernames are
+   unique (database unique index), lower-case normalized, and checked live through
+   `GET /api/auth/username-available`.
+2. Email verification through the existing single-use verification link.
+3. An Administrator generates a genuine activation key bound to the user's verified email.
+4. `POST /api/auth/activate-account` validates the email verification and key atomically. Only
+   then is `ActivatedAt` set and the user allowed into the dashboard.
+
+Login rejects unverified, unactivated, suspended, deleted, and invalid-role accounts. The legacy
+`activate-controller` route remains a compatibility endpoint but the UI uses the registration
+workflow above.
+
+People & Accounts exposes only Username/Email/Role in the search list; full details, wallet
+history, Hosts, online state, and actions appear after selection. Funding is server-validated to
+1–30 credits. Suspension preserves the account; permanent deletion anonymizes login identifiers
+and preserves financial/audit records. Both emit user notifications and audit entries.
+
+## 8C. Permissions and remote Host cursor
+
+Permission editors use the shared `ToggleSwitchStyle` toggle template (Light and Dark themes).
+The backend continues to enforce consent ceilings, ownership, role checks, active-session
+revocation on narrowing, and audit logging; toggles only reflect saved server state.
+
+During an active session the Host agent publishes normalized primary-screen cursor coordinates
+through `ForwardHostCursor`; the SignalR hub validates Host membership and `ViewScreen`
+permission. The WPF viewer maps those coordinates onto the letterboxed remote image and renders
+a red overlay cursor. The local Windows cursor remains normal. The overlay is cleared on session
+end/disconnect and recalculated on resize.
+
+## 8D. Administrator SMTP configuration
+
+`Settings → Email Configuration` allows an Administrator to set SMTP host, port, username,
+password, STARTTLS/None, sender name/address, timeout, and to send a live test. Settings are
+stored in `email_provider_settings`; the password is encrypted with ASP.NET Data Protection and
+never returned to the frontend. Environment SMTP values remain the fallback when no database
+override is saved. Email templates, delivery logs, dedupe, and mandatory-template rules from
+section 8A are unchanged.
+
 ## 8. Known limitations / indicators
 
 - Camera hardware LED cannot be suppressed in software; camera is exclusive with other apps.

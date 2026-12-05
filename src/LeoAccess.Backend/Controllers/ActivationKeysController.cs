@@ -45,14 +45,14 @@ public sealed class ActivationKeysController : ControllerBase
         CancellationToken cancellationToken)
     {
         var req = request ?? new CreateActivationKeyRequestDto();
-        var rawTargetRole = string.IsNullOrWhiteSpace(req.TargetRole) ? AppRoles.Controller : req.TargetRole.Trim();
+        var rawTargetRole = string.IsNullOrWhiteSpace(req.TargetRole) ? AppRoles.User : req.TargetRole.Trim();
 
-        // Hard security boundary: Controller activation keys may ONLY provision Controller accounts.
+        // Hard security boundary: User activation keys may ONLY provision User accounts.
         if (AppRoles.IsAdminEscalationAttempt(rawTargetRole))
         {
             return StatusCode(StatusCodes.Status403Forbidden, new
             {
-                error = "Controller activation keys cannot provision Administrator accounts; only one Administrator account may exist."
+                error = "User activation keys cannot provision Administrator accounts; any account may be promoted to Administrator through People & Accounts."
             });
         }
 
@@ -60,11 +60,11 @@ public sealed class ActivationKeysController : ControllerBase
         {
             return BadRequest(new
             {
-                error = $"Controller activation keys may only assign the '{AppRoles.Controller}' role."
+                error = $"User activation keys may only assign the '{AppRoles.User}' role."
             });
         }
 
-        const string targetRole = AppRoles.Controller;
+        const string targetRole = AppRoles.User;
 
         var callerIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
         Guid.TryParse(callerIdStr, out var callerUserId);
@@ -104,10 +104,10 @@ public sealed class ActivationKeysController : ControllerBase
         var audit = new AuditEventEntity
         {
             Id = Guid.NewGuid(),
-            EventType = "ControllerActivationKeyCreated",
+            EventType = "UserActivationKeyCreated",
             ActorUserId = callerUserId == Guid.Empty ? null : callerUserId,
             ActorEmail = callerEmail,
-            Summary = $"Issued Controller activation key {keyPreview} (Role={targetRole}, Quota={maxQuota}, InitialCredits={initialCredits}, MaxUses={maxUses}, TTL={ttlMinutes}m).",
+            Summary = $"Issued User activation key {keyPreview} (Role={targetRole}, Quota={maxQuota}, InitialCredits={initialCredits}, MaxUses={maxUses}, TTL={ttlMinutes}m).",
             OccurredAt = now
         };
 
@@ -137,9 +137,9 @@ public sealed class ActivationKeysController : ControllerBase
             var audit = new AuditEventEntity
             {
                 Id = Guid.NewGuid(),
-                EventType = "ControllerActivationKeyRevoked",
+                EventType = "UserActivationKeyRevoked",
                 ActorEmail = actorEmail,
-                Summary = $"Revoked Controller activation key {entity.KeyPreview}.",
+                Summary = $"Revoked User activation key {entity.KeyPreview}.",
                 OccurredAt = now
             };
             _db.AuditEvents.Add(audit);

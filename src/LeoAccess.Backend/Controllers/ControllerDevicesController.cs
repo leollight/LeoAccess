@@ -77,14 +77,14 @@ public sealed class ControllerDevicesController : ControllerBase
                 return StatusCode(StatusCodes.Status403Forbidden, new
                 {
                     code = "controller_owned_by_other_user",
-                    error = "Controller device belongs to another user account."
+                    error = "user workstation belongs to another user account."
                 });
 
             if (existing.TrustStatus == ControllerTrustStatus.Revoked)
                 return StatusCode(StatusCodes.Status403Forbidden, new
                 {
                     code = "controller_revoked",
-                    error = "This Controller device has been revoked by an administrator.",
+                    error = "This user workstation has been revoked by an administrator.",
                     reason = existing.RevocationReason
                 });
 
@@ -112,7 +112,7 @@ public sealed class ControllerDevicesController : ControllerBase
         var hasOtherActiveControllers = await _db.ControllerDevices
             .AnyAsync(c => c.UserId == callerId && c.TrustStatus != ControllerTrustStatus.Revoked, cancellationToken);
 
-        // Prompt 6 Controller autonomy: first workstation for any authorised Administrator or Controller is auto-trusted
+        // Prompt 6 User autonomy: first workstation for any authorised Administrator or Controller is auto-trusted
         // so normal connections do not require an Administrator to be online. Additional workstations still require review,
         // and the Administrator can revoke any workstation immediately.
         var autoTrust = !hasOtherActiveControllers;
@@ -139,8 +139,8 @@ public sealed class ControllerDevicesController : ControllerBase
             ActorUserId = caller.Id,
             ActorEmail = caller.Email,
             Summary = autoTrust
-                ? $"Registered and auto-trusted primary {caller.Role} Controller device {cleanName} ({entity.Id})."
-                : $"Registered Controller device {cleanName} ({entity.Id}) as PendingApproval.",
+                ? $"Registered and auto-trusted primary {caller.Role} user workstation {cleanName} ({entity.Id})."
+                : $"Registered user workstation {cleanName} ({entity.Id}) as PendingApproval.",
             OccurredAt = now
         };
 
@@ -169,10 +169,10 @@ public sealed class ControllerDevicesController : ControllerBase
     {
         var entity = await _db.ControllerDevices.FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
         if (entity is null)
-            return NotFound(new { error = "Controller device not found." });
+            return NotFound(new { error = "user workstation not found." });
 
         if (entity.TrustStatus == ControllerTrustStatus.Revoked)
-            return Conflict(new { error = "Revoked Controller devices cannot be re-approved; register a new Controller device ID." });
+            return Conflict(new { error = "Revoked user workstations cannot be re-approved; register a new user workstation ID." });
 
         var now = DateTimeOffset.UtcNow;
         var actorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
@@ -185,7 +185,7 @@ public sealed class ControllerDevicesController : ControllerBase
             Id = Guid.NewGuid(),
             EventType = "ControllerDeviceApproved",
             ActorEmail = actorEmail,
-            Summary = $"Approved Controller device {entity.DeviceName} ({entity.Id}) for user {entity.UserEmail}.",
+            Summary = $"Approved user workstation {entity.DeviceName} ({entity.Id}) for user {entity.UserEmail}.",
             OccurredAt = now
         };
 
@@ -204,11 +204,11 @@ public sealed class ControllerDevicesController : ControllerBase
     {
         var entity = await _db.ControllerDevices.FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
         if (entity is null)
-            return NotFound(new { error = "Controller device not found." });
+            return NotFound(new { error = "user workstation not found." });
 
         var now = DateTimeOffset.UtcNow;
         var actorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
-        var reason = "Controller device revoked by administrator";
+        var reason = "user workstation revoked by administrator";
 
         entity.TrustStatus = ControllerTrustStatus.Revoked;
         entity.RevokedAt = now;
@@ -253,7 +253,7 @@ public sealed class ControllerDevicesController : ControllerBase
             Id = Guid.NewGuid(),
             EventType = "ControllerDeviceRevoked",
             ActorEmail = actorEmail,
-            Summary = $"Revoked Controller device {entity.DeviceName} ({entity.Id}) belonging to {entity.UserEmail} and terminated {activeSessions.Count} active session(s).",
+            Summary = $"Revoked user workstation {entity.DeviceName} ({entity.Id}) belonging to {entity.UserEmail} and terminated {activeSessions.Count} active session(s).",
             OccurredAt = now
         };
         _db.AuditEvents.Add(audit);

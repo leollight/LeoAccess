@@ -105,7 +105,7 @@ public sealed class Stage2G16UiAndHostHandoffTests
         Assert.Contains("temporarily locked", locked, StringComparison.OrdinalIgnoreCase);
 
         var disabled = UserFriendlyErrorMapper.ToFriendlyMessage(new AuthApiException("raw", 403, "account_disabled"));
-        Assert.Contains("disabled", disabled, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("suspended", disabled, StringComparison.OrdinalIgnoreCase);
 
         var expired = UserFriendlyErrorMapper.ToFriendlyMessage(new AuthApiException("raw", 401, "session_expired"));
         Assert.Contains("session has expired", expired, StringComparison.OrdinalIgnoreCase);
@@ -145,8 +145,11 @@ public sealed class Stage2G16UiAndHostHandoffTests
                     // 2. Verify Forgot password? button exists in sign-in strip & Sign Out exists in Settings -> Account & Security
                     Assert.NotNull(win.FindName("ForgotPasswordButton"));
                     Assert.NotNull(win.FindName("AccountSecurityCard"));
-                    Assert.NotNull(win.FindName("SettingsSignOutButton"));
+                    Assert.NotNull(win.FindName("NavSignOutButton"));
                     Assert.NotNull(win.FindName("ResendVerificationBannerButton"));
+                    win.PermViewScreenCheck.ApplyTemplate();
+                    Assert.NotNull(win.PermViewScreenCheck.Template.FindName("Track", win.PermViewScreenCheck));
+                    Assert.NotNull(win.PermViewScreenCheck.Template.FindName("Thumb", win.PermViewScreenCheck));
 
                     // 3. Verify FirstRunWizardWindow and StepUpAuthDialog also omit 2FA fields & include Forgot password?
                     var wizard = new FirstRunWizardWindow(cfgStore, client);
@@ -167,7 +170,7 @@ public sealed class Stage2G16UiAndHostHandoffTests
                     var activeToken = client.AccessToken!;
                     win.NavigateToSection(AdminNavSection.Settings);
                     Assert.Equal(Visibility.Visible, win.SettingsView.Visibility);
-                    Assert.True(win.SettingsSignOutButton.IsEnabled);
+                    Assert.True(win.NavSignOutButton.IsEnabled);
 
                     // 5. Clicking Sign Out + Cancel -> confirmation prompt shown, session & current screen preserved!
                     confirm.NextAnswer = false;
@@ -191,7 +194,7 @@ public sealed class Stage2G16UiAndHostHandoffTests
                     Assert.True(confirmedResult);
                     Assert.Equal(2, confirm.Prompts.Count);
                     Assert.False(client.IsSignedIn);
-                    Assert.False(win.SettingsSignOutButton.IsEnabled);
+                    Assert.False(win.NavSignOutButton.IsEnabled);
 
                     // Server revoked the JWT immediately
                     using (var probeAfter = new HttpClient { BaseAddress = new Uri(backend.BaseUrl) })

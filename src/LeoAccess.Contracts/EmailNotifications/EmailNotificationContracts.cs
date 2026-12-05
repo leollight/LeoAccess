@@ -12,7 +12,10 @@ public static class EmailTemplateKeys
     public const string AccountFunded = "AccountFunded";
     public const string UsernameChanged = "UsernameChanged";
     public const string AdministratorGranted = "AdministratorGranted";
+    public const string AdministratorRevoked = "AdministratorRevoked";
     public const string PasswordChanged = "PasswordChanged";
+    public const string AccountSuspended = "AccountSuspended";
+    public const string AccountDeleted = "AccountDeleted";
 
     public static readonly IReadOnlyList<string> All =
     [
@@ -22,7 +25,10 @@ public static class EmailTemplateKeys
         AccountFunded,
         UsernameChanged,
         AdministratorGranted,
-        PasswordChanged
+        AdministratorRevoked,
+        PasswordChanged,
+        AccountSuspended,
+        AccountDeleted
     ];
 }
 

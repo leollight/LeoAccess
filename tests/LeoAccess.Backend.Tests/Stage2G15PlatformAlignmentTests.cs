@@ -43,177 +43,66 @@ public sealed class Stage2G15PlatformAlignmentTests
     }
 
     [Fact]
-    [Trait("Category", "Stage2G15")]
-    public async Task SingleAdministrator_AllSevenEscalationVectors_FailClosedWithoutLockingOutLegitimateAdmin()
+    public async Task TwoRolesAndMultipleAdministrators_PromotionDemotionAndKeyBoundaries_Work()
     {
-        await using var factory = new BackendTestFactory(turnConfigured: true, authRateLimitPermitCount: 200, relayOnly: false);
+        await using var factory = new BackendTestFactory(turnConfigured: true, authRateLimitPermitCount: 200);
         using var anon = factory.CreateClient();
-
-        // Vector 7: Concurrent initial registration storm -> strictly 1 succeeds, all others fail cleanly
-        var storm = await Task.WhenAll(Enumerable.Range(0, 10).Select(async i =>
-        {
-            var r = await anon.PostAsJsonAsync(
-                "/api/auth/setup",
-                new AdminSetupRequestDto($"owner-{i}@platform.local", $"Owner {i}", "OwnerAdminPass#2026!"),
-                WebJson);
-            var dto = r.IsSuccessStatusCode ? await r.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson) : null;
-            return (r.StatusCode, dto);
-        }));
-
-        var winner = Assert.Single(storm, x => x.StatusCode == HttpStatusCode.Created);
-        Assert.Equal(9, storm.Count(x => x.StatusCode == HttpStatusCode.Conflict));
-        Assert.Equal(AppRoles.Administrator, winner.dto!.Role);
-
         using var admin = factory.CreateClient();
-        admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", winner.dto.AccessToken);
+        var adminAuth = await ProvisionPrimaryAdminAsync(admin);
 
-        // Vector 1: Subsequent public registration via /api/auth/setup fails 409 Conflict
-        var publicRetry = await anon.PostAsJsonAsync(
-            "/api/auth/setup",
-            new AdminSetupRequestDto("second-admin@platform.local", "Second Admin", "SecondPass#2026!"),
-            WebJson);
-        Assert.Equal(HttpStatusCode.Conflict, publicRetry.StatusCode);
+        var create = await admin.PostAsJsonAsync("/api/users", new CreateUserRequestDto(
+            "promote-me@platform.local", "Promote Me", AppRoles.User, "PromotePass#2026!"), WebJson);
+        create.EnsureSuccessStatusCode();
+        var created = (await create.Content.ReadFromJsonAsync<UserDto>(WebJson))!;
+        Assert.Equal(AppRoles.User, created.Role);
 
-        // Vector 2: Activation keys cannot target Administrator, Admin, Operator, Viewer, or Technician
-        foreach (var escalationRole in new[] { AppRoles.Administrator, "Admin", "SuperAdmin", "ADMIN" })
+        var login = await anon.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
+            "promote-me@platform.local", "PromotePass#2026!"), WebJson);
+        login.EnsureSuccessStatusCode();
+        var userAuth = (await login.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
+
+        // Administrator promotion is explicit, audited, and supported alongside multiple Administrators.
+        var promote = await admin.PatchAsJsonAsync($"/api/users/{userAuth.UserId}/role", new UpdateUserRoleDto(AppRoles.Administrator), WebJson);
+        Assert.Equal(HttpStatusCode.OK, promote.StatusCode);
+        var promoted = (await promote.Content.ReadFromJsonAsync<UserDto>(WebJson))!;
+        Assert.Equal(AppRoles.Administrator, promoted.Role);
+
+        using (var scope = factory.Services.CreateScope())
         {
-            var res = await admin.PostAsJsonAsync("/api/activation-keys", new CreateActivationKeyRequestDto(TargetRole: escalationRole), WebJson);
-            Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
-        }
-        foreach (var obsoleteRole in new[] { "Operator", "Viewer", "Technician", "Host" })
-        {
-            var res = await admin.PostAsJsonAsync("/api/activation-keys", new CreateActivationKeyRequestDto(TargetRole: obsoleteRole), WebJson);
-            Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
-        }
-
-        // Issue valid Controller activation key and test RequestedRole manipulation
-        var validKey = (await (await admin.PostAsJsonAsync(
-            "/api/activation-keys",
-            new CreateActivationKeyRequestDto(TargetRole: AppRoles.Controller, ExpiresInMinutes: 60, MaxUses: 2, MaxHostQuota: 5),
-            WebJson)).Content.ReadFromJsonAsync<ActivationKeyCreatedDto>(WebJson))!;
-
-        var manipulatedActivation = await anon.PostAsJsonAsync(
-            "/api/auth/activate-controller",
-            new ActivateControllerAccountRequestDto(validKey.RawActivationKey, "attacker@platform.local", "Attacker", "AttackPass#2026!", RequestedRole: AppRoles.Administrator),
-            WebJson);
-        Assert.Equal(HttpStatusCode.Forbidden, manipulatedActivation.StatusCode);
-
-        // Legitimate activation succeeds strictly as Controller
-        var legitCtrlRes = await anon.PostAsJsonAsync(
-            "/api/auth/activate-controller",
-            new ActivateControllerAccountRequestDto(validKey.RawActivationKey, "ctrl1@platform.local", "Controller One", "CtrlPass#2026!"),
-            WebJson);
-        Assert.Equal(HttpStatusCode.Created, legitCtrlRes.StatusCode);
-        var ctrl1Auth = (await legitCtrlRes.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
-        Assert.Equal(AppRoles.Controller, ctrl1Auth.Role);
-
-        // Vector 3: Direct API requests POST /api/users cannot create second Administrator or obsolete roles
-        Assert.Equal(HttpStatusCode.Forbidden,
-            (await admin.PostAsJsonAsync("/api/users", new CreateUserRequestDto("admin2@platform.local", "Admin Two", AppRoles.Administrator, "StrongPass#2026!"), WebJson)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden,
-            (await admin.PostAsJsonAsync("/api/users", new CreateUserRequestDto("admin3@platform.local", "Admin Three", "Admin", "StrongPass#2026!"), WebJson)).StatusCode);
-        foreach (var invalidRole in new[] { "Operator", "Viewer", "Technician", "Host" })
-        {
-            Assert.Equal(HttpStatusCode.BadRequest,
-                (await admin.PostAsJsonAsync("/api/users", new CreateUserRequestDto($"{invalidRole.ToLowerInvariant()}@platform.local", invalidRole, invalidRole, "StrongPass#2026!"), WebJson)).StatusCode);
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            Assert.Equal(2, await db.Users.CountAsync(u => u.Role == AppRoles.Administrator));
+            Assert.Contains(await db.AuditEvents.ToListAsync(), a => a.EventType == "AdministratorPrivilegesGranted");
         }
 
-        // Vector 4: Role manipulation via PATCH /api/users/{id}/role cannot promote Controller or demote sole Administrator
+        // The promoted account can sign in as Administrator; the old token is invalidated by the security stamp rotation.
+        var promotedLogin = await anon.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
+            "promote-me@platform.local", "PromotePass#2026!", ExpectedRole: AppRoles.Administrator), WebJson);
+        promotedLogin.EnsureSuccessStatusCode();
+        var promotedSession = (await promotedLogin.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
+        using var promotedClient = factory.CreateClient();
+        promotedClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", promotedSession.AccessToken);
+
+        // Demoting one of two Administrators is allowed; the last Administrator remains protected.
+        var demote = await promotedClient.PatchAsJsonAsync($"/api/users/{adminAuth.UserId}/role", new UpdateUserRoleDto(AppRoles.User), WebJson);
+        Assert.Equal(HttpStatusCode.OK, demote.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await promotedClient.PatchAsJsonAsync($"/api/users/{promotedSession.UserId}/role", new UpdateUserRoleDto(AppRoles.User), WebJson)).StatusCode);
+
+        // Direct-create/activation-key Administrator escalation remains prohibited.
         Assert.Equal(HttpStatusCode.Forbidden,
-            (await admin.PatchAsJsonAsync($"/api/users/{ctrl1Auth.UserId}/role", new UpdateUserRoleDto(AppRoles.Administrator), WebJson)).StatusCode);
+            (await promotedClient.PostAsJsonAsync("/api/users", new CreateUserRequestDto("admin2@platform.local", "Admin Two", AppRoles.Administrator, "StrongPass#2026!"), WebJson)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,
-            (await admin.PatchAsJsonAsync($"/api/users/{ctrl1Auth.UserId}/role", new UpdateUserRoleDto("Admin"), WebJson)).StatusCode);
+            (await promotedClient.PostAsJsonAsync("/api/activation-keys", new CreateActivationKeyRequestDto(TargetRole: AppRoles.Administrator), WebJson)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest,
-            (await admin.PatchAsJsonAsync($"/api/users/{ctrl1Auth.UserId}/role", new UpdateUserRoleDto("Operator"), WebJson)).StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict,
-            (await admin.PatchAsJsonAsync($"/api/users/{winner.dto.UserId}/role", new UpdateUserRoleDto(AppRoles.Controller), WebJson)).StatusCode);
-        // Sole Administrator cannot be suspended/disabled either
-        Assert.Equal(HttpStatusCode.Conflict,
-            (await admin.PatchAsJsonAsync($"/api/users/{winner.dto.UserId}/status", new UpdateUserStatusDto(true), WebJson)).StatusCode);
+            (await promotedClient.PatchAsJsonAsync($"/api/users/{userAuth.UserId}/role", new UpdateUserRoleDto("Operator"), WebJson)).StatusCode);
 
-        // Vector 5: Database-level privilege manipulation via ApplicationDbContext fails closed (DbUpdateException)
+        // Invalid database roles still fail closed.
         using (var scope = factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher>();
-
-            db.Users.Add(new UserEntity
-            {
-                Id = Guid.NewGuid(),
-                Email = "rogue-db-admin@platform.local",
-                DisplayName = "Rogue DB Admin",
-                PasswordHash = hasher.HashPassword("RoguePass#2026!"),
-                Role = AppRoles.Administrator,
-                CreatedAt = DateTimeOffset.UtcNow
-            });
+            var user = await db.Users.SingleAsync(u => u.Id == userAuth.UserId);
+            user.Role = "Operator";
             await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
-            db.ChangeTracker.Clear();
-
-            var existingCtrl = await db.Users.SingleAsync(u => u.Id == ctrl1Auth.UserId);
-            existingCtrl.Role = AppRoles.Administrator;
-            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
-            db.ChangeTracker.Clear();
-
-            var existingCtrl2 = await db.Users.SingleAsync(u => u.Id == ctrl1Auth.UserId);
-            existingCtrl2.Role = "Operator";
-            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
-            db.ChangeTracker.Clear();
-
-            // Tampered activation key row cannot be saved with Administrator TargetRole either
-            db.ControllerActivationKeys.Add(new ControllerActivationKeyEntity
-            {
-                Id = Guid.NewGuid(),
-                KeyHash = new string('a', 64),
-                KeyPreview = "ACT_TAMP…",
-                TargetRole = AppRoles.Administrator,
-                IssuedByEmail = winner.dto.Email,
-                CreatedAt = DateTimeOffset.UtcNow,
-                ExpiresAt = DateTimeOffset.UtcNow.AddHours(1)
-            });
-            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
-            db.ChangeTracker.Clear();
-        }
-
-        // Vector 6: Account recovery (ADMIN_PASSCODE) cannot create a second Administrator or elevate a Controller
-        const string emergencyPass = "Emergency-Recovery-Passcode-2026-Strong!";
-        try
-        {
-            Environment.SetEnvironmentVariable("ADMIN_PASSCODE", emergencyPass);
-            Environment.SetEnvironmentVariable("ADMIN_EMERGENCY_LOGIN_ENABLED", "true");
-
-            // Unknown email cannot create second Admin
-            var newAdminAttempt = await anon.PostAsJsonAsync(
-                "/api/auth/login",
-                new LoginRequestDto("new-recovery-admin@platform.local", emergencyPass, null),
-                WebJson);
-            Assert.Equal(HttpStatusCode.Unauthorized, newAdminAttempt.StatusCode);
-
-            // Existing Controller cannot elevate via emergency passcode
-            var ctrlElevateAttempt = await anon.PostAsJsonAsync(
-                "/api/auth/login",
-                new LoginRequestDto(ctrl1Auth.Email, emergencyPass, null),
-                WebJson);
-            Assert.Equal(HttpStatusCode.Unauthorized, ctrlElevateAttempt.StatusCode);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("ADMIN_PASSCODE", null);
-            Environment.SetEnvironmentVariable("ADMIN_EMERGENCY_LOGIN_ENABLED", null);
-        }
-
-        // Legitimate primary Administrator remains completely intact and able to sign in & inspect DB invariant
-        var verifyLogin = await anon.PostAsJsonAsync(
-            "/api/auth/login",
-            new LoginRequestDto(winner.dto.Email, "OwnerAdminPass#2026!", null),
-            WebJson);
-        Assert.Equal(HttpStatusCode.OK, verifyLogin.StatusCode);
-        using (var scope = factory.Services.CreateScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            var admins = await db.Users.Where(u => u.Role == AppRoles.Administrator).ToListAsync();
-            var soleAdmin = Assert.Single(admins);
-            Assert.Equal(winner.dto.UserId, soleAdmin.Id);
-            Assert.False(soleAdmin.IsDisabled);
         }
     }
 

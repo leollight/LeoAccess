@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -79,7 +80,7 @@ public sealed class AuthController : ControllerBase
     }
 
     private bool IsEmailVerificationEnforced => !_env.IsDevelopment() || _securityOptions.RequireEmailVerification;
-    private bool IsTwoFactorEnforcedOnLogin => _securityOptions.EnforceTwoFactorOnLogin;
+    private bool IsTwoFactorEnforcedOnLogin => false;
 
     private string? _dummyPasswordHash;
 
@@ -96,6 +97,21 @@ public sealed class AuthController : ControllerBase
         _configuration["Branding:SupportEmail"]
         ?? Environment.GetEnvironmentVariable("SUPPORT_EMAIL")
         ?? "support@leoaccess.online";
+
+    private static string NormalizeUsername(string username) =>
+        username.Trim().ToLowerInvariant();
+
+    private static bool IsValidUsername(string username) =>
+        Regex.IsMatch(
+            username,
+            @"^[a-z0-9][a-z0-9._-]{1,62}[a-z0-9]$",
+            RegexOptions.CultureInvariant);
+
+    private static string ResolveUsernameOrEmailLocalPart(string email)
+    {
+        var at = email.IndexOf('@');
+        return at > 0 ? email[..at] : email;
+    }
 
     private async Task SendRegistrationNotificationsAsync(
         UserEntity user,
@@ -235,6 +251,285 @@ public sealed class AuthController : ControllerBase
             TwoFactorEnforcedOnLogin: IsTwoFactorEnforcedOnLogin));
     }
 
+    [HttpGet("username-available")]
+    [AllowAnonymous]
+    [EnableRateLimiting("AuthEndpoints")]
+    public async Task<ActionResult<UsernameAvailabilityDto>> UsernameAvailable(
+        [FromQuery] string? username,
+        CancellationToken cancellationToken)
+    {
+        var normalized = NormalizeUsername(username ?? string.Empty);
+        if (!IsValidUsername(normalized))
+        {
+            return Ok(new UsernameAvailabilityDto(
+                false,
+                "Username must be 3-64 characters and use lowercase letters, numbers, dots, hyphens, or underscores.",
+                normalized));
+        }
+
+        var exists = await _db.Users.AnyAsync(
+            u => u.Username.ToLower() == normalized,
+            cancellationToken);
+        return Ok(new UsernameAvailabilityDto(
+            !exists,
+            exists ? "That username is already taken." : "Username is available.",
+            normalized));
+    }
+
+    [HttpPost("register")]
+    [AllowAnonymous]
+    [EnableRateLimiting("AuthEndpoints")]
+    public async Task<ActionResult<AuthActionMessageDto>> Register(
+        [FromBody] RegisterAccountRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        if (request is null
+            || string.IsNullOrWhiteSpace(request.Username)
+            || !PasswordPolicyValidator.IsValidEmailFormat(request.Email)
+            || string.IsNullOrWhiteSpace(request.Password))
+        {
+            return BadRequest(new AuthErrorResponseDto(
+                "Enter a username, valid email address, password, and password confirmation.",
+                "invalid_registration"));
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.ConfirmPassword)
+            && !string.Equals(request.Password, request.ConfirmPassword, StringComparison.Ordinal))
+        {
+            return BadRequest(new AuthErrorResponseDto("Passwords do not match.", "password_mismatch"));
+        }
+
+        if (string.IsNullOrWhiteSpace(request.ConfirmPassword))
+            return BadRequest(new AuthErrorResponseDto("Password confirmation is required.", "password_confirmation_required"));
+
+        if (!PasswordPolicyValidator.TryValidate(request.Password, out var passwordError))
+            return BadRequest(new AuthErrorResponseDto(passwordError, "weak_password"));
+
+        var cleanEmail = request.Email.Trim().ToLowerInvariant();
+        var cleanUsername = NormalizeUsername(request.Username);
+        if (!IsValidUsername(cleanUsername))
+        {
+            return BadRequest(new AuthErrorResponseDto(
+                "Username must be 3-64 characters and use lowercase letters, numbers, dots, hyphens, or underscores.",
+                "invalid_username"));
+        }
+
+        if (await _db.Users.AnyAsync(u => u.Email == cleanEmail, cancellationToken))
+            return Conflict(new AuthErrorResponseDto("An account with this email address already exists.", "email_exists"));
+        if (await _db.Users.AnyAsync(u => u.Username.ToLower() == cleanUsername, cancellationToken))
+            return Conflict(new AuthErrorResponseDto("That username is already taken.", "username_taken"));
+
+        var now = DateTimeOffset.UtcNow;
+        var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var user = new UserEntity
+        {
+            Id = Guid.NewGuid(),
+            Email = cleanEmail,
+            Username = cleanUsername,
+            DisplayName = cleanUsername,
+            PasswordHash = _passwordHasher.HashPassword(request.Password),
+            Role = AppRoles.User,
+            MfaEnabled = false,
+            EmailTwoFactorEnabled = false,
+            IsDisabled = false,
+            IsDeleted = false,
+            EmailVerified = false,
+            EmailVerifiedAt = null,
+            ActivatedAt = null,
+            HostCreditBalance = 0,
+            MaxHostQuota = 10,
+            SecurityStamp = Guid.NewGuid().ToString("N"),
+            CreatedAt = now
+        };
+
+        var (rawVerifyToken, verifyHash) = _tokenService.IssuePrefixedOpaqueToken("VER");
+        var verifyExpiresAt = now.AddMinutes(Math.Clamp(_securityOptions.EmailVerificationTokenLifetimeMinutes, 5, 60 * 72));
+        _db.Users.Add(user);
+        _db.EmailVerificationTokens.Add(new EmailVerificationTokenEntity
+        {
+            Id = Guid.NewGuid(),
+            UserId = user.Id,
+            TokenHash = verifyHash,
+            CreatedAt = now,
+            ExpiresAt = verifyExpiresAt,
+            RequestedFromIp = remoteIp
+        });
+        var audit = new AuditEventEntity
+        {
+            Id = Guid.NewGuid(),
+            EventType = "UserRegistered",
+            ActorUserId = user.Id,
+            ActorEmail = user.Email,
+            Summary = $"Registered pending User account '{user.Email}' (Username={user.Username}); email verification required before activation.",
+            OccurredAt = now
+        };
+        _db.AuditEvents.Add(audit);
+
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            return Conflict(new AuthErrorResponseDto(
+                "That username or email address is already registered.",
+                "username_or_email_taken"));
+        }
+
+        await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
+        var emailSent = await TrySendVerificationEmailAsync(user, rawVerifyToken, verifyExpiresAt, cancellationToken);
+        var message = emailSent
+            ? "Account created. Check your email for the verification link. After verifying, enter your Administrator-issued activation key to activate the account."
+            : "Account created. Email verification is required, but SMTP delivery is not currently configured on this server.";
+        return Ok(new AuthActionMessageDto(true, message, "registration_pending_verification"));
+    }
+
+    [HttpPost("activate-account")]
+    [AllowAnonymous]
+    [EnableRateLimiting("AuthEndpoints")]
+    public async Task<ActionResult<LoginResponseDto>> ActivateUserAccount(
+        [FromBody] ActivateUserAccountRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        if (request is null
+            || !PasswordPolicyValidator.IsValidEmailFormat(request.Email)
+            || string.IsNullOrWhiteSpace(request.ActivationKey))
+        {
+            return BadRequest(new AuthErrorResponseDto(
+                "A valid email address and activation key are required.",
+                "invalid_activation"));
+        }
+
+        var cleanEmail = request.Email.Trim().ToLowerInvariant();
+        var suppliedHash = _tokenService.HashOpaqueToken(request.ActivationKey.Trim());
+        var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var now = DateTimeOffset.UtcNow;
+
+        await ActivationLock.WaitAsync(cancellationToken);
+        try
+        {
+            var user = await _db.Users.FirstOrDefaultAsync(u => u.Email == cleanEmail, cancellationToken);
+            if (user is null || user.IsDeleted)
+                return StatusCode(StatusCodes.Status403Forbidden, new AuthErrorResponseDto("Activation key is invalid.", "activation_key_invalid"));
+
+            if (user.IsDisabled)
+                return StatusCode(StatusCodes.Status403Forbidden, new AuthErrorResponseDto("This account is disabled.", "account_disabled"));
+
+            if (!user.EmailVerified)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new AuthErrorResponseDto(
+                    "Verify your email address before activating your account.",
+                    "email_not_verified",
+                    CanResendVerification: true,
+                    Email: user.Email));
+            }
+
+            if (user.ActivatedAt is not null)
+                return Conflict(new AuthErrorResponseDto("This account is already active.", "account_already_active"));
+
+            var keyEntity = await _db.ControllerActivationKeys
+                .FirstOrDefaultAsync(k => k.KeyHash == suppliedHash, cancellationToken);
+            if (keyEntity is null
+                || !CryptographicOperations.FixedTimeEquals(
+                    Encoding.UTF8.GetBytes(suppliedHash),
+                    Encoding.UTF8.GetBytes(keyEntity.KeyHash)))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new AuthErrorResponseDto("Activation key is invalid.", "activation_key_invalid"));
+            }
+
+            if (keyEntity.RevokedAt is not null)
+                return StatusCode(StatusCodes.Status403Forbidden, new AuthErrorResponseDto("Activation key has been revoked.", "activation_key_revoked"));
+            if (keyEntity.ExpiresAt <= now)
+                return StatusCode(StatusCodes.Status410Gone, new AuthErrorResponseDto("Activation key has expired.", "activation_key_expired"));
+            if (keyEntity.UsedCount >= keyEntity.MaxUses)
+                return Conflict(new AuthErrorResponseDto("Activation key usage limit has already been reached.", "activation_key_exhausted"));
+            if (!string.Equals(keyEntity.TargetRole, AppRoles.User, StringComparison.Ordinal))
+                return StatusCode(StatusCodes.Status403Forbidden, new AuthErrorResponseDto("Activation key cannot provision this account type.", "activation_key_role_invalid"));
+            if (!string.IsNullOrWhiteSpace(keyEntity.AssignedEmail)
+                && !string.Equals(keyEntity.AssignedEmail, cleanEmail, StringComparison.OrdinalIgnoreCase))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new AuthErrorResponseDto("This activation key is bound to a different email address.", "activation_key_email_mismatch"));
+            }
+
+            if (_db.Database.IsRelational())
+            {
+                var updated = await _db.ControllerActivationKeys
+                    .Where(k => k.Id == keyEntity.Id && k.RevokedAt == null && k.ExpiresAt > now && k.UsedCount < k.MaxUses)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(k => k.UsedCount, k => k.UsedCount + 1)
+                        .SetProperty(k => k.LastUsedAt, now),
+                        cancellationToken);
+                if (updated != 1)
+                    return Conflict(new AuthErrorResponseDto("Activation key is no longer available for redemption.", "activation_key_exhausted"));
+            }
+            else
+            {
+                keyEntity.UsedCount += 1;
+                keyEntity.LastUsedAt = now;
+            }
+
+            user.ActivatedAt = now;
+            user.ActivatedViaKeyId = keyEntity.Id;
+            user.MaxHostQuota = keyEntity.MaxHostQuota;
+            var initialCreditTransaction = _creditService.PrepareInitialAllocation(
+                user,
+                keyEntity.InitialHostCredits,
+                $"Initial wallet credits allocated via activation key {keyEntity.KeyPreview}.",
+                keyEntity.IssuedByEmail,
+                keyEntity.IssuedByUserId == Guid.Empty ? null : keyEntity.IssuedByUserId,
+                now);
+
+            var audit = new AuditEventEntity
+            {
+                Id = Guid.NewGuid(),
+                EventType = "UserAccountActivated",
+                ActorUserId = user.Id,
+                ActorEmail = user.Email,
+                Summary = $"Activated User account {user.Email} using key {keyEntity.KeyPreview} (Quota={user.MaxHostQuota}, InitialCredits={user.HostCreditBalance}).",
+                OccurredAt = now
+            };
+            _db.AuditEvents.Add(audit);
+            await _db.SaveChangesAsync(cancellationToken);
+            await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
+            await SendRegistrationNotificationsAsync(user, initialCreditTransaction, cancellationToken);
+
+            var (rawRefresh, refreshHash, refreshExpiresAt) = _tokenService.IssueRefreshToken();
+            _db.RefreshTokens.Add(new RefreshTokenEntity
+            {
+                Id = Guid.NewGuid(),
+                UserId = user.Id,
+                TokenHash = refreshHash,
+                CreatedAt = now,
+                ExpiresAt = refreshExpiresAt,
+                CreatedByIp = remoteIp
+            });
+            await _db.SaveChangesAsync(cancellationToken);
+
+            var (token, expiresAt, _) = _tokenService.IssueUserToken(user.Id, user.Email, user.Role, user.SecurityStamp);
+            return Created(string.Empty, new LoginResponseDto(
+                user.Id,
+                user.Email,
+                user.DisplayName,
+                user.Role,
+                token,
+                expiresAt,
+                rawRefresh,
+                refreshExpiresAt,
+                user.MfaEnabled,
+                EmailVerified: true,
+                EmailVerificationRequired: false,
+                Message: "Account activated successfully.",
+                Username: user.Username,
+                ActivatedAt: user.ActivatedAt,
+                HostCreditBalance: user.HostCreditBalance,
+                EmailTwoFactorEnabled: false));
+        }
+        finally
+        {
+            ActivationLock.Release();
+        }
+    }
+
     [HttpPost("setup")]
     [AllowAnonymous]
     [EnableRateLimiting("AuthEndpoints")]
@@ -258,7 +553,7 @@ public sealed class AuthController : ControllerBase
             var alreadyClaimed = await _db.SystemBootstraps.AnyAsync(b => b.Key == "PRIMARY_ADMIN", cancellationToken)
                 || await _db.Users.AnyAsync(u => u.Role == AppRoles.Administrator, cancellationToken);
             if (alreadyClaimed)
-                return Conflict(new AuthErrorResponseDto("Administrator account has already been configured. Only one Administrator account may exist.", "admin_already_configured"));
+                return Conflict(new AuthErrorResponseDto("The initial Administrator account has already been configured. Promote additional Administrators from People & Accounts.", "admin_already_configured"));
 
             var cleanEmail = request.Email.Trim().ToLowerInvariant();
             if (await _db.Users.AnyAsync(u => u.Email == cleanEmail, cancellationToken))
@@ -267,6 +562,7 @@ public sealed class AuthController : ControllerBase
             var now = DateTimeOffset.UtcNow;
             var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
             var resolvedAdminUsername = cleanEmail.Contains('@') ? cleanEmail[..cleanEmail.IndexOf('@')] : cleanEmail;
+            resolvedAdminUsername = resolvedAdminUsername.ToLowerInvariant();
             var user = new UserEntity
             {
                 Id = Guid.NewGuid(),
@@ -517,11 +813,11 @@ public sealed class AuthController : ControllerBase
                 "invalid_credentials"));
         }
 
-        if (user.IsDisabled)
+        if (user.IsDisabled || user.IsDeleted)
         {
             await RecordFailedUserAttemptAsync(user, cleanEmail, remoteIp, "Account is disabled.", now, cancellationToken);
             return StatusCode(StatusCodes.Status403Forbidden, new AuthErrorResponseDto(
-                "This account has been disabled. Contact your Administrator for assistance.",
+                "This account has been disabled or removed. Contact your Administrator for assistance.",
                 "account_disabled"));
         }
 
@@ -554,6 +850,34 @@ public sealed class AuthController : ControllerBase
                 Email: user.Email));
         }
 
+        if (user.ActivatedAt is null)
+        {
+            _db.AuthenticationEvents.Add(new AuthenticationEventEntity
+            {
+                Id = Guid.NewGuid(),
+                SubjectType = "User",
+                SubjectIdentifier = cleanEmail,
+                Succeeded = false,
+                FailureReason = "Account has not been activated with an Administrator-issued activation key.",
+                RemoteIp = remoteIp,
+                OccurredAt = now
+            });
+            _db.AuditEvents.Add(new AuditEventEntity
+            {
+                Id = Guid.NewGuid(),
+                EventType = "AuthBlockedPendingActivation",
+                ActorUserId = user.Id,
+                ActorEmail = cleanEmail,
+                Summary = $"Blocked sign-in for pending-activation account {cleanEmail} from {remoteIp}.",
+                OccurredAt = now
+            });
+            await _db.SaveChangesAsync(cancellationToken);
+            return StatusCode(StatusCodes.Status403Forbidden, new AuthErrorResponseDto(
+                "Your email is verified. Enter your Administrator-issued activation key to activate your account before signing in.",
+                "activation_required",
+                Email: user.Email));
+        }
+
         if (IsTwoFactorEnforcedOnLogin && user.MfaEnabled && user.Mfa is { IsVerified: true })
         {
             var mfaPassed = await VerifyUserMfaOrRecoveryCodeAsync(user, request.MfaCode, request.RecoveryCode, now, cancellationToken);
@@ -564,12 +888,9 @@ public sealed class AuthController : ControllerBase
             }
         }
 
-        if (user.EmailTwoFactorEnabled)
-        {
-            var email2Fa = await EvaluateEmailTwoFactorOnLoginAsync(user, request, remoteIp, now, cancellationToken);
-            if (!email2Fa.Passed)
-                return email2Fa.FailureResponse!;
-        }
+        // Two-factor authentication is intentionally no longer part of the LEO ACCESS UI/workflow.
+        // Existing email-2FA flags are ignored during sign-in to preserve backward compatibility without
+        // reintroducing the retired challenge flow.
 
         if (!string.IsNullOrWhiteSpace(request.ExpectedRole))
         {
@@ -605,7 +926,7 @@ public sealed class AuthController : ControllerBase
                 await _db.SaveChangesAsync(cancellationToken);
 
                 var wrongPortalMessage = AppRoles.IsAdministrator(expected)
-                    ? "This account is not authorised for the Administrator portal. Please sign in through the Controller portal."
+                    ? "This account is not authorised for the Administrator portal. Please sign in through the User sign-in."
                     : "This is an Administrator account. Please sign in through the Administrator portal.";
                 return StatusCode(StatusCodes.Status403Forbidden, new AuthErrorResponseDto(wrongPortalMessage, "wrong_portal_role"));
             }
@@ -667,7 +988,16 @@ public sealed class AuthController : ControllerBase
         await _db.SaveChangesAsync(cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
 
-        return Ok(new VerifyEmailResponseDto(true, "verified", "Your email address has been verified. You can now sign in to LeoAccess.", record.User.Email));
+        var activationRequired = record.User.ActivatedAt is null;
+        var message = activationRequired
+            ? "Your email address is verified. Enter your Administrator-issued activation key to activate your account."
+            : "Your email address has been verified. You can now sign in to LEO ACCESS.";
+        return Ok(new VerifyEmailResponseDto(
+            true,
+            activationRequired ? "verified_pending_activation" : "verified",
+            message,
+            record.User.Email,
+            ActivationRequired: activationRequired));
     }
 
     [HttpPost("resend-verification")]
@@ -933,7 +1263,7 @@ public sealed class AuthController : ControllerBase
             if (AppRoles.IsAdminEscalationAttempt(request.RequestedRole))
                 return StatusCode(StatusCodes.Status403Forbidden, new AuthErrorResponseDto("Activation keys cannot grant Administrator privileges.", "admin_escalation_denied"));
             if (!AppRoles.IsController(request.RequestedRole))
-                return BadRequest(new AuthErrorResponseDto("Controller activation may only provision the 'Controller' role.", "invalid_role"));
+                return BadRequest(new AuthErrorResponseDto("User activation may only provision the 'User' role.", "invalid_role"));
         }
 
         if (string.IsNullOrWhiteSpace(request.ActivationKey)
@@ -993,7 +1323,7 @@ public sealed class AuthController : ControllerBase
 
             if (!string.Equals(keyEntity.TargetRole, AppRoles.Controller, StringComparison.Ordinal))
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new AuthErrorResponseDto("Activation keys may only provision Controller accounts and can never grant Administrator privileges.", "admin_escalation_denied"));
+                return StatusCode(StatusCodes.Status403Forbidden, new AuthErrorResponseDto("Activation keys may only provision User accounts and can never grant Administrator privileges.", "admin_escalation_denied"));
             }
 
             if (await _db.Users.AnyAsync(u => u.Email == cleanEmail, cancellationToken))
@@ -1020,10 +1350,13 @@ public sealed class AuthController : ControllerBase
 
             redeemedKey = keyEntity;
             var resolvedUsername = !string.IsNullOrWhiteSpace(request.Username)
-                ? request.Username.Trim()
-                : (cleanEmail.Contains('@') ? cleanEmail[..cleanEmail.IndexOf('@')] : cleanEmail);
+                ? request.Username.Trim().ToLowerInvariant()
+                : (cleanEmail.Contains('@') ? cleanEmail[..cleanEmail.IndexOf('@')] : cleanEmail).ToLowerInvariant();
             if (resolvedUsername.Length > 64)
                 resolvedUsername = resolvedUsername[..64];
+
+            if (await _db.Users.AnyAsync(u => u.Username.ToLower() == resolvedUsername, cancellationToken))
+                return Conflict(new AuthErrorResponseDto("That username is already taken.", "username_taken"));
 
             createdUser = new UserEntity
             {
@@ -1066,10 +1399,10 @@ public sealed class AuthController : ControllerBase
             _db.AuditEvents.Add(new AuditEventEntity
             {
                 Id = Guid.NewGuid(),
-                EventType = "ControllerAccountActivated",
+                EventType = "UserAccountActivated",
                 ActorUserId = createdUser.Id,
                 ActorEmail = createdUser.Email,
-                Summary = $"Activated {createdUser.Role} Controller account {createdUser.Email} (Username={createdUser.Username}) using key {redeemedKey.KeyPreview} (Quota={createdUser.MaxHostQuota}, InitialCredits={createdUser.HostCreditBalance}, EmailVerified=false).",
+                Summary = $"Activated {createdUser.Role} User account {createdUser.Email} (Username={createdUser.Username}) using key {redeemedKey.KeyPreview} (Quota={createdUser.MaxHostQuota}, InitialCredits={createdUser.HostCreditBalance}, EmailVerified=false).",
                 OccurredAt = now
             });
             await _db.SaveChangesAsync(cancellationToken);
@@ -1085,8 +1418,8 @@ public sealed class AuthController : ControllerBase
         if (IsEmailVerificationEnforced)
         {
             var msg = emailSent
-                ? "Controller account created. Check your email and verify your address before signing in."
-                : "Controller account created. Email verification is required before signing in.";
+                ? "User account created. Check your email and verify your address before signing in."
+                : "User account created. Email verification is required before signing in.";
             return Created(string.Empty, new LoginResponseDto(
                 createdUser.Id,
                 createdUser.Email,
@@ -1724,7 +2057,7 @@ public sealed class AuthController : ControllerBase
             if (duplicate)
                 return Conflict(new AuthErrorResponseDto("That username is already in use.", "username_taken"));
 
-            cleanNewUsername = requestedUsername;
+            cleanNewUsername = requestedUsername.ToLowerInvariant();
         }
 
         user.DisplayName = cleanDisplayName;

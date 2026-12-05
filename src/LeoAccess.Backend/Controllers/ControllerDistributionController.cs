@@ -60,7 +60,7 @@ public sealed class ControllerDistributionController : ControllerBase
                     <button type=""submit"" class=""btn"">Download Leo Access Controller for Windows</button>
                 </form>
                 <p class=""meta"">Verify integrity via <code>GET /api/downloads/controller/manifest</code>. Downloading does <strong>not</strong> grant platform access.</p>"
-            : $@"<div class=""warn"">Leo Access Controller setup package is not currently staged: {WebUtility.HtmlEncode(packageError)}</div>";
+            : $@"<div class=""warn"">Leo Access LEO ACCESS setup package is not currently staged: {WebUtility.HtmlEncode(packageError)}</div>";
 
         var html = $@"<!DOCTYPE html>
 <html lang=""en"">
@@ -123,7 +123,7 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
         var controllerDir = ResolveControllerPackageDirectory();
         if (!ValidateStagedControllerManifest(controllerDir, out var manifest, out var error) || manifest is null)
         {
-            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = string.IsNullOrWhiteSpace(error) ? "Controller package manifest is unavailable." : error });
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = string.IsNullOrWhiteSpace(error) ? "LEO ACCESS package manifest is unavailable." : error });
         }
 
         return Ok(manifest);
@@ -180,7 +180,7 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
             Id = Guid.NewGuid(),
             EventType = "ControllerPackageDownloaded",
             ActorEmail = "public-controller-download",
-            Summary = $"Downloaded standalone Windows Controller setup package{(manifest is not null ? $" (v{manifest.Version})" : string.Empty)}.",
+            Summary = $"Downloaded standalone Windows LEO ACCESS setup package{(manifest is not null ? $" (v{manifest.Version})" : string.Empty)}.",
             OccurredAt = DateTimeOffset.UtcNow
         });
         await _db.SaveChangesAsync(cancellationToken);
@@ -212,7 +212,7 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
         {
             if (requireStaged)
             {
-                errorMessage = "The Controller installer package has not been staged on this server yet.";
+                errorMessage = "The LEO ACCESS installer package has not been staged on this server yet.";
                 return false;
             }
 
@@ -222,7 +222,7 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
 
         if (!System.IO.File.Exists(manifestPath))
         {
-            errorMessage = "The staged Controller package is missing controller-package-manifest.json.";
+            errorMessage = "The staged LEO ACCESS package is missing controller-package-manifest.json.";
             return false;
         }
 
@@ -232,13 +232,13 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
         }
         catch
         {
-            errorMessage = "The Controller package manifest is malformed.";
+            errorMessage = "The LEO ACCESS package manifest is malformed.";
             return false;
         }
 
         if (manifest is null || manifest.Files is null || manifest.Files.Count == 0)
         {
-            errorMessage = "The Controller package manifest contains no verifiable files.";
+            errorMessage = "The LEO ACCESS package manifest contains no verifiable files.";
             return false;
         }
 
@@ -296,7 +296,7 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
                 var (sigAllowed, sigFailure) = AuthenticodePolicyEvaluator.Evaluate(sig, sigPolicy);
                 if (!sigAllowed)
                 {
-                    errorMessage = $"Controller executable '{entry.RelativePath}' failed signature policy: {sigFailure}";
+                    errorMessage = $"LEO ACCESS executable '{entry.RelativePath}' failed signature policy: {sigFailure}";
                     return false;
                 }
             }

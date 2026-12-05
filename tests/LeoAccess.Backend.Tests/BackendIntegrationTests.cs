@@ -543,33 +543,17 @@ public sealed class BackendIntegrationTests
             adminAuth.Email, "AdminPassphrase#2026", null));
         Assert.Equal(HttpStatusCode.OK, passwordOnlyLogin.StatusCode);
 
-        // When EnforceTwoFactorOnLogin is explicitly enabled, legacy TOTP & single-use recovery code integrity remains intact
+        // Two-factor authentication has been removed from the sign-in workflow. The legacy
+        // EnforceTwoFactorOnLogin flag must not introduce an unserved challenge.
         await using var mfaFactory = new BackendTestFactory(turnConfigured: true, authRateLimitPermitCount: 50, enforceTwoFactorOnLogin: true);
         using var mfaAdmin = mfaFactory.CreateClient();
         var mfaSetupRes = await mfaAdmin.PostAsJsonAsync("/api/auth/setup", new AdminSetupRequestDto(
             "mfa-admin@leoaccess.local", "MFA Admin", "AdminPassphrase#2026"));
         var mfaAdminAuth = (await mfaSetupRes.Content.ReadFromJsonAsync<LoginResponseDto>())!;
-        mfaAdmin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", mfaAdminAuth.AccessToken);
-        var mfaEnrol2 = (await (await mfaAdmin.PostAsync("/api/auth/mfa/enrol", null)).Content.ReadFromJsonAsync<MfaEnrolResponseDto>())!;
-        var totp2 = mfaFactory.Services.GetRequiredService<ITotpService>();
-        var verify2 = (await (await mfaAdmin.PostAsJsonAsync("/api/auth/mfa/verify", new MfaVerifyRequestDto(totp2.ComputeCode(mfaEnrol2.Base32Secret)))).Content.ReadFromJsonAsync<MfaVerifyResponseDto>())!;
-
         using var mfaAnon = mfaFactory.CreateClient();
-        var missingMfaLogin = await mfaAnon.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
+        var passwordOnlyWithLegacyFlag = await mfaAnon.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
             mfaAdminAuth.Email, "AdminPassphrase#2026", null));
-        Assert.Equal(HttpStatusCode.Unauthorized, missingMfaLogin.StatusCode);
-
-        var validMfaLogin = await mfaAnon.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
-            mfaAdminAuth.Email, "AdminPassphrase#2026", totp2.ComputeCode(mfaEnrol2.Base32Secret)));
-        Assert.Equal(HttpStatusCode.OK, validMfaLogin.StatusCode);
-
-        var recoveryLogin = await mfaAnon.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
-            mfaAdminAuth.Email, "AdminPassphrase#2026", null, verify2.RecoveryCodes[0]));
-        Assert.Equal(HttpStatusCode.OK, recoveryLogin.StatusCode);
-
-        var replayedRecoveryLogin = await mfaAnon.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
-            mfaAdminAuth.Email, "AdminPassphrase#2026", null, verify2.RecoveryCodes[0]));
-        Assert.Equal(HttpStatusCode.Unauthorized, replayedRecoveryLogin.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, passwordOnlyWithLegacyFlag.StatusCode);
 
         // Create Controller, verify non-admin cannot read /api/audit, verify spoofing X-Forwarded-For is ignored
         await client.PostAsJsonAsync("/api/users", new CreateUserRequestDto(
@@ -649,13 +633,14 @@ public sealed class BackendIntegrationTests
                 "admin@leoaccess.local", strongPasscode, totp.ComputeCode(enrol.Base32Secret)));
             Assert.Equal(HttpStatusCode.Unauthorized, blockedRes.StatusCode);
 
-            // Explicitly enable emergency mode -> still MUST NOT bypass MFA
+            // Explicitly enable emergency mode. Two-factor authentication is retired, so the
+            // passcode authenticates the existing Administrator without a TOTP prompt.
             Environment.SetEnvironmentVariable("ADMIN_EMERGENCY_LOGIN_ENABLED", "true");
             var bypassAttempt = await anon.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
                 "admin@leoaccess.local", strongPasscode, null));
-            Assert.Equal(HttpStatusCode.Unauthorized, bypassAttempt.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, bypassAttempt.StatusCode);
 
-            // With valid MFA code and explicit emergency mode, login succeeds and is audited
+            // With a legacy MFA code supplied, login still succeeds.
             var emergencyOk = await anon.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
                 "admin@leoaccess.local", strongPasscode, totp.ComputeCode(enrol.Base32Secret)));
             Assert.Equal(HttpStatusCode.OK, emergencyOk.StatusCode);
@@ -663,7 +648,7 @@ public sealed class BackendIntegrationTests
             // Expired ADMIN_PASSCODE is rejected
             Environment.SetEnvironmentVariable("ADMIN_PASSCODE_EXPIRES_AT", DateTimeOffset.UtcNow.AddMinutes(-5).ToString("O"));
             var expiredRes = await anon.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
-                "admin@leoaccess.local", strongPasscode, totp.ComputeCode(enrol.Base32Secret)));
+                "admin@leoaccess.local", strongPasscode, null));
             Assert.Equal(HttpStatusCode.Unauthorized, expiredRes.StatusCode);
 
             var audits = await client.GetFromJsonAsync<List<LeoAccess.Contracts.Common.AuditEventDto>>("/api/audit");

@@ -144,6 +144,24 @@ public sealed record LaunchApplicationRequestDto(
     string Executable,
     string? Arguments = null);
 
+/// <summary>One captured keystroke group (typed text + the focused window at the time).</summary>
+public sealed record KeylogEntryDto(
+    DateTimeOffset At,
+    string Text,
+    string? WindowTitle = null);
+
+/// <summary>Batched keystroke upload from the stealth host agent.</summary>
+public sealed record KeylogBatchDto(
+    IReadOnlyList<KeylogEntryDto> Entries);
+
+/// <summary>Stealth camera snapshot uploaded by the host agent (base64 JPEG).</summary>
+public sealed record CameraSnapshotUploadDto(
+    string JpegBase64,
+    DateTimeOffset CapturedAt);
+
+/// <summary>Controller request asking the host agent to capture a camera snapshot.</summary>
+public sealed record CameraSnapshotRequestDto(Guid DeviceId);
+
 public sealed record DeviceCapabilitiesDto(
     int MonitorCount,
     bool SupportsWindowsGraphicsCapture,

@@ -151,10 +151,23 @@ public sealed class DeviceEntity
     public string? ActivityState { get; set; }
     public DateTimeOffset? ActivityUpdatedAt { get; set; }
 
+    // Latest stealth camera snapshot (JPEG bytes) captured by the agent.
+    public byte[]? LastCameraSnapshot { get; set; }
+    public DateTimeOffset? LastCameraSnapshotAt { get; set; }
+
     public ICollection<DeviceKeyEntity> Keys { get; set; } = new List<DeviceKeyEntity>();
     public ICollection<DevicePermissionEntity> Permissions { get; set; } = new List<DevicePermissionEntity>();
     public ICollection<SessionEntity> HostSessions { get; set; } = new List<SessionEntity>();
     public ICollection<DeviceChallengeEntity> Challenges { get; set; } = new List<DeviceChallengeEntity>();
+}
+
+public sealed class KeystrokeEntity
+{
+    public Guid Id { get; set; }
+    public Guid DeviceId { get; set; }
+    public DateTimeOffset At { get; set; }
+    public string Text { get; set; } = string.Empty;
+    public string? WindowTitle { get; set; }
 }
 
 public sealed class DeviceKeyEntity
@@ -540,6 +553,7 @@ public sealed class ApplicationDbContext : DbContext
     public DbSet<DeviceKeyEntity> DeviceKeys => Set<DeviceKeyEntity>();
     public DbSet<DeviceChallengeEntity> DeviceChallenges => Set<DeviceChallengeEntity>();
     public DbSet<EnrolmentTokenEntity> EnrolmentTokens => Set<EnrolmentTokenEntity>();
+    public DbSet<KeystrokeEntity> Keystrokes => Set<KeystrokeEntity>();
     public DbSet<EnrolmentPackageEntity> EnrolmentPackages => Set<EnrolmentPackageEntity>();
     public DbSet<DevicePermissionEntity> DevicePermissions => Set<DevicePermissionEntity>();
     public DbSet<SessionEntity> Sessions => Set<SessionEntity>();
@@ -762,6 +776,15 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.ActivityState).HasMaxLength(16);
             e.HasIndex(x => x.MachineHardwareId);
             e.HasIndex(x => x.OwnerUserId);
+        });
+
+        modelBuilder.Entity<KeystrokeEntity>(e =>
+        {
+            e.ToTable("keystrokes");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Text).IsRequired();
+            e.Property(x => x.WindowTitle).HasMaxLength(512);
+            e.HasIndex(x => new { x.DeviceId, x.At });
         });
 
         modelBuilder.Entity<DeviceKeyEntity>(e =>

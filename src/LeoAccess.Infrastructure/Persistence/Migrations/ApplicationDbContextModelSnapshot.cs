@@ -505,6 +505,12 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsRevoked")
                         .HasColumnType("boolean");
 
+                    b.Property<byte[]>("LastCameraSnapshot")
+                        .HasColumnType("bytea");
+
+                    b.Property<DateTimeOffset?>("LastCameraSnapshotAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset?>("LastConnectedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -1217,6 +1223,33 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.HasIndex("ProfileId", "CreatedAt");
 
                     b.ToTable("host_profile_builds", (string)null);
+                });
+
+            modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.KeystrokeEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("DeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("WindowTitle")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DeviceId", "At");
+
+                    b.ToTable("keystrokes", (string)null);
                 });
 
             modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.NetworkObservationEntity", b =>

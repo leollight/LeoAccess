@@ -19,6 +19,7 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
+    <PackageReference Include="SIPSorcery" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\LeoAccess.Contracts\LeoAccess.Contracts.csproj" />

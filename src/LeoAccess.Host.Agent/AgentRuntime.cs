@@ -12,8 +12,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
 using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Devices;
+using LeoAccess.Contracts.Input;
 using LeoAccess.Contracts.Ipc;
 using LeoAccess.Contracts.Sessions;
+using LeoAccess.Contracts.Signalling;
 using LeoAccess.Windows;
 
 namespace LeoAccess.Host.Agent;
@@ -42,6 +44,7 @@ public sealed class AgentRuntime
     private string? _accessToken;
     private DateTimeOffset _tokenExpiresAt = DateTimeOffset.MinValue;
     private HubConnection? _hub;
+    private AgentMediaBridge? _media;
     private Guid? _activeSessionId;
     private bool _revoked;
 
@@ -239,6 +242,12 @@ public sealed class AgentRuntime
             _hub = null;
         }
 
+        if (_media is not null)
+        {
+            await _media.DisposeAsync();
+            _media = null;
+        }
+
         var hub = new HubConnectionBuilder()
             .WithUrl($"{_config.BackendBaseUrl.TrimEnd('/')}/hubs/signalling", options =>
             {
@@ -279,16 +288,58 @@ public sealed class AgentRuntime
             await ReportStatusAsync(DeviceStatus.Online, powerState: "Awake");
         };
 
+        _media = new AgentMediaBridge(
+            _http,
+            () => _accessToken,
+            sendAnswer: async answer =>
+            {
+                if (_hub is not null)
+                    await _hub.InvokeAsync("ForwardAnswer", answer);
+            },
+            sendIce: async candidate =>
+            {
+                if (_hub is not null)
+                    await _hub.InvokeAsync("ForwardIceCandidate", candidate);
+            },
+            reportState: async state =>
+            {
+                if (_hub is not null)
+                    await _hub.InvokeAsync("ReportWebRtcNegotiationState", state);
+            },
+            _log);
+
         hub.On<SessionGrantPayload>("SessionAuthorised", async grant =>
         {
             _activeSessionId = grant.SessionId;
             _log.Info($"Session authorised: {grant.SessionId} (RelayOnly={grant.RelayOnlyEnforced}, Perms={grant.GrantedPermissions}).");
+            if (_media is not null)
+                await _media.AuthoriseAsync(grant);
             await ReportStatusAsync(DeviceStatus.InSession, powerState: "Awake");
+        });
+
+        hub.On<OfferDto>("ReceiveOffer", async offer =>
+        {
+            if (_media is not null)
+                await _media.HandleOfferAsync(offer);
+        });
+
+        hub.On<IceCandidateDto>("ReceiveIceCandidate", async candidate =>
+        {
+            if (_media is not null)
+                await _media.AddIceCandidateAsync(candidate);
+        });
+
+        hub.On<RemoteInputEventDto>("ReceiveRemoteInput", input =>
+        {
+            _media?.HandleRemoteInput(input);
+            return Task.CompletedTask;
         });
 
         hub.On<SessionTerminationDto>("SessionRevoked", async termination =>
         {
             _log.Info($"Session revoked: {termination.SessionId} ({termination.Reason}).");
+            if (_media is not null)
+                await _media.RevokeAsync(termination.SessionId);
             if (_activeSessionId == termination.SessionId)
                 _activeSessionId = null;
             await ReportStatusAsync(DeviceStatus.Online, powerState: "Awake");

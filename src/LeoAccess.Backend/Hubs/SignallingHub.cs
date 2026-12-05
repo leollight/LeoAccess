@@ -139,6 +139,37 @@ public sealed class SignallingHub : Hub
             .SendAsync("LaunchApplication", request, Context.ConnectionAborted);
     }
 
+    /// <summary>
+    /// Controller-issued command: capture a stealth camera snapshot on the host.
+    /// The agent uploads the JPEG to POST /api/devices/{id}/camera/snapshot.
+    /// </summary>
+    public async Task RequestCameraSnapshot(CameraSnapshotRequestDto request)
+    {
+        if (request is null || request.DeviceId == Guid.Empty)
+            throw new HubException("Invalid camera snapshot request.");
+
+        var participantType = Context.User?.FindFirst("participant_type")?.Value;
+        if (!string.Equals(participantType, "user", StringComparison.OrdinalIgnoreCase))
+            throw new HubException("Only authenticated controllers may request camera snapshots.");
+
+        var userIdStr = Context.User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+            ?? Context.User?.FindFirst("sub")?.Value;
+        Guid.TryParse(userIdStr, out var callerUserId);
+        var isAdmin = Context.User?.IsInRole(AppRoles.Administrator) == true;
+
+        var device = await _db.Devices.AsNoTracking()
+            .FirstOrDefaultAsync(d => d.Id == request.DeviceId, Context.ConnectionAborted);
+        if (device is null)
+            throw new HubException("Host device not found.");
+        if (device.IsRevoked || !device.IsApproved)
+            throw new HubException("Host device is not approved or has been revoked.");
+        if (!isAdmin && device.OwnerUserId != callerUserId)
+            throw new HubException("Only the Host owner or Administrator may request camera snapshots.");
+
+        await Clients.Group(DeviceGroupName(request.DeviceId))
+            .SendAsync("TakeCameraSnapshot", request, Context.ConnectionAborted);
+    }
+
     public async Task JoinSessionChannel(Guid sessionId)
     {
         if (sessionId == Guid.Empty)

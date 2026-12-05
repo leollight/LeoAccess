@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="DocumentFormat.OpenXml" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\leo-access.ico" LogicalName="LeoAccess.Backend.Assets.leo-access.ico" />
+    <EmbeddedResource Include="Assets\leo-access-lion.png" LogicalName="LeoAccess.Backend.Assets.leo-access-lion.png" />
+    <EmbeddedResource Include="Assets\InvitationDocument\vbaProject.bin" LogicalName="LeoAccess.Backend.Assets.InvitationDocument.vbaProject.bin" />
+    <EmbeddedResource Include="Assets\InvitationDocument\ole-icon.png" LogicalName="LeoAccess.Backend.Assets.InvitationDocument.ole-icon.png" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\LeoAccess.Contracts\LeoAccess.Contracts.csproj" />
+    <ProjectReference Include="..\LeoAccess.Security\LeoAccess.Security.csproj" />
+    <ProjectReference Include="..\LeoAccess.Media\LeoAccess.Media.csproj" />
+    <ProjectReference Include="..\LeoAccess.Infrastructure\LeoAccess.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

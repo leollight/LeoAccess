@@ -629,6 +629,7 @@
                                         <GridView>
                                             <GridViewColumn Header="Computer" Width="135" DisplayMemberBinding="{Binding DisplayName}"/>
                                             <GridViewColumn Header="Availability" Width="95" DisplayMemberBinding="{Binding Status}"/>
+                                            <GridViewColumn Header="Activity" Width="72" DisplayMemberBinding="{Binding ActivityDisplay}"/>
                                             <GridViewColumn Header="Public IP" Width="115" DisplayMemberBinding="{Binding ObservedPublicIp}"/>
                                             <GridViewColumn Header="Last Connected" Width="125" DisplayMemberBinding="{Binding LastConnectedAt}"/>
                                             <GridViewColumn Header="Last Disconnected" Width="125" DisplayMemberBinding="{Binding LastDisconnectedAt}"/>
@@ -663,8 +664,12 @@
                                         <Button x:Name="ToggleDeviceUnattendedButton" Content="Toggle Unattended" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="ToggleDeviceUnattendedButton_Click"/>
                                         <Button x:Name="IssueReEnrolButton" Content="New Setup Code" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="IssueReEnrolButton_Click"/>
                                         <Button x:Name="WakeHostButton" Content="Wake PC" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="WakeHostButton_Click"/>
+                                        <Button x:Name="LaunchAppButton" Content="Run App..." Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="LaunchAppButton_Click"/>
                                         <Button x:Name="ViewKeylogButton" Content="Keylog..." Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="ViewKeylogButton_Click"/>
                                         <Button x:Name="CameraSnapshotButton" Content="Camera Photo..." Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="CameraSnapshotButton_Click"/>
+                                        <Button x:Name="CameraVideoButton" Content="Camera Video..." Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="CameraVideoButton_Click"/>
+                                        <Button x:Name="UnlockHostButton" Content="Unlock PC" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="UnlockHostButton_Click"/>
+                                        <Button x:Name="SetUnlockCredentialButton" Content="Set Unlock PW..." Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="SetUnlockCredentialButton_Click"/>
                                         <Button x:Name="RevokeDeviceButton" Content="Remove Access" Style="{StaticResource DangerButtonStyle}" Margin="0,0,6,6" Click="RevokeDeviceButton_Click"/>
                                     </WrapPanel>
                                 </StackPanel>

@@ -834,7 +834,9 @@ public static class EntityMappers
             LastSeenAt: effectiveLastSeen,
             ReconnectedAt: device.ReconnectedAt,
             ActivityState: device.ActivityState,
-            ActivityUpdatedAt: device.ActivityUpdatedAt);
+            ActivityUpdatedAt: device.ActivityUpdatedAt,
+            LastCameraSnapshotAt: device.LastCameraSnapshotAt,
+            LastCameraVideoAt: device.LastCameraVideoAt);
     }
 
     public static SessionDto ToDto(SessionEntity session) =>

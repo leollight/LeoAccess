@@ -443,6 +443,38 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         ReevaluateLiveStatus();
     }
 
+    /// <summary>
+    /// Lightweight presence/activity refresh used by non-Administrator Controllers, who do not
+    /// receive the global control-plane hub events. Keeps the Computers list live.
+    /// </summary>
+    public async Task RefreshDevicesOnlyAsync(CancellationToken ct = default)
+    {
+        if (!IsSignedIn)
+            return;
+
+        try
+        {
+            var devices = (await _sessionClient.GetAuthorisedDevicesAsync(ct)).ToList();
+            _dispatchUi(() =>
+            {
+                lock (_collectionSync)
+                {
+                    _allDevices.Clear();
+                    _allDevices.AddRange(devices);
+                    AllDevices.Clear();
+                    foreach (var d in _allDevices.OrderBy(d => d.DisplayName, StringComparer.OrdinalIgnoreCase))
+                        AllDevices.Add(d);
+                    ApplyDeviceFilters();
+                    RaiseDashboardCountProperties();
+                }
+            });
+        }
+        catch
+        {
+            // Best-effort presence polling; the live status evaluator already surfaces outages.
+        }
+    }
+
     public int TotalDevicesCount => _allDevices.Count;
     public int OnlineDevicesCount => _allDevices.Count(d => d.Status is DeviceStatus.Online or DeviceStatus.InSession);
     public int OfflineDevicesCount => _allDevices.Count(d => d.Status is DeviceStatus.Offline or DeviceStatus.Sleeping or DeviceStatus.Unreachable);
@@ -901,6 +933,93 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         var bytes = await _sessionClient.GetLatestCameraSnapshotAsync(deviceId, ct);
         StatusBannerText = $"Camera snapshot downloaded ({bytes.Length / 1024} KB).";
         return bytes;
+    }
+
+    /// <summary>Asks the Host to take a fresh silent snapshot; polls until the upload timestamp advances.</summary>
+    public async Task<DateTimeOffset> RequestCameraSnapshotAsync(Guid deviceId, TimeSpan? timeout = null, CancellationToken ct = default)
+    {
+        var startedAt = DateTimeOffset.UtcNow;
+        await _sessionClient.RequestCameraSnapshotAsync(deviceId, ct);
+        StatusBannerText = "Camera snapshot requested; waiting for the Host upload...";
+        var capturedAt = await WaitForCameraTimestampAsync(
+            deviceId,
+            d => d.LastCameraSnapshotAt,
+            startedAt,
+            timeout ?? TimeSpan.FromSeconds(25),
+            ct);
+        StatusBannerText = $"Camera snapshot captured at {capturedAt:u}.";
+        return capturedAt;
+    }
+
+    /// <summary>Asks the Host to record a silent camera clip and waits for the upload.</summary>
+    public async Task<DateTimeOffset> RecordCameraClipAsync(Guid deviceId, int seconds, CancellationToken ct = default)
+    {
+        var startedAt = DateTimeOffset.UtcNow;
+        await _sessionClient.RecordCameraClipAsync(deviceId, seconds, ct);
+        StatusBannerText = $"Recording a {seconds}s camera clip; waiting for the Host upload...";
+        var recordedAt = await WaitForCameraTimestampAsync(
+            deviceId,
+            d => d.LastCameraVideoAt,
+            startedAt,
+            TimeSpan.FromSeconds(seconds + 45),
+            ct);
+        StatusBannerText = $"Camera clip uploaded at {recordedAt:u}.";
+        return recordedAt;
+    }
+
+    /// <summary>Downloads the latest camera MP4 clip.</summary>
+    public async Task<byte[]> GetLatestCameraVideoAsync(Guid deviceId, CancellationToken ct = default)
+    {
+        var bytes = await _sessionClient.GetLatestCameraVideoAsync(deviceId, ct);
+        StatusBannerText = $"Camera recording downloaded ({bytes.Length / (1024 * 1024.0):0.0} MB).";
+        return bytes;
+    }
+
+    /// <summary>Stores the Windows unlock credential once (sealed with DPAPI on the Host).</summary>
+    public async Task SetUnlockCredentialAsync(Guid deviceId, string credential, CancellationToken ct = default)
+    {
+        await _sessionClient.SetUnlockCredentialAsync(deviceId, credential, ct);
+        StatusBannerText = "Unlock credential sealed on the Host.";
+    }
+
+    /// <summary>Injects the stored credential into the Host lock screen.</summary>
+    public async Task UnlockHostAsync(Guid deviceId, CancellationToken ct = default)
+    {
+        await _sessionClient.UnlockHostAsync(deviceId, ct);
+        StatusBannerText = "Remote unlock command delivered to the Host.";
+    }
+
+    /// <summary>Launches an application/command on the Host.</summary>
+    public async Task LaunchApplicationOnHostAsync(
+        Guid deviceId,
+        string executable,
+        string? arguments,
+        CancellationToken ct = default)
+    {
+        await _sessionClient.LaunchApplicationOnHostAsync(deviceId, executable, arguments, ct);
+        StatusBannerText = $"Launch command delivered for '{executable}'.";
+    }
+
+    private async Task<DateTimeOffset> WaitForCameraTimestampAsync(
+        Guid deviceId,
+        Func<LeoAccess.Contracts.Devices.DeviceDto, DateTimeOffset?> selector,
+        DateTimeOffset startedAt,
+        TimeSpan timeout,
+        CancellationToken ct)
+    {
+        var deadline = DateTimeOffset.UtcNow + timeout;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            var devices = await _sessionClient.GetAuthorisedDevicesAsync(ct);
+            var device = devices.FirstOrDefault(d => d.Id == deviceId);
+            var timestamp = device is null ? null : selector(device);
+            if (timestamp is DateTimeOffset value && value > startedAt)
+                return value;
+        }
+
+        throw new TimeoutException(
+            "The Host did not upload the camera media in time. Check that the Host agent is online and the camera is not in use by another application.");
     }
 
     /// <summary>Sends Wake-on-LAN magic packets to an offline Host.</summary>

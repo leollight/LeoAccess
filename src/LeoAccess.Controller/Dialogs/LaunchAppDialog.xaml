@@ -1,0 +1,28 @@
+<Window x:Class="LeoAccess.Controller.Dialogs.LaunchAppDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Run on Host"
+        Width="520"
+        SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        Background="{DynamicResource AppBackgroundBrush}">
+    <StackPanel Margin="18">
+        <TextBlock Text="Launch an application or command in the Host session" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+        <TextBlock Margin="0,6,0,12" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"
+                   Text="The command runs in the logged-in Host user's interactive desktop, exactly as if that user launched it."/>
+
+        <TextBlock Text="Executable or document" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+        <TextBox x:Name="ExecutableBox" Margin="0,4,0,10" Text="notepad.exe"/>
+
+        <TextBlock Text="Arguments (optional)" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+        <TextBox x:Name="ArgumentsBox" Margin="0,4,0,10"/>
+
+        <TextBlock x:Name="ErrorText" Foreground="#DC2626" FontSize="11" Visibility="Collapsed" Margin="0,0,0,8" TextWrapping="Wrap"/>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="Cancel" Padding="14,5" Margin="0,0,8,0" IsCancel="True" Click="CancelButton_Click"/>
+            <Button Content="Run on Host" Padding="14,5" Background="#2563EB" Foreground="White" FontWeight="SemiBold" IsDefault="True" Click="ConfirmButton_Click"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

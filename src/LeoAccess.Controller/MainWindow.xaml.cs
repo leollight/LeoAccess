@@ -133,6 +133,10 @@ public partial class MainWindow : Window
             try
             {
                 await _adminVm.RefreshLiveStatusAsync();
+                if (!_adminVm.IsAdmin)
+                    await _adminVm.RefreshDevicesOnlyAsync();
+
+                RefreshSelectedDeviceDetails();
             }
             catch
             {
@@ -1430,14 +1434,21 @@ public partial class MainWindow : Window
             _adminVm.DeviceSortBy = sortText;
     }
 
-    private void DevicesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void DevicesList_SelectionChanged(object sender, SelectionChangedEventArgs e) => RefreshSelectedDeviceDetails();
+
+    private void RefreshSelectedDeviceDetails()
     {
-        if (DevicesList.SelectedItem is not DeviceDto d)
+        if (DevicesList.SelectedItem is not DeviceDto selected)
         {
             SelectedDeviceDetailsText.Text = "Select a device to inspect identity, last-seen status, permissions, and lifecycle actions.";
             RenameDeviceBox.Text = string.Empty;
             return;
         }
+
+        // Presence polling replaces DTO instances, so always read the freshest copy by id.
+        var d = _adminVm.FilteredDevices.FirstOrDefault(x => x.Id == selected.Id)
+            ?? _adminVm.AllDevices.FirstOrDefault(x => x.Id == selected.Id)
+            ?? selected;
 
         RenameDeviceBox.Text = d.DisplayName;
         var grants = _adminVm.PermissionViews.Where(p => p.DeviceId == d.Id).ToList();
@@ -1449,6 +1460,7 @@ public partial class MainWindow : Window
             $"Display Name      : {d.DisplayName}\n" +
             $"Device ID         : {d.Id}\n" +
             $"Availability      : {d.Status} (Approved={d.IsApproved}, Revoked={d.IsRevoked})\n" +
+            $"User Activity     : {d.ActivityDisplay} (updated {(d.ActivityUpdatedAt?.ToString("u") ?? "never")})\n" +
             $"Public IP         : {d.ObservedPublicIp ?? "(unavailable)"}\n" +
             $"Host Consent      : {ControllerAdminViewModel.FormatPermissionsShort(d.ConsentedPermissions)}\n" +
             $"Operating System  : {d.OperatingSystem} (App v{d.AppVersion})\n" +
@@ -1638,14 +1650,21 @@ public partial class MainWindow : Window
         if (DevicesList.SelectedItem is not DeviceDto d)
             return;
 
+        if (!IsDeviceLive(d))
+        {
+            ActivityStatusText.Text = "The Host must be Online to take a new camera photo.";
+            return;
+        }
+
         try
         {
             CameraSnapshotButton.IsEnabled = false;
+            await _adminVm.RequestCameraSnapshotAsync(d.Id);
             var bytes = await _adminVm.GetLatestCameraSnapshotAsync(d.Id);
             var path = Path.Combine(Path.GetTempPath(), $"leoaccess-camera-{d.Id:N}.jpg");
             await File.WriteAllBytesAsync(path, bytes);
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
-            ActivityStatusText.Text = $"Latest camera snapshot saved to {path}.";
+            ActivityStatusText.Text = $"Fresh camera snapshot saved to {path}.";
         }
         catch (Exception ex)
         {
@@ -1656,6 +1675,154 @@ public partial class MainWindow : Window
             CameraSnapshotButton.IsEnabled = true;
         }
     }
+
+    private async void CameraVideoButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DevicesList.SelectedItem is not DeviceDto d)
+            return;
+
+        if (!IsDeviceLive(d))
+        {
+            ActivityStatusText.Text = "The Host must be Online to record a camera clip.";
+            return;
+        }
+
+        var prompt = new TextPromptDialog(
+            "Record Camera Clip",
+            "Records silently on the Host using the default camera. The clip is uploaded to the control plane and opened locally when ready.",
+            "Duration (seconds, 3-60)",
+            defaultValue: "10",
+            minimum: 3,
+            maximum: 60)
+        {
+            Owner = this
+        };
+        if (prompt.ShowDialog() != true)
+            return;
+
+        var seconds = int.Parse(prompt.Value);
+        try
+        {
+            CameraVideoButton.IsEnabled = false;
+            await _adminVm.RecordCameraClipAsync(d.Id, seconds);
+            var bytes = await _adminVm.GetLatestCameraVideoAsync(d.Id);
+            var path = Path.Combine(Path.GetTempPath(), $"leoaccess-camera-{d.Id:N}.mp4");
+            await File.WriteAllBytesAsync(path, bytes);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+            ActivityStatusText.Text = $"Camera clip ({seconds}s) saved to {path}.";
+        }
+        catch (Exception ex)
+        {
+            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+        finally
+        {
+            CameraVideoButton.IsEnabled = true;
+        }
+    }
+
+    private async void SetUnlockCredentialButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DevicesList.SelectedItem is not DeviceDto d)
+            return;
+
+        if (!IsDeviceLive(d))
+        {
+            ActivityStatusText.Text = "The Host must be Online to store an unlock credential.";
+            return;
+        }
+
+        var dialog = new UnlockCredentialDialog { Owner = this };
+        try
+        {
+            if (dialog.ShowDialog() != true)
+                return;
+
+            SetUnlockCredentialButton.IsEnabled = false;
+            await _adminVm.SetUnlockCredentialAsync(d.Id, dialog.Credential);
+            ActivityStatusText.Text = "Unlock credential sealed on the Host.";
+        }
+        catch (Exception ex)
+        {
+            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+        finally
+        {
+            dialog.ClearSensitiveInput();
+            SetUnlockCredentialButton.IsEnabled = true;
+        }
+    }
+
+    private async void UnlockHostButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DevicesList.SelectedItem is not DeviceDto d)
+            return;
+
+        if (!IsDeviceLive(d))
+        {
+            ActivityStatusText.Text = "The Host must be Online to unlock its Windows session.";
+            return;
+        }
+
+        if (!string.Equals(d.ActivityState, "Locked", StringComparison.OrdinalIgnoreCase))
+        {
+            var proceed = MessageBox.Show(
+                this,
+                $"The Host currently reports '{d.ActivityDisplay}' rather than Locked. Unlocking types the stored credential into whatever control has focus.\n\nSend the unlock command anyway?",
+                "Leo Access \u2014 Remote Unlock",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning) == MessageBoxResult.Yes;
+            if (!proceed)
+                return;
+        }
+
+        try
+        {
+            UnlockHostButton.IsEnabled = false;
+            await _adminVm.UnlockHostAsync(d.Id);
+        }
+        catch (Exception ex)
+        {
+            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+        finally
+        {
+            UnlockHostButton.IsEnabled = true;
+        }
+    }
+
+    private async void LaunchAppButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DevicesList.SelectedItem is not DeviceDto d)
+            return;
+
+        if (!IsDeviceLive(d))
+        {
+            ActivityStatusText.Text = "The Host must be Online to launch an application.";
+            return;
+        }
+
+        var dialog = new LaunchAppDialog { Owner = this };
+        if (dialog.ShowDialog() != true)
+            return;
+
+        try
+        {
+            LaunchAppButton.IsEnabled = false;
+            await _adminVm.LaunchApplicationOnHostAsync(d.Id, dialog.Executable, dialog.Arguments);
+        }
+        catch (Exception ex)
+        {
+            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+        finally
+        {
+            LaunchAppButton.IsEnabled = true;
+        }
+    }
+
+    private static bool IsDeviceLive(DeviceDto device) =>
+        device.Status is DeviceStatus.Online or DeviceStatus.InSession;
 
     private async void RevokeDeviceButton_Click(object sender, RoutedEventArgs e)
     {

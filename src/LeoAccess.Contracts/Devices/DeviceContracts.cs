@@ -32,7 +32,20 @@ public sealed record DeviceDto(
     DateTimeOffset? LastSeenAt = null,
     DateTimeOffset? ReconnectedAt = null,
     string? ActivityState = null,
-    DateTimeOffset? ActivityUpdatedAt = null);
+    DateTimeOffset? ActivityUpdatedAt = null,
+    DateTimeOffset? LastCameraSnapshotAt = null,
+    DateTimeOffset? LastCameraVideoAt = null)
+{
+    /// <summary>Friendly label for the controller Computers list (never serialized).</summary>
+    [JsonIgnore]
+    public string ActivityDisplay => ActivityState?.Trim() switch
+    {
+        "Active" => "Active",
+        "Idle" => "Idle",
+        "Locked" => "Locked",
+        _ => "Unknown"
+    };
+}
 
 public sealed record DeviceRegistrationDto(
     string DisplayName,

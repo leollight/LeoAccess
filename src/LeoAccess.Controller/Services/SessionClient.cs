@@ -73,6 +73,8 @@ public sealed class SessionClient : IAsyncDisposable
     };
 
     private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(20) };
+    // Media downloads (20 MB MP4 clips) need a much longer timeout than JSON control calls.
+    private readonly HttpClient _mediaHttpClient = new() { Timeout = TimeSpan.FromMinutes(10) };
     private readonly ControllerConfigStore _configStore;
     private readonly TimeSpan[]? _hubReconnectDelays;
     private readonly ReconnectBackoffPolicy _recoveryBackoff;
@@ -727,10 +729,10 @@ public sealed class SessionClient : IAsyncDisposable
         int limit = 500,
         CancellationToken ct = default)
     {
-        EnsureAuthenticated();
-        using var req = new HttpRequestMessage(HttpMethod.Get, $"{_backendBaseUrl}/api/devices/{deviceId}/keystrokes?limit={Math.Clamp(limit, 1, 2000)}");
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
-        using var res = await _httpClient.SendAsync(req, ct);
+        using var res = await SendAuthorizedAsync(
+            HttpMethod.Get,
+            $"{_backendBaseUrl}/api/devices/{deviceId}/keystrokes?limit={Math.Clamp(limit, 1, 2000)}",
+            ct);
         if (!res.IsSuccessStatusCode)
         {
             var err = await res.Content.ReadAsStringAsync(ct);
@@ -741,13 +743,66 @@ public sealed class SessionClient : IAsyncDisposable
             ?? new List<LeoAccess.Contracts.Devices.KeylogEntryDto>();
     }
 
+    /// <summary>Asks the live Host agent to take a fresh, silent camera snapshot.</summary>
+    public Task RequestCameraSnapshotAsync(Guid deviceId, CancellationToken ct = default) =>
+        InvokeDeviceCommandAsync("RequestCameraSnapshot", new CameraSnapshotRequestDto(deviceId), ct);
+
+    /// <summary>Asks the live Host agent to record a silent camera clip (3-60 seconds).</summary>
+    public Task RecordCameraClipAsync(Guid deviceId, int seconds = 10, CancellationToken ct = default) =>
+        InvokeDeviceCommandAsync(
+            "RecordCameraClip",
+            new RecordCameraClipRequestDto(deviceId, Math.Clamp(seconds, 3, 60)),
+            ct);
+
+    /// <summary>Seals the Windows unlock credential on the Host (DPAPI on the agent side).</summary>
+    public Task SetUnlockCredentialAsync(Guid deviceId, string credential, CancellationToken ct = default) =>
+        InvokeDeviceCommandAsync(
+            "SetUnlockCredential",
+            new SetUnlockCredentialRequestDto(deviceId, credential ?? string.Empty),
+            ct);
+
+    /// <summary>Injects the previously stored credential into the Host lock screen.</summary>
+    public Task UnlockHostAsync(Guid deviceId, CancellationToken ct = default) =>
+        InvokeDeviceCommandAsync("UnlockHost", new UnlockHostRequestDto(deviceId), ct);
+
+    /// <summary>Launches an application/command in the Host's interactive session.</summary>
+    public Task LaunchApplicationOnHostAsync(
+        Guid deviceId,
+        string executable,
+        string? arguments = null,
+        CancellationToken ct = default) =>
+        InvokeDeviceCommandAsync(
+            "LaunchApplicationOnHost",
+            new LaunchApplicationRequestDto(
+                deviceId,
+                executable?.Trim() ?? string.Empty,
+                string.IsNullOrWhiteSpace(arguments) ? null : arguments.Trim()),
+            ct);
+
+    /// <summary>Downloads the latest stealth camera recording (MP4) for a Host.</summary>
+    public async Task<byte[]> GetLatestCameraVideoAsync(Guid deviceId, CancellationToken ct = default)
+    {
+        using var res = await SendAuthorizedAsync(
+            HttpMethod.Get,
+            $"{_backendBaseUrl}/api/devices/{deviceId}/camera/video",
+            ct,
+            _mediaHttpClient);
+        if (!res.IsSuccessStatusCode)
+        {
+            var err = await res.Content.ReadAsStringAsync(ct);
+            throw CreateAuthException((int)res.StatusCode, err, "Could not download the latest camera recording");
+        }
+
+        return await res.Content.ReadAsByteArrayAsync(ct);
+    }
+
     /// <summary>Downloads the latest stealth camera snapshot (JPEG) for a Host.</summary>
     public async Task<byte[]> GetLatestCameraSnapshotAsync(Guid deviceId, CancellationToken ct = default)
     {
-        EnsureAuthenticated();
-        using var req = new HttpRequestMessage(HttpMethod.Get, $"{_backendBaseUrl}/api/devices/{deviceId}/camera/latest");
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
-        using var res = await _httpClient.SendAsync(req, ct);
+        using var res = await SendAuthorizedAsync(
+            HttpMethod.Get,
+            $"{_backendBaseUrl}/api/devices/{deviceId}/camera/latest",
+            ct);
         if (!res.IsSuccessStatusCode)
         {
             var err = await res.Content.ReadAsStringAsync(ct);
@@ -760,16 +815,66 @@ public sealed class SessionClient : IAsyncDisposable
     /// <summary>Sends Wake-on-LAN magic packets to the Host; returns the number dispatched.</summary>
     public async Task<int> WakeDeviceAsync(Guid deviceId, CancellationToken ct = default)
     {
-        EnsureAuthenticated();
-        using var req = new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/devices/{deviceId}/wake");
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
-        using var res = await _httpClient.SendAsync(req, ct);
+        using var res = await SendAuthorizedAsync(
+            HttpMethod.Post,
+            $"{_backendBaseUrl}/api/devices/{deviceId}/wake",
+            ct);
         var body = await res.Content.ReadAsStringAsync(ct);
         if (!res.IsSuccessStatusCode)
             throw CreateAuthException((int)res.StatusCode, body, "Could not send the wake packet");
 
         using var doc = System.Text.Json.JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
         return doc.RootElement.TryGetProperty("sent", out var sent) ? sent.GetInt32() : 0;
+    }
+
+    private async Task InvokeDeviceCommandAsync(string method, object payload, CancellationToken ct)
+    {
+        if (_hubConnection is null || _hubConnection.State != HubConnectionState.Connected)
+        {
+            throw new InvalidOperationException(
+                "The control connection to the Leo Access server is not ready yet. Wait for the connection indicator to go green and try again.");
+        }
+
+        await _hubConnection.InvokeAsync(method, payload, ct);
+    }
+
+    /// <summary>
+    /// Sends an authenticated REST request, refreshing the access token when it is close to expiry and
+    /// retrying once after a 401. Used by binary downloads and low-frequency commands that previously
+    /// failed outright once the one-hour access token expired.
+    /// </summary>
+    private async Task<HttpResponseMessage> SendAuthorizedAsync(
+        HttpMethod method,
+        string url,
+        CancellationToken ct,
+        HttpClient? client = null)
+    {
+        EnsureAuthenticated();
+        if (_auth!.ExpiresAt <= DateTimeOffset.UtcNow.AddMinutes(1)
+            && !string.IsNullOrWhiteSpace(_auth.RefreshToken))
+        {
+            await RefreshSessionAsync(ct);
+        }
+
+        async Task<HttpResponseMessage> SendOnceAsync()
+        {
+            using var request = new HttpRequestMessage(method, url);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+            return await (client ?? _httpClient)
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+                .ConfigureAwait(false);
+        }
+
+        var response = await SendOnceAsync();
+        if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized
+            && !string.IsNullOrWhiteSpace(_auth.RefreshToken))
+        {
+            response.Dispose();
+            await RefreshSessionAsync(ct);
+            response = await SendOnceAsync();
+        }
+
+        return response;
     }
 
     public async Task<byte[]> DownloadInvitationHandoffFileAsync(Guid invitationId, string rawToken, CancellationToken ct = default)
@@ -886,13 +991,25 @@ public sealed class SessionClient : IAsyncDisposable
     public async Task<LoginResponseDto> RefreshSessionAsync(CancellationToken ct = default)
     {
         EnsureAuthenticated();
-        var refreshToken = _auth!.RefreshToken;
-        if (string.IsNullOrWhiteSpace(refreshToken))
-            throw new InvalidOperationException("No refresh token is available for session renewal.");
+        var authAtEntry = _auth;
 
         await _refreshLock.WaitAsync(ct);
         try
         {
+            // Another caller may have already refreshed while we waited for the lock. Reusing our
+            // captured (now rotated) refresh token would trip the server's reuse detection and
+            // sign the whole session out, so return the fresh session instead.
+            if (!ReferenceEquals(_auth, authAtEntry)
+                && _auth is not null
+                && _auth.ExpiresAt > DateTimeOffset.UtcNow.AddMinutes(1))
+            {
+                return _auth;
+            }
+
+            var refreshToken = _auth!.RefreshToken;
+            if (string.IsNullOrWhiteSpace(refreshToken))
+                throw new InvalidOperationException("No refresh token is available for session renewal.");
+
             using var res = await _httpClient.PostAsJsonAsync(
                 $"{_backendBaseUrl}/api/auth/refresh",
                 new RefreshTokenRequestDto(refreshToken),
@@ -917,10 +1034,7 @@ public sealed class SessionClient : IAsyncDisposable
 
     public async Task<IReadOnlyList<DeviceDto>> GetAuthorisedDevicesAsync(CancellationToken ct = default)
     {
-        EnsureAuthenticated();
-        using var req = new HttpRequestMessage(HttpMethod.Get, $"{_backendBaseUrl}/api/devices");
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
-        using var res = await _httpClient.SendAsync(req, ct);
+        using var res = await SendAuthorizedAsync(HttpMethod.Get, $"{_backendBaseUrl}/api/devices", ct);
         res.EnsureSuccessStatusCode();
         return await res.Content.ReadFromJsonAsync<List<DeviceDto>>(JsonOptions, ct) ?? new List<DeviceDto>();
     }
@@ -2971,6 +3085,7 @@ public sealed class SessionClient : IAsyncDisposable
         if (_hubConnection is not null)
             await _hubConnection.DisposeAsync();
         _httpClient.Dispose();
+        _mediaHttpClient.Dispose();
         _refreshLock.Dispose();
         _webRtcSessionLock.Dispose();
         _recoveryLock.Dispose();

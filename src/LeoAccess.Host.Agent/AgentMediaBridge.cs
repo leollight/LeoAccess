@@ -9,6 +9,7 @@ using LeoAccess.Contracts.Ipc;
 using LeoAccess.Contracts.Sessions;
 using LeoAccess.Contracts.Signalling;
 using LeoAccess.Media;
+using LeoAccess.Media.Audio;
 using LeoAccess.Media.Input;
 using LeoAccess.Media.WebRtc;
 using LeoAccess.Media.Windows;
@@ -93,21 +94,47 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                 var relayOnly = string.Equals(iceConfig.IceTransportPolicy, "relay", StringComparison.OrdinalIgnoreCase);
                 var captureManager = new CaptureManager(CaptureManager.CreateDefaultWindowsProviders());
 
-                _session = new WebRtcHostMediaSession(
-                    offer.SessionId,
-                    iceConfig,
-                    relayOnly ? IceTransportPolicy.RelayOnly : IceTransportPolicy.All,
-                    new MediaQualityConfigDto(),
-                    new CaptureOptions(MonitorIndex: 0, TargetFps: 15, IncludeCursor: true),
-                    captureManager,
-                    sendAnswerAsync: (answer, _) => _sendAnswer(answer),
-                    sendIceCandidateAsync: (candidate, _) => _sendIce(candidate),
-                    reportStateAsync: (state, _) => _reportState(state),
-                    logInfo: message => _log.Info($"[WebRTC] {message}"),
-                    logWarning: message => _log.Warn($"[WebRTC] {message}"),
-                    grantedPermissions: _permissions);
+                IAudioCaptureSource? audioSource = null;
+                if (_permissions.HasFlag(DevicePermission.AudioAccess))
+                {
+                    try
+                    {
+                        audioSource = new WasapiLoopbackCaptureSource();
+                    }
+                    catch (Exception ex)
+                    {
+                        _log.Warn($"System audio capture is unavailable: {ex.Message}");
+                    }
+                }
 
-                _log.Info($"WebRTC session {offer.SessionId} created (relayOnly={relayOnly}).");
+                try
+                {
+                    _session = new WebRtcHostMediaSession(
+                        offer.SessionId,
+                        iceConfig,
+                        relayOnly ? IceTransportPolicy.RelayOnly : IceTransportPolicy.All,
+                        new MediaQualityConfigDto(),
+                        new CaptureOptions(MonitorIndex: 0, TargetFps: 15, IncludeCursor: true),
+                        captureManager,
+                        sendAnswerAsync: (answer, _) => _sendAnswer(answer),
+                        sendIceCandidateAsync: (candidate, _) => _sendIce(candidate),
+                        reportStateAsync: (state, _) => _reportState(state),
+                        logInfo: message => _log.Info($"[WebRTC] {message}"),
+                        logWarning: message => _log.Warn($"[WebRTC] {message}"),
+                        audioCaptureSource: audioSource,
+                        enableAudioTrack: audioSource is not null,
+                        grantedPermissions: _permissions);
+                }
+                catch
+                {
+                    if (audioSource is not null)
+                    {
+                        try { await audioSource.DisposeAsync(); } catch { }
+                    }
+                    throw;
+                }
+
+                _log.Info($"WebRTC session {offer.SessionId} created (relayOnly={relayOnly}, audio={audioSource is not null}).");
             }
 
             await _session.ApplyRemoteOfferAndCreateAnswerAsync(offer.Sdp);

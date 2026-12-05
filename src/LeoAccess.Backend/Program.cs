@@ -502,6 +502,31 @@ app.UseAuthorization();
 
 app.MapControllers();
 app.MapHub<SignallingHub>("/hubs/signalling");
+
+// Serve the React dashboard from wwwroot when present. API/hub routes keep their own 404s.
+app.UseDefaultFiles();
+app.UseStaticFiles();
+app.MapFallback(async context =>
+{
+    if (context.Request.Path.StartsWithSegments("/api")
+        || context.Request.Path.StartsWithSegments("/hubs"))
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        return;
+    }
+
+    var webRoot = app.Environment.WebRootPath ?? Path.Combine(app.Environment.ContentRootPath, "wwwroot");
+    var indexPath = Path.Combine(webRoot, "index.html");
+    if (!File.Exists(indexPath))
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        return;
+    }
+
+    context.Response.ContentType = "text/html; charset=utf-8";
+    await context.Response.SendFileAsync(indexPath);
+});
+
 app.Run();
 
 public partial class Program;

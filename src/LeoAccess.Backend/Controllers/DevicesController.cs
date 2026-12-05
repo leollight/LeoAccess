@@ -1355,7 +1355,14 @@ public sealed class DevicesController : ControllerBase
         if (!device.IsApproved || device.IsRevoked)
             return Conflict(new { error = "Cannot accept snapshots for unapproved or revoked devices." });
 
-        device.LastCameraSnapshot = bytes;
+        var media = await _db.DeviceCameraMedia.FirstOrDefaultAsync(m => m.DeviceId == id, cancellationToken);
+        if (media is null)
+        {
+            media = new DeviceCameraMediaEntity { DeviceId = id };
+            _db.DeviceCameraMedia.Add(media);
+        }
+
+        media.Snapshot = bytes;
         device.LastCameraSnapshotAt = request.CapturedAt == default ? DateTimeOffset.UtcNow : request.CapturedAt;
         device.LastSeenAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync(cancellationToken);
@@ -1404,7 +1411,14 @@ public sealed class DevicesController : ControllerBase
         if (!device.IsApproved || device.IsRevoked)
             return Conflict(new { error = "Cannot accept recordings for unapproved or revoked devices." });
 
-        device.LastCameraVideo = bytes;
+        var media = await _db.DeviceCameraMedia.FirstOrDefaultAsync(m => m.DeviceId == id, cancellationToken);
+        if (media is null)
+        {
+            media = new DeviceCameraMediaEntity { DeviceId = id };
+            _db.DeviceCameraMedia.Add(media);
+        }
+
+        media.Video = bytes;
         device.LastCameraVideoAt = request.RecordedAt == default ? DateTimeOffset.UtcNow : request.RecordedAt;
         device.LastCameraVideoDurationSeconds = Math.Clamp(request.DurationSeconds, 0, 3600);
         device.LastSeenAt = DateTimeOffset.UtcNow;
@@ -1424,10 +1438,13 @@ public sealed class DevicesController : ControllerBase
             return NotFound(new { error = "Device not found." });
         if (!CallerOwnsOrAdministers(device))
             return Forbid();
-        if (device.LastCameraVideo is null || device.LastCameraVideo.Length == 0)
+
+        var media = await _db.DeviceCameraMedia.AsNoTracking()
+            .FirstOrDefaultAsync(m => m.DeviceId == id, cancellationToken);
+        if (media?.Video is null || media.Video.Length == 0)
             return NotFound(new { error = "No camera recording has been captured yet." });
 
-        return File(device.LastCameraVideo, "video/mp4", $"camera-{device.Id:N}-{device.LastCameraVideoAt:yyyyMMddHHmmss}.mp4");
+        return File(media.Video, "video/mp4", $"camera-{device.Id:N}-{device.LastCameraVideoAt:yyyyMMddHHmmss}.mp4");
     }
 
     /// <summary>Owner/Administrator view of the latest stealth camera snapshot.</summary>
@@ -1440,10 +1457,13 @@ public sealed class DevicesController : ControllerBase
             return NotFound(new { error = "Device not found." });
         if (!CallerOwnsOrAdministers(device))
             return Forbid();
-        if (device.LastCameraSnapshot is null || device.LastCameraSnapshot.Length == 0)
+
+        var media = await _db.DeviceCameraMedia.AsNoTracking()
+            .FirstOrDefaultAsync(m => m.DeviceId == id, cancellationToken);
+        if (media?.Snapshot is null || media.Snapshot.Length == 0)
             return NotFound(new { error = "No camera snapshot has been captured yet." });
 
-        return File(device.LastCameraSnapshot, "image/jpeg", $"camera-{device.Id:N}-{device.LastCameraSnapshotAt:yyyyMMddHHmmss}.jpg");
+        return File(media.Snapshot, "image/jpeg", $"camera-{device.Id:N}-{device.LastCameraSnapshotAt:yyyyMMddHHmmss}.jpg");
     }
 
     /// <summary>

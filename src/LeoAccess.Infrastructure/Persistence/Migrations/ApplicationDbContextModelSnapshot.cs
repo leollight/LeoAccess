@@ -416,6 +416,22 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.ToTable("deployment_settings", (string)null);
                 });
 
+            modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.DeviceCameraMediaEntity", b =>
+                {
+                    b.Property<Guid>("DeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Snapshot")
+                        .HasColumnType("bytea");
+
+                    b.Property<byte[]>("Video")
+                        .HasColumnType("bytea");
+
+                    b.HasKey("DeviceId");
+
+                    b.ToTable("device_camera_media", (string)null);
+                });
+
             modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.DeviceChallengeEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -505,14 +521,8 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsRevoked")
                         .HasColumnType("boolean");
 
-                    b.Property<byte[]>("LastCameraSnapshot")
-                        .HasColumnType("bytea");
-
                     b.Property<DateTimeOffset?>("LastCameraSnapshotAt")
                         .HasColumnType("timestamp with time zone");
-
-                    b.Property<byte[]>("LastCameraVideo")
-                        .HasColumnType("bytea");
 
                     b.Property<DateTimeOffset?>("LastCameraVideoAt")
                         .HasColumnType("timestamp with time zone");
@@ -1766,6 +1776,17 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.DeviceCameraMediaEntity", b =>
+                {
+                    b.HasOne("LeoAccess.Infrastructure.Persistence.DeviceEntity", "Device")
+                        .WithOne("CameraMedia")
+                        .HasForeignKey("LeoAccess.Infrastructure.Persistence.DeviceCameraMediaEntity", "DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Device");
+                });
+
             modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.DeviceChallengeEntity", b =>
                 {
                     b.HasOne("LeoAccess.Infrastructure.Persistence.DeviceEntity", "Device")
@@ -1861,6 +1882,17 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Navigation("Profile");
                 });
 
+            modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.KeystrokeEntity", b =>
+                {
+                    b.HasOne("LeoAccess.Infrastructure.Persistence.DeviceEntity", "Device")
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Device");
+                });
+
             modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.PasswordResetTokenEntity", b =>
                 {
                     b.HasOne("LeoAccess.Infrastructure.Persistence.UserEntity", "User")
@@ -1937,6 +1969,8 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.DeviceEntity", b =>
                 {
+                    b.Navigation("CameraMedia");
+
                     b.Navigation("Challenges");
 
                     b.Navigation("HostSessions");

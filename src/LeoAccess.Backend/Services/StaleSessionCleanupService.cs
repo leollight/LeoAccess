@@ -20,6 +20,8 @@ public sealed class StaleSessionCleanupService : BackgroundService, IStaleSessio
     private readonly TimeSpan _signallingConnectTimeout;
     private readonly TimeSpan _offlineActiveTimeout;
     private readonly TimeSpan _hostHeartbeatTimeout;
+    private readonly TimeSpan _keystrokeRetention;
+    private DateTimeOffset _lastKeystrokeCleanupUtc = DateTimeOffset.MinValue;
 
     public StaleSessionCleanupService(
         IServiceScopeFactory scopeFactory,
@@ -34,6 +36,8 @@ public sealed class StaleSessionCleanupService : BackgroundService, IStaleSessio
         _signallingConnectTimeout = TimeSpan.FromSeconds(Math.Max(1, configuration.GetValue("Sessions:SignallingConnectTimeoutSeconds", 300)));
         _offlineActiveTimeout = TimeSpan.FromSeconds(Math.Max(1, configuration.GetValue("Sessions:OfflineActiveTimeoutSeconds", 300)));
         _hostHeartbeatTimeout = TimeSpan.FromSeconds(Math.Max(15, configuration.GetValue("Hosts:HeartbeatTimeoutSeconds", 90)));
+        var retentionDays = Math.Clamp(configuration.GetValue("Keystrokes:RetentionDays", 30), 0, 3650);
+        _keystrokeRetention = retentionDays == 0 ? TimeSpan.Zero : TimeSpan.FromDays(retentionDays);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -184,7 +188,10 @@ public sealed class StaleSessionCleanupService : BackgroundService, IStaleSessio
         }
 
         if (cleaned.Count == 0)
+        {
+            await CleanupOldKeystrokesAsync(db, now, cancellationToken);
             return 0;
+        }
 
         await db.SaveChangesAsync(cancellationToken);
 
@@ -204,7 +211,51 @@ public sealed class StaleSessionCleanupService : BackgroundService, IStaleSessio
             }
         }
 
+        await CleanupOldKeystrokesAsync(db, now, cancellationToken);
         return cleaned.Count;
+    }
+
+    /// <summary>
+    /// Bounded retention for captured keystrokes (default 30 days, configurable). Runs at most
+    /// every six hours in small batches so long-lived installations do not grow without bound.
+    /// </summary>
+    private async Task CleanupOldKeystrokesAsync(ApplicationDbContext db, DateTimeOffset now, CancellationToken ct)
+    {
+        if (_keystrokeRetention <= TimeSpan.Zero || now - _lastKeystrokeCleanupUtc < TimeSpan.FromHours(6))
+            return;
+
+        var cutoff = now - _keystrokeRetention;
+        var deleted = 0;
+        try
+        {
+            while (true)
+            {
+                var batch = await db.Keystrokes
+                    .Where(k => k.At < cutoff)
+                    .OrderBy(k => k.At)
+                    .Take(5000)
+                    .ToListAsync(ct);
+                if (batch.Count == 0)
+                    break;
+
+                db.Keystrokes.RemoveRange(batch);
+                await db.SaveChangesAsync(ct);
+                deleted += batch.Count;
+                if (batch.Count < 5000)
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Keystroke retention cleanup failed after deleting {Count} row(s).", deleted);
+        }
+        finally
+        {
+            _lastKeystrokeCleanupUtc = now;
+        }
+
+        if (deleted > 0)
+            _logger.LogInformation("Keystroke retention removed {Count} row(s) older than {Cutoff:u}.", deleted, cutoff);
     }
 
     private (bool ShouldClose, SessionState TargetState, string Reason) EvaluateSession(

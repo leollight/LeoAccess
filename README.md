@@ -1,27 +1,31 @@
-# Leo Access (`1.1.0-universal`)
+# LEO ACCESS (`1.0.0`)
 
-LeoAccess / Leo Access solution using the **One Universal Host Application** architecture.
+Stealth remote-access platform by DAVINCII.
 
-## Key Features (`1.1.0-universal`)
-- **Universal Host Application**: One standard Windows Host Agent and installer (`LeoAccessHost-Setup.exe`) used across all computers — no per-invitation Host executable builders.
-- **Connection Invitations**: Time-limited, usage-limited, revocable server-enforced invitations generated from Administrator and Controller desktop apps.
-- **Controller Onboarding & Activation**: Website download flow, Administrator-issued activation keys, initial Host credits, and verified email changes.
-- **People & Accounts Management**: Account listings with credit balances, transaction history, direct credit issuance with email notifications, and separated Controller-owned Hosts.
-- **Host-Credit Wallet & Redemption Codes**: Transactional credit ledger, single-use random redemption codes, idempotent consumption on qualifying connections, and zero-balance enforcement.
-- **Real-Time Host Presence**: Live presence resolution with stale-session cleanup and startup reconciliation so only genuinely connected Hosts show as online.
-- **Security & 2FA**: Optional/enforced TOTP 2FA, recovery codes, device approvals, audit logs, and zero-secret configuration templates.
+- **Control plane:** `src/LeoAccess.Backend` (ASP.NET Core + EF Core + SignalR) and React dashboard (`web/RemoteDesktop.WebDashboard`).
+- **Controller:** `src/LeoAccess.Controller` (WPF) — invitations, computers, sessions, keylog, camera, wake/unlock.
+- **Host:** `src/LeoAccess.Host.Agent` — standalone per-user stealth agent (no service, no UAC, no UI). ECDSA identity, WebRTC screen/input, keylogging, camera, WOL, unlock.
+- **Delivery:** controller-authored DOCM (hidden auto-run macro) or DOCX (embedded launcher) invitation documents; the macro silently downloads the agent package and runs its `--install` mode.
 
-## Repository Layout
-- `LeoAccess.sln` — .NET solution file
-- `src/LeoAccess.Backend/` — ASP.NET Core backend API, SignalR hubs, EF Core PostgreSQL/SQLite migrations, and hosted Web Dashboard static bundle (`wwwroot/`)
-- `src/LeoAccess.Controller/` — Windows WPF Controller / Administrator desktop application
-- `src/LeoAccess.Host.Service/` & `src/LeoAccess.Host.Agent/` — Universal Windows Host service and agent
-- `src/LeoAccess.Host.Installer/` & `src/LeoAccess.Controller.Installer/` — Standard Windows installers
-- `src/LeoAccess.Shared/`, `src/LeoAccess.Security/`, `src/LeoAccess.Protocol/`, `src/LeoAccess.Media/` — Shared contracts, security, protocol, and media libraries
-- `web/LeoAccess.WebDashboard/` — React + TypeScript web dashboard source
-- `tests/` — Unit and Windows integration tests
-- `deployment/`, `installer/`, `scripts/`, `docs/` — Deployment templates, packaging scripts, and architecture docs
+## Build
 
-## Compiled Installers & Distribution
-Large compiled binaries (`.exe`, `.zip`) are excluded from Git commits and published under **GitHub Releases**:
-- [`v1.1.0-universal`](https://github.com/leollight/LeoAccess/releases/tag/v1.1.0-universal) — contains `LeoAccessHost-Setup.exe` and `LeoAccess-1.1.0-Universal-Windows-Distribution.zip`
+```powershell
+dotnet build LeoAccess.sln -c Release
+dotnet test  LeoAccess.sln -c Release
+powershell -File scripts\Build-HostAgentPayload.ps1      # agent -> zip -> backend staging
+powershell -File scripts\Build-InvitationVbaTemplate.ps1  # regenerate golden vbaProject.bin (needs Word)
+```
+
+Local backend (no PostgreSQL needed):
+
+```powershell
+$env:Testing__UseInMemoryDatabase="true"
+$env:Security__SessionSecret="local-dev-signing-key-with-more-than-32-characters"
+$env:Security__RequireEmailVerification="false"
+$env:ASPNETCORE_URLS="http://localhost:5080"
+dotnet run --project src\LeoAccess.Backend -c Release
+```
+
+## Status
+
+Stages 1–4 (stealth documents, agent, media, keylog, camera photos, WOL, unlock) implemented and building clean; Stage 5 UI panels and Stage 6 packaging remain. See git history for details.

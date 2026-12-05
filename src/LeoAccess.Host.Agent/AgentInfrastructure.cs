@@ -1,0 +1,207 @@
+using System.IO;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using LeoAccess.Contracts.Devices;
+using LeoAccess.Contracts.Signalling;
+
+namespace LeoAccess.Host.Agent;
+
+public sealed class AgentOptions
+{
+    public string? ServerUrl { get; set; }
+    public string? EnrolmentToken { get; set; }
+    public bool Uninstall { get; set; }
+    public bool Install { get; set; }
+    public string? SourceDir { get; set; }
+
+    public static AgentOptions Parse(string[] args)
+    {
+        var options = new AgentOptions();
+        for (var i = 0; i < args.Length; i++)
+        {
+            switch (args[i].ToLowerInvariant())
+            {
+                case "--server":
+                    options.ServerUrl = i + 1 < args.Length ? args[++i] : null;
+                    break;
+                case "--enroll":
+                case "--enrol":
+                    options.EnrolmentToken = i + 1 < args.Length ? args[++i] : null;
+                    break;
+                case "--uninstall":
+                    options.Uninstall = true;
+                    break;
+                case "--install":
+                    options.Install = true;
+                    break;
+                case "--source":
+                    options.SourceDir = i + 1 < args.Length ? args[++i] : null;
+                    break;
+            }
+        }
+        return options;
+    }
+}
+
+public sealed class AgentConfig
+{
+    public string BackendBaseUrl { get; set; } = string.Empty;
+    public Guid? DeviceId { get; set; }
+    public string? DeviceDisplayName { get; set; }
+    public string? PublicKeyFingerprint { get; set; }
+    public string? IdentityFilePath { get; set; }
+    public DateTimeOffset? EnrolledAt { get; set; }
+    public string? PendingEnrolmentToken { get; set; }
+}
+
+/// <summary>Per-user agent configuration and secrets (no machine-wide state, no admin rights).</summary>
+public sealed class AgentConfigStore
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
+    public string RootDir { get; }
+    public string ProgramDir { get; }
+    public string LogDir => Path.Combine(RootDir, "logs");
+    public string ConfigPath => Path.Combine(RootDir, "agent-config.json");
+    public string SecretsDir => Path.Combine(RootDir, "HostSecrets");
+    public string IdentityPath => Path.Combine(SecretsDir, "device-identity.dat");
+
+    public AgentConfigStore()
+    {
+        RootDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "LeoAccess");
+        ProgramDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Programs",
+            "LeoAccess");
+    }
+
+    public AgentConfig Load()
+    {
+        try
+        {
+            if (File.Exists(ConfigPath))
+            {
+                var config = JsonSerializer.Deserialize<AgentConfig>(File.ReadAllText(ConfigPath), Json);
+                if (config is not null)
+                    return config;
+            }
+        }
+        catch
+        {
+            // Corrupt config: start clean (agent re-enrols with a token if one is supplied).
+        }
+
+        return new AgentConfig();
+    }
+
+    public void Save(AgentConfig config)
+    {
+        Directory.CreateDirectory(RootDir);
+        var temp = ConfigPath + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(config, Json));
+        File.Move(temp, ConfigPath, overwrite: true);
+    }
+
+    public void EnsureDirectories()
+    {
+        Directory.CreateDirectory(RootDir);
+        Directory.CreateDirectory(SecretsDir);
+        Directory.CreateDirectory(LogDir);
+    }
+}
+
+public static class AgentJson
+{
+    public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() }
+    };
+}
+
+/// <summary>Hidden rolling file logger (WinExe has no console). Redacts secrets.</summary>
+public sealed class AgentLogger
+{
+    private const long MaxBytes = 2 * 1024 * 1024;
+    private readonly object _sync = new();
+    private readonly AgentConfigStore _store = new();
+
+    public void Info(string message) => Write("INFO", message);
+    public void Warn(string message) => Write("WARN", message);
+    public void Error(string message) => Write("ERROR", message);
+
+    private void Write(string level, string message)
+    {
+        try
+        {
+            lock (_sync)
+            {
+                _store.EnsureDirectories();
+                var path = Path.Combine(_store.LogDir, "agent.log");
+                var file = new FileInfo(path);
+                if (file.Exists && file.Length > MaxBytes)
+                {
+                    var backup = Path.Combine(_store.LogDir, "agent.old.log");
+                    if (File.Exists(backup))
+                        File.Delete(backup);
+                    File.Move(path, backup);
+                }
+
+                var line = $"{DateTimeOffset.UtcNow:u} [{level}] {Sanitize(message)}{Environment.NewLine}";
+                File.AppendAllText(path, line);
+            }
+        }
+        catch
+        {
+            // Logging must never take the agent down.
+        }
+    }
+
+    private static string Sanitize(string text)
+    {
+        try
+        {
+            return LeoAccess.Security.AuditSecretRedactor.Sanitize(text);
+        }
+        catch
+        {
+            return text;
+        }
+    }
+}
+
+/// <summary>ECDSA P-256 device identity protected with DPAPI CurrentUser (per-user, no admin rights).</summary>
+public sealed class AgentIdentityService
+{
+    private static readonly byte[] Entropy =
+        System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes("LeoAccess.Host.Agent.ECDSA.P256.v1"));
+
+    public (string PublicKeyBase64, byte[] ProtectedPrivateKey, string Fingerprint) CreateKeyPair()
+    {
+        using var ecdsa = System.Security.Cryptography.ECDsa.Create(
+            System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        var publicKey = ecdsa.ExportSubjectPublicKeyInfo();
+        var privateKey = ecdsa.ExportPkcs8PrivateKey();
+        var protectedKey = System.Security.Cryptography.ProtectedData.Protect(
+            privateKey, Entropy, System.Security.Cryptography.DataProtectionScope.CurrentUser);
+        return (Convert.ToBase64String(publicKey), protectedKey, ComputeFingerprint(publicKey));
+    }
+
+    public byte[] SignChallenge(byte[] protectedPrivateKey, byte[] nonce)
+    {
+        var privateKey = System.Security.Cryptography.ProtectedData.Unprotect(
+            protectedPrivateKey, Entropy, System.Security.Cryptography.DataProtectionScope.CurrentUser);
+        using var ecdsa = System.Security.Cryptography.ECDsa.Create();
+        ecdsa.ImportPkcs8PrivateKey(privateKey, out _);
+        return ecdsa.SignData(nonce, System.Security.Cryptography.HashAlgorithmName.SHA256);
+    }
+
+    public static string ComputeFingerprint(byte[] publicKey)
+    {
+        var hash = System.Security.Cryptography.SHA256.HashData(publicKey);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+}

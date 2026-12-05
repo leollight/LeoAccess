@@ -1305,6 +1305,47 @@ public sealed class DevicesController : ControllerBase
         return Ok(dto);
     }
 
+    /// <summary>
+    /// Activity heartbeat from the stealth host agent: Active (user present), Idle (no input past
+    /// threshold), Locked (workstation locked) or Unknown. Lets controllers avoid disrupting a host
+    /// who is actively using the computer.
+    /// </summary>
+    [HttpPatch("{id:guid}/activity")]
+    [Authorize]
+    public async Task<ActionResult<DeviceDto>> UpdateActivity(
+        Guid id,
+        [FromBody] UpdateDeviceActivityDto request,
+        CancellationToken cancellationToken)
+    {
+        var participantType = User.FindFirst("participant_type")?.Value;
+        if (!string.Equals(participantType, "device", StringComparison.OrdinalIgnoreCase))
+            return Forbid();
+
+        var claimId = User.FindFirst("device_id")?.Value;
+        if (!Guid.TryParse(claimId, out var devClaimId) || devClaimId != id)
+            return Forbid();
+
+        var state = request.State?.Trim() ?? string.Empty;
+        if (state is not ("Active" or "Idle" or "Locked" or "Unknown"))
+            return BadRequest(new { error = "State must be Active, Idle, Locked, or Unknown." });
+
+        var device = await _db.Devices.Include(d => d.Keys).FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
+        if (device is null)
+            return NotFound(new { error = "Device not found." });
+        if (!device.IsApproved || device.IsRevoked)
+            return Conflict(new { error = "Cannot update activity for unapproved or revoked devices." });
+
+        var now = DateTimeOffset.UtcNow;
+        device.ActivityState = state;
+        device.ActivityUpdatedAt = now;
+        device.LastSeenAt = now;
+        await _db.SaveChangesAsync(cancellationToken);
+
+        var dto = EntityMappers.ToDto(device);
+        await _notifier.NotifyDeviceUpdatedAsync(dto, cancellationToken);
+        return Ok(dto);
+    }
+
     [HttpPatch("{id:guid}/status")]
     [Authorize]
     public async Task<ActionResult<DeviceDto>> UpdateStatus(

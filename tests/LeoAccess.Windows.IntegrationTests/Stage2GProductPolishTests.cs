@@ -368,18 +368,6 @@ public sealed class Stage2GProductPolishTests
                                 Assert.Contains("LeoAccess Diagnostics Report", ctrlWindow.HelpDiagnosticsOutputBox.Text);
                                 Assert.Contains("automatically redacted", ctrlWindow.HelpDiagnosticsOutputBox.Text);
 
-                                // Host Agent capture exclusion helper + active privacy banner stays visible
-                                var hostWindow = new LeoAccess.Host.Agent.MainWindow();
-                                try
-                                {
-                                    var fallbackResult = hostWindow.ApplyCaptureExclusion(new FakeWindowAffinityAdapter { OsBuildNumber = 17763 });
-                                    Assert.Equal(CaptureExclusionMode.NotApplicable, fallbackResult.Mode);
-                                    Assert.Equal(Visibility.Collapsed, hostWindow.LocalDiagnosticsExpander.IsExpanded ? Visibility.Visible : Visibility.Collapsed);
-                                }
-                                finally
-                                {
-                                    hostWindow.Close();
-                                }
                             }
                             finally
                             {

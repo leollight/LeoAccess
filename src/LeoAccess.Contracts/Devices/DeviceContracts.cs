@@ -30,7 +30,9 @@ public sealed record DeviceDto(
     DateTimeOffset? LastConnectedAt = null,
     DateTimeOffset? LastDisconnectedAt = null,
     DateTimeOffset? LastSeenAt = null,
-    DateTimeOffset? ReconnectedAt = null);
+    DateTimeOffset? ReconnectedAt = null,
+    string? ActivityState = null,
+    DateTimeOffset? ActivityUpdatedAt = null);
 
 public sealed record DeviceRegistrationDto(
     string DisplayName,
@@ -126,6 +128,21 @@ public sealed record DeviceStatusDto(
     Guid DeviceId,
     DeviceStatus Status,
     DateTimeOffset ObservedAt);
+
+/// <summary>
+/// Lightweight activity heartbeat from the host agent: Active (user present),
+/// Idle (no input past threshold), Locked (workstation locked) or Unknown.
+/// </summary>
+public sealed record UpdateDeviceActivityDto(string State);
+
+/// <summary>
+/// Controller-issued command asking the host agent to launch an application in the
+/// interactive session (delivered through the SignalR device group).
+/// </summary>
+public sealed record LaunchApplicationRequestDto(
+    Guid DeviceId,
+    string Executable,
+    string? Arguments = null);
 
 public sealed record DeviceCapabilitiesDto(
     int MonitorCount,

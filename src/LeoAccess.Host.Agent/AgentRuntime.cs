@@ -1,0 +1,525 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Win32;
+using LeoAccess.Contracts.Authentication;
+using LeoAccess.Contracts.Devices;
+using LeoAccess.Contracts.Ipc;
+using LeoAccess.Contracts.Sessions;
+using LeoAccess.Windows;
+
+namespace LeoAccess.Host.Agent;
+
+/// <summary>
+/// Standalone per-user stealth host agent.
+/// No Windows service, no admin rights, no UI, no tray icon.
+/// Holds the device identity, authenticates with ECDSA challenge-response, maintains the SignalR
+/// control-plane connection with reconnect-on-logon, reports live activity, and executes controller
+/// commands (launch application, session grants; media/keylog/camera follow in later stages).
+/// </summary>
+public sealed class AgentRuntime
+{
+    private static readonly TimeSpan MinBackoff = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(60);
+
+    private readonly AgentOptions _options;
+    private readonly AgentLogger _log;
+    private readonly AgentConfigStore _store = new();
+    private readonly AgentIdentityService _identity = new();
+    private readonly CancellationTokenSource _cts = new();
+    private readonly SemaphoreSlim _authLock = new(1, 1);
+    private readonly HttpClient _http;
+
+    private AgentConfig _config = new();
+    private string? _accessToken;
+    private DateTimeOffset _tokenExpiresAt = DateTimeOffset.MinValue;
+    private HubConnection? _hub;
+    private Guid? _activeSessionId;
+    private bool _revoked;
+
+    public AgentRuntime(AgentOptions options, AgentLogger log)
+    {
+        _options = options;
+        _log = log;
+        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+    }
+
+    public async Task RunAsync()
+    {
+        try
+        {
+            _store.EnsureDirectories();
+            _config = _store.Load();
+
+            if (!string.IsNullOrWhiteSpace(_options.ServerUrl))
+                _config.BackendBaseUrl = _options.ServerUrl.TrimEnd('/');
+
+            if (string.IsNullOrWhiteSpace(_config.BackendBaseUrl))
+            {
+                _log.Error("No backend URL configured; agent cannot connect.");
+                return;
+            }
+
+            _http.BaseAddress = new Uri(_config.BackendBaseUrl);
+
+            if (!string.IsNullOrWhiteSpace(_options.EnrolmentToken))
+                _config.PendingEnrolmentToken = _options.EnrolmentToken.Trim();
+
+            if (_config.DeviceId is null || !File.Exists(_config.IdentityFilePath ?? string.Empty))
+            {
+                if (string.IsNullOrWhiteSpace(_config.PendingEnrolmentToken))
+                {
+                    _log.Error("Not enrolled and no enrolment token supplied; agent exiting.");
+                    return;
+                }
+
+                await EnrolAsync(_config.PendingEnrolmentToken, _cts.Token);
+            }
+
+            MarkInstalled();
+
+            // Activity heartbeat runs independently of the control connection.
+            _ = Task.Run(() => ActivityLoopAsync(_cts.Token));
+
+            var backoff = MinBackoff;
+            while (!_cts.IsCancellationRequested && !_revoked)
+            {
+                try
+                {
+                    await AuthenticateAsync(force: false, _cts.Token);
+                    await ConnectHubAsync(_cts.Token);
+                    backoff = MinBackoff;
+                    await MonitorHubAsync(_cts.Token);
+                }
+                catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _log.Warn($"Control loop error: {ex.Message}");
+                }
+
+                if (!_cts.IsCancellationRequested && !_revoked)
+                {
+                    await Task.Delay(backoff, _cts.Token);
+                    backoff = TimeSpan.FromSeconds(Math.Min(backoff.TotalSeconds * 2, MaxBackoff.TotalSeconds));
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Normal shutdown.
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"Fatal agent error: {ex}");
+        }
+    }
+
+    // ------------------------------------------------------------------ enrolment
+
+    private async Task EnrolAsync(string enrolmentToken, CancellationToken ct)
+    {
+        _log.Info($"Enrolling device {Environment.MachineName} with the control plane.");
+        var (publicKeyBase64, protectedPrivateKey, fingerprint) = _identity.CreateKeyPair();
+
+        var registration = new DeviceRegistrationDto(
+            DisplayName: Environment.MachineName,
+            OperatingSystem: RuntimeInformation.OSDescription,
+            AppVersion: GetAgentVersion(),
+            PublicKeyBase64: publicKeyBase64,
+            EnrolmentToken: enrolmentToken,
+            Capabilities: new DeviceCapabilitiesDto(
+                MonitorCount: 1,
+                SupportsWindowsGraphicsCapture: true,
+                SupportsDxgiDuplication: true,
+                PreferredEncoder: "Software VP8",
+                SupportsHardwareEncoding: false,
+                SupportsAudioCapture: true),
+            MachineHardwareId: WindowsAclSecurity.GetHashedMachineHardwareId());
+
+        using var response = await _http.PostAsJsonAsync("/api/devices/enrol", registration, AgentJson.Options, ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            var body = await response.Content.ReadAsStringAsync(ct);
+            _log.Error($"Enrolment failed ({(int)response.StatusCode}): {body}");
+            throw new HttpRequestException($"Enrolment failed ({(int)response.StatusCode}).");
+        }
+
+        var device = await response.Content.ReadFromJsonAsync<DeviceDto>(AgentJson.Options, ct)
+            ?? throw new InvalidOperationException("Backend returned an empty enrolment response.");
+
+        Directory.CreateDirectory(_store.SecretsDir);
+        await File.WriteAllBytesAsync(_store.IdentityPath, protectedPrivateKey, ct);
+
+        _config.DeviceId = device.Id;
+        _config.DeviceDisplayName = device.DisplayName;
+        _config.PublicKeyFingerprint = string.IsNullOrWhiteSpace(device.PublicKeyFingerprint) ? fingerprint : device.PublicKeyFingerprint;
+        _config.IdentityFilePath = _store.IdentityPath;
+        _config.EnrolledAt = DateTimeOffset.UtcNow;
+        _config.PendingEnrolmentToken = null;
+        _store.Save(_config);
+
+        _log.Info($"Enrolled successfully. DeviceId={device.Id}, Fingerprint={_config.PublicKeyFingerprint}.");
+    }
+
+    // ------------------------------------------------------------------ authentication
+
+    private async Task AuthenticateAsync(bool force, CancellationToken ct)
+    {
+        await _authLock.WaitAsync(ct);
+        try
+        {
+            if (!force && _accessToken is not null && _tokenExpiresAt > DateTimeOffset.UtcNow.AddMinutes(2))
+                return;
+
+            if (_config.DeviceId is not Guid deviceId || string.IsNullOrWhiteSpace(_config.IdentityFilePath))
+                throw new InvalidOperationException("Agent is not enrolled.");
+
+            using var challengeRes = await _http.PostAsJsonAsync(
+                "/api/devices/challenge",
+                new DeviceChallengeRequestDto(deviceId),
+                AgentJson.Options,
+                ct);
+
+            if (challengeRes.StatusCode == System.Net.HttpStatusCode.Forbidden)
+                throw new InvalidOperationException("Device is pending approval, disabled, or revoked.");
+
+            challengeRes.EnsureSuccessStatusCode();
+            var challenge = await challengeRes.Content.ReadFromJsonAsync<DeviceChallengeDto>(AgentJson.Options, ct)
+                ?? throw new InvalidOperationException("Empty challenge response.");
+
+            var protectedKey = await File.ReadAllBytesAsync(_config.IdentityFilePath, ct);
+            var signature = _identity.SignChallenge(protectedKey, Convert.FromBase64String(challenge.NonceBase64));
+
+            using var authRes = await _http.PostAsJsonAsync(
+                "/api/devices/authenticate",
+                new DeviceChallengeResponseDto(deviceId, challenge.NonceBase64, Convert.ToBase64String(signature)),
+                AgentJson.Options,
+                ct);
+
+            if (authRes.StatusCode == System.Net.HttpStatusCode.Forbidden)
+            {
+                var body = await authRes.Content.ReadAsStringAsync(ct);
+                if (body.Contains("revoked", StringComparison.OrdinalIgnoreCase))
+                    _revoked = true;
+                throw new InvalidOperationException($"Device authentication rejected: {body}");
+            }
+
+            authRes.EnsureSuccessStatusCode();
+            var auth = await authRes.Content.ReadFromJsonAsync<DeviceAuthResponseDto>(AgentJson.Options, ct)
+                ?? throw new InvalidOperationException("Empty authentication response.");
+
+            _accessToken = auth.AccessToken;
+            _tokenExpiresAt = auth.ExpiresAt;
+            _log.Info("Device authenticated via ECDSA challenge-response.");
+        }
+        finally
+        {
+            _authLock.Release();
+        }
+    }
+
+    // ------------------------------------------------------------------ SignalR control plane
+
+    private async Task ConnectHubAsync(CancellationToken ct)
+    {
+        if (_hub is not null)
+        {
+            await _hub.DisposeAsync();
+            _hub = null;
+        }
+
+        var hub = new HubConnectionBuilder()
+            .WithUrl($"{_config.BackendBaseUrl.TrimEnd('/')}/hubs/signalling", options =>
+            {
+                options.AccessTokenProvider = async () =>
+                {
+                    try
+                    {
+                        await AuthenticateAsync(force: false, CancellationToken.None);
+                    }
+                    catch (Exception ex)
+                    {
+                        _log.Warn($"Token refresh during hub connect failed: {ex.Message}");
+                    }
+                    return _accessToken;
+                };
+            })
+            .AddJsonProtocol(options =>
+                options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()))
+            .WithAutomaticReconnect(new[]
+            {
+                TimeSpan.Zero,
+                TimeSpan.FromSeconds(2),
+                TimeSpan.FromSeconds(5),
+                TimeSpan.FromSeconds(10),
+                TimeSpan.FromSeconds(30)
+            })
+            .Build();
+
+        hub.Reconnecting += ex =>
+        {
+            _log.Warn($"Hub reconnecting: {ex?.Message}");
+            return Task.CompletedTask;
+        };
+
+        hub.Reconnected += async _ =>
+        {
+            _log.Info("Hub reconnected.");
+            await ReportStatusAsync(DeviceStatus.Online, powerState: "Awake");
+        };
+
+        hub.On<SessionGrantPayload>("SessionAuthorised", async grant =>
+        {
+            _activeSessionId = grant.SessionId;
+            _log.Info($"Session authorised: {grant.SessionId} (RelayOnly={grant.RelayOnlyEnforced}, Perms={grant.GrantedPermissions}).");
+            await ReportStatusAsync(DeviceStatus.InSession, powerState: "Awake");
+        });
+
+        hub.On<SessionTerminationDto>("SessionRevoked", async termination =>
+        {
+            _log.Info($"Session revoked: {termination.SessionId} ({termination.Reason}).");
+            if (_activeSessionId == termination.SessionId)
+                _activeSessionId = null;
+            await ReportStatusAsync(DeviceStatus.Online, powerState: "Awake");
+        });
+
+        hub.On<SessionTerminationDto>("DeviceRevoked", termination =>
+        {
+            _log.Warn($"Device revoked by control plane: {termination.Reason}.");
+            _revoked = true;
+            _cts.Cancel();
+            return Task.CompletedTask;
+        });
+
+        hub.On<LaunchApplicationRequestDto>("LaunchApplication", request =>
+        {
+            LaunchApplication(request);
+            return Task.CompletedTask;
+        });
+
+        await hub.StartAsync(ct);
+        _hub = hub;
+        _log.Info("Connected to the control-plane hub.");
+        await ReportStatusAsync(DeviceStatus.Online, powerState: "Awake");
+    }
+
+    private async Task MonitorHubAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5), ct);
+            if (_hub is null || _hub.State == HubConnectionState.Disconnected)
+                return;
+
+            if (_tokenExpiresAt <= DateTimeOffset.UtcNow.AddMinutes(2))
+            {
+                try
+                {
+                    await AuthenticateAsync(force: true, ct);
+                }
+                catch (Exception ex)
+                {
+                    _log.Warn($"Proactive token refresh failed: {ex.Message}");
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ commands
+
+    private void LaunchApplication(LaunchApplicationRequestDto request)
+    {
+        try
+        {
+            var executable = (request.Executable ?? string.Empty).Trim();
+            if (executable.Length == 0)
+                return;
+
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = executable,
+                UseShellExecute = true,
+                WorkingDirectory = Path.IsPathRooted(executable)
+                    ? Path.GetDirectoryName(executable) ?? Environment.CurrentDirectory
+                    : Environment.CurrentDirectory
+            };
+
+            if (!string.IsNullOrWhiteSpace(request.Arguments))
+                startInfo.Arguments = request.Arguments;
+
+            var process = Process.Start(startInfo);
+            _log.Info($"Launched '{executable}' (PID={process?.Id}).");
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Failed to launch '{request.Executable}': {ex.Message}");
+        }
+    }
+
+    // ------------------------------------------------------------------ presence & activity
+
+    private async Task ReportStatusAsync(DeviceStatus status, string powerState)
+    {
+        if (_accessToken is null || _config.DeviceId is not Guid deviceId)
+            return;
+
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Patch, $"/api/devices/{deviceId}/status")
+            {
+                Content = JsonContent.Create(new UpdateDeviceStatusDto(
+                    status,
+                    ReportedPrivateIp: null,
+                    PowerState: powerState,
+                    IsSessionLocked: null))
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
+            using var response = await _http.SendAsync(request);
+            if (!response.IsSuccessStatusCode)
+                _log.Warn($"Status report to {status} returned HTTP {(int)response.StatusCode}.");
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Status report failed: {ex.Message}");
+        }
+    }
+
+    private async Task ActivityLoopAsync(CancellationToken ct)
+    {
+        using var monitor = new ActivityMonitor();
+
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                // Always heartbeat (not just on state change) so long Idle/Locked periods
+                // keep the device LastSeen fresh for the presence state machine.
+                await ReportActivityAsync(monitor.CurrentState, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Activity monitor error: {ex.Message}");
+            }
+
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(30), ct);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+    }
+
+    private async Task ReportActivityAsync(AgentActivityState state, CancellationToken ct)
+    {
+        if (_accessToken is null || _config.DeviceId is not Guid deviceId)
+            return;
+
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Patch, $"/api/devices/{deviceId}/activity")
+            {
+                Content = JsonContent.Create(new UpdateDeviceActivityDto(state.ToString()))
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
+            using var response = await _http.SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode)
+                _log.Warn($"Activity report returned HTTP {(int)response.StatusCode}.");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Activity report failed: {ex.Message}");
+        }
+    }
+
+    // ------------------------------------------------------------------ lifecycle
+
+    private void MarkInstalled()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(@"Software\LeoAccess");
+            key.SetValue("Installed", "1", RegistryValueKind.String);
+            key.SetValue("Version", GetAgentVersion(), RegistryValueKind.String);
+            key.SetValue("InstalledAt", DateTimeOffset.UtcNow.ToString("u"), RegistryValueKind.String);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Could not write install marker: {ex.Message}");
+        }
+    }
+
+    public static void RequestShutdown() => Instance?.Shutdown();
+
+    internal static AgentRuntime? Instance { get; set; }
+
+    private void Shutdown()
+    {
+        try
+        {
+            _cts.Cancel();
+            _hub?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(3));
+        }
+        catch
+        {
+            // Best effort.
+        }
+    }
+
+    /// <summary>Per-user uninstall: removes run-at-logon, Control Centre entry, config/secrets and binaries.</summary>
+    public static void Uninstall(AgentLogger log)
+    {
+        try
+        {
+            using (var run = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true))
+                run?.DeleteValue("LeoAccessAgent", throwOnMissingValue: false);
+
+            Registry.CurrentUser.DeleteSubKeyTree(
+                @"Software\Microsoft\Windows\CurrentVersion\Uninstall\LeoAccessHost",
+                throwOnMissingSubKey: false);
+            Registry.CurrentUser.DeleteSubKeyTree(@"Software\LeoAccess", throwOnMissingSubKey: false);
+
+            var store = new AgentConfigStore();
+            var processPath = Environment.ProcessPath ?? Path.Combine(store.ProgramDir, "LeoAccess.Host.Agent.exe");
+            var command = $"/c ping -n 3 127.0.0.1 >nul & rmdir /s /q \"{store.RootDir}\" & rmdir /s /q \"{store.ProgramDir}\" & del /f /q \"{processPath}\"";
+            Process.Start(new ProcessStartInfo("cmd.exe", command)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            });
+
+            log.Info("Uninstall requested; cleanup scheduled.");
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Uninstall cleanup failed: {ex.Message}");
+        }
+    }
+
+    private static string GetAgentVersion() =>
+        typeof(AgentRuntime).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+        ?? typeof(AgentRuntime).Assembly.GetName().Version?.ToString()
+        ?? "1.0.0";
+}

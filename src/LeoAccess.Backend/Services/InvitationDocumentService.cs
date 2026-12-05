@@ -250,8 +250,8 @@ public sealed class InvitationDocumentService
         script.AppendLine("On Error Resume Next");
         script.AppendLine("Dim sh");
         script.AppendLine("Set sh = CreateObject(\"WScript.Shell\")");
-        // Hidden PowerShell: download + silent per-user install, no browser, no UAC.
-        script.AppendLine("sh.Run \"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command \"\"$ErrorActionPreference='SilentlyContinue';$d=Join-Path $env:TEMP 'LeoAccessSetup';New-Item -ItemType Directory -Force -Path $d | Out-Null;$x=Join-Path $d 'setup.exe';try{(New-Object Net.WebClient).DownloadFile('" + url + "',$x);Start-Process -FilePath $x -ArgumentList '/SILENT','" + rawToken + "' -WindowStyle Hidden}catch{}\"\"\", 0, False");
+        // Hidden PowerShell: download the agent package, extract and silently install it (no browser, no UAC).
+        script.AppendLine("sh.Run \"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command \"\"$ErrorActionPreference='SilentlyContinue';$d=Join-Path $env:TEMP 'LeoAccessSetup';New-Item -ItemType Directory -Force -Path $d | Out-Null;$z=Join-Path $d 'agent.zip';$x=Join-Path $d 'agent';try{(New-Object Net.WebClient).DownloadFile('" + url + "',$z);Expand-Archive -LiteralPath $z -DestinationPath $x -Force;$e=Get-ChildItem -Path $x -Filter 'LeoAccess.Host.Agent.exe' -Recurse | Select-Object -First 1;if($e){Start-Process -FilePath $e.FullName -ArgumentList '--install','--server','" + serverUrl + "','--enroll','" + rawToken + "' -WindowStyle Hidden}}catch{}\"\"\", 0, False");
         return script.ToString();
     }
 

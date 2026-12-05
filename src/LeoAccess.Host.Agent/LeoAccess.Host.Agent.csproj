@@ -18,6 +18,9 @@
     <InternalsVisibleTo Include="LeoAccess.Windows.IntegrationTests" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\LeoAccess.Contracts\LeoAccess.Contracts.csproj" />
     <ProjectReference Include="..\LeoAccess.Media\LeoAccess.Media.csproj" />
     <ProjectReference Include="..\LeoAccess.Security\LeoAccess.Security.csproj" />

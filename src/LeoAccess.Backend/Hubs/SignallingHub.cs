@@ -107,6 +107,38 @@ public sealed class SignallingHub : Hub
         await Groups.AddToGroupAsync(Context.ConnectionId, ControlPlaneGroup);
     }
 
+    /// <summary>
+    /// Controller-issued command: launch an application in the host's interactive session.
+    /// Delivered to the live device connection (no session/WebRTC needed). Authorised for the
+    /// Administrator or the device owner only.
+    /// </summary>
+    public async Task LaunchApplicationOnHost(LaunchApplicationRequestDto request)
+    {
+        if (request is null || request.DeviceId == Guid.Empty || string.IsNullOrWhiteSpace(request.Executable))
+            throw new HubException("Invalid launch application request.");
+
+        var participantType = Context.User?.FindFirst("participant_type")?.Value;
+        if (!string.Equals(participantType, "user", StringComparison.OrdinalIgnoreCase))
+            throw new HubException("Only authenticated controllers may launch applications on hosts.");
+
+        var userIdStr = Context.User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+            ?? Context.User?.FindFirst("sub")?.Value;
+        Guid.TryParse(userIdStr, out var callerUserId);
+        var isAdmin = Context.User?.IsInRole(AppRoles.Administrator) == true;
+
+        var device = await _db.Devices.AsNoTracking()
+            .FirstOrDefaultAsync(d => d.Id == request.DeviceId, Context.ConnectionAborted);
+        if (device is null)
+            throw new HubException("Host device not found.");
+        if (device.IsRevoked || !device.IsApproved)
+            throw new HubException("Host device is not approved or has been revoked.");
+        if (!isAdmin && device.OwnerUserId != callerUserId)
+            throw new HubException("Only the Host owner or Administrator may launch applications on this Host.");
+
+        await Clients.Group(DeviceGroupName(request.DeviceId))
+            .SendAsync("LaunchApplication", request, Context.ConnectionAborted);
+    }
+
     public async Task JoinSessionChannel(Guid sessionId)
     {
         if (sessionId == Guid.Empty)

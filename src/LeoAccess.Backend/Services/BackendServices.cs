@@ -832,7 +832,9 @@ public static class EntityMappers
             LastConnectedAt: device.LastConnectedAt,
             LastDisconnectedAt: device.LastDisconnectedAt,
             LastSeenAt: effectiveLastSeen,
-            ReconnectedAt: device.ReconnectedAt);
+            ReconnectedAt: device.ReconnectedAt,
+            ActivityState: device.ActivityState,
+            ActivityUpdatedAt: device.ActivityUpdatedAt);
     }
 
     public static SessionDto ToDto(SessionEntity session) =>

@@ -455,6 +455,13 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("ActivityState")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset?>("ActivityUpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("AppVersion")
                         .IsRequired()
                         .HasMaxLength(64)

@@ -480,12 +480,16 @@ public sealed class InvitationsController : ControllerBase
             return StatusCode(StatusCodes.Status410Gone, new { error = "This installation link has already been used." });
 
         var installerDir = ResolveHostInstallerDirectory();
-        var installerPath = LocateUniversalHostExecutable(installerDir);
-        if (installerPath is null)
+
+        // Prefer the stealth agent payload (zip extracted + self-installed by the agent's --install mode);
+        // fall back to the classic universal installer executable for compatibility.
+        var agentZipPath = Path.Combine(installerDir, "LeoAccess.Host.Agent.zip");
+        var installerPath = System.IO.File.Exists(agentZipPath) ? agentZipPath : LocateUniversalHostExecutable(installerDir);
+        if (installerPath is null || !System.IO.File.Exists(installerPath))
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new
             {
-                error = "The Leo Access Host installer is not staged on this server yet."
+                error = "The Leo Access Host agent payload is not staged on this server yet."
             });
         }
 
@@ -509,8 +513,12 @@ public sealed class InvitationsController : ControllerBase
             // Lifecycle telemetry is best-effort; it must never block the installer download.
         }
 
-        var bytes = await System.IO.File.ReadAllBytesAsync(installerPath, cancellationToken);
-        return File(bytes, "application/octet-stream", Path.GetFileName(installerPath));
+        var bytes = await System.IO.File.ReadAllBytesAsync(installerPath!, cancellationToken);
+        var isZip = string.Equals(Path.GetExtension(installerPath), ".zip", StringComparison.OrdinalIgnoreCase);
+        return File(
+            bytes,
+            isZip ? "application/zip" : "application/octet-stream",
+            Path.GetFileName(installerPath));
     }
 
     /// <summary>

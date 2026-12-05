@@ -211,7 +211,11 @@ builder.Services.AddDbContext<ApplicationDbContext>((sp, opt) =>
 {
     var config = sp.GetRequiredService<IConfiguration>();
     if (config.GetValue("Testing:UseInMemoryDatabase", false))
+    {
+        // Local development / automated smoke runs: no PostgreSQL required.
+        opt.UseInMemoryDatabase("LeoAccess-Development");
         return;
+    }
 
     var connectionString = DatabaseDiagnosticsHelper.ResolveConnectionString(config)
         ?? throw new InvalidOperationException("Database connection string is required.");

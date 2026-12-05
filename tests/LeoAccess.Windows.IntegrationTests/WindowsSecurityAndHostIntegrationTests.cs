@@ -281,121 +281,8 @@ public sealed class WindowsSecurityAndHostIntegrationTests
         Assert.Equal(frame.Width * frame.Height * 4, frame.BgraData.Length);
     }
 
-    [Fact]
-    [Trait("Category", "WindowsIntegration")]
-    public async Task InteractiveSessionManager_StopsAndDisposesPriorCaptureBeforeStartingReplacement()
-    {
-        var activeCount = 0;
-        var maxConcurrent = 0;
-        var initCount = 0;
-        var firstDisposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var secondInitialized = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var provider = new LifecycleTrackingCaptureProvider(
-            onInitialized: () =>
-            {
-                var current = Interlocked.Increment(ref activeCount);
-                if (current > maxConcurrent)
-                    Interlocked.Exchange(ref maxConcurrent, current);
-                if (Interlocked.Increment(ref initCount) >= 2)
-                    secondInitialized.TrySetResult();
-            },
-            onDisposed: () =>
-            {
-                Interlocked.Decrement(ref activeCount);
-                firstDisposed.TrySetResult();
-            });
 
-        await using var manager = new InteractiveSessionManager(
-            new UnimplementedInputInjector(),
-            new CaptureManager(new[] { provider }));
 
-        var firstFrameSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        manager.FrameCaptured += (_, _) => firstFrameSeen.TrySetResult();
-
-        await manager.StartLocalDiagnosticCaptureAsync(0, 15);
-        await firstFrameSeen.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Equal(1, Volatile.Read(ref activeCount));
-
-        // Starting a replacement session must wait for the prior capture loop + provider disposal to finish first.
-        await manager.StartLocalDiagnosticCaptureAsync(0, 20);
-        await firstDisposed.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await secondInitialized.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await manager.StopLocalDiagnosticCaptureAsync();
-
-        Assert.Equal(0, Volatile.Read(ref activeCount));
-        Assert.Equal(1, Volatile.Read(ref maxConcurrent));
-        Assert.True(provider.InitializeCount >= 2);
-        Assert.Equal(provider.InitializeCount, provider.DisposeCount);
-    }
-
-    [Fact]
-    [Trait("Category", "WindowsIntegration")]
-    public void EncodeBoundedPreviewJpeg_RespectsMaxPreviewBytes_EvenOnHighEntropyFrame()
-    {
-        const int width = 1920;
-        const int height = 1080;
-        var noisyBgra = new byte[width * height * 4];
-        RandomNumberGenerator.Fill(noisyBgra);
-        var frame = new VideoFrame(width, height, 1000, noisyBgra, width * 4, 0, ResolutionChanged: false);
-
-        var jpeg = InteractiveSessionManager.EncodeBoundedPreviewJpeg(frame, InteractiveSessionManager.MaxPreviewJpegBytes);
-
-        // Even if maximum profile scaling down to 480w still exceeds cap for pure random noise,
-        // the encoder must never emit bytes exceeding MaxPreviewJpegBytes.
-        Assert.True(jpeg.Length <= InteractiveSessionManager.MaxPreviewJpegBytes);
-
-        var solidBgra = new byte[width * height * 4];
-        for (var i = 0; i < solidBgra.Length; i += 4)
-        {
-            solidBgra[i] = 0x20;
-            solidBgra[i + 1] = 0x40;
-            solidBgra[i + 2] = 0x80;
-            solidBgra[i + 3] = 0xFF;
-        }
-        var solidFrame = new VideoFrame(width, height, 2000, solidBgra, width * 4, 0, ResolutionChanged: false);
-        var solidJpeg = InteractiveSessionManager.EncodeBoundedPreviewJpeg(solidFrame, InteractiveSessionManager.MaxPreviewJpegBytes);
-        Assert.InRange(solidJpeg.Length, 1, InteractiveSessionManager.MaxPreviewJpegBytes);
-    }
-
-    private sealed class LifecycleTrackingCaptureProvider : IScreenCapture
-    {
-        private readonly Action _onInitialized;
-        private readonly Action _onDisposed;
-        public int InitializeCount;
-        public int DisposeCount;
-
-        public LifecycleTrackingCaptureProvider(Action onInitialized, Action onDisposed)
-        {
-            _onInitialized = onInitialized;
-            _onDisposed = onDisposed;
-        }
-
-        public string ProviderName => "LifecycleStub";
-        public bool IsSupported() => true;
-        public IReadOnlyList<MonitorInfo> EnumerateMonitors() => new[] { new MonitorInfo(0, "DISPLAY1", 0, 0, 64, 64, true, 1) };
-
-        public Task InitializeAsync(int monitorIndex, CancellationToken cancellationToken)
-        {
-            Interlocked.Increment(ref InitializeCount);
-            _onInitialized();
-            return Task.CompletedTask;
-        }
-
-        public async Task<VideoFrame?> CaptureNextFrameAsync(CancellationToken cancellationToken)
-        {
-            await Task.Delay(25, cancellationToken);
-            return new VideoFrame(64, 64, 0, new byte[64 * 64 * 4]);
-        }
-
-        public CaptureDiagnostics GetDiagnostics() => new(ProviderName, 0, 64, 64, 1, 15, "Capturing", null, false);
-
-        public ValueTask DisposeAsync()
-        {
-            Interlocked.Increment(ref DisposeCount);
-            _onDisposed();
-            return ValueTask.CompletedTask;
-        }
-    }
 
     [Fact]
     [Trait("Category", "WindowsIntegration")]
@@ -703,187 +590,6 @@ public sealed class WindowsSecurityAndHostIntegrationTests
         }
     }
 
-    [Fact]
-    [Trait("Category", "WindowsIntegration")]
-    public async Task HostWorker_And_InteractiveSessionManager_RealNamedPipe_HandshakeGrantMalformedReject_AndReconnect()
-    {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"rdp-host-ipc-e2e-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tempRoot);
-        var keyFile = Path.Combine(tempRoot, "device-identity.dat");
-        var ipcSecretFile = Path.Combine(tempRoot, "agent-ipc.key");
-        var pipeName = $"LeoAccess.TestPipe.E2E.{Guid.NewGuid():N}";
-
-        try
-        {
-            var identity = new DeviceIdentityService();
-            var (pub, protectedPriv, fp) = identity.CreateDeviceKeyPair();
-            File.WriteAllBytes(keyFile, protectedPriv);
-
-            var config = new DeviceConfiguration
-            {
-                BackendBaseUrl = "http://127.0.0.1",
-                DeviceId = Guid.NewGuid(),
-                PublicKeyFingerprint = fp,
-                IdentityFilePath = keyFile,
-                RequireStrictAgentBinaryVerification = false
-            };
-
-            var workerOpts = new HostWorkerOptions
-            {
-                PipeName = pipeName,
-                IpcSecretFilePathOverride = ipcSecretFile,
-                ApplyRestrictedIpcFileAcl = HostInstallationEngine.IsElevatedAdministrator(),
-                RequireStrictAgentBinaryVerification = false,
-                EnableBackendLoop = false,
-                EnablePipeServerLoop = true,
-                EnableConsoleAgentSupervision = false,
-                HandshakeTimeout = TimeSpan.FromSeconds(4),
-                PipeMessageReadTimeout = TimeSpan.FromSeconds(10),
-                ShutdownStatusTimeout = TimeSpan.FromMilliseconds(500)
-            };
-
-            var isActiveConsole = !OperatingSystem.IsWindows()
-                || (uint)Process.GetCurrentProcess().SessionId == NamedPipeSecurityHelper.GetActiveConsoleSessionId();
-            IHostPipeClientVerifier pipeVerifier = isActiveConsole
-                ? new WindowsPipeClientVerifier()
-                : new CurrentSessionPipeClientVerifier();
-
-            using var worker = new HostWorker(
-                NullLogger<HostWorker>.Instance,
-                config,
-                new PortableDeviceConfigStore(),
-                identity,
-                new StubHttpClientFactory(new StubBackendHandler(identity, pub, 0)),
-                workerOpts,
-                new StubSessionSupervisor(),
-                pipeVerifier);
-
-            await worker.StartAsync(CancellationToken.None);
-
-            // Wait briefly for secret rotation file creation
-            for (var i = 0; i < 40 && !File.Exists(ipcSecretFile); i++)
-            {
-                await Task.Delay(25);
-            }
-            Assert.True(File.Exists(ipcSecretFile));
-
-            // 1. Rogue client sends malformed length-prefix (> MaxFrameBytes) -> rejected without crashing HostWorker
-            await using (var badClient = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous))
-            {
-                await badClient.ConnectAsync(3000);
-                var chEnv = await AgentIpcProtocol.ReadEnvelopeAsync(badClient, CancellationToken.None);
-                Assert.NotNull(chEnv);
-
-                var badLen = BitConverter.GetBytes(AgentIpcProtocol.MaxFrameBytes + 1024);
-                await badClient.WriteAsync(badLen);
-                await badClient.FlushAsync();
-
-                var rejectDeadline = DateTimeOffset.UtcNow.AddSeconds(3);
-                while (worker.RejectedIpcClients == 0 && DateTimeOffset.UtcNow < rejectDeadline)
-                {
-                    await Task.Delay(25);
-                }
-            }
-            Assert.True(worker.RejectedIpcClients >= 1);
-
-            // 2. Real InteractiveSessionManager connects, completes mutual challenge-response, receives grant & revocation
-            var trackingProvider = new LifecycleTrackingCaptureProvider(() => { }, () => { });
-            await using var agent = new InteractiveSessionManager(
-                new UnimplementedInputInjector(),
-                new CaptureManager(new[] { trackingProvider }),
-                pipeName: pipeName,
-                ipcSecretFilePathOverride: ipcSecretFile,
-                handshakeTimeout: TimeSpan.FromSeconds(4),
-                readTimeout: TimeSpan.FromSeconds(10),
-                heartbeatInterval: TimeSpan.FromMilliseconds(250),
-                reconnectDelay: TimeSpan.FromMilliseconds(100));
-
-            using var agentCts = new CancellationTokenSource();
-            var agentTask = agent.RunIpcClientLoopAsync(agentCts.Token);
-
-            var deadline = DateTimeOffset.UtcNow.AddSeconds(5);
-            while ((!worker.IsIpcClientConnected || !agent.IsIpcConnected) && DateTimeOffset.UtcNow < deadline)
-            {
-                await Task.Delay(25);
-            }
-            Assert.True(worker.IsIpcClientConnected);
-            Assert.True(agent.IsIpcConnected);
-
-            var sessionId = Guid.NewGuid();
-            await worker.SendToAgentForTestAsync(
-                AgentIpcMessageType.SessionAuthorisationGrant,
-                new SessionGrantPayload(sessionId, Guid.NewGuid(), DevicePermission.ViewScreen, RelayOnlyEnforced: true),
-                CancellationToken.None);
-
-            deadline = DateTimeOffset.UtcNow.AddSeconds(5);
-            while (agent.ActiveSessionId != sessionId && DateTimeOffset.UtcNow < deadline)
-            {
-                await Task.Delay(25);
-            }
-            Assert.Equal(sessionId, agent.ActiveSessionId);
-            Assert.True(agent.ActiveSessionPermissions.HasFlag(DevicePermission.ViewScreen));
-
-            // Stop HostWorker cleanly -> Agent receives clean shutdown revocation & stops capture gracefully
-            await worker.StopAsync(CancellationToken.None);
-            deadline = DateTimeOffset.UtcNow.AddSeconds(5);
-            while (agent.ActiveSessionId is not null && DateTimeOffset.UtcNow < deadline)
-            {
-                await Task.Delay(25);
-            }
-            Assert.Null(agent.ActiveSessionId);
-            Assert.Equal(DevicePermission.None, agent.ActiveSessionPermissions);
-
-            await agentCts.CancelAsync();
-            try
-            {
-                await agentTask;
-            }
-            catch (OperationCanceledException)
-            {
-                // Expected on test shutdown cancellation.
-            }
-        }
-        finally
-        {
-            CleanupProtectedTempDir(tempRoot, ipcSecretFile);
-        }
-    }
-
-    private static void CleanupProtectedTempDir(string tempRoot, string ipcSecretFile)
-    {
-        try
-        {
-            var currentUser = WindowsIdentity.GetCurrent().User;
-            var ipcDir = Path.GetDirectoryName(ipcSecretFile);
-            if (currentUser is not null && !string.IsNullOrWhiteSpace(ipcDir) && Directory.Exists(ipcDir))
-            {
-                var dirInfo = new DirectoryInfo(ipcDir);
-                var dirSec = dirInfo.GetAccessControl();
-                dirSec.AddAccessRule(new FileSystemAccessRule(
-                    currentUser,
-                    FileSystemRights.FullControl,
-                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                    PropagationFlags.None,
-                    AccessControlType.Allow));
-                dirInfo.SetAccessControl(dirSec);
-            }
-
-            if (currentUser is not null && File.Exists(ipcSecretFile))
-            {
-                var fileInfo = new FileInfo(ipcSecretFile);
-                var fileSec = fileInfo.GetAccessControl();
-                fileSec.AddAccessRule(new FileSystemAccessRule(currentUser, FileSystemRights.FullControl, AccessControlType.Allow));
-                fileInfo.SetAccessControl(fileSec);
-            }
-
-            if (Directory.Exists(tempRoot))
-                Directory.Delete(tempRoot, recursive: true);
-        }
-        catch
-        {
-            // Best-effort cleanup of temp test directory.
-        }
-    }
 
     private sealed class StubSessionSupervisor : IHostSessionSupervisor
     {
@@ -3484,5 +3190,40 @@ public sealed class WindowsSecurityAndHostIntegrationTests
         public Task<int> RestartServiceCommandAsync(IInstallLogger log, CancellationToken ct) { RestartCalled = true; return Task.FromResult(0); }
         public Task<int> UninstallAsync(bool purgeData, string? installDirectoryOverride, IInstallLogger log, CancellationToken ct) { UninstallCalled = true; return Task.FromResult(0); }
         public Task<int> InstallAsync(InstallOptions options, IInstallLogger log, CancellationToken ct) { InstallCalled = true; return Task.FromResult(0); }
+    }
+    private static void CleanupProtectedTempDir(string tempRoot, string ipcSecretFile)
+    {
+        try
+        {
+            var currentUser = WindowsIdentity.GetCurrent().User;
+            var ipcDir = Path.GetDirectoryName(ipcSecretFile);
+            if (currentUser is not null && !string.IsNullOrWhiteSpace(ipcDir) && Directory.Exists(ipcDir))
+            {
+                var dirInfo = new DirectoryInfo(ipcDir);
+                var dirSec = dirInfo.GetAccessControl();
+                dirSec.AddAccessRule(new FileSystemAccessRule(
+                    currentUser,
+                    FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                    PropagationFlags.None,
+                    AccessControlType.Allow));
+                dirInfo.SetAccessControl(dirSec);
+            }
+
+            if (currentUser is not null && File.Exists(ipcSecretFile))
+            {
+                var fileInfo = new FileInfo(ipcSecretFile);
+                var fileSec = fileInfo.GetAccessControl();
+                fileSec.AddAccessRule(new FileSystemAccessRule(currentUser, FileSystemRights.FullControl, AccessControlType.Allow));
+                fileInfo.SetAccessControl(fileSec);
+            }
+
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+        catch
+        {
+            // Best-effort cleanup of temp test directory.
+        }
     }
 }

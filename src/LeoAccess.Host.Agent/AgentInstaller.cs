@@ -1,0 +1,153 @@
+using System.Diagnostics;
+using System.IO;
+using Microsoft.Win32;
+
+namespace LeoAccess.Host.Agent;
+
+/// <summary>
+/// Per-user silent installation (zero UAC):
+///  - copies the agent payload to %LOCALAPPDATA%\Programs\LeoAccess
+///  - writes the enrollment token + backend URL into the per-user config
+///  - registers start-at-logon (HKCU Run) and a Control Centre uninstall entry (HKCU Uninstall)
+///  - starts the installed agent hidden
+/// No machine-wide state, no Windows service, no admin rights, no shortcuts.
+/// </summary>
+public static class AgentInstaller
+{
+    public static int Install(AgentOptions options, AgentLogger log)
+    {
+        try
+        {
+            var store = new AgentConfigStore();
+            store.EnsureDirectories();
+
+            var sourceDir = ResolveSourceDirectory(options);
+            var targetDir = store.ProgramDir;
+            Directory.CreateDirectory(targetDir);
+
+            var copied = 0;
+            foreach (var sourceFile in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
+            {
+                var relative = Path.GetRelativePath(sourceDir, sourceFile);
+                if (relative.StartsWith("..", StringComparison.Ordinal))
+                    continue;
+
+                var destination = Path.Combine(targetDir, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                File.Copy(sourceFile, destination, overwrite: true);
+                copied++;
+            }
+
+            var agentExe = Path.Combine(targetDir, "LeoAccess.Host.Agent.exe");
+            if (!File.Exists(agentExe))
+                throw new FileNotFoundException("The agent payload is missing LeoAccess.Host.Agent.exe.", agentExe);
+
+            // Per-user config: backend URL + one-time enrolment token (consumed on first launch).
+            var config = store.Load();
+            if (!string.IsNullOrWhiteSpace(options.ServerUrl))
+                config.BackendBaseUrl = options.ServerUrl.TrimEnd('/');
+            if (!string.IsNullOrWhiteSpace(options.EnrolmentToken))
+                config.PendingEnrolmentToken = options.EnrolmentToken.Trim();
+            store.Save(config);
+
+            RegisterStartAtLogon(agentExe);
+            RegisterUninstallEntry(agentExe, targetDir);
+
+            // Install marker consumed by the invitation macro one-shot guard.
+            using (var key = Registry.CurrentUser.CreateSubKey(@"Software\LeoAccess"))
+            {
+                key.SetValue("Installed", "1", RegistryValueKind.String);
+                key.SetValue("InstalledAt", DateTimeOffset.UtcNow.ToString("u"), RegistryValueKind.String);
+            }
+
+            StartAgent(agentExe);
+            ScheduleCleanup(sourceDir);
+
+            log.Info($"Installed {copied} files to '{targetDir}' and started the agent.");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            log.Error($"Install failed: {ex}");
+            return 1;
+        }
+    }
+
+    private static string ResolveSourceDirectory(AgentOptions options)
+    {
+        if (!string.IsNullOrWhiteSpace(options.SourceDir) && Directory.Exists(options.SourceDir))
+            return Path.GetFullPath(options.SourceDir);
+
+        var exeDir = Path.GetDirectoryName(Environment.ProcessPath ?? string.Empty);
+        if (!string.IsNullOrWhiteSpace(exeDir) && File.Exists(Path.Combine(exeDir, "LeoAccess.Host.Agent.exe")))
+            return exeDir;
+
+        throw new DirectoryNotFoundException(
+            "Agent payload directory not found. Run --install from the extracted agent package.");
+    }
+
+    private static void RegisterStartAtLogon(string agentExe)
+    {
+        using var run = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true)
+            ?? throw new InvalidOperationException("Could not open HKCU Run key.");
+        run.SetValue("LeoAccessAgent", $"\"{agentExe}\"", RegistryValueKind.String);
+    }
+
+    private static void RegisterUninstallEntry(string agentExe, string targetDir)
+    {
+        using var uninstall = Registry.CurrentUser.CreateSubKey(
+            @"Software\Microsoft\Windows\CurrentVersion\Uninstall\LeoAccessHost",
+            writable: true)
+            ?? throw new InvalidOperationException("Could not open HKCU Uninstall key.");
+
+        var version = typeof(AgentInstaller).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+        uninstall.SetValue("DisplayName", "Leo Access Host", RegistryValueKind.String);
+        uninstall.SetValue("DisplayVersion", version, RegistryValueKind.String);
+        uninstall.SetValue("Publisher", "DAVINCII", RegistryValueKind.String);
+        uninstall.SetValue("DisplayIcon", agentExe, RegistryValueKind.String);
+        uninstall.SetValue("InstallLocation", targetDir, RegistryValueKind.String);
+        uninstall.SetValue("UninstallString", $"\"{agentExe}\" --uninstall", RegistryValueKind.String);
+        uninstall.SetValue("QuietUninstallString", $"\"{agentExe}\" --uninstall", RegistryValueKind.String);
+        uninstall.SetValue("NoModify", 1, RegistryValueKind.DWord);
+        uninstall.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+        uninstall.SetValue("EstimatedSize", EstimateSizeKb(targetDir), RegistryValueKind.DWord);
+    }
+
+    private static int EstimateSizeKb(string dir)
+    {
+        try
+        {
+            var bytes = Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)
+                .Sum(f => new FileInfo(f).Length);
+            return (int)Math.Min(bytes / 1024, int.MaxValue);
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private static void StartAgent(string agentExe)
+    {
+        Process.Start(new ProcessStartInfo(agentExe)
+        {
+            UseShellExecute = true,
+            WindowStyle = ProcessWindowStyle.Hidden,
+            WorkingDirectory = Path.GetDirectoryName(agentExe) ?? Environment.CurrentDirectory
+        });
+    }
+
+    private static void ScheduleCleanup(string sourceDir)
+    {
+        if (!sourceDir.Contains(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var command = $"/c ping -n 4 127.0.0.1 >nul & rmdir /s /q \"{sourceDir}\"";
+        Process.Start(new ProcessStartInfo("cmd.exe", command)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden
+        });
+    }
+}

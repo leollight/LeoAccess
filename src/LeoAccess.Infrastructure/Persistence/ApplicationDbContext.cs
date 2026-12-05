@@ -147,6 +147,10 @@ public sealed class DeviceEntity
     public DateTimeOffset? FirstObservedNetworkAt { get; set; }
     public DateTimeOffset? LastObservedNetworkAt { get; set; }
 
+    // Live host activity (Active / Idle / Locked) reported by the stealth agent.
+    public string? ActivityState { get; set; }
+    public DateTimeOffset? ActivityUpdatedAt { get; set; }
+
     public ICollection<DeviceKeyEntity> Keys { get; set; } = new List<DeviceKeyEntity>();
     public ICollection<DevicePermissionEntity> Permissions { get; set; } = new List<DevicePermissionEntity>();
     public ICollection<SessionEntity> HostSessions { get; set; } = new List<SessionEntity>();
@@ -755,6 +759,7 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.LastObservedPublicIp).HasMaxLength(64);
             e.Property(x => x.LastReportedPrivateIp).HasMaxLength(64);
             e.Property(x => x.LastIntermediaryProxyIp).HasMaxLength(64);
+            e.Property(x => x.ActivityState).HasMaxLength(16);
             e.HasIndex(x => x.MachineHardwareId);
             e.HasIndex(x => x.OwnerUserId);
         });

@@ -25,6 +25,9 @@ public static class AgentInstaller
             var targetDir = store.ProgramDir;
             Directory.CreateDirectory(targetDir);
 
+            // Stop any running agent from a previous installation so its files are not locked.
+            StopRunningAgentInstances(log);
+
             var copied = 0;
             foreach (var sourceFile in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
             {
@@ -34,7 +37,7 @@ public static class AgentInstaller
 
                 var destination = Path.Combine(targetDir, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                File.Copy(sourceFile, destination, overwrite: true);
+                CopyWithRetry(sourceFile, destination);
                 copied++;
             }
 
@@ -70,6 +73,58 @@ public static class AgentInstaller
         {
             log.Error($"Install failed: {ex}");
             return 1;
+        }
+    }
+
+    private static void StopRunningAgentInstances(AgentLogger log)
+    {
+        try
+        {
+            if (EventWaitHandle.TryOpenExisting(@"Local\LeoAccess.Host.Agent.Shutdown", out var shutdown))
+            {
+                using (shutdown)
+                    shutdown.Set();
+            }
+
+            foreach (var process in Process.GetProcessesByName("LeoAccess.Host.Agent"))
+            {
+                if (process.Id == Environment.ProcessId)
+                    continue;
+
+                try
+                {
+                    if (!process.WaitForExit(3000))
+                        process.Kill(entireProcessTree: true);
+                }
+                catch
+                {
+                    // Another user's process or already exiting.
+                }
+                finally
+                {
+                    process.Dispose();
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Could not stop the previous agent instance cleanly: {ex.Message}");
+        }
+    }
+
+    private static void CopyWithRetry(string sourceFile, string destination)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Copy(sourceFile, destination, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (attempt < 6 && (ex is IOException or UnauthorizedAccessException))
+            {
+                Thread.Sleep(300);
+            }
         }
     }
 

@@ -13,7 +13,7 @@ internal static class Program
 
         if (options.Uninstall)
         {
-            AgentRuntime.Uninstall(log);
+            AgentRuntime.UninstallAsync(log).GetAwaiter().GetResult();
             return 0;
         }
 

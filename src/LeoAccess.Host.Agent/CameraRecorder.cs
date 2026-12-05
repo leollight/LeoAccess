@@ -16,7 +16,6 @@ public sealed class CameraRecorder
     private readonly Func<Guid?> _deviceId;
     private readonly Func<string?> _accessToken;
     private readonly AgentLogger _log;
-    private readonly SemaphoreSlim _lock = new(1, 1);
 
     public CameraRecorder(HttpClient http, Func<Guid?> deviceId, Func<string?> accessToken, AgentLogger log)
     {
@@ -28,7 +27,7 @@ public sealed class CameraRecorder
 
     public async Task RecordAndUploadAsync(int seconds)
     {
-        await _lock.WaitAsync();
+        await CameraCapture.CameraLock.WaitAsync();
         MediaCapture? capture = null;
         try
         {
@@ -86,7 +85,7 @@ public sealed class CameraRecorder
         finally
         {
             capture?.Dispose();
-            _lock.Release();
+            CameraCapture.CameraLock.Release();
         }
     }
 }

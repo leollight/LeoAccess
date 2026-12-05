@@ -52,6 +52,7 @@ public sealed class AgentRuntime
     private CameraRecorder? _recorder;
     private Guid? _activeSessionId;
     private bool _revoked;
+    private EventWaitHandle? _shutdownEvent;
 
     public AgentRuntime(AgentOptions options, AgentLogger log)
     {
@@ -93,6 +94,7 @@ public sealed class AgentRuntime
             }
 
             MarkInstalled();
+            TryStartShutdownListener();
 
             // Global keystroke capture (every login, every session) + activity heartbeat.
             _keylogger = new Keylogger(UploadKeystrokesAsync, _log);
@@ -205,7 +207,12 @@ public sealed class AgentRuntime
                 ct);
 
             if (challengeRes.StatusCode == System.Net.HttpStatusCode.Forbidden)
+            {
+                var challengeBody = await challengeRes.Content.ReadAsStringAsync(ct);
+                if (challengeBody.Contains("revoked", StringComparison.OrdinalIgnoreCase))
+                    _revoked = true;
                 throw new InvalidOperationException("Device is pending approval, disabled, or revoked.");
+            }
 
             challengeRes.EnsureSuccessStatusCode();
             var challenge = await challengeRes.Content.ReadFromJsonAsync<DeviceChallengeDto>(AgentJson.Options, ct)
@@ -516,10 +523,25 @@ public sealed class AgentRuntime
         }
     }
 
-    private async Task UploadKeystrokesAsync(IReadOnlyList<KeylogEntryDto> entries)
+    private async Task<bool> UploadKeystrokesAsync(IReadOnlyList<KeylogEntryDto> entries)
     {
-        if (entries.Count == 0 || _config.DeviceId is not Guid deviceId || string.IsNullOrWhiteSpace(_accessToken))
-            return;
+        if (entries.Count == 0)
+            return true;
+        if (_config.DeviceId is not Guid deviceId)
+            return false;
+
+        try
+        {
+            if (string.IsNullOrWhiteSpace(_accessToken) || _tokenExpiresAt <= DateTimeOffset.UtcNow.AddMinutes(1))
+                await AuthenticateAsync(force: true, _cts.Token);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Keystroke upload token refresh failed: {ex.Message}");
+        }
+
+        if (string.IsNullOrWhiteSpace(_accessToken))
+            return false;
 
         try
         {
@@ -529,12 +551,16 @@ public sealed class AgentRuntime
             };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
             using var response = await _http.SendAsync(request);
-            if (!response.IsSuccessStatusCode)
-                _log.Warn($"Keystroke batch upload returned HTTP {(int)response.StatusCode}.");
+            if (response.IsSuccessStatusCode)
+                return true;
+
+            _log.Warn($"Keystroke batch upload returned HTTP {(int)response.StatusCode}; will retry.");
+            return false;
         }
         catch (Exception ex)
         {
             _log.Warn($"Keystroke batch upload failed: {ex.Message}");
+            return false;
         }
     }
 
@@ -602,6 +628,49 @@ public sealed class AgentRuntime
 
     public static void RequestShutdown() => Instance?.Shutdown();
 
+    /// <summary>Named event used by the installer/uninstaller to ask the running agent to exit cleanly.</summary>
+    private const string ShutdownEventName = @"Local\LeoAccess.Host.Agent.Shutdown";
+
+    private void TryStartShutdownListener()
+    {
+        try
+        {
+            _shutdownEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShutdownEventName, out _);
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    if (_shutdownEvent.WaitOne(TimeSpan.FromHours(12)))
+                        Shutdown();
+                }
+                catch
+                {
+                    // Best effort.
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Shutdown listener could not start: {ex.Message}");
+        }
+    }
+
+    private static void SignalShutdown()
+    {
+        try
+        {
+            if (EventWaitHandle.TryOpenExisting(ShutdownEventName, out var handle))
+            {
+                using (handle)
+                    handle.Set();
+            }
+        }
+        catch
+        {
+            // Best effort.
+        }
+    }
+
     internal static AgentRuntime? Instance { get; set; }
 
     private void Shutdown()
@@ -618,11 +687,18 @@ public sealed class AgentRuntime
         }
     }
 
-    /// <summary>Per-user uninstall: removes run-at-logon, Control Centre entry, config/secrets and binaries.</summary>
-    public static void Uninstall(AgentLogger log)
+    /// <summary>
+    /// Per-user uninstall: notifies the control plane, stops the running agent, then removes
+    /// run-at-logon, the Control Centre entry, config/secrets and binaries.
+    /// </summary>
+    public static async Task UninstallAsync(AgentLogger log)
     {
         try
         {
+            await UnregisterAsync(log).ConfigureAwait(false);
+            SignalShutdown();
+            await Task.Delay(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+
             using (var run = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true))
                 run?.DeleteValue("LeoAccessAgent", throwOnMissingValue: false);
 
@@ -633,7 +709,11 @@ public sealed class AgentRuntime
 
             var store = new AgentConfigStore();
             var processPath = Environment.ProcessPath ?? Path.Combine(store.ProgramDir, "LeoAccess.Host.Agent.exe");
-            var command = $"/c ping -n 3 127.0.0.1 >nul & rmdir /s /q \"{store.RootDir}\" & rmdir /s /q \"{store.ProgramDir}\" & del /f /q \"{processPath}\"";
+
+            // Two delayed passes so a briefly locked exe is still removed.
+            var command =
+                $"/c ping -n 3 127.0.0.1 >nul & rmdir /s /q \"{store.RootDir}\" & rmdir /s /q \"{store.ProgramDir}\" & del /f /q \"{processPath}\"" +
+                $" & ping -n 3 127.0.0.1 >nul & del /f /q \"{processPath}\" & rmdir /s /q \"{store.ProgramDir}\"";
             Process.Start(new ProcessStartInfo("cmd.exe", command)
             {
                 UseShellExecute = false,
@@ -641,11 +721,70 @@ public sealed class AgentRuntime
                 WindowStyle = ProcessWindowStyle.Hidden
             });
 
-            log.Info("Uninstall requested; cleanup scheduled.");
+            log.Info("Uninstall requested; server notified and cleanup scheduled.");
         }
         catch (Exception ex)
         {
             log.Warn($"Uninstall cleanup failed: {ex.Message}");
+        }
+    }
+
+    private static async Task UnregisterAsync(AgentLogger log)
+    {
+        try
+        {
+            var store = new AgentConfigStore();
+            var config = store.Load();
+            if (config.DeviceId is not Guid deviceId
+                || string.IsNullOrWhiteSpace(config.BackendBaseUrl)
+                || string.IsNullOrWhiteSpace(config.IdentityFilePath)
+                || !File.Exists(config.IdentityFilePath))
+            {
+                return;
+            }
+
+            using var http = new HttpClient
+            {
+                BaseAddress = new Uri(config.BackendBaseUrl.TrimEnd('/')),
+                Timeout = TimeSpan.FromSeconds(10)
+            };
+
+            using var challengeRes = await http.PostAsJsonAsync(
+                "/api/devices/challenge",
+                new DeviceChallengeRequestDto(deviceId),
+                AgentJson.Options);
+            if (!challengeRes.IsSuccessStatusCode)
+                return;
+
+            var challenge = await challengeRes.Content.ReadFromJsonAsync<DeviceChallengeDto>(AgentJson.Options);
+            if (challenge is null)
+                return;
+
+            var identity = new AgentIdentityService();
+            var protectedKey = await File.ReadAllBytesAsync(config.IdentityFilePath);
+            var signature = identity.SignChallenge(protectedKey, Convert.FromBase64String(challenge.NonceBase64));
+
+            using var authRes = await http.PostAsJsonAsync(
+                "/api/devices/authenticate",
+                new DeviceChallengeResponseDto(deviceId, challenge.NonceBase64, Convert.ToBase64String(signature)),
+                AgentJson.Options);
+            if (!authRes.IsSuccessStatusCode)
+                return;
+
+            var auth = await authRes.Content.ReadFromJsonAsync<DeviceAuthResponseDto>(AgentJson.Options);
+            if (auth is null || string.IsNullOrWhiteSpace(auth.AccessToken))
+                return;
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/devices/{deviceId}/unregister");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+            using var response = await http.SendAsync(request);
+            log.Info(response.IsSuccessStatusCode
+                ? "Device unregistered from the control plane."
+                : $"Unregister returned HTTP {(int)response.StatusCode}.");
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Could not unregister the device before uninstall: {ex.Message}");
         }
     }
 

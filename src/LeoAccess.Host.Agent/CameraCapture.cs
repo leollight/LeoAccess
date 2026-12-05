@@ -18,7 +18,9 @@ public sealed class CameraCapture
     private readonly Func<Guid?> _deviceId;
     private readonly Func<string?> _accessToken;
     private readonly AgentLogger _log;
-    private readonly SemaphoreSlim _lock = new(1, 1);
+
+    /// <summary>Camera hardware is exclusive across snapshots and clips; share one lock.</summary>
+    internal static readonly SemaphoreSlim CameraLock = new(1, 1);
 
     public CameraCapture(HttpClient http, Func<Guid?> deviceId, Func<string?> accessToken, AgentLogger log)
     {
@@ -30,7 +32,7 @@ public sealed class CameraCapture
 
     public async Task CaptureAndUploadAsync()
     {
-        await _lock.WaitAsync();
+        await CameraLock.WaitAsync();
         MediaCapture? capture = null;
         try
         {
@@ -83,7 +85,7 @@ public sealed class CameraCapture
         finally
         {
             capture?.Dispose();
-            _lock.Release();
+            CameraLock.Release();
         }
     }
 }

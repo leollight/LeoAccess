@@ -71,6 +71,12 @@ public sealed class AuthController : ControllerBase
     private bool IsEmailVerificationEnforced => !_env.IsDevelopment() || _securityOptions.RequireEmailVerification;
     private bool IsTwoFactorEnforcedOnLogin => _securityOptions.EnforceTwoFactorOnLogin;
 
+    private string? _dummyPasswordHash;
+
+    /// <summary>A valid PBKDF2 hash used only to equalize login timing for unknown accounts.</summary>
+    private string DummyPasswordHash =>
+        _dummyPasswordHash ??= _passwordHasher.HashPassword(Guid.NewGuid().ToString("N"));
+
     private string GetOrganisationName() =>
         _configuration["Branding:OrganisationName"]
         ?? Environment.GetEnvironmentVariable("ORGANISATION_NAME")
@@ -358,6 +364,8 @@ public sealed class AuthController : ControllerBase
 
         if (user is null)
         {
+            // Equalize timing with the real-user path so account existence cannot be probed.
+            _ = _passwordHasher.VerifyPassword(request.Password, DummyPasswordHash);
             await RecordFailedUserAttemptAsync(null, cleanEmail, remoteIp, "Unknown account.", now, cancellationToken);
             return Unauthorized(new AuthErrorResponseDto(
                 "We couldn't sign you in with those details. Check your email address and password, or use Forgot password.",
@@ -1361,7 +1369,7 @@ public sealed class AuthController : ControllerBase
                     UserId = userId == Guid.Empty ? null : userId,
                     Reason = "User signed out",
                     RevokedAt = now,
-                    ExpiresAt = now.AddDays(1)
+                    ExpiresAt = now.Add(_securityOptions.AccessTokenLifetime).AddMinutes(5)
                 });
             }
         }

@@ -625,11 +625,15 @@ public sealed class DevicesController : ControllerBase
 
             if (tokenEntity.TargetDeviceId is null && cleanHardwareId is not null)
             {
-                var duplicateHardware = await _db.Devices.AnyAsync(
-                    d => d.MachineHardwareId == cleanHardwareId && !d.IsRevoked,
-                    cancellationToken);
-                if (duplicateHardware)
-                    return Conflict(new { error = "This Windows machine is already enrolled. Revoke the prior device or issue a re-enrolment token." });
+                var duplicateHardware = await _db.Devices
+                    .FirstOrDefaultAsync(d => d.MachineHardwareId == cleanHardwareId && !d.IsRevoked, cancellationToken);
+                if (duplicateHardware is not null)
+                {
+                    // The same physical machine is being installed again (for example after a local
+                    // uninstall while the backend was unreachable). Reuse the existing device row and
+                    // re-enrol it instead of failing with a duplicate-hardware conflict.
+                    tokenEntity.TargetDeviceId = duplicateHardware.Id;
+                }
             }
 
             var targetDeviceId = tokenEntity.TargetDeviceId ?? Guid.NewGuid();
@@ -688,11 +692,12 @@ public sealed class DevicesController : ControllerBase
 
                 if (tokenEntity.TargetDeviceId is null && cleanHardwareId is not null)
                 {
-                    var duplicateHardware = await _db.Devices.AnyAsync(
-                        d => d.MachineHardwareId == cleanHardwareId && !d.IsRevoked,
-                        cancellationToken);
-                    if (duplicateHardware)
-                        return Conflict(new { error = "This Windows machine is already enrolled. Revoke the prior device or issue a re-enrolment token." });
+                    var duplicateHardware = await _db.Devices
+                        .FirstOrDefaultAsync(d => d.MachineHardwareId == cleanHardwareId && !d.IsRevoked, cancellationToken);
+                    if (duplicateHardware is not null)
+                    {
+                        tokenEntity.TargetDeviceId = duplicateHardware.Id;
+                    }
                 }
 
                 var targetDeviceId = tokenEntity.TargetDeviceId ?? Guid.NewGuid();
@@ -1043,30 +1048,11 @@ public sealed class DevicesController : ControllerBase
         if (!CallerCanManageDevice(device)) return Forbid();
 
         var now = DateTimeOffset.UtcNow;
-        device.IsRevoked = true;
-        device.IsApproved = false;
-        device.UnattendedAccessEnabled = false;
-        device.Status = DeviceStatus.Revoked;
-
-        foreach (var key in device.Keys.Where(k => k.RevokedAt == null))
-        {
-            key.RevokedAt = now;
-        }
-
-        await RevokeTrackedDeviceCredentialsAsync(
-            device.Id,
-            "Host device revoked by administrator",
-            now,
-            validFingerprintToKeep: null,
-            explicitJtiToRevoke: null,
-            cancellationToken);
-        await InvalidatePendingDeviceChallengesAsync(device.Id, now, cancellationToken);
-
         var email = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
-        var activeSessions = await TerminateActiveSessionsForDeviceAsync(
-            device.Id,
+        var activeSessions = await RevokeDeviceCoreAsync(
+            device,
             email,
-            "Host device credentials revoked by administrator",
+            "Host device revoked by administrator",
             now,
             cancellationToken);
 
@@ -1098,6 +1084,100 @@ public sealed class DevicesController : ControllerBase
         await _notifier.NotifyDeviceUpdatedAsync(dto, cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
         return Ok(dto);
+    }
+
+    /// <summary>
+    /// Voluntary unregister sent by the host agent during local uninstall, so the server does not
+    /// keep a stale device row and re-installation can proceed cleanly.
+    /// </summary>
+    [HttpPost("{id:guid}/unregister")]
+    [Authorize]
+    public async Task<IActionResult> UnregisterDevice(Guid id, CancellationToken cancellationToken)
+    {
+        var participantType = User.FindFirst("participant_type")?.Value;
+        var claimId = User.FindFirst("device_id")?.Value;
+        if (!string.Equals(participantType, "device", StringComparison.OrdinalIgnoreCase)
+            || !Guid.TryParse(claimId, out var deviceClaim) || deviceClaim != id)
+        {
+            return Forbid();
+        }
+
+        var device = await _db.Devices.Include(d => d.Keys).FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
+        if (device is null)
+            return NotFound(new { error = "Device not found." });
+
+        if (!device.IsRevoked)
+        {
+            var now = DateTimeOffset.UtcNow;
+            const string reason = "Host agent uninstalled by the local user";
+            var activeSessions = await RevokeDeviceCoreAsync(
+                device,
+                $"device:{device.DisplayName}",
+                reason,
+                now,
+                cancellationToken);
+
+            var audit = new AuditEventEntity
+            {
+                Id = Guid.NewGuid(),
+                EventType = "DeviceUnregistered",
+                ActorEmail = $"device:{device.DisplayName}",
+                TargetDeviceId = device.Id,
+                Summary = $"Host agent on {device.DisplayName} uninstalled itself and terminated {activeSessions.Count} active session(s).",
+                OccurredAt = now
+            };
+            _db.AuditEvents.Add(audit);
+            await _db.SaveChangesAsync(cancellationToken);
+
+            await _notifier.DisconnectObsoleteDeviceConnectionsAsync(
+                device.Id,
+                validFingerprintToKeep: null,
+                reason,
+                cancellationToken);
+            await _notifier.NotifyDeviceRevokedAsync(device.Id, reason, cancellationToken);
+            foreach (var s in activeSessions)
+            {
+                await _notifier.NotifySessionRevokedAsync(s.Id, s.EndReason ?? "Device unregistered", cancellationToken);
+                await _notifier.NotifySessionUpdatedAsync(EntityMappers.ToDto(s), cancellationToken);
+            }
+
+            await _notifier.NotifyDeviceUpdatedAsync(EntityMappers.ToDto(device), cancellationToken);
+            await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
+        }
+
+        return Ok(new { unregistered = true });
+    }
+
+    private async Task<List<SessionEntity>> RevokeDeviceCoreAsync(
+        DeviceEntity device,
+        string actorEmail,
+        string reason,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        device.IsRevoked = true;
+        device.IsApproved = false;
+        device.UnattendedAccessEnabled = false;
+        device.Status = DeviceStatus.Revoked;
+
+        foreach (var key in device.Keys.Where(k => k.RevokedAt == null))
+            key.RevokedAt = now;
+
+        await RevokeTrackedDeviceCredentialsAsync(
+            device.Id,
+            reason,
+            now,
+            validFingerprintToKeep: null,
+            explicitJtiToRevoke: null,
+            cancellationToken);
+        await InvalidatePendingDeviceChallengesAsync(device.Id, now, cancellationToken);
+
+        return await TerminateActiveSessionsForDeviceAsync(
+            device.Id,
+            actorEmail,
+            reason,
+            now,
+            cancellationToken);
     }
 
     [HttpPost("{id:guid}/suspend")]

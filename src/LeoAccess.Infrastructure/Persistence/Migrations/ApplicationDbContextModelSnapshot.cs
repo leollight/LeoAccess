@@ -1265,8 +1265,7 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                         .HasColumnType("text");
 
                     b.Property<string>("WindowTitle")
-                        .HasMaxLength(512)
-                        .HasColumnType("character varying(512)");
+                        .HasColumnType("text");
 
                     b.HasKey("Id");
 

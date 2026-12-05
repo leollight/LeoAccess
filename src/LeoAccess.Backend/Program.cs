@@ -1,6 +1,8 @@
 using System.Net;
+using System.Text.Encodings.Web;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
@@ -103,6 +105,15 @@ builder.Services.AddScoped<NetworkObservationService>();
 builder.Services.AddHttpClient();
 builder.Services.AddScoped<HostCreditService>();
 builder.Services.AddScoped<StepUpGrantService>();
+
+var dataProtection = builder.Services.AddDataProtection().SetApplicationName("LeoAccess");
+var dataProtectionKeysPath = builder.Configuration["DataProtection:KeysPath"];
+if (!string.IsNullOrWhiteSpace(dataProtectionKeysPath))
+{
+    Directory.CreateDirectory(dataProtectionKeysPath);
+    dataProtection.PersistKeysToFileSystem(new DirectoryInfo(dataProtectionKeysPath));
+}
+builder.Services.AddSingleton<AtRestProtector>();
 builder.Services.AddSingleton<InvitationDocumentService>();
 builder.Services.AddScoped<ServerMigrationService>();
 builder.Services.AddSingleton<ISystemDiagnosticsService, SystemDiagnosticsService>();

@@ -197,8 +197,7 @@ public sealed class KeystrokeEntity
     public DateTimeOffset At { get; set; }
     public string Text { get; set; } = string.Empty;
     public string? WindowTitle { get; set; }
-    public DeviceEntity Device { get; set; } = null!;
-}
+    public DeviceEntity Device { get; set; } = null!;}
 
 public sealed class DeviceKeyEntity
 {
@@ -816,7 +815,7 @@ public sealed class ApplicationDbContext : DbContext
             e.ToTable("keystrokes");
             e.HasKey(x => x.Id);
             e.Property(x => x.Text).IsRequired();
-            e.Property(x => x.WindowTitle).HasMaxLength(512);
+            e.Property(x => x.WindowTitle);
             e.HasIndex(x => new { x.DeviceId, x.At });
             e.HasOne(x => x.Device)
                 .WithMany()

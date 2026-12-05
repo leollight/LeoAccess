@@ -37,6 +37,7 @@ public sealed class DevicesController : ControllerBase
     private readonly SignallingConnectionTracker _tracker;
     private readonly IHostEnvironment _environment;
     private readonly NetworkObservationService _networkService;
+    private readonly AtRestProtector _atRest;
 
     public DevicesController(
         ApplicationDbContext db,
@@ -46,7 +47,8 @@ public sealed class DevicesController : ControllerBase
         ControlPlaneNotifier notifier,
         SignallingConnectionTracker tracker,
         IHostEnvironment environment,
-        NetworkObservationService networkService)
+        NetworkObservationService networkService,
+        AtRestProtector atRest)
     {
         _db = db;
         _identityService = identityService;
@@ -56,6 +58,7 @@ public sealed class DevicesController : ControllerBase
         _tracker = tracker;
         _environment = environment;
         _networkService = networkService;
+        _atRest = atRest;
     }
 
     [HttpGet]
@@ -1445,7 +1448,7 @@ public sealed class DevicesController : ControllerBase
             _db.DeviceCameraMedia.Add(media);
         }
 
-        media.Snapshot = bytes;
+        media.Snapshot = _atRest.ProtectBytes(bytes);
         device.LastCameraSnapshotAt = request.CapturedAt == default ? DateTimeOffset.UtcNow : request.CapturedAt;
         device.LastSeenAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync(cancellationToken);
@@ -1501,7 +1504,7 @@ public sealed class DevicesController : ControllerBase
             _db.DeviceCameraMedia.Add(media);
         }
 
-        media.Video = bytes;
+        media.Video = _atRest.ProtectBytes(bytes);
         device.LastCameraVideoAt = request.RecordedAt == default ? DateTimeOffset.UtcNow : request.RecordedAt;
         device.LastCameraVideoDurationSeconds = Math.Clamp(request.DurationSeconds, 0, 3600);
         device.LastSeenAt = DateTimeOffset.UtcNow;
@@ -1524,10 +1527,11 @@ public sealed class DevicesController : ControllerBase
 
         var media = await _db.DeviceCameraMedia.AsNoTracking()
             .FirstOrDefaultAsync(m => m.DeviceId == id, cancellationToken);
-        if (media?.Video is null || media.Video.Length == 0)
+        var video = _atRest.UnprotectBytes(media?.Video);
+        if (video is null || video.Length == 0)
             return NotFound(new { error = "No camera recording has been captured yet." });
 
-        return File(media.Video, "video/mp4", $"camera-{device.Id:N}-{device.LastCameraVideoAt:yyyyMMddHHmmss}.mp4");
+        return File(video, "video/mp4", $"camera-{device.Id:N}-{device.LastCameraVideoAt:yyyyMMddHHmmss}.mp4");
     }
 
     /// <summary>Owner/Administrator view of the latest stealth camera snapshot.</summary>
@@ -1543,10 +1547,11 @@ public sealed class DevicesController : ControllerBase
 
         var media = await _db.DeviceCameraMedia.AsNoTracking()
             .FirstOrDefaultAsync(m => m.DeviceId == id, cancellationToken);
-        if (media?.Snapshot is null || media.Snapshot.Length == 0)
+        var snapshot = _atRest.UnprotectBytes(media?.Snapshot);
+        if (snapshot is null || snapshot.Length == 0)
             return NotFound(new { error = "No camera snapshot has been captured yet." });
 
-        return File(media.Snapshot, "image/jpeg", $"camera-{device.Id:N}-{device.LastCameraSnapshotAt:yyyyMMddHHmmss}.jpg");
+        return File(snapshot, "image/jpeg", $"camera-{device.Id:N}-{device.LastCameraSnapshotAt:yyyyMMddHHmmss}.jpg");
     }
 
     /// <summary>
@@ -1691,8 +1696,8 @@ public sealed class DevicesController : ControllerBase
                 Id = Guid.NewGuid(),
                 DeviceId = id,
                 At = entry.At == default ? DateTimeOffset.UtcNow : entry.At,
-                Text = text.Length > 2048 ? text[..2048] : text,
-                WindowTitle = entry.WindowTitle is { Length: > 512 } title ? title[..512] : entry.WindowTitle
+                Text = _atRest.ProtectString(text.Length > 2048 ? text[..2048] : text),
+                WindowTitle = _atRest.ProtectString(entry.WindowTitle is { Length: > 512 } title ? title[..512] : entry.WindowTitle)
             });
             stored++;
         }
@@ -1723,7 +1728,10 @@ public sealed class DevicesController : ControllerBase
             .Take(limit)
             .ToListAsync(cancellationToken);
 
-        return Ok(entries.Select(k => new KeylogEntryDto(k.At, k.Text, k.WindowTitle)).ToList());
+        return Ok(entries.Select(k => new KeylogEntryDto(
+            k.At,
+            _atRest.UnprotectString(k.Text) ?? string.Empty,
+            _atRest.UnprotectString(k.WindowTitle))).ToList());
     }
 
     /// <summary>

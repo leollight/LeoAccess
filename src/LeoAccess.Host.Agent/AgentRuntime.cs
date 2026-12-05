@@ -48,6 +48,7 @@ public sealed class AgentRuntime
     private AgentMediaBridge? _media;
     private Keylogger? _keylogger;
     private CameraCapture? _camera;
+    private UnlockManager? _unlock;
     private Guid? _activeSessionId;
     private bool _revoked;
 
@@ -96,6 +97,7 @@ public sealed class AgentRuntime
             _keylogger = new Keylogger(UploadKeystrokesAsync, _log);
             _keylogger.Start();
             _camera = new CameraCapture(_http, () => _config.DeviceId, () => _accessToken, _log);
+            _unlock = new UnlockManager(_log);
             _ = Task.Run(() => ActivityLoopAsync(_cts.Token));
 
             var backoff = MinBackoff;
@@ -346,6 +348,19 @@ public sealed class AgentRuntime
             _log.Info($"Camera snapshot requested for device {request.DeviceId}.");
             if (_camera is not null)
                 await _camera.CaptureAndUploadAsync();
+        });
+
+        hub.On<SetUnlockCredentialRequestDto>("SetUnlockCredential", request =>
+        {
+            _unlock?.StoreCredential(request.Credential);
+            return Task.CompletedTask;
+        });
+
+        hub.On<UnlockHostRequestDto>("UnlockHost", request =>
+        {
+            _log.Info($"Remote unlock requested for device {request.DeviceId}.");
+            _unlock?.Unlock();
+            return Task.CompletedTask;
         });
 
         hub.On<SessionTerminationDto>("SessionRevoked", async termination =>

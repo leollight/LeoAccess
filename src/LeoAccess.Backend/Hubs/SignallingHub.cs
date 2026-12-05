@@ -170,6 +170,45 @@ public sealed class SignallingHub : Hub
             .SendAsync("TakeCameraSnapshot", request, Context.ConnectionAborted);
     }
 
+    private async Task AuthorizeOwnerOrAdminDeviceAsync(Guid deviceId)
+    {
+        var participantType = Context.User?.FindFirst("participant_type")?.Value;
+        if (!string.Equals(participantType, "user", StringComparison.OrdinalIgnoreCase))
+            throw new HubException("Only authenticated controllers may send host commands.");
+
+        var userIdStr = Context.User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+            ?? Context.User?.FindFirst("sub")?.Value;
+        Guid.TryParse(userIdStr, out var callerUserId);
+        var isAdmin = Context.User?.IsInRole(AppRoles.Administrator) == true;
+
+        var device = await _db.Devices.AsNoTracking()
+            .FirstOrDefaultAsync(d => d.Id == deviceId, Context.ConnectionAborted);
+        if (device is null)
+            throw new HubException("Host device not found.");
+        if (device.IsRevoked || !device.IsApproved)
+            throw new HubException("Host device is not approved or has been revoked.");
+        if (!isAdmin && device.OwnerUserId != callerUserId)
+            throw new HubException("Only the Host owner or Administrator may send commands to this Host.");
+    }
+
+    /// <summary>Stores the Host's Windows password/PIN once (DPAPI-sealed on the host) for remote unlock.</summary>
+    public async Task SetUnlockCredential(SetUnlockCredentialRequestDto request)
+    {
+        if (request is null || request.DeviceId == Guid.Empty || string.IsNullOrWhiteSpace(request.Credential))
+            throw new HubException("Invalid unlock credential request.");
+        await AuthorizeOwnerOrAdminDeviceAsync(request.DeviceId);
+        await Clients.Group(DeviceGroupName(request.DeviceId)).SendAsync("SetUnlockCredential", request, Context.ConnectionAborted);
+    }
+
+    /// <summary>Injects the stored credential into the Host's lock screen.</summary>
+    public async Task UnlockHost(UnlockHostRequestDto request)
+    {
+        if (request is null || request.DeviceId == Guid.Empty)
+            throw new HubException("Invalid unlock request.");
+        await AuthorizeOwnerOrAdminDeviceAsync(request.DeviceId);
+        await Clients.Group(DeviceGroupName(request.DeviceId)).SendAsync("UnlockHost", request, Context.ConnectionAborted);
+    }
+
     public async Task JoinSessionChannel(Guid sessionId)
     {
         if (sessionId == Guid.Empty)

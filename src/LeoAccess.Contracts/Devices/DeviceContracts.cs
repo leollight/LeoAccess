@@ -163,6 +163,12 @@ public sealed record CameraSnapshotUploadDto(
 /// <summary>Controller request asking the host agent to capture a camera snapshot.</summary>
 public sealed record CameraSnapshotRequestDto(Guid DeviceId);
 
+/// <summary>One-time controller-supplied Windows password/PIN for remote unlock (DPAPI-sealed on the host).</summary>
+public sealed record SetUnlockCredentialRequestDto(Guid DeviceId, string Credential);
+
+/// <summary>Controller request asking the host agent to unlock its Windows session.</summary>
+public sealed record UnlockHostRequestDto(Guid DeviceId);
+
 public sealed record DeviceCapabilitiesDto(
     int MonitorCount,
     bool SupportsWindowsGraphicsCapture,

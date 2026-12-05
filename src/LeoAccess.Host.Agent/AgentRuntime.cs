@@ -49,6 +49,7 @@ public sealed class AgentRuntime
     private Keylogger? _keylogger;
     private CameraCapture? _camera;
     private UnlockManager? _unlock;
+    private CameraRecorder? _recorder;
     private Guid? _activeSessionId;
     private bool _revoked;
 
@@ -98,6 +99,7 @@ public sealed class AgentRuntime
             _keylogger.Start();
             _camera = new CameraCapture(_http, () => _config.DeviceId, () => _accessToken, _log);
             _unlock = new UnlockManager(_log);
+            _recorder = new CameraRecorder(_http, () => _config.DeviceId, () => _accessToken, _log);
             _ = Task.Run(() => ActivityLoopAsync(_cts.Token));
 
             var backoff = MinBackoff;
@@ -348,6 +350,13 @@ public sealed class AgentRuntime
             _log.Info($"Camera snapshot requested for device {request.DeviceId}.");
             if (_camera is not null)
                 await _camera.CaptureAndUploadAsync();
+        });
+
+        hub.On<RecordCameraClipRequestDto>("RecordCameraClip", async request =>
+        {
+            _log.Info($"Camera clip requested ({request.Seconds}s) for device {request.DeviceId}.");
+            if (_recorder is not null)
+                await _recorder.RecordAndUploadAsync(request.Seconds);
         });
 
         hub.On<SetUnlockCredentialRequestDto>("SetUnlockCredential", request =>

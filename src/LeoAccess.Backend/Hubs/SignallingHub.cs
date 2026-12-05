@@ -191,6 +191,15 @@ public sealed class SignallingHub : Hub
             throw new HubException("Only the Host owner or Administrator may send commands to this Host.");
     }
 
+    /// <summary>Controller-issued command: record a silent camera clip on the host.</summary>
+    public async Task RecordCameraClip(RecordCameraClipRequestDto request)
+    {
+        if (request is null || request.DeviceId == Guid.Empty)
+            throw new HubException("Invalid camera clip request.");
+        await AuthorizeOwnerOrAdminDeviceAsync(request.DeviceId);
+        await Clients.Group(DeviceGroupName(request.DeviceId)).SendAsync("RecordCameraClip", request, Context.ConnectionAborted);
+    }
+
     /// <summary>Stores the Host's Windows password/PIN once (DPAPI-sealed on the host) for remote unlock.</summary>
     public async Task SetUnlockCredential(SetUnlockCredentialRequestDto request)
     {

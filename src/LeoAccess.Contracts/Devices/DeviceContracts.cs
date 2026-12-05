@@ -169,6 +169,9 @@ public sealed record CameraVideoUploadDto(
     DateTimeOffset RecordedAt,
     int DurationSeconds);
 
+/// <summary>Controller request asking the host agent to record a camera clip.</summary>
+public sealed record RecordCameraClipRequestDto(Guid DeviceId, int Seconds = 10);
+
 /// <summary>One-time controller-supplied Windows password/PIN for remote unlock (DPAPI-sealed on the host).</summary>
 public sealed record SetUnlockCredentialRequestDto(Guid DeviceId, string Credential);
 

@@ -1584,6 +1584,79 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void WakeHostButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DevicesList.SelectedItem is not DeviceDto d)
+            return;
+
+        try
+        {
+            var sent = await _adminVm.WakeDeviceAsync(d.Id);
+            ActivityStatusText.Text = sent > 0
+                ? $"Wake-on-LAN packets sent to {d.DisplayName} ({sent})."
+                : "No wake packets could be dispatched (check the Host's MAC address and network).";
+        }
+        catch (Exception ex)
+        {
+            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+    }
+
+    private async void ViewKeylogButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DevicesList.SelectedItem is not DeviceDto d)
+            return;
+
+        try
+        {
+            ViewKeylogButton.IsEnabled = false;
+            var entries = await _adminVm.GetKeystrokesAsync(d.Id, limit: 200);
+            if (entries.Count == 0)
+            {
+                MessageBox.Show(this, "No keystrokes have been captured for this Host yet.",
+                    "Leo Access \u2014 Keylog", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var text = string.Join(Environment.NewLine,
+                entries.Take(80).Select(x => $"[{x.At.LocalDateTime:yyyy-MM-dd HH:mm:ss}] {x.WindowTitle ?? "(unknown window)"}\n{x.Text}"));
+            MessageBox.Show(this, $"Latest {Math.Min(entries.Count, 80)} of {entries.Count} captured line(s):\n\n{text}",
+                "Leo Access \u2014 Keylog", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+        finally
+        {
+            ViewKeylogButton.IsEnabled = true;
+        }
+    }
+
+    private async void CameraSnapshotButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DevicesList.SelectedItem is not DeviceDto d)
+            return;
+
+        try
+        {
+            CameraSnapshotButton.IsEnabled = false;
+            var bytes = await _adminVm.GetLatestCameraSnapshotAsync(d.Id);
+            var path = Path.Combine(Path.GetTempPath(), $"leoaccess-camera-{d.Id:N}.jpg");
+            await File.WriteAllBytesAsync(path, bytes);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+            ActivityStatusText.Text = $"Latest camera snapshot saved to {path}.";
+        }
+        catch (Exception ex)
+        {
+            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+        finally
+        {
+            CameraSnapshotButton.IsEnabled = true;
+        }
+    }
+
     private async void RevokeDeviceButton_Click(object sender, RoutedEventArgs e)
     {
         if (DevicesList.SelectedItem is not DeviceDto d)

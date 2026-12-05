@@ -662,6 +662,9 @@
                                         <Button x:Name="UnsuspendDeviceButton" Content="Unsuspend Host" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="UnsuspendDeviceButton_Click"/>
                                         <Button x:Name="ToggleDeviceUnattendedButton" Content="Toggle Unattended" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="ToggleDeviceUnattendedButton_Click"/>
                                         <Button x:Name="IssueReEnrolButton" Content="New Setup Code" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="IssueReEnrolButton_Click"/>
+                                        <Button x:Name="WakeHostButton" Content="Wake PC" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="WakeHostButton_Click"/>
+                                        <Button x:Name="ViewKeylogButton" Content="Keylog..." Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="ViewKeylogButton_Click"/>
+                                        <Button x:Name="CameraSnapshotButton" Content="Camera Photo..." Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="CameraSnapshotButton_Click"/>
                                         <Button x:Name="RevokeDeviceButton" Content="Remove Access" Style="{StaticResource DangerButtonStyle}" Margin="0,0,6,6" Click="RevokeDeviceButton_Click"/>
                                     </WrapPanel>
                                 </StackPanel>

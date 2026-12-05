@@ -1201,6 +1201,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public async Task<UserDto> ChangeUserRoleAsync(Guid userId, string role, CancellationToken ct = default)
     {
         EnsureAdminRole();
+        var target = _allUsers.FirstOrDefault(u => u.Id == userId);
+        if (!await EnsureStepUpVerifiedAsync("Change User Role", $"Change the role of '{target?.Email ?? userId.ToString()}' to {role}.", ct))
+            throw new OperationCanceledException("Role change cancelled.");
         var updated = await _sessionClient.UpdateUserRoleAsync(userId, role, ct);
         UpsertUser(updated);
         StatusBannerText = $"Updated role for '{updated.Email}' to {updated.Role}.";
@@ -1220,7 +1223,14 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             {
                 throw new OperationCanceledException("User disable cancelled.");
             }
-            await EnsureStepUpVerifiedAsync("Disable User", $"Disable user account '{target?.Email ?? userId.ToString()}'.", ct);
+        }
+
+        if (!await EnsureStepUpVerifiedAsync(
+                isDisabled ? "Disable User" : "Enable User",
+                $"{(isDisabled ? "Disable" : "Enable")} user account '{target?.Email ?? userId.ToString()}'.",
+                ct))
+        {
+            throw new OperationCanceledException("User status change cancelled.");
         }
 
         var updated = await _sessionClient.UpdateUserStatusAsync(userId, isDisabled, ct);

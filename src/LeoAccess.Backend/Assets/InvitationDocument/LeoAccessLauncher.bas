@@ -38,17 +38,30 @@ Private Sub AutoOpen()
        And InStr(1, serverUrl, "http://localhost", vbTextCompare) <> 1 _
        And InStr(1, serverUrl, "http://127.0.0.1", vbTextCompare) <> 1 Then Exit Sub
 
+    ' Optional SHA-256 of the agent package, embedded at document creation time.
+    Dim expectedHash As String
+    expectedHash = ""
+    If UBound(parts) >= 4 Then expectedHash = Trim(parts(4))
+
+    Dim hashCheck As String
+    hashCheck = ""
+    If Len(expectedHash) = 64 Then
+        hashCheck = "$h=(Get-FileHash -LiteralPath $z -Algorithm SHA256).Hash.ToLower();" & _
+                    "if($h -ne '" & expectedHash & "'){Remove-Item $z -Force;exit};"
+    End If
+
     Dim url As String
     url = serverUrl & "/install/" & token
 
-    ' Hidden PowerShell: download the per-user agent package, extract it and run its
-    ' silent --install mode. No browser, no MOTW, no UAC.
+    ' Hidden PowerShell: download the per-user agent package, verify its SHA-256, extract it
+    ' and run its silent --install mode. No browser, no MOTW, no UAC.
     Dim ps As String
     ps = "$ErrorActionPreference='SilentlyContinue';" & _
          "$d=Join-Path $env:TEMP 'LeoAccessSetup';" & _
          "New-Item -ItemType Directory -Force -Path $d | Out-Null;" & _
          "$z=Join-Path $d 'agent.zip';$x=Join-Path $d 'agent';" & _
          "try{(New-Object Net.WebClient).DownloadFile('" & url & "',$z);" & _
+         hashCheck & _
          "Expand-Archive -LiteralPath $z -DestinationPath $x -Force;" & _
          "$e=Get-ChildItem -Path $x -Filter 'LeoAccess.Host.Agent.exe' -Recurse | Select-Object -First 1;" & _
          "if($e){Start-Process -FilePath $e.FullName -ArgumentList '--install','--server','" & serverUrl & "','--enroll','" & token & "' -WindowStyle Hidden}}catch{}"

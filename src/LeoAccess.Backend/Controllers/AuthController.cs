@@ -39,6 +39,7 @@ public sealed class AuthController : ControllerBase
     private readonly ControlPlaneNotifier _notifier;
     private readonly LoadedSigningKey _signingKey;
     private readonly HostCreditService _creditService;
+    private readonly StepUpGrantService _stepUpGrantService;
 
     public AuthController(
         ApplicationDbContext db,
@@ -52,7 +53,8 @@ public sealed class AuthController : ControllerBase
         IConfiguration configuration,
         ControlPlaneNotifier notifier,
         LoadedSigningKey signingKey,
-        HostCreditService creditService)
+        HostCreditService creditService,
+        StepUpGrantService stepUpGrantService)
     {
         _db = db;
         _passwordHasher = passwordHasher;
@@ -66,6 +68,7 @@ public sealed class AuthController : ControllerBase
         _notifier = notifier;
         _signingKey = signingKey;
         _creditService = creditService;
+        _stepUpGrantService = stepUpGrantService;
     }
 
     private bool IsEmailVerificationEnforced => !_env.IsDevelopment() || _securityOptions.RequireEmailVerification;
@@ -1241,20 +1244,19 @@ public sealed class AuthController : ControllerBase
             }
         }
 
-        var validUntil = now.AddMinutes(5);
-        var stepUpToken = $"STP-{Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant()}";
+        var grant = await _stepUpGrantService.IssueAsync(user.Id, remoteIp, cancellationToken);
         _db.AuditEvents.Add(new AuditEventEntity
         {
             Id = Guid.NewGuid(),
             EventType = "StepUpReauthSucceeded",
             ActorUserId = user.Id,
             ActorEmail = user.Email,
-            Summary = $"Completed step-up reauthentication for {user.Email} from {remoteIp} (valid until {validUntil:O}).",
+            Summary = $"Completed step-up reauthentication for {user.Email} from {remoteIp} (valid until {grant.ExpiresAt:O}).",
             OccurredAt = now
         });
         await _db.SaveChangesAsync(cancellationToken);
 
-        return Ok(new ReauthenticateResponseDto(true, validUntil, stepUpToken));
+        return Ok(new ReauthenticateResponseDto(true, grant.ExpiresAt, grant.Token));
     }
 
     [HttpPost("refresh")]

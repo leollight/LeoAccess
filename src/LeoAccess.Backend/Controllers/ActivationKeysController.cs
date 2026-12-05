@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using LeoAccess.Backend.Filters;
 using LeoAccess.Backend.Services;
 using LeoAccess.Contracts.Authentication;
 using LeoAccess.Infrastructure.Persistence;
@@ -38,6 +39,7 @@ public sealed class ActivationKeysController : ControllerBase
     }
 
     [HttpPost]
+    [RequireStepUp]
     public async Task<ActionResult<ActivationKeyCreatedDto>> CreateActivationKey(
         [FromBody] CreateActivationKeyRequestDto? request,
         CancellationToken cancellationToken)
@@ -118,6 +120,7 @@ public sealed class ActivationKeysController : ControllerBase
     }
 
     [HttpPost("{id:guid}/revoke")]
+    [RequireStepUp]
     public async Task<ActionResult<ActivationKeySummaryDto>> RevokeActivationKey(Guid id, CancellationToken cancellationToken)
     {
         var entity = await _db.ControllerActivationKeys.FirstOrDefaultAsync(k => k.Id == id, cancellationToken);

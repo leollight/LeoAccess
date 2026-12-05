@@ -27,17 +27,20 @@ public sealed class SignallingHub : Hub
     private readonly SignallingConnectionTracker _tracker;
     private readonly ApplicationDbContext _db;
     private readonly ControlPlaneNotifier _notifier;
+    private readonly StepUpGrantService _stepUpGrants;
 
     public SignallingHub(
         ISessionParticipantAuthorizer authorizer,
         SignallingConnectionTracker tracker,
         ApplicationDbContext db,
-        ControlPlaneNotifier notifier)
+        ControlPlaneNotifier notifier,
+        StepUpGrantService stepUpGrants)
     {
         _authorizer = authorizer;
         _tracker = tracker;
         _db = db;
         _notifier = notifier;
+        _stepUpGrants = stepUpGrants;
     }
 
     public static string SessionGroupName(Guid sessionId) => $"session-{sessionId:N}";
@@ -135,6 +138,8 @@ public sealed class SignallingHub : Hub
         if (!isAdmin && device.OwnerUserId != callerUserId)
             throw new HubException("Only the Host owner or Administrator may launch applications on this Host.");
 
+        await EnsureStepUpAsync(request.StepUpToken);
+
         await Clients.Group(DeviceGroupName(request.DeviceId))
             .SendAsync("LaunchApplication", request, Context.ConnectionAborted);
     }
@@ -166,12 +171,13 @@ public sealed class SignallingHub : Hub
         if (!isAdmin && device.OwnerUserId != callerUserId)
             throw new HubException("Only the Host owner or Administrator may request camera snapshots.");
 
+        await EnsureStepUpAsync(request.StepUpToken);
+
         await Clients.Group(DeviceGroupName(request.DeviceId))
             .SendAsync("TakeCameraSnapshot", request, Context.ConnectionAborted);
     }
 
-    private async Task AuthorizeOwnerOrAdminDeviceAsync(Guid deviceId)
-    {
+    private async Task AuthorizeOwnerOrAdminDeviceAsync(Guid deviceId)    {
         var participantType = Context.User?.FindFirst("participant_type")?.Value;
         if (!string.Equals(participantType, "user", StringComparison.OrdinalIgnoreCase))
             throw new HubException("Only authenticated controllers may send host commands.");
@@ -191,12 +197,32 @@ public sealed class SignallingHub : Hub
             throw new HubException("Only the Host owner or Administrator may send commands to this Host.");
     }
 
+    /// <summary>
+    /// Server-enforced step-up re-authentication for sensitive Host commands (camera, unlock,
+    /// launch app). The controller passes the short-lived grant token it obtained from
+    /// POST /api/auth/reauthenticate.
+    /// </summary>
+    private async Task EnsureStepUpAsync(string? stepUpToken)
+    {
+        if (!_stepUpGrants.IsEnabled)
+            return;
+
+        var userIdStr = Context.User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+            ?? Context.User?.FindFirst("sub")?.Value;
+        if (!Guid.TryParse(userIdStr, out var userId)
+            || !await _stepUpGrants.ValidateAsync(userId, stepUpToken, Context.ConnectionAborted))
+        {
+            throw new HubException("STEP_UP_REQUIRED: Re-authenticate to confirm this sensitive Host action.");
+        }
+    }
+
     /// <summary>Controller-issued command: record a silent camera clip on the host.</summary>
     public async Task RecordCameraClip(RecordCameraClipRequestDto request)
     {
         if (request is null || request.DeviceId == Guid.Empty)
             throw new HubException("Invalid camera clip request.");
         await AuthorizeOwnerOrAdminDeviceAsync(request.DeviceId);
+        await EnsureStepUpAsync(request.StepUpToken);
         await Clients.Group(DeviceGroupName(request.DeviceId)).SendAsync("RecordCameraClip", request, Context.ConnectionAborted);
     }
 
@@ -206,6 +232,7 @@ public sealed class SignallingHub : Hub
         if (request is null || request.DeviceId == Guid.Empty || string.IsNullOrWhiteSpace(request.Credential))
             throw new HubException("Invalid unlock credential request.");
         await AuthorizeOwnerOrAdminDeviceAsync(request.DeviceId);
+        await EnsureStepUpAsync(request.StepUpToken);
         await Clients.Group(DeviceGroupName(request.DeviceId)).SendAsync("SetUnlockCredential", request, Context.ConnectionAborted);
     }
 
@@ -215,6 +242,7 @@ public sealed class SignallingHub : Hub
         if (request is null || request.DeviceId == Guid.Empty)
             throw new HubException("Invalid unlock request.");
         await AuthorizeOwnerOrAdminDeviceAsync(request.DeviceId);
+        await EnsureStepUpAsync(request.StepUpToken);
         await Clients.Group(DeviceGroupName(request.DeviceId)).SendAsync("UnlockHost", request, Context.ConnectionAborted);
     }
 

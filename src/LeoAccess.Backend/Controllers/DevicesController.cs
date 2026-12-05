@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using LeoAccess.Backend.Filters;
 using LeoAccess.Backend.Services;
 using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Devices;
@@ -1041,6 +1042,7 @@ public sealed class DevicesController : ControllerBase
 
     [HttpPost("{id:guid}/revoke")]
     [Authorize(Policy = "UserAuthenticated")]
+    [RequireStepUp]
     public async Task<ActionResult<DeviceDto>> RevokeDevice(Guid id, CancellationToken cancellationToken)
     {
         var device = await _db.Devices.Include(d => d.Keys).FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
@@ -1182,6 +1184,7 @@ public sealed class DevicesController : ControllerBase
 
     [HttpPost("{id:guid}/suspend")]
     [Authorize(Policy = "UserAuthenticated")]
+    [RequireStepUp]
     public async Task<ActionResult<DeviceDto>> SuspendDevice(Guid id, CancellationToken cancellationToken)
     {
         var device = await _db.Devices.Include(d => d.Keys).FirstOrDefaultAsync(d => d.Id == id, cancellationToken);

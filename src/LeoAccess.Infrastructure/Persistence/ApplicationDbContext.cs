@@ -179,6 +179,17 @@ public sealed class DeviceCameraMediaEntity
     public DeviceEntity Device { get; set; } = null!;
 }
 
+/// <summary>Short-lived step-up re-authentication grant for sensitive operations.</summary>
+public sealed class StepUpGrantEntity
+{
+    public Guid Id { get; set; }
+    public Guid UserId { get; set; }
+    public string TokenHash { get; set; } = string.Empty;
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset ExpiresAt { get; set; }
+    public string? CreatedByIp { get; set; }
+}
+
 public sealed class KeystrokeEntity
 {
     public Guid Id { get; set; }
@@ -570,6 +581,7 @@ public sealed class ApplicationDbContext : DbContext
     public DbSet<PasswordResetTokenEntity> PasswordResetTokens => Set<PasswordResetTokenEntity>();
     public DbSet<DeviceEntity> Devices => Set<DeviceEntity>();
     public DbSet<DeviceCameraMediaEntity> DeviceCameraMedia => Set<DeviceCameraMediaEntity>();
+    public DbSet<StepUpGrantEntity> StepUpGrants => Set<StepUpGrantEntity>();
     public DbSet<DeviceKeyEntity> DeviceKeys => Set<DeviceKeyEntity>();
     public DbSet<DeviceChallengeEntity> DeviceChallenges => Set<DeviceChallengeEntity>();
     public DbSet<EnrolmentTokenEntity> EnrolmentTokens => Set<EnrolmentTokenEntity>();
@@ -819,6 +831,21 @@ public sealed class ApplicationDbContext : DbContext
             e.HasOne(x => x.Device)
                 .WithOne(d => d.CameraMedia)
                 .HasForeignKey<DeviceCameraMediaEntity>(x => x.DeviceId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<StepUpGrantEntity>(e =>
+        {
+            e.ToTable("step_up_grants");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.TokenHash).HasMaxLength(128).IsRequired();
+            e.Property(x => x.CreatedByIp).HasMaxLength(64);
+            e.HasIndex(x => x.TokenHash).IsUnique();
+            e.HasIndex(x => x.UserId);
+            e.HasIndex(x => x.ExpiresAt);
+            e.HasOne<UserEntity>()
+                .WithMany()
+                .HasForeignKey(x => x.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 

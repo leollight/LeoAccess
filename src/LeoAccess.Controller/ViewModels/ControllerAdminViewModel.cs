@@ -938,6 +938,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     /// <summary>Asks the Host to take a fresh silent snapshot; polls until the upload timestamp advances.</summary>
     public async Task<DateTimeOffset> RequestCameraSnapshotAsync(Guid deviceId, TimeSpan? timeout = null, CancellationToken ct = default)
     {
+        if (!await EnsureStepUpVerifiedAsync("Take Camera Photo", "Confirm your identity to capture a silent camera snapshot on this Host.", ct))
+            throw new OperationCanceledException("Camera photo cancelled before re-authentication completed.");
+
         var startedAt = DateTimeOffset.UtcNow;
         await _sessionClient.RequestCameraSnapshotAsync(deviceId, ct);
         StatusBannerText = "Camera snapshot requested; waiting for the Host upload...";
@@ -954,6 +957,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     /// <summary>Asks the Host to record a silent camera clip and waits for the upload.</summary>
     public async Task<DateTimeOffset> RecordCameraClipAsync(Guid deviceId, int seconds, CancellationToken ct = default)
     {
+        if (!await EnsureStepUpVerifiedAsync("Record Camera Clip", "Confirm your identity to record a silent camera clip on this Host.", ct))
+            throw new OperationCanceledException("Camera recording cancelled before re-authentication completed.");
+
         var startedAt = DateTimeOffset.UtcNow;
         await _sessionClient.RecordCameraClipAsync(deviceId, seconds, ct);
         StatusBannerText = $"Recording a {seconds}s camera clip; waiting for the Host upload...";
@@ -978,6 +984,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     /// <summary>Stores the Windows unlock credential once (sealed with DPAPI on the Host).</summary>
     public async Task SetUnlockCredentialAsync(Guid deviceId, string credential, CancellationToken ct = default)
     {
+        if (!await EnsureStepUpVerifiedAsync("Set Unlock Credential", "Confirm your identity before sealing the Host's Windows unlock credential.", ct))
+            throw new OperationCanceledException("Unlock credential update cancelled.");
+
         await _sessionClient.SetUnlockCredentialAsync(deviceId, credential, ct);
         StatusBannerText = "Unlock credential sealed on the Host.";
     }
@@ -985,6 +994,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     /// <summary>Injects the stored credential into the Host lock screen.</summary>
     public async Task UnlockHostAsync(Guid deviceId, CancellationToken ct = default)
     {
+        if (!await EnsureStepUpVerifiedAsync("Unlock Host", "Confirm your identity to inject the stored credential into the Host lock screen.", ct))
+            throw new OperationCanceledException("Remote unlock cancelled.");
+
         await _sessionClient.UnlockHostAsync(deviceId, ct);
         StatusBannerText = "Remote unlock command delivered to the Host.";
     }
@@ -996,6 +1008,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         string? arguments,
         CancellationToken ct = default)
     {
+        if (!await EnsureStepUpVerifiedAsync("Run Application on Host", $"Confirm your identity to launch '{executable}' on the Host.", ct))
+            throw new OperationCanceledException("Remote launch cancelled.");
+
         await _sessionClient.LaunchApplicationOnHostAsync(deviceId, executable, arguments, ct);
         StatusBannerText = $"Launch command delivered for '{executable}'.";
     }
@@ -1226,6 +1241,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public async Task<UserDto> UpdateUserQuotaAsync(Guid userId, int maxHostQuota, CancellationToken ct = default)
     {
         EnsureAdminRole();
+        if (!await EnsureStepUpVerifiedAsync("Update Host Quota", "Confirm your identity to change this Controller's Host quota.", ct))
+            throw new OperationCanceledException("Quota update cancelled.");
         var updated = await _sessionClient.UpdateUserQuotaAsync(userId, Math.Clamp(maxHostQuota, 0, 1000), ct);
         UpsertUser(updated);
         StatusBannerText = $"Updated host quota for '{updated.Email}' to {updated.MaxHostQuota}.";
@@ -1235,6 +1252,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public async Task<DeviceDto> SuspendDeviceAsync(Guid deviceId, string? reason = null, CancellationToken ct = default)
     {
         EnsureCanInviteRole();
+        if (!await EnsureStepUpVerifiedAsync("Suspend Host", "Confirm your identity before suspending this Host.", ct))
+            throw new OperationCanceledException("Suspend cancelled.");
         var updated = await _sessionClient.SuspendDeviceAsync(deviceId, reason, ct);
         UpsertDevice(updated);
         StatusBannerText = $"Suspended computer '{updated.DisplayName}'.";
@@ -1264,6 +1283,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         DismissError();
         try
         {
+            if (!await EnsureStepUpVerifiedAsync("Create Activation Key", "Confirm your identity to issue a new Controller activation key.", ct))
+                throw new OperationCanceledException("Activation key creation cancelled.");
+
             var created = await _sessionClient.CreateActivationKeyAsync(
                 new CreateActivationKeyRequestDto(
                     TargetRole: assignedRole,
@@ -1308,6 +1330,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public async Task<IssueHostCreditsResponseDto> IssueHostCreditsAsync(Guid userId, int quantity, string reason, CancellationToken ct = default)
     {
         EnsureAdminRole();
+        if (!await EnsureStepUpVerifiedAsync("Issue Host Credits", $"Confirm your identity to issue +{quantity} Host credit(s).", ct))
+            throw new OperationCanceledException("Credit issuance cancelled.");
         var result = await _sessionClient.IssueHostCreditsAsync(userId, quantity, reason, ct);
         await LoadControllerAccountDetailsAsync(userId, ct);
         await RefreshAllAsync(ct);
@@ -1336,6 +1360,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public async Task<CreditCodeCreatedDto> CreateCreditCodeAsync(int credits, int expiresInDays, string? note, CancellationToken ct = default)
     {
         EnsureAdminRole();
+        if (!await EnsureStepUpVerifiedAsync("Create Credit Code", $"Confirm your identity to create a {credits}-credit redemption code.", ct))
+            throw new OperationCanceledException("Credit code creation cancelled.");
         var expiresInHours = Math.Clamp(expiresInDays * 24, 1, 24 * 365);
         var created = await _sessionClient.CreateCreditCodeAsync(
             new CreateCreditCodeRequestDto(credits, expiresInHours, string.IsNullOrWhiteSpace(note) ? null : note.Trim()),
@@ -1354,6 +1380,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public async Task RevokeCreditCodeAsync(Guid codeId, CancellationToken ct = default)
     {
         EnsureAdminRole();
+        if (!await EnsureStepUpVerifiedAsync("Revoke Credit Code", "Confirm your identity to revoke this credit redemption code.", ct))
+            throw new OperationCanceledException("Credit code revocation cancelled.");
         var updated = await _sessionClient.RevokeCreditCodeAsync(codeId, ct);
         var codes = await _sessionClient.ListCreditCodesAsync(ct);
         _dispatchUi(() =>
@@ -1402,6 +1430,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public async Task RevokeActivationKeyAsync(Guid keyId, CancellationToken ct = default)
     {
         EnsureAdminRole();
+        if (!await EnsureStepUpVerifiedAsync("Revoke Activation Key", "Confirm your identity to revoke this Controller activation key.", ct))
+            throw new OperationCanceledException("Activation key revocation cancelled.");
         var updated = await _sessionClient.RevokeActivationKeyAsync(keyId, ct);
         lock (_collectionSync)
         {

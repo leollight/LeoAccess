@@ -102,6 +102,7 @@ public sealed class BackendTestFactory : WebApplicationFactory<Program>
                 ["Security:EnforceTwoFactorOnLogin"] = _enforceTwoFactorOnLogin.ToString(),
                 ["Security:EmailResendCooldownSeconds"] = _cooldownSeconds.ToString(),
                 ["Security:ForgotPasswordCooldownSeconds"] = _cooldownSeconds.ToString(),
+                ["Security:RequireStepUpForSensitiveOperations"] = "false",
                 ["Relay:Host"] = _turnConfigured ? "turn.test.local" : string.Empty,
                 ["Relay:Port"] = "3478",
                 ["Relay:Transport"] = "udp",

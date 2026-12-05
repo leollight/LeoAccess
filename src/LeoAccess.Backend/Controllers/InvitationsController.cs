@@ -373,7 +373,11 @@ public sealed class InvitationsController : ControllerBase
         {
             try
             {
-                var document = _documentService.Generate(entity, rawToken, baseUrl);
+                var document = _documentService.Generate(
+                    entity,
+                    rawToken,
+                    baseUrl,
+                    InvitationDocumentService.TryReadAgentPackageSha256(ResolveHostInstallerDirectory()));
                 entity.DocumentBytes = document.Content;
                 entity.DocumentFileName = document.FileName;
                 entity.DocumentGeneratedAt = now;
@@ -484,13 +488,36 @@ public sealed class InvitationsController : ControllerBase
         // Prefer the stealth agent payload (zip extracted + self-installed by the agent's --install mode);
         // fall back to the classic universal installer executable for compatibility.
         var agentZipPath = Path.Combine(installerDir, "LeoAccess.Host.Agent.zip");
-        var installerPath = System.IO.File.Exists(agentZipPath) ? agentZipPath : LocateUniversalHostExecutable(installerDir);
+        var isAgentZip = System.IO.File.Exists(agentZipPath);
+        var installerPath = isAgentZip ? agentZipPath : LocateUniversalHostExecutable(installerDir);
         if (installerPath is null || !System.IO.File.Exists(installerPath))
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new
             {
                 error = "The Leo Access Host agent payload is not staged on this server yet."
             });
+        }
+
+        // Integrity gate: never serve an agent package that no longer matches the staged manifest.
+        if (isAgentZip)
+        {
+            var expectedHash = InvitationDocumentService.TryReadAgentPackageSha256(installerDir);
+            if (!string.IsNullOrWhiteSpace(expectedHash))
+            {
+                var actualHash = await ComputeFileSha256Async(agentZipPath, cancellationToken);
+                if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+                {
+                    await RecordAnonymousAuditAsync(
+                        "HostAgentPackageIntegrityFailed",
+                        $"Blocked stealth agent download for {invitation.TokenPreview}: staged zip hash {actualHash} does not match manifest {expectedHash}.",
+                        now,
+                        cancellationToken);
+                    return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+                    {
+                        error = "The Host agent package failed its integrity check on the server."
+                    });
+                }
+            }
         }
 
         // Best-effort lifecycle marker: the host has started installing.
@@ -1276,6 +1303,19 @@ public sealed class InvitationsController : ControllerBase
             return Path.GetFullPath(configured);
 
         return Path.Combine(_environment.ContentRootPath, "App_Data", "HostInstaller");
+    }
+
+    private static async Task<string> ComputeFileSha256Async(string path, CancellationToken cancellationToken)
+    {
+        await using var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            bufferSize: 81920,
+            useAsync: true);
+        var hash = await SHA256.HashDataAsync(stream, cancellationToken);
+        return Convert.ToHexString(hash).ToLowerInvariant();
     }
 
     private static string? LocateUniversalHostExecutable(string installerDir)

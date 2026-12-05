@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using LeoAccess.Backend.Filters;
 using LeoAccess.Backend.Services;
 using LeoAccess.Contracts.Credits;
 
@@ -60,6 +61,7 @@ public sealed class CreditsController : ControllerBase
 
     [HttpPost("codes")]
     [Authorize(Policy = "AdminOnly")]
+    [RequireStepUp]
     public async Task<ActionResult<CreditCodeCreatedDto>> CreateCode(
         [FromBody] CreateCreditCodeRequestDto request,
         CancellationToken cancellationToken)
@@ -77,6 +79,7 @@ public sealed class CreditsController : ControllerBase
 
     [HttpPost("codes/{id:guid}/revoke")]
     [Authorize(Policy = "AdminOnly")]
+    [RequireStepUp]
     public async Task<ActionResult<CreditCodeSummaryDto>> RevokeCode(Guid id, CancellationToken cancellationToken)
     {
         var adminEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";

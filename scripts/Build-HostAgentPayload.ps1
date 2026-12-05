@@ -30,8 +30,23 @@ Compress-Archive -Path (Join-Path $publishDir "*") -DestinationPath $zipPath -Co
 $sizeMb = [math]::Round((Get-Item $zipPath).Length / 1MB, 1)
 Write-Host "Agent payload: $zipPath ($sizeMb MB)"
 
+# Integrity manifest. The backend embeds this SHA-256 in every generated invitation document,
+# and the VBA/VBS launcher verifies the downloaded zip before executing it.
+$zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$manifest = [ordered]@{
+    fileName      = "LeoAccess.Host.Agent.zip"
+    runtime       = $Runtime
+    sizeBytes     = (Get-Item $zipPath).Length
+    sha256        = $zipHash
+    generatedAtUtc = (Get-Date).ToUniversalTime().ToString("u")
+}
+$manifestPath = Join-Path $OutputDir "host-agent-manifest.json"
+$manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
+Write-Host "Integrity manifest: $manifestPath (sha256=$zipHash)"
+
 # Stage for the backend's /install endpoint (dev convenience).
 $stageDir = Join-Path $root "src\LeoAccess.Backend\App_Data\HostInstaller"
 New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 Copy-Item $zipPath (Join-Path $stageDir "LeoAccess.Host.Agent.zip") -Force
+Copy-Item $manifestPath (Join-Path $stageDir "host-agent-manifest.json") -Force
 Write-Host "Staged to: $stageDir\LeoAccess.Host.Agent.zip"

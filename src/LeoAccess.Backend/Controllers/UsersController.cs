@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using LeoAccess.Backend.Configuration;
+using LeoAccess.Backend.Filters;
 using LeoAccess.Backend.Services;
 using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Credits;
@@ -204,6 +205,7 @@ public sealed class UsersController : ControllerBase
     }
 
     [HttpPatch("{id:guid}/role")]
+    [RequireStepUp]
     public async Task<ActionResult<UserDto>> UpdateUserRole(
         Guid id,
         [FromBody] UpdateUserRoleDto request,
@@ -254,6 +256,7 @@ public sealed class UsersController : ControllerBase
     }
 
     [HttpPatch("{id:guid}/status")]
+    [RequireStepUp]
     public async Task<ActionResult<UserDto>> UpdateUserStatus(
         Guid id,
         [FromBody] UpdateUserStatusDto request,
@@ -377,6 +380,7 @@ public sealed class UsersController : ControllerBase
     }
 
     [HttpPatch("{id:guid}/quota")]
+    [RequireStepUp]
     public async Task<ActionResult<UserDto>> UpdateUserQuota(
         Guid id,
         [FromBody] UpdateUserQuotaDto request,
@@ -456,6 +460,7 @@ public sealed class UsersController : ControllerBase
     }
 
     [HttpPost("{id:guid}/credits")]
+    [RequireStepUp]
     public async Task<ActionResult<IssueHostCreditsResponseDto>> IssueHostCredits(
         Guid id,
         [FromBody] IssueHostCreditsRequestDto request,

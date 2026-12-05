@@ -102,6 +102,7 @@ builder.Services.AddScoped<ControlPlaneNotifier>();
 builder.Services.AddScoped<NetworkObservationService>();
 builder.Services.AddHttpClient();
 builder.Services.AddScoped<HostCreditService>();
+builder.Services.AddScoped<StepUpGrantService>();
 builder.Services.AddSingleton<InvitationDocumentService>();
 builder.Services.AddScoped<ServerMigrationService>();
 builder.Services.AddSingleton<ISystemDiagnosticsService, SystemDiagnosticsService>();

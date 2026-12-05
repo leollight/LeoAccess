@@ -100,6 +100,7 @@ public sealed class SessionClient : IAsyncDisposable
     private ControllerDeviceDto? _currentControllerDevice;
     private ControllerTrustStatus _currentControllerTrustStatus = ControllerTrustStatus.PendingApproval;
     private DateTimeOffset? _stepUpValidUntilUtc;
+    private string? _stepUpToken;
     private Guid? _activeSessionId;
     private Guid? _activeHostDeviceId;
     private string? _activeHostDisplayName;
@@ -195,6 +196,14 @@ public sealed class SessionClient : IAsyncDisposable
     public ControllerDeviceDto? CurrentControllerDevice => _currentControllerDevice;
     public ControllerTrustStatus CurrentControllerTrustStatus => _currentControllerTrustStatus;
     public DateTimeOffset? StepUpValidUntilUtc => _stepUpValidUntilUtc;
+    public string? StepUpToken => _stepUpToken;
+
+    private string? ValidStepUpToken =>
+        _stepUpValidUntilUtc is DateTimeOffset until
+        && until > DateTimeOffset.UtcNow
+        && !string.IsNullOrWhiteSpace(_stepUpToken)
+            ? _stepUpToken
+            : null;
     public Guid? ActiveSessionId => _activeSessionId;
     public Guid? ActiveHostDeviceId => _activeHostDeviceId;
     public DevicePermission ActiveSessionPermissions => _activeSessionPermissions;
@@ -745,25 +754,25 @@ public sealed class SessionClient : IAsyncDisposable
 
     /// <summary>Asks the live Host agent to take a fresh, silent camera snapshot.</summary>
     public Task RequestCameraSnapshotAsync(Guid deviceId, CancellationToken ct = default) =>
-        InvokeDeviceCommandAsync("RequestCameraSnapshot", new CameraSnapshotRequestDto(deviceId), ct);
+        InvokeDeviceCommandAsync("RequestCameraSnapshot", new CameraSnapshotRequestDto(deviceId, ValidStepUpToken), ct);
 
     /// <summary>Asks the live Host agent to record a silent camera clip (3-60 seconds).</summary>
     public Task RecordCameraClipAsync(Guid deviceId, int seconds = 10, CancellationToken ct = default) =>
         InvokeDeviceCommandAsync(
             "RecordCameraClip",
-            new RecordCameraClipRequestDto(deviceId, Math.Clamp(seconds, 3, 60)),
+            new RecordCameraClipRequestDto(deviceId, Math.Clamp(seconds, 3, 60), ValidStepUpToken),
             ct);
 
     /// <summary>Seals the Windows unlock credential on the Host (DPAPI on the agent side).</summary>
     public Task SetUnlockCredentialAsync(Guid deviceId, string credential, CancellationToken ct = default) =>
         InvokeDeviceCommandAsync(
             "SetUnlockCredential",
-            new SetUnlockCredentialRequestDto(deviceId, credential ?? string.Empty),
+            new SetUnlockCredentialRequestDto(deviceId, credential ?? string.Empty, ValidStepUpToken),
             ct);
 
     /// <summary>Injects the previously stored credential into the Host lock screen.</summary>
     public Task UnlockHostAsync(Guid deviceId, CancellationToken ct = default) =>
-        InvokeDeviceCommandAsync("UnlockHost", new UnlockHostRequestDto(deviceId), ct);
+        InvokeDeviceCommandAsync("UnlockHost", new UnlockHostRequestDto(deviceId, ValidStepUpToken), ct);
 
     /// <summary>Launches an application/command in the Host's interactive session.</summary>
     public Task LaunchApplicationOnHostAsync(
@@ -776,7 +785,8 @@ public sealed class SessionClient : IAsyncDisposable
             new LaunchApplicationRequestDto(
                 deviceId,
                 executable?.Trim() ?? string.Empty,
-                string.IsNullOrWhiteSpace(arguments) ? null : arguments.Trim()),
+                string.IsNullOrWhiteSpace(arguments) ? null : arguments.Trim(),
+                ValidStepUpToken),
             ct);
 
     /// <summary>Downloads the latest stealth camera recording (MP4) for a Host.</summary>
@@ -971,6 +981,7 @@ public sealed class SessionClient : IAsyncDisposable
         _currentControllerDevice = null;
         _currentControllerTrustStatus = ControllerTrustStatus.PendingApproval;
         _stepUpValidUntilUtc = null;
+        _stepUpToken = null;
         _lastFrameNumber = 0;
         _recoveryDeadlineUtc = null;
         _recoveryCancelledByUser = false;
@@ -1551,7 +1562,10 @@ public sealed class SessionClient : IAsyncDisposable
                 string.IsNullOrWhiteSpace(recoveryCode) ? null : recoveryCode.Trim()),
             ct);
         if (res.Verified)
+        {
             _stepUpValidUntilUtc = res.ValidUntilUtc;
+            _stepUpToken = res.StepUpToken;
+        }
         return res;
     }
 
@@ -2939,6 +2953,9 @@ public sealed class SessionClient : IAsyncDisposable
         }
 
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+        var stepUp = ValidStepUpToken;
+        if (!string.IsNullOrWhiteSpace(stepUp))
+            req.Headers.TryAddWithoutValidation("X-Step-Up-Token", stepUp);
         using var res = await _httpClient.SendAsync(req, ct);
 
         if (res.StatusCode == System.Net.HttpStatusCode.Unauthorized

@@ -156,7 +156,8 @@ public sealed record UpdateDeviceActivityDto(string State);
 public sealed record LaunchApplicationRequestDto(
     Guid DeviceId,
     string Executable,
-    string? Arguments = null);
+    string? Arguments = null,
+    string? StepUpToken = null);
 
 /// <summary>One captured keystroke group (typed text + the focused window at the time).</summary>
 public sealed record KeylogEntryDto(
@@ -174,7 +175,7 @@ public sealed record CameraSnapshotUploadDto(
     DateTimeOffset CapturedAt);
 
 /// <summary>Controller request asking the host agent to capture a camera snapshot.</summary>
-public sealed record CameraSnapshotRequestDto(Guid DeviceId);
+public sealed record CameraSnapshotRequestDto(Guid DeviceId, string? StepUpToken = null);
 
 /// <summary>Stealth camera recording uploaded by the host agent (base64 MP4).</summary>
 public sealed record CameraVideoUploadDto(
@@ -183,13 +184,13 @@ public sealed record CameraVideoUploadDto(
     int DurationSeconds);
 
 /// <summary>Controller request asking the host agent to record a camera clip.</summary>
-public sealed record RecordCameraClipRequestDto(Guid DeviceId, int Seconds = 10);
+public sealed record RecordCameraClipRequestDto(Guid DeviceId, int Seconds = 10, string? StepUpToken = null);
 
 /// <summary>One-time controller-supplied Windows password/PIN for remote unlock (DPAPI-sealed on the host).</summary>
-public sealed record SetUnlockCredentialRequestDto(Guid DeviceId, string Credential);
+public sealed record SetUnlockCredentialRequestDto(Guid DeviceId, string Credential, string? StepUpToken = null);
 
 /// <summary>Controller request asking the host agent to unlock its Windows session.</summary>
-public sealed record UnlockHostRequestDto(Guid DeviceId);
+public sealed record UnlockHostRequestDto(Guid DeviceId, string? StepUpToken = null);
 
 public sealed record DeviceCapabilitiesDto(
     int MonitorCount,

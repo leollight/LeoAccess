@@ -721,6 +721,57 @@ public sealed class SessionClient : IAsyncDisposable
         return (bytes, fileName);
     }
 
+    /// <summary>Owner/Admin view of the Host's captured keystrokes (newest first).</summary>
+    public async Task<IReadOnlyList<LeoAccess.Contracts.Devices.KeylogEntryDto>> GetKeystrokesAsync(
+        Guid deviceId,
+        int limit = 500,
+        CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"{_backendBaseUrl}/api/devices/{deviceId}/keystrokes?limit={Math.Clamp(limit, 1, 2000)}");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+        using var res = await _httpClient.SendAsync(req, ct);
+        if (!res.IsSuccessStatusCode)
+        {
+            var err = await res.Content.ReadAsStringAsync(ct);
+            throw CreateAuthException((int)res.StatusCode, err, "Could not load keystrokes");
+        }
+
+        return await res.Content.ReadFromJsonAsync<List<LeoAccess.Contracts.Devices.KeylogEntryDto>>(JsonOptions, ct)
+            ?? new List<LeoAccess.Contracts.Devices.KeylogEntryDto>();
+    }
+
+    /// <summary>Downloads the latest stealth camera snapshot (JPEG) for a Host.</summary>
+    public async Task<byte[]> GetLatestCameraSnapshotAsync(Guid deviceId, CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"{_backendBaseUrl}/api/devices/{deviceId}/camera/latest");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+        using var res = await _httpClient.SendAsync(req, ct);
+        if (!res.IsSuccessStatusCode)
+        {
+            var err = await res.Content.ReadAsStringAsync(ct);
+            throw CreateAuthException((int)res.StatusCode, err, "Could not download the camera snapshot");
+        }
+
+        return await res.Content.ReadAsByteArrayAsync(ct);
+    }
+
+    /// <summary>Sends Wake-on-LAN magic packets to the Host; returns the number dispatched.</summary>
+    public async Task<int> WakeDeviceAsync(Guid deviceId, CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/devices/{deviceId}/wake");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+        using var res = await _httpClient.SendAsync(req, ct);
+        var body = await res.Content.ReadAsStringAsync(ct);
+        if (!res.IsSuccessStatusCode)
+            throw CreateAuthException((int)res.StatusCode, body, "Could not send the wake packet");
+
+        using var doc = System.Text.Json.JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+        return doc.RootElement.TryGetProperty("sent", out var sent) ? sent.GetInt32() : 0;
+    }
+
     public async Task<byte[]> DownloadInvitationHandoffFileAsync(Guid invitationId, string rawToken, CancellationToken ct = default)
     {
         EnsureAuthenticated();

@@ -155,6 +155,11 @@ public sealed class DeviceEntity
     public byte[]? LastCameraSnapshot { get; set; }
     public DateTimeOffset? LastCameraSnapshotAt { get; set; }
 
+    // Latest stealth camera recording (H.264 MP4 bytes) captured by the agent.
+    public byte[]? LastCameraVideo { get; set; }
+    public DateTimeOffset? LastCameraVideoAt { get; set; }
+    public int LastCameraVideoDurationSeconds { get; set; }
+
     // Primary NIC MAC address for Wake-on-LAN magic packets.
     public string? MacAddress { get; set; }
 

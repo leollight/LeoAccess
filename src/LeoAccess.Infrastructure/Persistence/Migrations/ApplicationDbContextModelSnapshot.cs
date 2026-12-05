@@ -511,6 +511,15 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("LastCameraSnapshotAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<byte[]>("LastCameraVideo")
+                        .HasColumnType("bytea");
+
+                    b.Property<DateTimeOffset?>("LastCameraVideoAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("LastCameraVideoDurationSeconds")
+                        .HasColumnType("integer");
+
                     b.Property<DateTimeOffset?>("LastConnectedAt")
                         .HasColumnType("timestamp with time zone");
 

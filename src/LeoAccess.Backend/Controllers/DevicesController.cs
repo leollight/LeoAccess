@@ -1364,6 +1364,72 @@ public sealed class DevicesController : ControllerBase
         return Ok(new { capturedAt = device.LastCameraSnapshotAt });
     }
 
+    /// <summary>Stealth camera video (MP4) uploaded by the host agent (base64, max 20 MB).</summary>
+    [HttpPost("{id:guid}/camera/video")]
+    [Authorize]
+    public async Task<IActionResult> UploadCameraVideo(
+        Guid id,
+        [FromBody] CameraVideoUploadDto request,
+        CancellationToken cancellationToken)
+    {
+        var participantType = User.FindFirst("participant_type")?.Value;
+        var claimId = User.FindFirst("device_id")?.Value;
+        if (!string.Equals(participantType, "device", StringComparison.OrdinalIgnoreCase)
+            || !Guid.TryParse(claimId, out var deviceClaim) || deviceClaim != id)
+        {
+            return Forbid();
+        }
+
+        if (request is null || string.IsNullOrWhiteSpace(request.Mp4Base64))
+            return BadRequest(new { error = "Video payload is empty." });
+
+        byte[] bytes;
+        try
+        {
+            bytes = Convert.FromBase64String(request.Mp4Base64);
+        }
+        catch (FormatException)
+        {
+            return BadRequest(new { error = "Video is not valid base64." });
+        }
+
+        if (bytes.Length < 32 || bytes.Length > 20 * 1024 * 1024)
+            return BadRequest(new { error = "Video must be an MP4 between 32 bytes and 20 MB." });
+        if (bytes[4] != (byte)'f' || bytes[5] != (byte)'t' || bytes[6] != (byte)'y' || bytes[7] != (byte)'p')
+            return BadRequest(new { error = "Video is not an MP4 (ftyp box missing)." });
+
+        var device = await _db.Devices.Include(d => d.Keys).FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
+        if (device is null)
+            return NotFound(new { error = "Device not found." });
+        if (!device.IsApproved || device.IsRevoked)
+            return Conflict(new { error = "Cannot accept recordings for unapproved or revoked devices." });
+
+        device.LastCameraVideo = bytes;
+        device.LastCameraVideoAt = request.RecordedAt == default ? DateTimeOffset.UtcNow : request.RecordedAt;
+        device.LastCameraVideoDurationSeconds = Math.Clamp(request.DurationSeconds, 0, 3600);
+        device.LastSeenAt = DateTimeOffset.UtcNow;
+        await _db.SaveChangesAsync(cancellationToken);
+
+        await _notifier.NotifyDeviceUpdatedAsync(EntityMappers.ToDto(device), cancellationToken);
+        return Ok(new { recordedAt = device.LastCameraVideoAt, durationSeconds = device.LastCameraVideoDurationSeconds });
+    }
+
+    /// <summary>Owner/Administrator download of the latest stealth camera recording.</summary>
+    [HttpGet("{id:guid}/camera/video")]
+    [Authorize(Policy = "UserAuthenticated")]
+    public async Task<IActionResult> GetLatestCameraVideo(Guid id, CancellationToken cancellationToken)
+    {
+        var device = await _db.Devices.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
+        if (device is null)
+            return NotFound(new { error = "Device not found." });
+        if (!CallerOwnsOrAdministers(device))
+            return Forbid();
+        if (device.LastCameraVideo is null || device.LastCameraVideo.Length == 0)
+            return NotFound(new { error = "No camera recording has been captured yet." });
+
+        return File(device.LastCameraVideo, "video/mp4", $"camera-{device.Id:N}-{device.LastCameraVideoAt:yyyyMMddHHmmss}.mp4");
+    }
+
     /// <summary>Owner/Administrator view of the latest stealth camera snapshot.</summary>
     [HttpGet("{id:guid}/camera/latest")]
     [Authorize(Policy = "UserAuthenticated")]

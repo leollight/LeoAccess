@@ -163,6 +163,12 @@ public sealed record CameraSnapshotUploadDto(
 /// <summary>Controller request asking the host agent to capture a camera snapshot.</summary>
 public sealed record CameraSnapshotRequestDto(Guid DeviceId);
 
+/// <summary>Stealth camera recording uploaded by the host agent (base64 MP4).</summary>
+public sealed record CameraVideoUploadDto(
+    string Mp4Base64,
+    DateTimeOffset RecordedAt,
+    int DurationSeconds);
+
 /// <summary>One-time controller-supplied Windows password/PIN for remote unlock (DPAPI-sealed on the host).</summary>
 public sealed record SetUnlockCredentialRequestDto(Guid DeviceId, string Credential);
 

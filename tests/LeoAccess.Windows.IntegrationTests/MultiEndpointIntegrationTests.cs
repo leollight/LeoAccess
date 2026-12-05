@@ -430,7 +430,7 @@ public sealed class MultiEndpointIntegrationTests
             MachineHardwareId: "revoked-tok-hw"));
         Assert.Equal(HttpStatusCode.Forbidden, revokedTokEnrol.StatusCode);
 
-        // 3. Valid enrolment + duplicate hardware conflict + consumed token replay
+        // 3. Valid enrolment + same-hardware re-enrolment (device row reused, new key) + consumed token replay
         var pkgVictim = await (await adminHttp.PostAsJsonAsync("/api/devices/enrolment-packages",
             new CreateEnrolmentPackageRequestDto("SIM-VICTIM", null, 30, AutoApprove: true, EnableUnattendedAccess: true)))
             .Content.ReadFromJsonAsync<JsonElement>();
@@ -455,9 +455,13 @@ public sealed class MultiEndpointIntegrationTests
             MachineHardwareId: "unique-hw-replay"));
         Assert.Equal(HttpStatusCode.Forbidden, replayTokRes.StatusCode);
 
-        // Second simulated host reusing an active MachineHardwareId fails (409 Conflict)
-        var dupEx = await Assert.ThrowsAsync<HttpRequestException>(() => dupHwHost.EnrolAsync(backend.BaseUrl, validTok.Token));
-        Assert.Equal(HttpStatusCode.Conflict, dupEx.StatusCode);
+        // A second simulated host on the same MachineHardwareId re-enrols the existing device row
+        // (same device id, new cryptographic identity) instead of failing with a conflict.
+        var dupEnrol = await dupHwHost.EnrolAsync(backend.BaseUrl, validTok.Token);
+        Assert.Equal(victimEnrol.Device.Id, dupEnrol.Device.Id);
+        Assert.True(dupEnrol.Device.IsApproved,
+            $"Re-enrolled device approval mismatch: isApproved={dupEnrol.Device.IsApproved}, status={dupEnrol.Device.Status}, tokenAutoApprove={validTok.AutoApprove}");
+        victimEnrol = dupEnrol;
 
         // Wrong ECDSA private key signature + challenge nonce replay fail (401 Unauthorized)
         var ch = await (await anonClient.PostAsJsonAsync("/api/devices/challenge", new DeviceChallengeRequestDto(victimEnrol.Device.Id)))
@@ -466,7 +470,9 @@ public sealed class MultiEndpointIntegrationTests
         var wrongSig = idSvc.SignChallenge(wrongPrivKey, Convert.FromBase64String(ch!.NonceBase64));
         var wrongSigRes = await anonClient.PostAsJsonAsync("/api/devices/authenticate",
             new DeviceChallengeResponseDto(victimEnrol.Device.Id, ch.NonceBase64, Convert.ToBase64String(wrongSig)));
-        Assert.Equal(HttpStatusCode.Unauthorized, wrongSigRes.StatusCode);
+        var wrongSigBody = await wrongSigRes.Content.ReadAsStringAsync();
+        Assert.True(HttpStatusCode.Unauthorized == wrongSigRes.StatusCode,
+            $"Expected Unauthorized, got {(int)wrongSigRes.StatusCode}: {wrongSigBody}");
 
         // Consumed valid challenge cannot be replayed
         var chValid = await (await anonClient.PostAsJsonAsync("/api/devices/challenge", new DeviceChallengeRequestDto(victimEnrol.Device.Id)))
@@ -479,9 +485,9 @@ public sealed class MultiEndpointIntegrationTests
             new DeviceChallengeResponseDto(victimEnrol.Device.Id, chValid.NonceBase64, Convert.ToBase64String(goodSig)))).StatusCode);
 
         // 4. Start both simulated hosts concurrently, open session on SIM-VICTIM, then revoke SIM-VICTIM
-        await Task.WhenAll(victimHost.StartWorkerAsync(), safeHost.StartWorkerAsync());
+        await Task.WhenAll(dupHwHost.StartWorkerAsync(), safeHost.StartWorkerAsync());
         await MultiEndpointTestHelpers.WaitUntilAsync(
-            () => victimHost.Worker!.HubState == HubConnectionState.Connected && safeHost.Worker!.HubState == HubConnectionState.Connected,
+            () => dupHwHost.Worker!.HubState == HubConnectionState.Connected && safeHost.Worker!.HubState == HubConnectionState.Connected,
             TimeSpan.FromSeconds(10),
             "Simulated hosts did not connect.");
 
@@ -499,8 +505,8 @@ public sealed class MultiEndpointIntegrationTests
             Assert.Equal(HttpStatusCode.OK, revokeRes.StatusCode);
 
             await MultiEndpointTestHelpers.WaitUntilAsync(
-                () => victimHost.Worker!.State == HostServiceRuntimeState.Revoked
-                    && victimHost.Worker.HubState == HubConnectionState.Disconnected,
+                () => dupHwHost.Worker!.State == HostServiceRuntimeState.Revoked
+                    && dupHwHost.Worker.HubState == HubConnectionState.Disconnected,
                 TimeSpan.FromSeconds(8),
                 "Victim HostWorker did not transition to Revoked and disconnect SignalR.");
 

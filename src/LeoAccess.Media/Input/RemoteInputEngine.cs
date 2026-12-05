@@ -58,6 +58,7 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
     private int _disposed;
     private int _lastSendX;
     private int _lastSendY;
+    private IReadOnlyList<MonitorInfo> _cachedMonitors = Array.Empty<MonitorInfo>();
 
     public RemoteInputSessionGuard(
         IWin32InputExecutor executor,
@@ -103,6 +104,14 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
             _recentTimestamps.Clear();
             _lastError = null;
             _lastStatus = $"SessionActive ({permissions})";
+            try
+            {
+                _cachedMonitors = _executor.GetMonitors();
+            }
+            catch
+            {
+                _cachedMonitors = Array.Empty<MonitorInfo>();
+            }
         }
 
         EmitDiagnostics();
@@ -443,7 +452,8 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
                 {
                     var ext = input.IsExtendedKey || IsExtendedVirtualKey(input.VirtualKeyCode);
                     _executor.SendKeyboard(input.VirtualKeyCode, input.ScanCode, isKeyUp: true, ext);
-                    _heldKeys.RemoveWhere(k => k.VirtualKeyCode == input.VirtualKeyCode);
+                    _heldKeys.RemoveWhere(k => k.VirtualKeyCode == input.VirtualKeyCode
+                        && (input.ScanCode == 0 || k.ScanCode == input.ScanCode));
                 }
                 break;
 
@@ -492,7 +502,7 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
 
     private (int SendX, int SendY) ResolveSendInputCoordinates(double normX, double normY, int monitorIndex)
     {
-        var monitors = _executor.GetMonitors();
+        var monitors = _cachedMonitors.Count > 0 ? _cachedMonitors : _executor.GetMonitors();
         if (monitors.Count == 0)
         {
             return (

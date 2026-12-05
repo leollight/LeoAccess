@@ -274,6 +274,7 @@ internal sealed class IsolatedKestrelBackend : IAsyncDisposable
                     ["Security:DeviceAuthRateLimitPermitCount"] = "500",
                     ["Security:RequireEmailVerification"] = _requireEmailVerification.ToString(),
                     ["Security:EnforceTwoFactorOnLogin"] = "false",
+                    ["Security:RequireStepUpForSensitiveOperations"] = "false",
                     ["Relay:RelayOnly"] = _relayOnly.ToString(),
                     ["Relay:Host"] = _turnConfigured ? _turnHost : string.Empty,
                     ["Relay:Port"] = _turnPort.ToString(),

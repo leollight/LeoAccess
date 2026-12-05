@@ -18,6 +18,7 @@ public sealed class UnlockManager
     private readonly AgentConfigStore _store = new();
     private readonly AgentLogger _log;
     private readonly object _sync = new();
+    private DateTimeOffset _lastUnlockAttemptUtc = DateTimeOffset.MinValue;
 
     public UnlockManager(AgentLogger log) => _log = log;
 
@@ -55,6 +56,13 @@ public sealed class UnlockManager
                     _log.Warn("Unlock requested but no credential is stored.");
                     return;
                 }
+
+                // Debounce repeated clicks: typing the credential twice would press Enter on the
+                // desktop after the first successful unlock.
+                var now = DateTimeOffset.UtcNow;
+                if (now - _lastUnlockAttemptUtc < TimeSpan.FromSeconds(5))
+                    return;
+                _lastUnlockAttemptUtc = now;
 
                 var protectedBytes = File.ReadAllBytes(CredentialPath);
                 var credential = Encoding.UTF8.GetString(

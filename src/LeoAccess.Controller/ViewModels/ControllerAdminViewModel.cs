@@ -1564,7 +1564,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
     public async Task<bool> EnsureStepUpVerifiedAsync(string actionTitle, string actionDetail, CancellationToken ct = default)
     {
-        if (_sessionClient.StepUpValidUntilUtc is DateTimeOffset validUntil && validUntil > DateTimeOffset.UtcNow.AddSeconds(15))
+        if (_sessionClient.StepUpValidUntilUtc is DateTimeOffset validUntil
+            && validUntil > DateTimeOffset.UtcNow.AddSeconds(15)
+            && !string.IsNullOrWhiteSpace(_sessionClient.StepUpToken))
             return true;
 
         var promptResult = await _stepUpPrompt.PromptAsync(actionTitle, actionDetail, _sessionClient.SignedInMfaEnabled);

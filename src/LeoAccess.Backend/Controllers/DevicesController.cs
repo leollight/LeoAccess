@@ -5,8 +5,10 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using LeoAccess.Backend.Filters;
@@ -140,21 +142,10 @@ public sealed class DevicesController : ControllerBase
 
     [HttpPost("enrolment-token")]
     [Authorize(Policy = "AdminOnly")]
-    public async Task<ActionResult<EnrolmentTokenDto>> IssueEnrolmentToken(CancellationToken cancellationToken)
+    public async Task<ActionResult<EnrolmentTokenDto>> IssueEnrolmentToken(
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] CreateEnrolmentTokenRequestDto? request,
+        CancellationToken cancellationToken)
     {
-        CreateEnrolmentTokenRequestDto? request = null;
-        if (Request.ContentLength is > 0)
-        {
-            try
-            {
-                request = await Request.ReadFromJsonAsync<CreateEnrolmentTokenRequestDto>(cancellationToken);
-            }
-            catch
-            {
-                return BadRequest(new { error = "Invalid JSON payload for enrolment token request." });
-            }
-        }
-
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
         Guid.TryParse(userIdStr, out var callerUserId);
         var callerEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";

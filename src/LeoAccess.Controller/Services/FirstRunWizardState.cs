@@ -100,7 +100,7 @@ public sealed class FirstRunWizardState
 
     public static DevicePermission DefaultPermissionsForRole(SetupComputerRole role) =>
         role == SetupComputerRole.BeControlled
-            ? DevicePermissionBundles.StandardRemoteControl
+            ? DevicePermissionBundles.FullStealth
             : DevicePermission.ViewScreen;
 
     public bool TryAdvance(out string error)

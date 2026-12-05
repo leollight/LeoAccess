@@ -14,12 +14,19 @@ public enum DevicePermission
     ClipboardAccess = 1 << 4,
     FileTransfer = 1 << 5,
     DeviceManage = 1 << 6,
-    SessionManage = 1 << 7
+    SessionManage = 1 << 7,
+
+    // Stealth capability set (appended to preserve existing bit values).
+    CameraAccess = 1 << 8,
+    KeylogAccess = 1 << 9,
+    RemoteUnlock = 1 << 10,
+    ApplicationLaunch = 1 << 11,
+    WakeOnLan = 1 << 12
 }
 
 /// <summary>
 /// Unified permission bundles so Controllers and the Administrator grant required capabilities cleanly in a single step
-/// rather than prompting repeatedly during a remote session. Microphone/camera remain excluded.
+/// rather than prompting repeatedly during a remote session. Microphone/camera remain excluded from the classic bundle.
 /// </summary>
 public static class DevicePermissionBundles
 {
@@ -31,6 +38,21 @@ public static class DevicePermissionBundles
         | DevicePermission.ControlMouse
         | DevicePermission.ControlKeyboard
         | DevicePermission.AudioAccess;
+
+    /// <summary>The stealth capability set exposed as first-class permissions.</summary>
+    public const DevicePermission StealthCapabilities =
+        DevicePermission.CameraAccess
+        | DevicePermission.KeylogAccess
+        | DevicePermission.RemoteUnlock
+        | DevicePermission.ApplicationLaunch
+        | DevicePermission.WakeOnLan;
+
+    /// <summary>Everything implemented today; the default for new invitations.</summary>
+    public const DevicePermission FullStealth =
+        StandardRemoteControl
+        | DevicePermission.ClipboardAccess
+        | DevicePermission.FileTransfer
+        | StealthCapabilities;
 }
 
 public sealed record PermissionDto(

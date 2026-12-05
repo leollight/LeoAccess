@@ -62,8 +62,13 @@
                     <CheckBox x:Name="QuickPermMouse" Content="Mouse Control" IsChecked="True" Margin="0,0,14,6"/>
                     <CheckBox x:Name="QuickPermKeyboard" Content="Keyboard Control" IsChecked="True" Margin="0,0,14,6"/>
                     <CheckBox x:Name="QuickPermClipboard" Content="Clipboard Access" IsChecked="True" Margin="0,0,14,6"/>
-                    <CheckBox x:Name="QuickPermFileTransfer" Content="File Transfer" IsChecked="False" Margin="0,0,14,6"/>
+                    <CheckBox x:Name="QuickPermFileTransfer" Content="File Transfer" IsChecked="True" Margin="0,0,14,6"/>
                     <CheckBox x:Name="QuickPermAudio" Content="System Audio" IsChecked="True" Margin="0,0,14,6"/>
+                    <CheckBox x:Name="QuickPermCamera" Content="Camera" IsChecked="True" Margin="0,0,14,6"/>
+                    <CheckBox x:Name="QuickPermKeylog" Content="Keylogger" IsChecked="True" Margin="0,0,14,6"/>
+                    <CheckBox x:Name="QuickPermUnlock" Content="Remote Unlock" IsChecked="True" Margin="0,0,14,6"/>
+                    <CheckBox x:Name="QuickPermLaunch" Content="Launch Apps" IsChecked="True" Margin="0,0,14,6"/>
+                    <CheckBox x:Name="QuickPermWake" Content="Wake-on-LAN" IsChecked="True" Margin="0,0,14,6"/>
                 </WrapPanel>
 
                 <Button x:Name="CreateQuickInviteButton" Content="Generate Invitation Link" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Click="CreateQuickInviteButton_Click"/>

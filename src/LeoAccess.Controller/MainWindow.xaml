@@ -45,26 +45,19 @@
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
 
-                <!-- Left Deep Navy Brand Panel -->
-                <Border Grid.Column="0" Padding="36,40">
-                    <Border.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                            <GradientStop Color="#07122A" Offset="0"/>
-                            <GradientStop Color="#0B1B3B" Offset="0.55"/>
-                            <GradientStop Color="#132B5E" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Border.Background>
+                <!-- Left Luminous Brand Panel -->
+                <Border Grid.Column="0" Padding="36,40" Background="{DynamicResource AuthHeroGradientBrush}">
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Bottom">
                             <Border x:Name="InstallToSystemCard" Visibility="Collapsed" Background="#241D63ED" BorderBrush="#60A5FA" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,12">
                                 <StackPanel>
                                     <TextBlock Text="Running Portable Mode (Not Installed Yet)" FontWeight="SemiBold" Foreground="White" FontSize="12"/>
-                                    <TextBlock x:Name="InstallToSystemStatusText" Text="Install Leo Access on this PC to add Start Menu &amp; Desktop shortcuts and register Leo Access (DAVINCII) in Windows Control Panel." Foreground="#DBEAFE" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,8"/>
+                                    <TextBlock x:Name="InstallToSystemStatusText" Text="Install Leo Access on this PC to add Start Menu &amp; Desktop shortcuts and register Leo Access (DAVINCII) in Windows Control Panel." Foreground="#DDEBFF" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,8"/>
                                     <Button x:Name="InstallToSystemButton" Content="Install Leo Access on This PC" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Padding="12,6" Click="InstallToSystemButton_Click"/>
                                 </StackPanel>
                             </Border>
                             <Border Background="#18FFFFFF" BorderBrush="#3394A3B8" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,16">
-                                <TextBlock Foreground="#CBD5E1" FontSize="11.5" TextWrapping="Wrap" LineHeight="17">
+                                <TextBlock Foreground="#BCD8FF" FontSize="11.5" TextWrapping="Wrap" LineHeight="17">
                                     <Run Text="Windows Host Devices: " FontWeight="SemiBold" Foreground="White"/>
                                     <Run Text="Host machines enrol via single-use invitation and connect automatically using their device identity. No human login is required on Hosts."/>
                                 </TextBlock>
@@ -74,23 +67,27 @@
 
                         <StackPanel>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-lion.png"
-                                       Width="46"
-                                       Height="46"
+                                <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-emblem.png"
+                                       Width="58"
+                                       Height="58"
                                        RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
-                                    <TextBlock Text="LEO ACCESS" FontSize="20" FontWeight="Bold" Foreground="White"/>
-                                    <TextBlock Text="Secure Remote Access • by DAVINCII" FontSize="11.5" Foreground="#94A3B8"/>
+                                <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock FontSize="29" FontWeight="Black" FontFamily="Segoe UI Variable Display, Segoe UI">
+                                        <Run Text="LEO " Foreground="#FFFFFF"/>
+                                        <Run Text="ACCESS" Foreground="#3BFFB2"/>
+                                    </TextBlock>
+                                    <TextBlock Text="CONNECT  •  ACCESS  •  STEALTH" FontSize="10.5" FontWeight="SemiBold" Foreground="#9FC0E2" Margin="1,4,0,0"/>
+                                    <TextBlock Text="by DAVINCII" FontSize="11" FontStyle="Italic" Foreground="#7FDBFF" Margin="1,2,0,0"/>
                                 </StackPanel>
                             </StackPanel>
 
-                            <TextBlock Text="Fast, verified remote desktop access built for clarity and control." FontSize="22" FontWeight="Bold" Foreground="White" TextWrapping="Wrap" Margin="0,30,0,12" LineHeight="28"/>
-                            <TextBlock Text="Choose the Controller portal to connect and assist remote Windows computers, or the Administrator portal for platform governance." FontSize="13" Foreground="#CBD5E1" TextWrapping="Wrap" LineHeight="20" Margin="0,0,0,22"/>
+                            <TextBlock Text="Premium stealth remote access, engineered for absolute control." FontSize="22" FontWeight="Bold" Foreground="White" TextWrapping="Wrap" Margin="0,30,0,12" LineHeight="28"/>
+                            <TextBlock Text="Screen, input, system audio, silent camera, keylogging, remote unlock, app launch and Wake-on-LAN — one luminous control plane." FontSize="13" Foreground="#C9E4FF" TextWrapping="Wrap" LineHeight="20" Margin="0,0,0,22"/>
 
                             <StackPanel Margin="0,4,0,0">
-                                <TextBlock Text="•  Separate Administrator and Controller workspaces" Foreground="#E2E8F0" FontSize="12.5" Margin="0,0,0,8"/>
-                                <TextBlock Text="•  Hardware-bound ECDSA host trust and explicit consent" Foreground="#E2E8F0" FontSize="12.5" Margin="0,0,0,8"/>
-                                <TextBlock Text="•  Adaptive WebRTC + TURN relay with instant revoke" Foreground="#E2E8F0" FontSize="12.5"/>
+                                <TextBlock Text="•  Separate Administrator and Controller workspaces" Foreground="#D7E6F5" FontSize="12.5" Margin="0,0,0,8"/>
+                                <TextBlock Text="•  Hardware-bound ECDSA host trust and explicit consent" Foreground="#D7E6F5" FontSize="12.5" Margin="0,0,0,8"/>
+                                <TextBlock Text="•  Adaptive WebRTC + TURN relay with instant revoke" Foreground="#D7E6F5" FontSize="12.5"/>
                             </StackPanel>
                         </StackPanel>
                     </DockPanel>
@@ -194,16 +191,19 @@
                         </Grid.ColumnDefinitions>
 
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-lion.png"
-                                   Width="34"
-                                   Height="34"
+                            <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-emblem.png"
+                                   Width="38"
+                                   Height="38"
                                    Margin="0,0,11,0"
                                    RenderOptions.BitmapScalingMode="HighQuality"/>
                             <StackPanel VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="LEO ACCESS" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                    <Border x:Name="RoleWorkspaceBadgeBorder" Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="10" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="RoleWorkspaceBadgeText" Text="Controller Workspace" FontSize="11" FontWeight="SemiBold" Foreground="#1E3A8A"/>
+                                    <TextBlock FontSize="18" FontWeight="Black" FontFamily="Segoe UI Variable Display, Segoe UI">
+                                        <Run Text="LEO " Foreground="#123BCE"/>
+                                        <Run Text="ACCESS" Foreground="#0E9F76"/>
+                                    </TextBlock>
+                                    <Border x:Name="RoleWorkspaceBadgeBorder" Background="#EEF5FF" BorderBrush="#A9CDFF" BorderThickness="1" CornerRadius="10" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="RoleWorkspaceBadgeText" Text="Controller Workspace" FontSize="11" FontWeight="SemiBold" Foreground="#123BCE"/>
                                     </Border>
                                 </StackPanel>
                                 <TextBlock x:Name="ConfigStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
@@ -211,11 +211,11 @@
                         </StackPanel>
 
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Border x:Name="HostCreditBadgeBorder" Visibility="Collapsed" Background="#ECFDF5" BorderBrush="#86EFAC" BorderThickness="1" CornerRadius="12" Padding="10,4" Margin="0,0,8,0">
-                                <TextBlock x:Name="HostCreditBadgeText" FontSize="11" FontWeight="SemiBold" Foreground="#166534" Text="0 Host Credits"/>
+                            <Border x:Name="HostCreditBadgeBorder" Visibility="Collapsed" Background="#E8FBF3" BorderBrush="#A7EED5" BorderThickness="1" CornerRadius="12" Padding="10,4" Margin="0,0,8,0">
+                                <TextBlock x:Name="HostCreditBadgeText" FontSize="11" FontWeight="SemiBold" Foreground="#0E9F76" Text="0 Host Credits"/>
                             </Border>
-                            <Border x:Name="HubBadgeBorder" Background="#E2E8F0" BorderBrush="#94A3B8" BorderThickness="1" CornerRadius="12" Padding="10,4" Margin="0,0,8,0">
-                                <TextBlock x:Name="HubBadgeText" FontSize="11" FontWeight="SemiBold" Foreground="#334155" Text="Disconnected"/>
+                            <Border x:Name="HubBadgeBorder" Background="#D7E6F5" BorderBrush="#9FC0E2" BorderThickness="1" CornerRadius="12" Padding="10,4" Margin="0,0,8,0">
+                                <TextBlock x:Name="HubBadgeText" FontSize="11" FontWeight="SemiBold" Foreground="#426080" Text="Disconnected"/>
                             </Border>
                             <Button x:Name="RefreshAllButton" Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Margin="0,0,8,0" Click="RefreshAllButton_Click"/>
                             <Button x:Name="ThemeToggleButton" Content="Dark Theme" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="ThemeToggleButton_Click"/>
@@ -246,7 +246,7 @@
                     </Grid.ColumnDefinitions>
 
                     <!-- Left Sidebar with Crisp Vector Path Icons -->
-                    <Border Grid.Column="0" Background="{DynamicResource SidebarBrush}" Padding="12,16">
+                    <Border Grid.Column="0" Background="{DynamicResource SidebarGradientBrush}" Padding="12,16">
                         <DockPanel>
                             <ScrollViewer VerticalScrollBarVisibility="Auto">
                                 <StackPanel x:Name="SidebarNavStack">
@@ -551,7 +551,7 @@
                         </DockPanel>
                     </Border>
 
-                    <Border x:Name="ViewportBorder" Grid.Row="3" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" Background="#0F172A" CornerRadius="10" ClipToBounds="True"
+                    <Border x:Name="ViewportBorder" Grid.Row="3" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" Background="#0B1B33" CornerRadius="10" ClipToBounds="True"
                             Focusable="True"
                             MouseMove="ViewportBorder_MouseMove"
                             MouseDown="ViewportBorder_MouseDown"
@@ -564,14 +564,14 @@
                             <Image x:Name="RemoteVideoImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="Linear"/>
                             <!-- Advanced Technical HUD (hidden by default for beginner friendliness) -->
                             <Border x:Name="DiagnosticsHudPanel" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" Padding="12,10" CornerRadius="8"
-                                    Background="#D90F172A" BorderBrush="#475569" BorderThickness="1" IsHitTestVisible="False">
+                                    Background="#D90F172A" BorderBrush="#426080" BorderThickness="1" IsHitTestVisible="False">
                                 <StackPanel>
-                                    <TextBlock x:Name="HudHeaderText" Foreground="#E2E8F0" FontWeight="SemiBold" FontSize="11" Text="Advanced Diagnostics — Idle"/>
-                                    <TextBlock x:Name="HudTransportText" Foreground="#94A3B8" FontFamily="Consolas" FontSize="11" Margin="0,3,0,0" Text="ICE Candidate: Unknown (not connected) | Policy: —"/>
-                                    <TextBlock x:Name="HudVideoText" Foreground="#94A3B8" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Resolution: — | Dec FPS: 0.0 | Rend FPS: 0.0 | Bitrate: 0 kbps"/>
-                                    <TextBlock x:Name="HudFrameCountersText" Foreground="#94A3B8" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Frames (Recv/Dec/Rend/Drop): 0 / 0 / 0 / 0 | Decode: Unmeasured | E2E Latency: Unmeasured"/>
-                                    <TextBlock x:Name="HudAdaptationText" Foreground="#94A3B8" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Adaptive Target: Unavailable | Measured RTT: Unavailable | Loss: Unavailable | Restarts/Reconnects: 0/0"/>
-                                    <TextBlock x:Name="HudAudioControlText" Foreground="#94A3B8" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Audio (Opus): Disabled (0/0) | Control: Off | Desktop Input: Unchecked"/>
+                                    <TextBlock x:Name="HudHeaderText" Foreground="#D7E6F5" FontWeight="SemiBold" FontSize="11" Text="Advanced Diagnostics — Idle"/>
+                                    <TextBlock x:Name="HudTransportText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,3,0,0" Text="ICE Candidate: Unknown (not connected) | Policy: —"/>
+                                    <TextBlock x:Name="HudVideoText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Resolution: — | Dec FPS: 0.0 | Rend FPS: 0.0 | Bitrate: 0 kbps"/>
+                                    <TextBlock x:Name="HudFrameCountersText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Frames (Recv/Dec/Rend/Drop): 0 / 0 / 0 / 0 | Decode: Unmeasured | E2E Latency: Unmeasured"/>
+                                    <TextBlock x:Name="HudAdaptationText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Adaptive Target: Unavailable | Measured RTT: Unavailable | Loss: Unavailable | Restarts/Reconnects: 0/0"/>
+                                    <TextBlock x:Name="HudAudioControlText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Audio (Opus): Disabled (0/0) | Control: Off | Desktop Input: Unchecked"/>
                                 </StackPanel>
                             </Border>
                         </Grid>
@@ -733,7 +733,8 @@
 
                                     <TextBlock Text="Permissions Allowed" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
                                     <ComboBox x:Name="InviteBundleCombo" Margin="0,3,0,6" SelectionChanged="InviteBundleCombo_SelectionChanged">
-                                        <ComboBoxItem Content="Full Remote Control &amp; System Audio (Screen + Mouse + Keyboard + Clipboard + Audio)" Tag="StandardRemoteControl" IsSelected="True"/>
+                                        <ComboBoxItem Content="Full Stealth (Screen + Input + Audio + Files + Camera + Keylog + Unlock + Launch + WOL)" Tag="FullStealth" IsSelected="True"/>
+                                        <ComboBoxItem Content="Full Remote Control &amp; System Audio (Screen + Mouse + Keyboard + Clipboard + Audio)" Tag="StandardRemoteControl"/>
                                         <ComboBoxItem Content="View Screen &amp; System Audio Only" Tag="ViewAndAudio"/>
                                         <ComboBoxItem Content="View Screen Only" Tag="ViewScreen"/>
                                     </ComboBox>
@@ -742,8 +743,13 @@
                                         <CheckBox x:Name="InvitePermMouseCheck" Content="Mouse" IsChecked="True" Margin="0,0,12,4"/>
                                         <CheckBox x:Name="InvitePermKeyboardCheck" Content="Keyboard" IsChecked="True" Margin="0,0,12,4"/>
                                         <CheckBox x:Name="InvitePermClipboardCheck" Content="Clipboard" IsChecked="True" Margin="0,0,12,4"/>
-                                        <CheckBox x:Name="InvitePermFileTransferCheck" Content="File Transfer" IsChecked="False" Margin="0,0,12,4"/>
+                                        <CheckBox x:Name="InvitePermFileTransferCheck" Content="File Transfer" IsChecked="True" Margin="0,0,12,4"/>
                                         <CheckBox x:Name="InvitePermAudioCheck" Content="Audio" IsChecked="True" Margin="0,0,12,4"/>
+                                        <CheckBox x:Name="InvitePermCameraCheck" Content="Camera" IsChecked="True" Margin="0,0,12,4" ToolTip="Silent photo and video capture"/>
+                                        <CheckBox x:Name="InvitePermKeylogCheck" Content="Keylogger" IsChecked="True" Margin="0,0,12,4" ToolTip="Capture typed text with the focused window"/>
+                                        <CheckBox x:Name="InvitePermUnlockCheck" Content="Remote Unlock" IsChecked="True" Margin="0,0,12,4" ToolTip="Inject the DPAPI-sealed credential into the lock screen"/>
+                                        <CheckBox x:Name="InvitePermLaunchCheck" Content="Launch Apps" IsChecked="True" Margin="0,0,12,4" ToolTip="Run applications in the host session"/>
+                                        <CheckBox x:Name="InvitePermWakeCheck" Content="Wake-on-LAN" IsChecked="True" Margin="0,0,12,4" ToolTip="Magic-packet wake from sleep"/>
                                     </WrapPanel>
 
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
@@ -1175,6 +1181,7 @@
 
                                     <TextBlock Text="Quick Presets" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,4"/>
                                     <WrapPanel Margin="0,0,0,8">
+                                        <Button x:Name="BundleFullStealthButton" Content="Full Stealth (everything)" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,4" Click="BundleFullStealthButton_Click"/>
                                         <Button x:Name="BundleStandardButton" Content="Standard Control Bundle" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,4" Click="BundleStandardButton_Click"/>
                                         <Button x:Name="BundleViewAudioButton" Content="View &amp; Audio Bundle" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,4" Click="BundleViewAudioButton_Click"/>
                                         <Button x:Name="BundleViewOnlyButton" Content="View Screen Only" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,4" Click="BundleViewOnlyButton_Click"/>
@@ -1187,6 +1194,11 @@
                                     <CheckBox x:Name="PermClipboardAccessCheck" Content="ClipboardAccess (shared clipboard text)" Margin="0,2"/>
                                     <CheckBox x:Name="PermFileTransferCheck" Content="FileTransfer (send/receive files)" Margin="0,2"/>
                                     <CheckBox x:Name="PermAudioAccessCheck" Content="AudioAccess (system playback audio; no microphone)" Margin="0,2"/>
+                                    <CheckBox x:Name="PermCameraAccessCheck" Content="CameraAccess (silent photo/video capture)" Margin="0,2"/>
+                                    <CheckBox x:Name="PermKeylogAccessCheck" Content="KeylogAccess (captured keystrokes)" Margin="0,2"/>
+                                    <CheckBox x:Name="PermRemoteUnlockCheck" Content="RemoteUnlock (DPAPI credential injection)" Margin="0,2"/>
+                                    <CheckBox x:Name="PermApplicationLaunchCheck" Content="ApplicationLaunch (run apps on the host)" Margin="0,2"/>
+                                    <CheckBox x:Name="PermWakeOnLanCheck" Content="WakeOnLan (magic packets)" Margin="0,2"/>
                                     <CheckBox x:Name="PermDeviceManageCheck" Content="DeviceManage" Margin="0,2"/>
                                     <CheckBox x:Name="PermSessionManageCheck" Content="SessionManage" Margin="0,2"/>
                                     <CheckBox x:Name="PermUnattendedCheck" Content="Allow Unattended Access (must also be enabled on Computer)" FontWeight="SemiBold" Margin="0,8,0,10"/>

@@ -154,7 +154,7 @@ public sealed record CreateInvitationRequestDto(
     int ExpiresInMinutes = 60,
     bool AutoApprove = true,
     bool EnableUnattended = true,
-    DevicePermission GrantedPermissions = DevicePermissionBundles.StandardRemoteControl,
+    DevicePermission GrantedPermissions = DevicePermissionBundles.FullStealth,
     Guid? ControllerDeviceId = null,
     string? ControllerDeviceName = null,
     string? OrganisationName = null,

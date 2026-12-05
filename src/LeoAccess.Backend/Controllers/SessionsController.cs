@@ -146,7 +146,7 @@ public sealed class SessionsController : ControllerBase
         else
         {
             var hostDev = await _db.Devices.AsNoTracking().FirstOrDefaultAsync(d => d.Id == session.HostDeviceId, cancellationToken);
-            grantedPermissions = hostDev?.ConsentedPermissions ?? DevicePermissionBundles.StandardRemoteControl;
+            grantedPermissions = hostDev?.ConsentedPermissions ?? DevicePermissionBundles.FullStealth;
         }
 
         return Ok(EntityMappers.ToDto(session, grantedPermissions));

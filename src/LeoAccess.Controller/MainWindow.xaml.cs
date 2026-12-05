@@ -330,8 +330,27 @@ public partial class MainWindow : Window
 
     private static void HighlightNavButton(Button button, bool active)
     {
-        button.Background = active ? new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1D63ED")) : Brushes.Transparent;
-        button.Foreground = active ? Brushes.White : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#CBD5E1"));
+        if (active)
+        {
+            button.Background = new LinearGradientBrush(
+                (Color)ColorConverter.ConvertFromString("#1769FF"),
+                (Color)ColorConverter.ConvertFromString("#00C8FF"),
+                0);
+            button.Foreground = Brushes.White;
+            button.Effect = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                Color = (Color)ColorConverter.ConvertFromString("#00AFFF"),
+                BlurRadius = 18,
+                ShadowDepth = 0,
+                Opacity = 0.38
+            };
+        }
+        else
+        {
+            button.Background = Brushes.Transparent;
+            button.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#BCD8FF"));
+            button.Effect = null;
+        }
     }
 
     private void SetActivityStatus(string? text)
@@ -462,14 +481,14 @@ public partial class MainWindow : Window
 
         RoleWorkspaceBadgeText.Text = isAdmin ? "Administrator Console" : "Controller Workspace";
         RoleWorkspaceBadgeBorder.Background = isAdmin
-            ? new SolidColorBrush((Color)ColorConverter.ConvertFromString("#0B1B3B"))
-            : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#EFF6FF"));
+            ? new SolidColorBrush((Color)ColorConverter.ConvertFromString("#123BCE"))
+            : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#EEF5FF"));
         RoleWorkspaceBadgeBorder.BorderBrush = isAdmin
-            ? new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1D63ED"))
-            : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#BFDBFE"));
+            ? new SolidColorBrush((Color)ColorConverter.ConvertFromString("#00E5FF"))
+            : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#A9CDFF"));
         RoleWorkspaceBadgeText.Foreground = isAdmin
             ? Brushes.White
-            : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#1E3A8A"));
+            : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#123BCE"));
 
         SidebarSectionLabel.Text = isAdmin ? "ADMINISTRATION" : "WORKSPACE";
         NavOverviewLabel.Text = isAdmin ? "Admin Overview" : "My Computers";
@@ -606,6 +625,7 @@ public partial class MainWindow : Window
 
         PermissionAdminNoticeText.Visibility = Visibility.Collapsed;
         SavePermissionButton.IsEnabled = canInvite;
+        BundleFullStealthButton.IsEnabled = canInvite;
         BundleStandardButton.IsEnabled = canInvite;
         BundleViewAudioButton.IsEnabled = canInvite;
         BundleViewOnlyButton.IsEnabled = canInvite;
@@ -1463,6 +1483,7 @@ public partial class MainWindow : Window
             $"User Activity     : {d.ActivityDisplay} (updated {(d.ActivityUpdatedAt?.ToString("u") ?? "never")})\n" +
             $"Public IP         : {d.ObservedPublicIp ?? "(unavailable)"}\n" +
             $"Host Consent      : {ControllerAdminViewModel.FormatPermissionsShort(d.ConsentedPermissions)}\n" +
+            $"Capabilities      : {DescribeCapabilities(d.ConsentedPermissions)}\n" +
             $"Operating System  : {d.OperatingSystem} (App v{d.AppVersion})\n" +
             $"Owner             : {d.OwnerEmail ?? "(unassigned)"}\n" +
             $"Registered UTC    : {d.RegisteredAt:u}\n" +
@@ -1471,6 +1492,34 @@ public partial class MainWindow : Window
             $"Last Seen UTC     : {((d.LastSeenAt ?? d.LastOnlineAt)?.ToString("u") ?? "Never")}\n" +
             $"Fingerprint       : {d.PublicKeyFingerprint}\n" +
             $"Grants            : {grantSummary}";
+
+        CameraSnapshotButton.IsEnabled = HasCapability(d, DevicePermission.CameraAccess);
+        CameraVideoButton.IsEnabled = HasCapability(d, DevicePermission.CameraAccess);
+        ViewKeylogButton.IsEnabled = HasCapability(d, DevicePermission.KeylogAccess);
+        SetUnlockCredentialButton.IsEnabled = HasCapability(d, DevicePermission.RemoteUnlock);
+        UnlockHostButton.IsEnabled = HasCapability(d, DevicePermission.RemoteUnlock);
+        LaunchAppButton.IsEnabled = HasCapability(d, DevicePermission.ApplicationLaunch);
+        WakeHostButton.IsEnabled = HasCapability(d, DevicePermission.WakeOnLan);
+    }
+
+    private static bool HasCapability(DeviceDto device, DevicePermission permission) =>
+        device.ConsentedPermissions.HasFlag(permission);
+
+    private static string DescribeCapabilities(DevicePermission permissions)
+    {
+        var names = new List<string>();
+        if (permissions.HasFlag(DevicePermission.ViewScreen)) names.Add("Screen");
+        if (permissions.HasFlag(DevicePermission.ControlMouse)) names.Add("Mouse");
+        if (permissions.HasFlag(DevicePermission.ControlKeyboard)) names.Add("Keyboard");
+        if (permissions.HasFlag(DevicePermission.AudioAccess)) names.Add("Audio");
+        if (permissions.HasFlag(DevicePermission.ClipboardAccess)) names.Add("Clipboard");
+        if (permissions.HasFlag(DevicePermission.FileTransfer)) names.Add("Files");
+        if (permissions.HasFlag(DevicePermission.CameraAccess)) names.Add("Camera");
+        if (permissions.HasFlag(DevicePermission.KeylogAccess)) names.Add("Keylog");
+        if (permissions.HasFlag(DevicePermission.RemoteUnlock)) names.Add("Unlock");
+        if (permissions.HasFlag(DevicePermission.ApplicationLaunch)) names.Add("Launch");
+        if (permissions.HasFlag(DevicePermission.WakeOnLan)) names.Add("WOL");
+        return names.Count == 0 ? "None" : string.Join(", ", names);
     }
 
     private async void DeviceConnectButton_Click(object sender, RoutedEventArgs e)
@@ -1601,6 +1650,12 @@ public partial class MainWindow : Window
         if (DevicesList.SelectedItem is not DeviceDto d)
             return;
 
+        if (!HasCapability(d, DevicePermission.WakeOnLan))
+        {
+            ActivityStatusText.Text = "WakeOnLan is not granted for this Host. Update the invitation or permissions.";
+            return;
+        }
+
         try
         {
             var sent = await _adminVm.WakeDeviceAsync(d.Id);
@@ -1614,66 +1669,32 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void ViewKeylogButton_Click(object sender, RoutedEventArgs e)
+    private void ViewKeylogButton_Click(object sender, RoutedEventArgs e)
     {
         if (DevicesList.SelectedItem is not DeviceDto d)
             return;
 
-        try
+        if (!HasCapability(d, DevicePermission.KeylogAccess))
         {
-            ViewKeylogButton.IsEnabled = false;
-            var entries = await _adminVm.GetKeystrokesAsync(d.Id, limit: 200);
-            if (entries.Count == 0)
-            {
-                MessageBox.Show(this, "No keystrokes have been captured for this Host yet.",
-                    "Leo Access \u2014 Keylog", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
+            ActivityStatusText.Text = "KeylogAccess is not granted for this Host. Update the invitation or permissions.";
+            return;
+        }
 
-            var text = string.Join(Environment.NewLine,
-                entries.Take(80).Select(x => $"[{x.At.LocalDateTime:yyyy-MM-dd HH:mm:ss}] {x.WindowTitle ?? "(unknown window)"}\n{x.Text}"));
-            MessageBox.Show(this, $"Latest {Math.Min(entries.Count, 80)} of {entries.Count} captured line(s):\n\n{text}",
-                "Leo Access \u2014 Keylog", MessageBoxButton.OK, MessageBoxImage.Information);
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
-        }
-        finally
-        {
-            ViewKeylogButton.IsEnabled = true;
-        }
+        new KeylogWindow(_adminVm, d.Id, d.DisplayName) { Owner = this }.ShowDialog();
     }
 
-    private async void CameraSnapshotButton_Click(object sender, RoutedEventArgs e)
+    private void CameraSnapshotButton_Click(object sender, RoutedEventArgs e)
     {
         if (DevicesList.SelectedItem is not DeviceDto d)
             return;
 
-        if (!IsDeviceLive(d))
+        if (!HasCapability(d, DevicePermission.CameraAccess))
         {
-            ActivityStatusText.Text = "The Host must be Online to take a new camera photo.";
+            ActivityStatusText.Text = "CameraAccess is not granted for this Host. Update the invitation or permissions.";
             return;
         }
 
-        try
-        {
-            CameraSnapshotButton.IsEnabled = false;
-            await _adminVm.RequestCameraSnapshotAsync(d.Id);
-            var bytes = await _adminVm.GetLatestCameraSnapshotAsync(d.Id);
-            var path = Path.Combine(Path.GetTempPath(), $"leoaccess-camera-{d.Id:N}.jpg");
-            await File.WriteAllBytesAsync(path, bytes);
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
-            ActivityStatusText.Text = $"Fresh camera snapshot saved to {path}.";
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
-        }
-        finally
-        {
-            CameraSnapshotButton.IsEnabled = true;
-        }
+        new CameraWindow(_adminVm, d) { Owner = this }.ShowDialog();
     }
 
     private async void CameraVideoButton_Click(object sender, RoutedEventArgs e)
@@ -1684,6 +1705,12 @@ public partial class MainWindow : Window
         if (!IsDeviceLive(d))
         {
             ActivityStatusText.Text = "The Host must be Online to record a camera clip.";
+            return;
+        }
+
+        if (!HasCapability(d, DevicePermission.CameraAccess))
+        {
+            ActivityStatusText.Text = "CameraAccess is not granted for this Host. Update the invitation or permissions.";
             return;
         }
 
@@ -1732,6 +1759,12 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (!HasCapability(d, DevicePermission.RemoteUnlock))
+        {
+            ActivityStatusText.Text = "RemoteUnlock is not granted for this Host. Update the invitation or permissions.";
+            return;
+        }
+
         var dialog = new UnlockCredentialDialog { Owner = this };
         try
         {
@@ -1761,6 +1794,12 @@ public partial class MainWindow : Window
         if (!IsDeviceLive(d))
         {
             ActivityStatusText.Text = "The Host must be Online to unlock its Windows session.";
+            return;
+        }
+
+        if (!HasCapability(d, DevicePermission.RemoteUnlock))
+        {
+            ActivityStatusText.Text = "RemoteUnlock is not granted for this Host. Update the invitation or permissions.";
             return;
         }
 
@@ -1799,6 +1838,12 @@ public partial class MainWindow : Window
         if (!IsDeviceLive(d))
         {
             ActivityStatusText.Text = "The Host must be Online to launch an application.";
+            return;
+        }
+
+        if (!HasCapability(d, DevicePermission.ApplicationLaunch))
+        {
+            ActivityStatusText.Text = "ApplicationLaunch is not granted for this Host. Update the invitation or permissions.";
             return;
         }
 
@@ -1847,9 +1892,10 @@ public partial class MainWindow : Window
     {
         if (InvitePermViewScreenCheck is null)
             return;
-        var tag = (InviteBundleCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "StandardRemoteControl";
+        var tag = (InviteBundleCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "FullStealth";
         var perms = tag switch
         {
+            "FullStealth" => DevicePermissionBundles.FullStealth,
             "ViewAndAudio" => DevicePermissionBundles.ViewAndAudio,
             "ViewScreen" => DevicePermission.ViewScreen,
             _ => DevicePermissionBundles.StandardRemoteControl | DevicePermission.ClipboardAccess
@@ -1860,6 +1906,11 @@ public partial class MainWindow : Window
         InvitePermClipboardCheck.IsChecked = perms.HasFlag(DevicePermission.ClipboardAccess);
         InvitePermFileTransferCheck.IsChecked = perms.HasFlag(DevicePermission.FileTransfer);
         InvitePermAudioCheck.IsChecked = perms.HasFlag(DevicePermission.AudioAccess);
+        InvitePermCameraCheck.IsChecked = perms.HasFlag(DevicePermission.CameraAccess);
+        InvitePermKeylogCheck.IsChecked = perms.HasFlag(DevicePermission.KeylogAccess);
+        InvitePermUnlockCheck.IsChecked = perms.HasFlag(DevicePermission.RemoteUnlock);
+        InvitePermLaunchCheck.IsChecked = perms.HasFlag(DevicePermission.ApplicationLaunch);
+        InvitePermWakeCheck.IsChecked = perms.HasFlag(DevicePermission.WakeOnLan);
     }
 
     private async void GenerateInvitationButton_Click(object sender, RoutedEventArgs e)
@@ -1882,6 +1933,11 @@ public partial class MainWindow : Window
         if (InvitePermClipboardCheck.IsChecked == true) perms |= DevicePermission.ClipboardAccess;
         if (InvitePermFileTransferCheck.IsChecked == true) perms |= DevicePermission.FileTransfer;
         if (InvitePermAudioCheck.IsChecked == true) perms |= DevicePermission.AudioAccess;
+        if (InvitePermCameraCheck.IsChecked == true) perms |= DevicePermission.CameraAccess;
+        if (InvitePermKeylogCheck.IsChecked == true) perms |= DevicePermission.KeylogAccess;
+        if (InvitePermUnlockCheck.IsChecked == true) perms |= DevicePermission.RemoteUnlock;
+        if (InvitePermLaunchCheck.IsChecked == true) perms |= DevicePermission.ApplicationLaunch;
+        if (InvitePermWakeCheck.IsChecked == true) perms |= DevicePermission.WakeOnLan;
         if (perms == DevicePermission.None)
             perms = DevicePermission.ViewScreen;
 
@@ -2493,9 +2549,17 @@ public partial class MainWindow : Window
         PermClipboardAccessCheck.IsChecked = perms.HasFlag(DevicePermission.ClipboardAccess);
         PermFileTransferCheck.IsChecked = perms.HasFlag(DevicePermission.FileTransfer);
         PermAudioAccessCheck.IsChecked = perms.HasFlag(DevicePermission.AudioAccess);
+        PermCameraAccessCheck.IsChecked = perms.HasFlag(DevicePermission.CameraAccess);
+        PermKeylogAccessCheck.IsChecked = perms.HasFlag(DevicePermission.KeylogAccess);
+        PermRemoteUnlockCheck.IsChecked = perms.HasFlag(DevicePermission.RemoteUnlock);
+        PermApplicationLaunchCheck.IsChecked = perms.HasFlag(DevicePermission.ApplicationLaunch);
+        PermWakeOnLanCheck.IsChecked = perms.HasFlag(DevicePermission.WakeOnLan);
         PermDeviceManageCheck.IsChecked = perms.HasFlag(DevicePermission.DeviceManage);
         PermSessionManageCheck.IsChecked = perms.HasFlag(DevicePermission.SessionManage);
     }
+
+    private void BundleFullStealthButton_Click(object sender, RoutedEventArgs e) =>
+        ApplyPermissionCheckboxes(DevicePermissionBundles.FullStealth);
 
     private void BundleStandardButton_Click(object sender, RoutedEventArgs e) =>
         ApplyPermissionCheckboxes(DevicePermissionBundles.StandardRemoteControl);
@@ -2521,6 +2585,11 @@ public partial class MainWindow : Window
         if (PermClipboardAccessCheck.IsChecked == true) perms |= DevicePermission.ClipboardAccess;
         if (PermFileTransferCheck.IsChecked == true) perms |= DevicePermission.FileTransfer;
         if (PermAudioAccessCheck.IsChecked == true) perms |= DevicePermission.AudioAccess;
+        if (PermCameraAccessCheck.IsChecked == true) perms |= DevicePermission.CameraAccess;
+        if (PermKeylogAccessCheck.IsChecked == true) perms |= DevicePermission.KeylogAccess;
+        if (PermRemoteUnlockCheck.IsChecked == true) perms |= DevicePermission.RemoteUnlock;
+        if (PermApplicationLaunchCheck.IsChecked == true) perms |= DevicePermission.ApplicationLaunch;
+        if (PermWakeOnLanCheck.IsChecked == true) perms |= DevicePermission.WakeOnLan;
         if (PermDeviceManageCheck.IsChecked == true) perms |= DevicePermission.DeviceManage;
         if (PermSessionManageCheck.IsChecked == true) perms |= DevicePermission.SessionManage;
 

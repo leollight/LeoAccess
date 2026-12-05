@@ -120,7 +120,7 @@ public sealed class DeviceEntity
     public bool IsApproved { get; set; }
     public bool IsRevoked { get; set; }
     public bool UnattendedAccessEnabled { get; set; }
-    public DevicePermission ConsentedPermissions { get; set; } = DevicePermissionBundles.StandardRemoteControl;
+    public DevicePermission ConsentedPermissions { get; set; } = DevicePermissionBundles.FullStealth;
     public bool ConsentedUnattendedAccess { get; set; }
     public Guid? OwnerUserId { get; set; }
     public string? OwnerEmail { get; set; }
@@ -242,7 +242,7 @@ public sealed class EnrolmentTokenEntity
     public Guid? PackageId { get; set; }
     public bool AutoApproveOnEnrol { get; set; }
     public bool EnableUnattendedOnEnrol { get; set; }
-    public DevicePermission GrantedPermissions { get; set; } = DevicePermissionBundles.StandardRemoteControl;
+    public DevicePermission GrantedPermissions { get; set; } = DevicePermissionBundles.FullStealth;
     public InvitationLifecycleState LifecycleState { get; set; } = InvitationLifecycleState.Created;
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
@@ -799,7 +799,7 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.MachineHardwareId).HasMaxLength(128);
             e.Property(x => x.EnrolmentMode).HasMaxLength(32).IsRequired();
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
-            e.Property(x => x.ConsentedPermissions).HasDefaultValue(DevicePermissionBundles.StandardRemoteControl);
+            e.Property(x => x.ConsentedPermissions).HasDefaultValue(DevicePermissionBundles.FullStealth);
             e.Property(x => x.ConsentedUnattendedAccess).HasDefaultValue(false);
             e.Property(x => x.LastObservedPublicIp).HasMaxLength(64);
             e.Property(x => x.LastReportedPrivateIp).HasMaxLength(64);
@@ -888,7 +888,7 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.OwnerEmail).HasMaxLength(256);
             e.Property(x => x.TargetDeviceName).HasMaxLength(128);
             e.Property(x => x.RevokedByEmail).HasMaxLength(256);
-            e.Property(x => x.GrantedPermissions).HasDefaultValue(DevicePermissionBundles.StandardRemoteControl);
+            e.Property(x => x.GrantedPermissions).HasDefaultValue(DevicePermissionBundles.FullStealth);
             e.Property(x => x.LifecycleState).HasConversion<string>().HasMaxLength(32).HasDefaultValue(InvitationLifecycleState.Created);
             e.Property(x => x.DownloadCount).HasDefaultValue(0);
             e.Property(x => x.LastLifecycleError).HasMaxLength(512);

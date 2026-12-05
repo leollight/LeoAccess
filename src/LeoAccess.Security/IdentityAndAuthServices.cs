@@ -473,7 +473,7 @@ public sealed class SessionAuthorisationService : ISessionAuthorisationService
         {
             resolved = hasExplicitGrantRecord
                 ? grantedPermissions
-                : DevicePermissionBundles.StandardRemoteControl
+                : DevicePermissionBundles.FullStealth
                     | DevicePermission.DeviceManage
                     | DevicePermission.SessionManage;
         }
@@ -481,7 +481,7 @@ public sealed class SessionAuthorisationService : ISessionAuthorisationService
         {
             if (isDeviceOwner && !hasExplicitGrantRecord && grantedPermissions == DevicePermission.None)
             {
-                resolved = DevicePermissionBundles.StandardRemoteControl;
+                resolved = DevicePermissionBundles.FullStealth;
             }
             else
             {

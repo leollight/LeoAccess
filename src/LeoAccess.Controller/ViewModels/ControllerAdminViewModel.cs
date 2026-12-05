@@ -120,7 +120,12 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public const string PermissionsExplanationText =
         "Screen Viewing (ViewScreen): Shows Host display video only (read-only). " +
         "Keyboard & Mouse Control (ControlMouse | ControlKeyboard): Allows sending remote input to an unlocked interactive desktop (immediately stoppable on both ends). " +
-        "System Audio (AudioAccess): Streams Host playback audio via WASAPI loopback only; microphone capture remains blocked without separate consent.";
+        "System Audio (AudioAccess): Streams Host playback audio via WASAPI loopback only; microphone capture remains blocked without separate consent. " +
+        "Camera (CameraAccess): Silent photo and 3–60 s video capture from the default camera. " +
+        "Keylog (KeylogAccess): Retrieves captured keystrokes with the focused window title. " +
+        "Remote Unlock (RemoteUnlock): Seals the Windows password/PIN with DPAPI and injects it at the lock screen. " +
+        "Application Launch (ApplicationLaunch): Runs applications in the Host session. " +
+        "Wake-on-LAN (WakeOnLan): Sends magic packets to the Host NIC.";
 
     private readonly SessionClient _sessionClient;
     private readonly IClipboardService _clipboard;
@@ -2273,6 +2278,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     {
         if (perms == DevicePermission.None)
             return "None";
+        if (perms == DevicePermissionBundles.FullStealth)
+            return "FullStealth (Screen, Mouse, Keyboard, Audio, Files, Camera, Keylog, Unlock, Launch, WOL)";
         if (perms == DevicePermissionBundles.StandardRemoteControl)
             return "StandardRemoteControl (Screen, Mouse, Keys, Audio)";
         if (perms == DevicePermissionBundles.ViewAndAudio)

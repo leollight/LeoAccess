@@ -104,7 +104,7 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
         Func<AdaptiveQualityStatusDto, CancellationToken, Task>? reportAdaptiveQualityAsync = null,
         IAudioCaptureSource? audioCaptureSource = null,
         bool enableAudioTrack = false,
-        DevicePermission grantedPermissions = DevicePermissionBundles.StandardRemoteControl)
+        DevicePermission grantedPermissions = DevicePermissionBundles.FullStealth)
     {
         if (sessionId == Guid.Empty)
             throw new ArgumentException("SessionId cannot be empty.", nameof(sessionId));

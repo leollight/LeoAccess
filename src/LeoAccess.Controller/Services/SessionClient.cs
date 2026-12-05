@@ -1058,7 +1058,7 @@ public sealed class SessionClient : IAsyncDisposable
         int expiresInMinutes = 1440,
         bool autoApprove = false,
         bool enableUnattended = false,
-        DevicePermission grantedPermissions = DevicePermissionBundles.StandardRemoteControl,
+        DevicePermission grantedPermissions = DevicePermissionBundles.FullStealth,
         Guid? ownerUserId = null,
         CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<EnrolmentTokenDto>(

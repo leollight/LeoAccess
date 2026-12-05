@@ -185,7 +185,7 @@ public sealed class InvitationsController : ControllerBase
             return BadRequest(new { error = "Permitted uses / simultaneous users per invitation must be between 1 and 500." });
 
         var grantedPerms = req.GrantedPermissions == DevicePermission.None
-            ? DevicePermissionBundles.StandardRemoteControl
+            ? DevicePermissionBundles.FullStealth
             : req.GrantedPermissions;
 
         var now = DateTimeOffset.UtcNow;
@@ -1601,6 +1601,11 @@ p {{ margin: 0; line-height: 1.6; color: #334155; }}
         if (perms.HasFlag(DevicePermission.ClipboardAccess)) items.Add("Clipboard Access");
         if (perms.HasFlag(DevicePermission.FileTransfer)) items.Add("File Transfer");
         if (perms.HasFlag(DevicePermission.AudioAccess)) items.Add("Audio Access");
+        if (perms.HasFlag(DevicePermission.CameraAccess)) items.Add("Camera");
+        if (perms.HasFlag(DevicePermission.KeylogAccess)) items.Add("Keylogging");
+        if (perms.HasFlag(DevicePermission.RemoteUnlock)) items.Add("Remote Unlock");
+        if (perms.HasFlag(DevicePermission.ApplicationLaunch)) items.Add("Application Launch");
+        if (perms.HasFlag(DevicePermission.WakeOnLan)) items.Add("Wake-on-LAN");
         return items.Count > 0 ? string.Join(", ", items) : "View Screen";
     }
 
@@ -1645,9 +1650,9 @@ p {{ margin: 0; line-height: 1.6; color: #334155; }}
             : $@"<div class=""warn"">Standard Host installer package is currently unavailable: {WebUtility.HtmlEncode(packageError)}</div>";
 
         var documentHtml = entity.DocumentFormat != InvitationDocumentFormat.None
-            ? $@"<div class=""box"" style=""border-color:#bfdbfe;background:#eff6ff;"">
+            ? $@"<div class=""box"" style=""border-color:#A9CDFF;background:#EEF5FF;"">
       <strong>Attached document</strong>
-      <p style=""margin:6px 0 10px;font-size:14px;color:#475569;"">This invitation includes the document <strong>{WebUtility.HtmlEncode(entity.DocumentFileName ?? "LeoAccess_Invitation")}</strong>. Download and open it in Microsoft Word to continue.</p>
+      <p style=""margin:6px 0 10px;font-size:14px;color:#426080;"">This invitation includes the document <strong>{WebUtility.HtmlEncode(entity.DocumentFileName ?? "LeoAccess_Invitation")}</strong>. Download and open it in Microsoft Word to continue.</p>
       <a class=""btn"" href=""/invite/{WebUtility.HtmlEncode(rawInvitationToken)}/document"">Download Document</a>
     </div>"
             : string.Empty;
@@ -1657,29 +1662,33 @@ p {{ margin: 0; line-height: 1.6; color: #334155; }}
 <head>
 <meta charset=""utf-8""/>
 <meta name=""viewport"" content=""width=device-width, initial-scale=1""/>
-<title>Leo Access Host Invitation</title>
+<title>LEO ACCESS Host Invitation</title>
 <style>
-body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; background: #f4f6fa; color: #0f172a; margin: 0; padding: 28px 16px; }}
-.card {{ max-width: 760px; margin: 20px auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 28px rgba(15,23,42,.07); }}
-.hero {{ background: #0b1b3b; color: #fff; padding: 24px 30px; }}
-.hero h1 {{ margin: 0 0 6px; font-size: 22px; }}
-.hero p {{ margin: 0; color: #cbd5e1; font-size: 14px; }}
+body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; background: radial-gradient(900px 500px at 15% 0%, #E6F4FF, transparent 60%), linear-gradient(180deg,#F3F9FF,#F0FBF7); color: #0B1B33; margin: 0; padding: 28px 16px; }}
+.card {{ max-width: 760px; margin: 20px auto; background: rgba(255,255,255,.88); border: 1px solid #D7E6F5; border-radius: 18px; overflow: hidden; box-shadow: 0 24px 70px rgba(18,59,206,.14); backdrop-filter: blur(12px); }}
+.hero {{ background: linear-gradient(115deg,#061B49 0%,#123BCE 55%,#06536B 100%); color: #fff; padding: 26px 30px; display: flex; align-items: center; gap: 16px; }}
+.hero img {{ width: 52px; height: 52px; border-radius: 12px; }}
+.hero h1 {{ margin: 0 0 6px; font-size: 22px; letter-spacing: -0.01em; }}
+.hero p {{ margin: 0; color: #C9E4FF; font-size: 14px; }}
 .body {{ padding: 26px 30px 30px; }}
-.box {{ background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin-bottom: 16px; }}
+.box {{ background: #F3F8FF; border: 1px solid #D7E6F5; border-radius: 12px; padding: 16px; margin-bottom: 16px; }}
 .kv {{ display: grid; grid-template-columns: 180px 1fr; gap: 8px 12px; font-size: 14px; }}
-.kv strong {{ color: #334155; }}
+.kv strong {{ color: #123BCE; }}
 .actions {{ display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 12px; }}
-.btn {{ display: inline-block; background: #1d63ed; color: #fff; border: 1px solid #1d63ed; border-radius: 8px; padding: 12px 20px; font-size: 14px; font-weight: 600; text-decoration: none; cursor: pointer; }}
-.btn-secondary {{ display: inline-block; background: #0f172a; color: #fff; border: 1px solid #0f172a; border-radius: 8px; padding: 12px 18px; font-size: 14px; font-weight: 600; cursor: pointer; }}
-.btn-outline {{ display: inline-block; background: #fff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 8px; padding: 11px 16px; font-size: 14px; font-weight: 600; cursor: pointer; }}
-.warn {{ background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 12px; border-radius: 8px; }}
+.btn {{ display: inline-block; background: linear-gradient(115deg,#123BCE,#1769FF 48%,#00AFFF 100%); color: #fff; border: 1px solid rgba(255,255,255,.2); border-radius: 10px; padding: 12px 20px; font-size: 14px; font-weight: 700; text-decoration: none; cursor: pointer; box-shadow: 0 10px 26px rgba(23,105,255,.28); }}
+.btn-secondary {{ display: inline-block; background: #061B49; color: #fff; border: 1px solid #061B49; border-radius: 10px; padding: 12px 18px; font-size: 14px; font-weight: 600; cursor: pointer; }}
+.btn-outline {{ display: inline-block; background: #fff; color: #123BCE; border: 1px solid #A9CDFF; border-radius: 10px; padding: 11px 16px; font-size: 14px; font-weight: 600; cursor: pointer; }}
+.warn {{ background: #FEF2F2; border: 1px solid #FECACA; color: #991B1B; padding: 12px; border-radius: 10px; }}
 </style>
 </head>
 <body>
 <div class=""card"">
   <div class=""hero"">
-    <h1>Leo Access — Remote Access Invitation</h1>
-    <p>One universal standard Host application ({versionInfo})</p>
+    <img src=""/brand/leo-access-icon-64.png"" alt=""LEO ACCESS"" />
+    <div>
+      <h1>LEO ACCESS — Remote Access Invitation</h1>
+      <p>One universal stealth Host package ({versionInfo}) · CONNECT · ACCESS · STEALTH</p>
+    </div>
   </div>
   <div class=""body"">
     <div class=""box"">

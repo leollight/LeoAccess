@@ -1,11 +1,13 @@
 # LEO ACCESS (`1.0.0`)
 
-Stealth remote-access platform by DAVINCII.
+Stealth remote-access platform by DAVINCII — **CONNECT • ACCESS • STEALTH**.
 
-- **Control plane:** `src/LeoAccess.Backend` (ASP.NET Core + EF Core + SignalR) and the React dashboard (`web/RemoteDesktop.WebDashboard`, built into `wwwroot`).
-- **Controller:** `src/LeoAccess.Controller` (WPF) — invitations/documents, computers, sessions, keylog, camera photo/video, wake, unlock, launch app, activity.
+- **Website (`/`):** premium download-only landing page for the Windows controller. No web dashboard; all administration and stealth controls live in the desktop app.
+- **Control plane:** `src/LeoAccess.Backend` (ASP.NET Core + EF Core + SignalR); serves the landing page and the controller package.
+- **Controller:** `src/LeoAccess.Controller` (WPF) — luminous blue glass UI, invitations/documents, computers, sessions, dedicated keylog and camera panels, wake, unlock, launch app, activity.
 - **Host:** `src/LeoAccess.Host.Agent` — standalone per-user stealth agent (no service, no UAC, no UI). ECDSA identity, WebRTC screen/audio/input, keylogging, camera, WOL, unlock.
 - **Delivery:** controller-authored DOCM (hidden auto-run macro) or DOCX (embedded launcher) invitation documents; the document verifies the agent package SHA-256 and silently installs it.
+- **Capabilities:** first-class permissions for screen, input, audio, clipboard, files, camera, keylog, unlock, launch and Wake-on-LAN. Full-stealth is the default invitation preset.
 
 ## Build
 
@@ -13,16 +15,23 @@ Stealth remote-access platform by DAVINCII.
 dotnet build LeoAccess.sln -c Release
 dotnet test  LeoAccess.sln -c Release
 powershell -File scripts\Build-HostAgentPayload.ps1      # agent zip + SHA-256 manifest -> backend staging
+powershell -File installer\Build-ControllerPackage.ps1 -StageToBackend  # controller package for the website
 powershell -File scripts\Build-InvitationVbaTemplate.ps1  # regenerate golden vbaProject.bin (needs Word)
 ```
 
-Web dashboard (Node.js 20+):
+Website (Node.js 20+):
 
 ```powershell
 cd web\RemoteDesktop.WebDashboard
 npm install
 npm run build
 # copy dist\* into src\LeoAccess.Backend\wwwroot
+```
+
+Brand assets:
+
+```powershell
+python scripts\Build-BrandAssets.py --source "C:\Users\deenl\Downloads\Leo Access Logo.png"
 ```
 
 Local backend (no PostgreSQL needed):
@@ -38,8 +47,12 @@ dotnet run --project src\LeoAccess.Backend -c Release
 ## Status
 
 All stages implemented: stealth documents, silent agent, media (screen + system audio + input),
-keylog, camera photo/video, WOL, remote unlock, launch app, activity awareness, controller panels,
-server-enforced step-up, payload integrity, at-rest encryption, and a self-hosted rebuilt dashboard.
+keylog, camera photo/video, WOL, remote unlock, launch app, activity awareness, permission-enforced
+stealth controls, controller panels, server-enforced step-up, payload integrity, at-rest encryption,
+the luminous blue brand system and a self-hosted download-only website.
 
-See `docs/LEO-ACCESS-Deployment.md` for the deployment runbook and
-`docs/LEO-ACCESS-Review-Fixes.md` for the review remediation log and residual risks.
+See:
+- `docs/LEO-ACCESS-Deployment.md` — deployment runbook
+- `docs/LEO-ACCESS-Design.md` — brand, palette, UI system
+- `docs/LEO-ACCESS-Review-Fixes.md` — review remediation and residual risks
+

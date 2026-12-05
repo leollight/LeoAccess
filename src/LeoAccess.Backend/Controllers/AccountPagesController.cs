@@ -540,7 +540,7 @@ public sealed class AccountPagesController : ControllerBase
 
     private static ContentResult RawHtmlResult(int statusCode, string pageTitle, string heading, string innerHtml, bool isError, string org = "Leo Access")
     {
-        var headingColor = isError ? "#b91c1c" : "#0b1b3b";
+        var headingColor = isError ? "#b91c1c" : "#061B49";
         var html = $@"<!DOCTYPE html>
 <html lang=""en"">
 <head>
@@ -548,25 +548,26 @@ public sealed class AccountPagesController : ControllerBase
 <meta name=""viewport"" content=""width=device-width, initial-scale=1""/>
 <title>{WebUtility.HtmlEncode(pageTitle)}</title>
 <style>
-body {{ font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: #f4f6fa; color: #0f172a; margin: 0; padding: 32px 16px; }}
-.card {{ max-width: 520px; margin: 36px auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; overflow: hidden; box-shadow: 0 12px 32px rgba(11,27,59,.08); }}
-.brand-bar {{ background: linear-gradient(135deg, #0b1b3b 0%, #132b5e 100%); color: #fff; padding: 18px 28px; display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; letter-spacing: 0.3px; }}
-.brand-dot {{ width: 10px; height: 10px; border-radius: 50%; background: #38bdf8; display: inline-block; }}
+body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; background: radial-gradient(800px 450px at 12% 0%, #E6F4FF, transparent 60%), linear-gradient(180deg,#F3F9FF,#F0FBF7); color: #0B1B33; margin: 0; padding: 32px 16px; }}
+.card {{ max-width: 520px; margin: 36px auto; background: rgba(255,255,255,.9); border: 1px solid #D7E6F5; border-radius: 18px; overflow: hidden; box-shadow: 0 24px 70px rgba(18,59,206,.14); backdrop-filter: blur(12px); }}
+.brand-bar {{ background: linear-gradient(115deg,#061B49 0%,#123BCE 55%,#06536B 100%); color: #fff; padding: 18px 28px; display: flex; align-items: center; gap: 12px; font-weight: 800; font-size: 16px; letter-spacing: 0.2px; }}
+.brand-bar img {{ width: 34px; height: 34px; border-radius: 9px; }}
+.brand-dot {{ width: 10px; height: 10px; border-radius: 50%; background: #20C997; display: inline-block; box-shadow: 0 0 10px rgba(32,201,151,.9); }}
 .card-body {{ padding: 28px; }}
-h1 {{ margin: 0 0 12px; font-size: 22px; color: {headingColor}; }}
-p {{ margin: 0 0 14px; line-height: 1.6; color: #334155; }}
-label {{ display: block; font-size: 13px; font-weight: 600; color: #1e293b; margin: 12px 0 6px; }}
-input[type=password] {{ width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; }}
-input[type=password]:focus {{ outline: 2px solid #1d63ed; border-color: #1d63ed; }}
-.btn {{ display: inline-block; margin-top: 16px; background: #1d63ed; color: #fff; border: none; border-radius: 8px; padding: 12px 22px; font-size: 15px; font-weight: 600; cursor: pointer; }}
-.btn:hover {{ background: #1652cc; }}
-.warn {{ background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 12px; border-radius: 8px; margin: 12px 0; font-size: 13.5px; }}
-.meta {{ font-size: 12.5px; color: #64748b; margin-top: 16px; }}
+h1 {{ margin: 0 0 12px; font-size: 22px; color: {headingColor}; letter-spacing: -0.01em; }}
+p {{ margin: 0 0 14px; line-height: 1.65; color: #426080; }}
+label {{ display: block; font-size: 13px; font-weight: 700; color: #0B1B33; margin: 12px 0 6px; }}
+input[type=password] {{ width: 100%; box-sizing: border-box; padding: 11px 13px; border: 1px solid #D7E6F5; border-radius: 10px; font-size: 14px; }}
+input[type=password]:focus {{ outline: 2px solid #00AFFF; border-color: #00AFFF; box-shadow: 0 0 18px rgba(0,229,255,.25); }}
+.btn {{ display: inline-block; margin-top: 16px; background: linear-gradient(115deg,#123BCE,#1769FF 48%,#00AFFF 100%); color: #fff; border: none; border-radius: 10px; padding: 12px 22px; font-size: 15px; font-weight: 700; cursor: pointer; box-shadow: 0 10px 26px rgba(23,105,255,.28); }}
+.btn:hover {{ filter: brightness(1.06); }}
+.warn {{ background: #FEF2F2; border: 1px solid #FECACA; color: #991B1B; padding: 12px; border-radius: 10px; margin: 12px 0; font-size: 13.5px; }}
+.meta {{ font-size: 12.5px; color: #426080; margin-top: 16px; }}
 </style>
 </head>
 <body>
 <div class=""card"">
-  <div class=""brand-bar""><span class=""brand-dot""></span><span>{WebUtility.HtmlEncode(org)}</span></div>
+  <div class=""brand-bar""><img src=""/brand/leo-access-icon-64.png"" alt=""LEO ACCESS""/><span class=""brand-dot""></span><span>{WebUtility.HtmlEncode(org)}</span></div>
   <div class=""card-body"">
     <h1>{WebUtility.HtmlEncode(heading)}</h1>
     {innerHtml}

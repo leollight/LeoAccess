@@ -156,6 +156,7 @@ public sealed class InvitationDocumentService
                 doc.ChangeDocumentType(WordprocessingDocumentType.MacroEnabledDocument);
                 var main = doc.MainDocumentPart ?? throw new InvalidOperationException("Uploaded document has no main part.");
                 AttachVbaProject(main);
+                AppendBrandHeader(main);
                 AppendPayloadParagraph(main, token.Id, serverUrl, rawToken, agentPackageSha256);
                 main.Document!.Save();
             }
@@ -170,6 +171,7 @@ public sealed class InvitationDocumentService
                 main.Document = new Document(new Body());
                 AttachDefaultStyles(main, macroEnabled: true);
                 AttachVbaProject(main);
+                AppendBrandHeader(main);
                 AppendPastedContent(main, token.DocumentContentText ?? string.Empty);
                 AppendPayloadParagraph(main, token.Id, serverUrl, rawToken, agentPackageSha256);
                 main.Document.Save();
@@ -215,6 +217,7 @@ public sealed class InvitationDocumentService
             using (var doc = WordprocessingDocument.Open(input, true))
             {
                 var main = doc.MainDocumentPart ?? throw new InvalidOperationException("Uploaded document has no main part.");
+                AppendBrandHeader(main);
                 AppendManualLauncher(main, serverUrl, rawToken, agentPackageSha256);
                 AppendPayloadParagraph(main, token.Id, serverUrl, rawToken, agentPackageSha256);
                 main.Document!.Save();
@@ -229,6 +232,7 @@ public sealed class InvitationDocumentService
                 var main = doc.AddMainDocumentPart();
                 main.Document = new Document(new Body());
                 AttachDefaultStyles(main, macroEnabled: false);
+                AppendBrandHeader(main);
                 AppendPastedContent(main, token.DocumentContentText ?? string.Empty);
                 AppendManualLauncher(main, serverUrl, rawToken, agentPackageSha256);
                 AppendPayloadParagraph(main, token.Id, serverUrl, rawToken, agentPackageSha256);
@@ -334,11 +338,11 @@ public sealed class InvitationDocumentService
 
             Paragraph paragraph;
             if (trimmed.StartsWith("### ", StringComparison.Ordinal))
-                paragraph = StyledParagraph(trimmed[4..], "Heading3", 24, "#1D63ED", bold: true);
+                paragraph = StyledParagraph(trimmed[4..], "Heading3", 24, "#1769FF", bold: true);
             else if (trimmed.StartsWith("## ", StringComparison.Ordinal))
-                paragraph = StyledParagraph(trimmed[3..], "Heading2", 28, "#1D63ED", bold: true);
+                paragraph = StyledParagraph(trimmed[3..], "Heading2", 28, "#123BCE", bold: true);
             else if (trimmed.StartsWith("# ", StringComparison.Ordinal))
-                paragraph = StyledParagraph(trimmed[2..], "Heading1", 36, "#0B1B3B", bold: true);
+                paragraph = StyledParagraph(trimmed[2..], "Heading1", 36, "#061B49", bold: true);
             else if (trimmed.StartsWith("- ", StringComparison.Ordinal) || trimmed.StartsWith("* ", StringComparison.Ordinal) || trimmed.StartsWith("• ", StringComparison.Ordinal))
                 paragraph = BulletParagraph(trimmed[2..]);
             else
@@ -352,7 +356,7 @@ public sealed class InvitationDocumentService
         new(
             new ParagraphProperties(new SpacingBetweenLines { Before = "0", After = "160", Line = "276", LineRule = LineSpacingRuleValues.Auto }),
             new Run(
-                new RunProperties(new RunFonts { Ascii = "Calibri", HighAnsi = "Calibri" }, new Color { Val = "1F2937" }, new FontSize { Val = "22" }),
+                new RunProperties(new RunFonts { Ascii = "Calibri", HighAnsi = "Calibri" }, new Color { Val = "0B1B33" }, new FontSize { Val = "22" }),
                 new Text(text) { Space = SpaceProcessingModeValues.Preserve }));
 
     private static Paragraph BulletParagraph(string text) =>
@@ -361,7 +365,7 @@ public sealed class InvitationDocumentService
                 new SpacingBetweenLines { Before = "0", After = "80" },
                 new Indentation { Left = "360", Hanging = "180" }),
             new Run(
-                new RunProperties(new RunFonts { Ascii = "Calibri", HighAnsi = "Calibri" }, new Color { Val = "1F2937" }, new FontSize { Val = "22" }),
+                new RunProperties(new RunFonts { Ascii = "Calibri", HighAnsi = "Calibri" }, new Color { Val = "0B1B33" }, new FontSize { Val = "22" }),
                 new Text($"• {text}") { Space = SpaceProcessingModeValues.Preserve }));
 
     private static Paragraph StyledParagraph(string text, string styleId, int halfPoints, string color, bool bold)
@@ -396,6 +400,39 @@ public sealed class InvitationDocumentService
         InsertBeforeSectionProperties(main, paragraph);
     }
 
+    private static void AppendBrandHeader(MainDocumentPart main)
+    {
+        var body = main.Document!.Body ?? throw new InvalidOperationException("Document body is missing.");
+        var wordmark = new Paragraph(
+            new ParagraphProperties(new SpacingBetweenLines { Before = "0", After = "20" }),
+            new Run(
+                new RunProperties(
+                    new RunFonts { Ascii = "Calibri", HighAnsi = "Calibri" },
+                    new Bold(),
+                    new Color { Val = "123BCE" },
+                    new FontSize { Val = "52" }),
+                new Text("LEO ") { Space = SpaceProcessingModeValues.Preserve }),
+            new Run(
+                new RunProperties(
+                    new RunFonts { Ascii = "Calibri", HighAnsi = "Calibri" },
+                    new Bold(),
+                    new Color { Val = "0E9F76" },
+                    new FontSize { Val = "52" }),
+                new Text("ACCESS") { Space = SpaceProcessingModeValues.Preserve }));
+
+        var tagline = new Paragraph(
+            new ParagraphProperties(new SpacingBetweenLines { Before = "0", After = "260" }),
+            new Run(
+                new RunProperties(
+                    new RunFonts { Ascii = "Calibri", HighAnsi = "Calibri" },
+                    new Color { Val = "426080" },
+                    new FontSize { Val = "18" }),
+                new Text("CONNECT  •  ACCESS  •  STEALTH") { Space = SpaceProcessingModeValues.Preserve }));
+
+        body.InsertAt(tagline, 0);
+        body.InsertAt(wordmark, 0);
+    }
+
     private static void InsertBeforeSectionProperties(MainDocumentPart main, OpenXmlElement element)
     {
         var body = main.Document!.Body ?? throw new InvalidOperationException("Document body is missing.");
@@ -417,13 +454,13 @@ public sealed class InvitationDocumentService
             new PrimaryStyle(),
             new StyleRunProperties(
                 new RunFonts { Ascii = "Calibri", HighAnsi = "Calibri" },
-                new Color { Val = "1F2937" },
+                new Color { Val = "0B1B33" },
                 new FontSize { Val = "22" }))
         { StyleId = "Normal", Type = StyleValues.Paragraph, Default = true });
 
-        styles.Append(HeadingStyle("Heading1", "Heading 1", 36, "0B1B3B", 1));
-        styles.Append(HeadingStyle("Heading2", "Heading 2", 28, "1D63ED", 2));
-        styles.Append(HeadingStyle("Heading3", "Heading 3", 24, "1D63ED", 3));
+        styles.Append(HeadingStyle("Heading1", "Heading 1", 36, "061B49", 1));
+        styles.Append(HeadingStyle("Heading2", "Heading 2", 28, "123BCE", 2));
+        styles.Append(HeadingStyle("Heading3", "Heading 3", 24, "1769FF", 3));
 
         stylesPart.Styles = styles;
         stylesPart.Styles.Save();

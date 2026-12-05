@@ -13,6 +13,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets\leo-access.ico" />
+    <Resource Include="Assets\leo-access-emblem.png" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="LeoAccess.Windows.IntegrationTests" />

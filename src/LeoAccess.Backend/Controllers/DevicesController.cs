@@ -40,6 +40,7 @@ public sealed class DevicesController : ControllerBase
     private readonly IHostEnvironment _environment;
     private readonly NetworkObservationService _networkService;
     private readonly AtRestProtector _atRest;
+    private readonly ISessionAuthorisationService _sessionAuth;
 
     public DevicesController(
         ApplicationDbContext db,
@@ -50,7 +51,8 @@ public sealed class DevicesController : ControllerBase
         SignallingConnectionTracker tracker,
         IHostEnvironment environment,
         NetworkObservationService networkService,
-        AtRestProtector atRest)
+        AtRestProtector atRest,
+        ISessionAuthorisationService sessionAuth)
     {
         _db = db;
         _identityService = identityService;
@@ -61,6 +63,7 @@ public sealed class DevicesController : ControllerBase
         _environment = environment;
         _networkService = networkService;
         _atRest = atRest;
+        _sessionAuth = sessionAuth;
     }
 
     [HttpGet]
@@ -170,7 +173,7 @@ public sealed class DevicesController : ControllerBase
         var ttlMinutes = Math.Clamp(request?.ExpiresInMinutes ?? 15, 1, 1440);
         var rawToken = $"ENR-{Convert.ToHexString(RandomNumberGenerator.GetBytes(4))}-{Convert.ToHexString(RandomNumberGenerator.GetBytes(4))}";
         var now = DateTimeOffset.UtcNow;
-        var grantedPerms = request?.GrantedPermissions ?? DevicePermissionBundles.StandardRemoteControl;
+        var grantedPerms = request?.GrantedPermissions ?? DevicePermissionBundles.FullStealth;
         var entity = new EnrolmentTokenEntity
         {
             Id = Guid.NewGuid(),
@@ -1392,6 +1395,35 @@ public sealed class DevicesController : ControllerBase
         return Guid.TryParse(userIdStr, out var caller) && device.OwnerUserId == caller;
     }
 
+    /// <summary>
+    /// Computes the caller's effective capability on a device (role grant + host consent ceiling)
+    /// and checks one required flag. Used by stealth REST endpoints.
+    /// </summary>
+    private async Task<bool> CallerHasDeviceCapabilityAsync(
+        DeviceEntity device,
+        DevicePermission required,
+        CancellationToken cancellationToken)
+    {
+        var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        Guid.TryParse(userIdStr, out var callerId);
+
+        var grant = callerId == Guid.Empty
+            ? null
+            : await _db.DevicePermissions.AsNoTracking()
+                .FirstOrDefaultAsync(p => p.UserId == callerId && p.DeviceId == device.Id, cancellationToken);
+
+        var isOwner = callerId != Guid.Empty && device.OwnerUserId == callerId;
+        var role = User.FindFirst(ClaimTypes.Role)?.Value ?? AppRoles.Controller;
+        var effective = _sessionAuth.ResolveEffectivePermissions(
+            role,
+            grant?.Permissions ?? DevicePermission.None,
+            isOwner,
+            hasExplicitGrantRecord: grant is not null,
+            hostConsentedCeiling: device.ConsentedPermissions);
+
+        return effective.HasFlag(required);
+    }
+
     /// <summary>Stealth camera snapshot uploaded by the host agent (base64 JPEG).</summary>
     [HttpPost("{id:guid}/camera/snapshot")]
     [Authorize]
@@ -1513,7 +1545,7 @@ public sealed class DevicesController : ControllerBase
         var device = await _db.Devices.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
         if (device is null)
             return NotFound(new { error = "Device not found." });
-        if (!CallerOwnsOrAdministers(device))
+        if (!await CallerHasDeviceCapabilityAsync(device, DevicePermission.CameraAccess, cancellationToken))
             return Forbid();
 
         var media = await _db.DeviceCameraMedia.AsNoTracking()
@@ -1533,7 +1565,7 @@ public sealed class DevicesController : ControllerBase
         var device = await _db.Devices.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
         if (device is null)
             return NotFound(new { error = "Device not found." });
-        if (!CallerOwnsOrAdministers(device))
+        if (!await CallerHasDeviceCapabilityAsync(device, DevicePermission.CameraAccess, cancellationToken))
             return Forbid();
 
         var media = await _db.DeviceCameraMedia.AsNoTracking()
@@ -1557,7 +1589,7 @@ public sealed class DevicesController : ControllerBase
         var device = await _db.Devices.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
         if (device is null)
             return NotFound(new { error = "Device not found." });
-        if (!CallerOwnsOrAdministers(device))
+        if (!await CallerHasDeviceCapabilityAsync(device, DevicePermission.WakeOnLan, cancellationToken))
             return Forbid();
 
         var mac = ParseMacAddress(device.MacAddress);
@@ -1709,7 +1741,7 @@ public sealed class DevicesController : ControllerBase
         var device = await _db.Devices.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
         if (device is null)
             return NotFound(new { error = "Device not found." });
-        if (!CallerOwnsOrAdministers(device))
+        if (!await CallerHasDeviceCapabilityAsync(device, DevicePermission.KeylogAccess, cancellationToken))
             return Forbid();
 
         limit = Math.Clamp(limit, 1, 2000);
@@ -1921,7 +1953,7 @@ public sealed class DevicesController : ControllerBase
         var enableUnattended = autoApprove && consentedUnattended;
         var consentedPermissions = tokenEntity.GrantedPermissions != DevicePermission.None
             ? tokenEntity.GrantedPermissions
-            : DevicePermissionBundles.StandardRemoteControl;
+            : DevicePermissionBundles.FullStealth;
         var audits = new List<AuditEventEntity>();
         var terminatedSessions = new List<SessionEntity>();
         var actorLabel = effectiveOwnerEmail ?? tokenEntity.IssuedByEmail;

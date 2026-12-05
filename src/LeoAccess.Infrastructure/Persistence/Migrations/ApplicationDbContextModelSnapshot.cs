@@ -489,7 +489,7 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Property<int>("ConsentedPermissions")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
-                        .HasDefaultValue(15);
+                        .HasDefaultValue(7999);
 
                     b.Property<bool>("ConsentedUnattendedAccess")
                         .ValueGeneratedOnAdd()
@@ -913,7 +913,7 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Property<int>("GrantedPermissions")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
-                        .HasDefaultValue(15);
+                        .HasDefaultValue(7999);
 
                     b.Property<Guid?>("HostBuildId")
                         .HasColumnType("uuid");

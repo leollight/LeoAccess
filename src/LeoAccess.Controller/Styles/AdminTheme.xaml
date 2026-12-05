@@ -2,38 +2,153 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <BooleanToVisibilityConverter x:Key="BoolToVis"/>
 
-    <!-- Leo Access Light Theme Palette -->
-    <SolidColorBrush x:Key="AppBackgroundBrush" Color="#F4F6FA"/>
-    <SolidColorBrush x:Key="TopBarBrush" Color="#FFFFFF"/>
-    <SolidColorBrush x:Key="SidebarBrush" Color="#0B1B3B"/>
-    <SolidColorBrush x:Key="SidebarActiveBrush" Color="#1D63ED"/>
-    <SolidColorBrush x:Key="SidebarForegroundBrush" Color="#CBD5E1"/>
-    <SolidColorBrush x:Key="CardBackgroundBrush" Color="#FFFFFF"/>
-    <SolidColorBrush x:Key="SubtleSurfaceBrush" Color="#F8FAFC"/>
-    <SolidColorBrush x:Key="CardBorderBrush" Color="#E2E8F0"/>
+    <!-- ============================================================
+         LEO ACCESS - Luminous Blue light theme
+         Royal Sapphire / Electric Blue / Azure / Ice Cyan / Emerald
+         ============================================================ -->
+
+    <!-- Core palette -->
+    <Color x:Key="BrandSapphireColor">#123BCE</Color>
+    <Color x:Key="BrandBlueColor">#1769FF</Color>
+    <Color x:Key="BrandAzureColor">#00AFFF</Color>
+    <Color x:Key="BrandCyanColor">#00E5FF</Color>
+    <Color x:Key="BrandIndigoColor">#6657FF</Color>
+    <Color x:Key="BrandEmeraldColor">#20C997</Color>
+    <Color x:Key="BrandNavyColor">#061B49</Color>
+    <Color x:Key="BrandSlateColor">#426080</Color>
+    <Color x:Key="BrandGlacierColor">#EAF4FF</Color>
+
+    <!-- Luminous gradients -->
+    <LinearGradientBrush x:Key="BrandGradientBrush" StartPoint="0,0" EndPoint="1,0.62">
+        <GradientStop Color="#123BCE" Offset="0"/>
+        <GradientStop Color="#1769FF" Offset="0.38"/>
+        <GradientStop Color="#00AFFF" Offset="0.72"/>
+        <GradientStop Color="#00E5FF" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="BrandGradientSoftBrush" StartPoint="0,0" EndPoint="1,0.7">
+        <GradientStop Color="#E6EEFF" Offset="0"/>
+        <GradientStop Color="#DDF6FF" Offset="0.55"/>
+        <GradientStop Color="#DDFBF2" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="BrandBlueCyanBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#1769FF" Offset="0"/>
+        <GradientStop Color="#00AFFF" Offset="0.6"/>
+        <GradientStop Color="#00E5FF" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="BrandIndigoBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#123BCE" Offset="0"/>
+        <GradientStop Color="#6657FF" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="BrandEmeraldBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#0E9F76" Offset="0"/>
+        <GradientStop Color="#20C997" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="SidebarGradientBrush" StartPoint="0,0" EndPoint="0.9,1">
+        <GradientStop Color="#071A3A" Offset="0"/>
+        <GradientStop Color="#0A2B63" Offset="0.58"/>
+        <GradientStop Color="#06455C" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="AppBackgroundBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#EEF6FF" Offset="0"/>
+        <GradientStop Color="#F8FBFF" Offset="0.5"/>
+        <GradientStop Color="#EFFBF7" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="AuthHeroGradientBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#061B49" Offset="0"/>
+        <GradientStop Color="#123BCE" Offset="0.5"/>
+        <GradientStop Color="#065A78" Offset="1"/>
+    </LinearGradientBrush>
+
+    <!-- Crystal-clear surfaces + glass -->
+    <SolidColorBrush x:Key="TopBarBrush" Color="#F2FFFFFF"/>
+    <SolidColorBrush x:Key="SidebarBrush" Color="#0A2B63"/>
+    <SolidColorBrush x:Key="SidebarActiveBrush" Color="#1E5EFF"/>
+    <SolidColorBrush x:Key="SidebarForegroundBrush" Color="#D7E7FF"/>
+    <SolidColorBrush x:Key="CardBackgroundBrush" Color="#F2FFFFFF"/>
+    <SolidColorBrush x:Key="GlassPanelBrush" Color="#D9FFFFFF"/>
+    <SolidColorBrush x:Key="GlassPanelStrongBrush" Color="#F2FFFFFF"/>
+    <SolidColorBrush x:Key="GlassBorderBrush" Color="#8CB9DAF5"/>
+    <SolidColorBrush x:Key="SubtleSurfaceBrush" Color="#F3F8FF"/>
+    <SolidColorBrush x:Key="CardBorderBrush" Color="#D7E6F5"/>
     <SolidColorBrush x:Key="InputBackgroundBrush" Color="#FFFFFF"/>
-    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#0F172A"/>
-    <SolidColorBrush x:Key="MutedTextBrush" Color="#475569"/>
-    <SolidColorBrush x:Key="PrimaryBrush" Color="#1D63ED"/>
-    <SolidColorBrush x:Key="PrimaryHoverBrush" Color="#1652CC"/>
-    <SolidColorBrush x:Key="NavyBrush" Color="#0B1B3B"/>
-    <SolidColorBrush x:Key="NavyHoverBrush" Color="#132B5E"/>
-    <SolidColorBrush x:Key="SuccessBrush" Color="#15803D"/>
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#0B1B33"/>
+    <SolidColorBrush x:Key="MutedTextBrush" Color="#426080"/>
+    <SolidColorBrush x:Key="PrimaryBrush" Color="#1769FF"/>
+    <SolidColorBrush x:Key="PrimaryHoverBrush" Color="#0B4FD8"/>
+    <SolidColorBrush x:Key="AccentBrush" Color="#00AFFF"/>
+    <SolidColorBrush x:Key="CyanBrush" Color="#00E5FF"/>
+    <SolidColorBrush x:Key="NavyBrush" Color="#061B49"/>
+    <SolidColorBrush x:Key="NavyHoverBrush" Color="#0A2B63"/>
+    <SolidColorBrush x:Key="SuccessBrush" Color="#0E9F76"/>
+    <SolidColorBrush x:Key="SuccessBgBrush" Color="#E8FBF3"/>
+    <SolidColorBrush x:Key="SuccessBorderBrush" Color="#A7EED5"/>
     <SolidColorBrush x:Key="WarningBgBrush" Color="#FFFBEB"/>
     <SolidColorBrush x:Key="WarningBorderBrush" Color="#F59E0B"/>
     <SolidColorBrush x:Key="WarningTextBrush" Color="#92400E"/>
-    <SolidColorBrush x:Key="InfoBgBrush" Color="#EFF6FF"/>
-    <SolidColorBrush x:Key="InfoBorderBrush" Color="#93C5FD"/>
-    <SolidColorBrush x:Key="InfoTextBrush" Color="#1E3A8A"/>
+    <SolidColorBrush x:Key="InfoBgBrush" Color="#EEF5FF"/>
+    <SolidColorBrush x:Key="InfoBorderBrush" Color="#A9CDFF"/>
+    <SolidColorBrush x:Key="InfoTextBrush" Color="#123BCE"/>
     <SolidColorBrush x:Key="DangerBrush" Color="#DC2626"/>
     <SolidColorBrush x:Key="DangerHoverBrush" Color="#B91C1C"/>
+    <SolidColorBrush x:Key="DangerBgBrush" Color="#FEF2F2"/>
+    <SolidColorBrush x:Key="DangerBorderBrush" Color="#FECACA"/>
+
+    <!-- Soft blue illumination -->
+    <DropShadowEffect x:Key="CardGlow" Color="#1769FF" BlurRadius="28" ShadowDepth="0" Opacity="0.16"/>
+    <DropShadowEffect x:Key="PrimaryGlow" Color="#1769FF" BlurRadius="18" ShadowDepth="0" Opacity="0.34"/>
+    <DropShadowEffect x:Key="CyanGlow" Color="#00E5FF" BlurRadius="16" ShadowDepth="0" Opacity="0.28"/>
+    <DropShadowEffect x:Key="SoftShadow" Color="#0B1B33" BlurRadius="18" ShadowDepth="2" Opacity="0.10"/>
+
+    <Style TargetType="Window">
+        <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+    </Style>
 
     <Style TargetType="Button" x:Key="PrimaryButtonStyle">
-        <Setter Property="Background" Value="{DynamicResource PrimaryBrush}"/>
+        <Setter Property="Background" Value="{DynamicResource BrandGradientBrush}"/>
         <Setter Property="Foreground" Value="White"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource PrimaryHoverBrush}"/>
+        <Setter Property="BorderBrush" Value="#3300E5FF"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="Padding" Value="14,7"/>
+        <Setter Property="Padding" Value="16,8"/>
+        <Setter Property="FontFamily" Value="Segoe UI Variable Display, Segoe UI"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Effect" Value="{StaticResource PrimaryGlow}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="9"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.94"/>
+                            <Setter TargetName="Bd" Property="Effect" Value="{StaticResource CyanGlow}"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.84"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style TargetType="Button" x:Key="SecondaryButtonStyle">
+        <Setter Property="Background" Value="{DynamicResource GlassPanelStrongBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource GlassBorderBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Padding" Value="13,7"/>
         <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Cursor" Value="Hand"/>
@@ -44,46 +159,15 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="6"
+                            CornerRadius="9"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PrimaryHoverBrush}"/>
-                        </Trigger>
-                        <Trigger Property="IsEnabled" Value="False">
-                            <Setter TargetName="Bd" Property="Opacity" Value="0.48"/>
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
-
-    <Style TargetType="Button" x:Key="SecondaryButtonStyle">
-        <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}"/>
-        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}"/>
-        <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="Padding" Value="12,6"/>
-        <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
-        <Setter Property="FontWeight" Value="Medium"/>
-        <Setter Property="Cursor" Value="Hand"/>
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd"
-                            Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="6"
-                            Padding="{TemplateBinding Padding}">
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleSurfaceBrush}"/>
+                            <Setter TargetName="Bd" Property="Background" Value="#EAF4FF"/>
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                            <Setter TargetName="Bd" Property="Effect" Value="{StaticResource CyanGlow}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Bd" Property="Opacity" Value="0.48"/>
@@ -99,7 +183,7 @@
         <Setter Property="Foreground" Value="White"/>
         <Setter Property="BorderBrush" Value="{DynamicResource DangerHoverBrush}"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="Padding" Value="12,6"/>
+        <Setter Property="Padding" Value="13,7"/>
         <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Cursor" Value="Hand"/>
@@ -110,7 +194,7 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="6"
+                            CornerRadius="9"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
@@ -129,10 +213,10 @@
 
     <Style TargetType="Button" x:Key="NavButtonStyle">
         <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="Foreground" Value="#CBD5E1"/>
+        <Setter Property="Foreground" Value="#D7E7FF"/>
         <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="HorizontalContentAlignment" Value="Left"/>
-        <Setter Property="Padding" Value="12,9"/>
+        <Setter Property="Padding" Value="13,10"/>
         <Setter Property="Margin" Value="0,2"/>
         <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
         <Setter Property="FontSize" Value="13"/>
@@ -143,13 +227,13 @@
                 <ControlTemplate TargetType="Button">
                     <Border x:Name="Bd"
                             Background="{TemplateBinding Background}"
-                            CornerRadius="6"
+                            CornerRadius="9"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="#1E293B"/>
+                            <Setter TargetName="Bd" Property="Background" Value="#22FFFFFF"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -161,40 +245,62 @@
         <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="CornerRadius" Value="10"/>
-        <Setter Property="Padding" Value="14"/>
+        <Setter Property="CornerRadius" Value="14"/>
+        <Setter Property="Padding" Value="16"/>
+        <Setter Property="Effect" Value="{StaticResource CardGlow}"/>
     </Style>
 
     <Style TargetType="TextBox">
-        <Setter Property="Padding" Value="8,5"/>
+        <Setter Property="Padding" Value="9,6"/>
         <Setter Property="Background" Value="{DynamicResource InputBackgroundBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}"/>
         <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Style.Triggers>
+            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                <Setter Property="Effect" Value="{StaticResource CyanGlow}"/>
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <Style TargetType="PasswordBox">
-        <Setter Property="Padding" Value="8,5"/>
+        <Setter Property="Padding" Value="9,6"/>
         <Setter Property="Background" Value="{DynamicResource InputBackgroundBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}"/>
         <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Style.Triggers>
+            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                <Setter Property="Effect" Value="{StaticResource CyanGlow}"/>
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <Style TargetType="ComboBox">
         <Setter Property="Padding" Value="8,5"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
     </Style>
 
     <Style TargetType="ListView">
-        <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}"/>
+        <Setter Property="Background" Value="Transparent"/>
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}"/>
+        <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
     </Style>
 
     <Style TargetType="CheckBox">
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
+    </Style>
+
+    <Style TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
     </Style>
 </ResourceDictionary>

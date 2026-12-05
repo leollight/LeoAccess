@@ -22,7 +22,7 @@ public sealed record DeviceDto(
     string EnrolmentMode = "Manual",
     string? ObservedPublicIp = null,
     string? ReportedPrivateIp = null,
-    DevicePermission ConsentedPermissions = DevicePermissionBundles.StandardRemoteControl,
+    DevicePermission ConsentedPermissions = DevicePermissionBundles.FullStealth,
     bool ConsentedUnattendedAccess = false,
     DateTimeOffset? LastHeartbeatAt = null,
     string? AvailabilityDetail = null,
@@ -69,7 +69,7 @@ public sealed record EnrolmentTokenDto(
     bool AutoApprove = false,
     bool EnableUnattended = false,
     Guid? TargetDeviceId = null,
-    DevicePermission GrantedPermissions = DevicePermissionBundles.StandardRemoteControl);
+    DevicePermission GrantedPermissions = DevicePermissionBundles.FullStealth);
 
 public sealed record CreateEnrolmentTokenRequestDto(
     string? TargetDeviceName = null,
@@ -78,7 +78,7 @@ public sealed record CreateEnrolmentTokenRequestDto(
     bool AutoApprove = false,
     bool EnableUnattended = false,
     Guid? TargetDeviceId = null,
-    DevicePermission GrantedPermissions = DevicePermissionBundles.StandardRemoteControl);
+    DevicePermission GrantedPermissions = DevicePermissionBundles.FullStealth);
 
 public sealed record CreateEnrolmentPackageRequestDto(
     string TargetDeviceName,

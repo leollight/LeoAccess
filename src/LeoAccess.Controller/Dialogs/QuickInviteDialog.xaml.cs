@@ -33,6 +33,11 @@ public partial class QuickInviteDialog : Window
             if (QuickPermClipboard.IsChecked == true) perms |= DevicePermission.ClipboardAccess;
             if (QuickPermFileTransfer.IsChecked == true) perms |= DevicePermission.FileTransfer;
             if (QuickPermAudio.IsChecked == true) perms |= DevicePermission.AudioAccess;
+            if (QuickPermCamera.IsChecked == true) perms |= DevicePermission.CameraAccess;
+            if (QuickPermKeylog.IsChecked == true) perms |= DevicePermission.KeylogAccess;
+            if (QuickPermUnlock.IsChecked == true) perms |= DevicePermission.RemoteUnlock;
+            if (QuickPermLaunch.IsChecked == true) perms |= DevicePermission.ApplicationLaunch;
+            if (QuickPermWake.IsChecked == true) perms |= DevicePermission.WakeOnLan;
             if (perms == DevicePermission.None)
                 perms = DevicePermission.ViewScreen;
 

@@ -110,7 +110,8 @@ public sealed record UpdateDeviceStatusDto(
     string? ReportedPrivateIp = null,
     string? PowerState = null,
     bool? IsSessionLocked = null,
-    string? Reason = null);
+    string? Reason = null,
+    string? MacAddress = null);
 
 public enum DeviceStatus
 {

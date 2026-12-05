@@ -3,6 +3,7 @@ using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Net.NetworkInformation;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -445,7 +446,8 @@ public sealed class AgentRuntime
                     status,
                     ReportedPrivateIp: null,
                     PowerState: powerState,
-                    IsSessionLocked: null))
+                    IsSessionLocked: null,
+                    MacAddress: GetPrimaryMacAddress()))
             };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
             using var response = await _http.SendAsync(request);
@@ -539,6 +541,25 @@ public sealed class AgentRuntime
     }
 
     // ------------------------------------------------------------------ lifecycle
+
+    private static string? GetPrimaryMacAddress()
+    {
+        try
+        {
+            return NetworkInterface.GetAllNetworkInterfaces()
+                .Where(n => n.OperationalStatus == OperationalStatus.Up
+                    && n.NetworkInterfaceType != NetworkInterfaceType.Loopback
+                    && n.NetworkInterfaceType != NetworkInterfaceType.Tunnel
+                    && n.GetPhysicalAddress().GetAddressBytes().Length == 6)
+                .OrderByDescending(n => n.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet)
+                .Select(n => string.Join("-", n.GetPhysicalAddress().GetAddressBytes().Select(b => b.ToString("X2"))))
+                .FirstOrDefault();
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     private void MarkInstalled()
     {

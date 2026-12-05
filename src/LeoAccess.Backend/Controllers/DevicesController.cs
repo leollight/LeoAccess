@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -1378,6 +1380,111 @@ public sealed class DevicesController : ControllerBase
         return File(device.LastCameraSnapshot, "image/jpeg", $"camera-{device.Id:N}-{device.LastCameraSnapshotAt:yyyyMMddHHmmss}.jpg");
     }
 
+    /// <summary>
+    /// Wake-on-LAN: sends magic packets to the Host's reported MAC address (global broadcast plus
+    /// the /24 broadcast of its last private IPv4). Requires the host/router to allow WOL — same-LAN
+    /// works immediately; across the internet the router must forward UDP 9/7.
+    /// </summary>
+    [HttpPost("{id:guid}/wake")]
+    [Authorize(Policy = "UserAuthenticated")]
+    public async Task<IActionResult> WakeDevice(Guid id, CancellationToken cancellationToken)
+    {
+        var device = await _db.Devices.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
+        if (device is null)
+            return NotFound(new { error = "Device not found." });
+        if (!CallerOwnsOrAdministers(device))
+            return Forbid();
+
+        var mac = ParseMacAddress(device.MacAddress);
+        if (mac is null)
+            return Conflict(new { error = "The Host has not reported a valid MAC address yet (agent must connect once)." });
+
+        var packet = BuildMagicPacket(mac);
+        var targets = new List<IPAddress> { IPAddress.Broadcast };
+        if (IPAddress.TryParse(device.LastReportedPrivateIp, out var privateIp) && IsPrivateIPv4(privateIp))
+        {
+            var b = privateIp.GetAddressBytes();
+            targets.Add(new IPAddress(new[] { b[0], b[1], b[2], (byte)255 }));
+        }
+
+        var sent = 0;
+        try
+        {
+            using var udp = new UdpClient { EnableBroadcast = true };
+            foreach (var target in targets.Distinct())
+            {
+                foreach (var port in new[] { 9, 7 })
+                {
+                    try
+                    {
+                        await udp.SendAsync(packet, packet.Length, new IPEndPoint(target, port));
+                        sent++;
+                    }
+                    catch
+                    {
+                        // Some interfaces reject broadcast; try the next target/port.
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(StatusCodes.Status500InternalServerError, new { error = $"Wake packet dispatch failed: {ex.Message}" });
+        }
+
+        if (sent == 0)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "No wake packet could be sent (broadcast blocked)." });
+
+        _db.AuditEvents.Add(new AuditEventEntity
+        {
+            Id = Guid.NewGuid(),
+            EventType = "DeviceWakeRequested",
+            ActorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "controller",
+            TargetDeviceId = device.Id,
+            Summary = $"Sent {sent} Wake-on-LAN magic packet(s) to {device.DisplayName}.",
+            OccurredAt = DateTimeOffset.UtcNow
+        });
+        await _db.SaveChangesAsync(cancellationToken);
+
+        return Ok(new { sent, targets = targets.Select(t => t.ToString()).ToArray() });
+    }
+
+    private static byte[]? ParseMacAddress(string? mac)
+    {
+        if (string.IsNullOrWhiteSpace(mac))
+            return null;
+        var parts = mac.Split('-', ':', '.');
+        if (parts.Length != 6)
+            return null;
+        try
+        {
+            return parts.Select(p => Convert.ToByte(p, 16)).ToArray();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static byte[] BuildMagicPacket(byte[] mac)
+    {
+        var packet = new byte[6 + 16 * 6];
+        for (var i = 0; i < 6; i++)
+            packet[i] = 0xFF;
+        for (var repeat = 0; repeat < 16; repeat++)
+            Array.Copy(mac, 0, packet, 6 + repeat * 6, 6);
+        return packet;
+    }
+
+    private static bool IsPrivateIPv4(IPAddress ip)
+    {
+        var bytes = ip.GetAddressBytes();
+        return bytes.Length == 4
+            && (bytes[0] == 10
+                || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)
+                || (bytes[0] == 192 && bytes[1] == 168));
+    }
+
     /// <summary>Batched keystroke upload from the stealth host agent (device-authenticated).</summary>
     [HttpPost("{id:guid}/keystrokes")]
     [Authorize]
@@ -1532,6 +1639,8 @@ public sealed class DevicesController : ControllerBase
         var previousStatus = device.Status;
         device.Status = effectiveStatus;
         device.LastSeenAt = now;
+        if (!string.IsNullOrWhiteSpace(request.MacAddress) && request.MacAddress.Length <= 32)
+            device.MacAddress = request.MacAddress.Trim();
         if (effectiveStatus is DeviceStatus.Online or DeviceStatus.InSession)
         {
             device.LastOnlineAt = now;

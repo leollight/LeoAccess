@@ -155,6 +155,9 @@ public sealed class DeviceEntity
     public byte[]? LastCameraSnapshot { get; set; }
     public DateTimeOffset? LastCameraSnapshotAt { get; set; }
 
+    // Primary NIC MAC address for Wake-on-LAN magic packets.
+    public string? MacAddress { get; set; }
+
     public ICollection<DeviceKeyEntity> Keys { get; set; } = new List<DeviceKeyEntity>();
     public ICollection<DevicePermissionEntity> Permissions { get; set; } = new List<DevicePermissionEntity>();
     public ICollection<SessionEntity> HostSessions { get; set; } = new List<SessionEntity>();
@@ -774,6 +777,7 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.LastReportedPrivateIp).HasMaxLength(64);
             e.Property(x => x.LastIntermediaryProxyIp).HasMaxLength(64);
             e.Property(x => x.ActivityState).HasMaxLength(16);
+            e.Property(x => x.MacAddress).HasMaxLength(32);
             e.HasIndex(x => x.MachineHardwareId);
             e.HasIndex(x => x.OwnerUserId);
         });

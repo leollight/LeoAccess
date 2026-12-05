@@ -538,6 +538,10 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("LastSeenAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("MacAddress")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
                     b.Property<string>("MachineHardwareId")
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");

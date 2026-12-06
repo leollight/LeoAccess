@@ -1,15 +1,13 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Environment, Lightformer } from '@react-three/drei';
 import {
-  AdditiveBlending,
   ACESFilmicToneMapping,
   Group,
   MathUtils,
-  NormalBlending,
   SRGBColorSpace,
   TextureLoader
 } from 'three';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { buildBrandModel, type BrandModel } from './brandModel';
 import type { QualityProfile } from './quality';
 import type { Theme } from '../hooks/useTheme';
@@ -27,109 +25,9 @@ interface HeroBrandSceneProps {
 interface SceneProps {
   quality: QualityProfile;
   reducedMotion: boolean;
-  theme: Theme;
   onModelReady: (model: BrandModel | null) => void;
   onError: () => void;
   onDecline: () => void;
-}
-
-function Glints({
-  count,
-  reducedMotion,
-  theme
-}: {
-  count: number;
-  reducedMotion: boolean;
-  theme: Theme;
-}) {
-  const uniforms = useMemo(() => ({ uTime: { value: 0 } }), []);
-  const attributes = useMemo(() => {
-    const positions = new Float32Array(count * 3);
-    const phases = new Float32Array(count);
-    const sizes = new Float32Array(count);
-    const colors = new Float32Array(count * 3);
-    const random = (seed: number) => {
-      const value = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
-      return value - Math.floor(value);
-    };
-    const palette =
-      theme === 'light'
-        ? [
-            [0.02, 0.48, 0.72],
-            [0.03, 0.36, 0.3],
-            [0.16, 0.3, 0.72],
-            [0.8, 0.55, 0.08]
-          ]
-        : [
-            [0.72, 0.96, 1],
-            [0.86, 1, 0.95],
-            [0.35, 0.8, 1],
-            [1, 0.86, 0.52]
-          ];
-
-    for (let index = 0; index < count; index += 1) {
-      positions[index * 3] = (random(index + 1) - 0.5) * 4.7;
-      positions[index * 3 + 1] = (random(index + 11) - 0.5) * 3.5;
-      positions[index * 3 + 2] = (random(index + 21) - 0.5) * 0.9 + 0.1;
-      phases[index] = random(index + 31) * Math.PI * 2;
-      sizes[index] = 0.35 + random(index + 41) * 1.05;
-      const color = palette[index % palette.length];
-      colors[index * 3] = color[0];
-      colors[index * 3 + 1] = color[1];
-      colors[index * 3 + 2] = color[2];
-    }
-
-    return { positions, phases, sizes, colors };
-  }, [count, theme]);
-
-  useFrame(({ clock }) => {
-    if (!reducedMotion) uniforms.uTime.value = clock.elapsedTime;
-  });
-
-  return (
-    <points key={`${theme}-${count}`} renderOrder={8} frustumCulled={false}>
-      <bufferGeometry>
-        <bufferAttribute attach="attributes-position" args={[attributes.positions, 3]} />
-        <bufferAttribute attach="attributes-aPhase" args={[attributes.phases, 1]} />
-        <bufferAttribute attach="attributes-aSize" args={[attributes.sizes, 1]} />
-        <bufferAttribute attach="attributes-aColor" args={[attributes.colors, 3]} />
-      </bufferGeometry>
-      <shaderMaterial
-        uniforms={uniforms}
-        transparent
-        depthWrite={false}
-        toneMapped={false}
-        blending={theme === 'light' ? NormalBlending : AdditiveBlending}
-        vertexShader={/* glsl */ `
-          attribute float aPhase;
-          attribute float aSize;
-          attribute vec3 aColor;
-          uniform float uTime;
-          varying float vAlpha;
-          varying vec3 vColor;
-
-          void main() {
-            vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
-            gl_Position = projectionMatrix * viewPosition;
-            gl_PointSize = aSize * (90.0 / max(0.1, -viewPosition.z));
-            float twinkle = 0.5 + 0.5 * sin(uTime * 0.82 + aPhase);
-            vAlpha = 0.06 + 0.94 * pow(twinkle, 11.0);
-            vColor = aColor;
-          }
-        `}
-        fragmentShader={/* glsl */ `
-          varying float vAlpha;
-          varying vec3 vColor;
-
-          void main() {
-            float distanceToCenter = length(gl_PointCoord - vec2(0.5));
-            float alpha = smoothstep(0.5, 0.05, distanceToCenter) * vAlpha;
-            gl_FragColor = vec4(vColor, alpha);
-          }
-        `}
-      />
-    </points>
-  );
 }
 
 function HeroGovernor({ onDecline }: { onDecline: () => void }) {
@@ -226,7 +124,6 @@ function useBrandModel(onReady: (model: BrandModel | null) => void, onError: () 
 function BrandRig({
   quality,
   reducedMotion,
-  theme,
   onModelReady,
   onError,
   onDecline
@@ -368,11 +265,6 @@ function BrandRig({
       <group scale={responsiveScale} position={[0, 0.02, 0]}>
         <group ref={modelGroup}>
           {model ? <primitive object={model.root} /> : null}
-          <Glints
-            count={quality.tier === 'low' ? 16 : 34}
-            reducedMotion={reducedMotion}
-            theme={theme}
-          />
         </group>
       </group>
     </>
@@ -418,7 +310,7 @@ export default function HeroBrandScene({ quality, reducedMotion, theme, onReady,
   }, [canvasReady, modelReady, onReady]);
 
   return (
-    <div ref={ref} className="brand-canvas">
+    <div ref={ref} className="brand-canvas" data-logo-theme={theme}>
       <Canvas
         dpr={dpr}
         shadows={quality.shadows}
@@ -455,7 +347,6 @@ export default function HeroBrandScene({ quality, reducedMotion, theme, onReady,
         <BrandRig
           quality={quality}
           reducedMotion={reducedMotion}
-          theme={theme}
           onModelReady={handleModelReady}
           onError={handleError}
           onDecline={handleDecline}

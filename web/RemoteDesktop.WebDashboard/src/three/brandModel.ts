@@ -6,6 +6,7 @@ import {
   Color,
   DoubleSide,
   ExtrudeGeometry,
+  FrontSide,
   Group,
   LinearMipmapLinearFilter,
   Mesh,
@@ -114,7 +115,11 @@ function buildExtrudedGroup(
   return { group, size: size.multiplyScalar(fitScale) };
 }
 
-function makeOriginalTextureMaterial(texture: Texture, emissiveIntensity: number): MeshPhysicalMaterial {
+function makeOriginalTextureMaterial(
+  texture: Texture,
+  emissiveIntensity: number,
+  side: typeof FrontSide | typeof DoubleSide = DoubleSide
+): MeshPhysicalMaterial {
   texture.colorSpace = SRGBColorSpace;
   texture.wrapS = ClampToEdgeWrapping;
   texture.wrapT = ClampToEdgeWrapping;
@@ -132,7 +137,7 @@ function makeOriginalTextureMaterial(texture: Texture, emissiveIntensity: number
     clearcoat: 1,
     clearcoatRoughness: 0.16,
     envMapIntensity: 1.15,
-    side: DoubleSide
+    side
   });
 }
 
@@ -154,17 +159,8 @@ export function buildBrandModel(
   const geometries = new Set<BufferGeometry>();
   const textures = new Set<Texture>([emblemTexture, wordmarkTexture]);
 
-  const baseMaterial = new MeshPhysicalMaterial({
-    color: new Color('#001344'),
-    metalness: 0.72,
-    roughness: 0.3,
-    clearcoat: 0.9,
-    clearcoatRoughness: 0.22,
-    emissive: new Color('#001344'),
-    emissiveIntensity: 0.12,
-    side: DoubleSide
-  });
-  materials.add(baseMaterial);
+  const emblemBackMaterial = makeOriginalTextureMaterial(emblemTexture, 0.14, DoubleSide);
+  materials.add(emblemBackMaterial);
 
   const base = buildExtrudedGroup(
     baseSvg,
@@ -173,15 +169,24 @@ export function buildBrandModel(
     7,
     1.6,
     0,
-    () => baseMaterial,
-    null,
+    () => emblemBackMaterial,
+    {
+      width: 1024,
+      height: 1024,
+      sourceX: 0,
+      sourceY: 0,
+      sourceWidth: 1024,
+      sourceHeight: 1024,
+      imageWidth: 1024,
+      imageHeight: 1024
+    },
     materials
   );
-  // The silhouette is the physical backplate. Keep it fully behind every colour layer so the
-  // original artwork remains visible instead of being covered by the structural plate.
+  // The silhouette is the physical backplate and carries the approved colour treatment on
+  // its reverse face. Keep it fully behind the front relief layers.
   base.group.position.z = -0.17;
 
-  const emblemMaterial = makeOriginalTextureMaterial(emblemTexture, 0.14);
+  const emblemMaterial = makeOriginalTextureMaterial(emblemTexture, 0.14, FrontSide);
   materials.add(emblemMaterial);
 
   const emblem = buildExtrudedGroup(
@@ -292,21 +297,6 @@ export function buildBrandModel(
 
   emblemWrap.position.y = (fittedWordSize.y + gap) / 2;
   wordmarkWrap.position.y = -(emblemSize.y + gap) / 2;
-
-  // Give the rear of the object the same approved artwork. Rotate a wrapper around the
-  // shared visual centre so the rear copy stays perfectly aligned with the front copy
-  // instead of orbiting around the geometry offset (which would put it beside the logo).
-  const rearEmblemWrap = new Group();
-  rearEmblemWrap.rotation.y = Math.PI;
-  rearEmblemWrap.position.z = -0.28;
-  rearEmblemWrap.add(emblem.group.clone(true));
-  emblemWrap.add(rearEmblemWrap);
-
-  const rearWordmarkWrap = new Group();
-  rearWordmarkWrap.rotation.y = Math.PI;
-  rearWordmarkWrap.position.z = -0.028;
-  rearWordmarkWrap.add(wordmarkGroup.clone(true));
-  wordmarkWrap.add(rearWordmarkWrap);
 
   root.add(emblemWrap);
   root.add(wordmarkWrap);

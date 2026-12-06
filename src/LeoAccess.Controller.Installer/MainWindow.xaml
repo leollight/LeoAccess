@@ -33,18 +33,11 @@
                     <GradientStop Color="#06536B" Offset="1"/>
                 </LinearGradientBrush>
             </Border.Background>
-            <StackPanel Orientation="Horizontal">
-                <Image Source="pack://application:,,,/LeoAccess.Controller.Installer;component/Assets/leo-access-emblem.png"
-                       Width="52" Height="52" Margin="0,0,14,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock FontSize="22" FontWeight="Black" FontFamily="Segoe UI Variable Display, Segoe UI">
-                        <Run Text="LEO " Foreground="#FFFFFF"/>
-                        <Run Text="ACCESS" Foreground="#3BFFB2"/>
-                    </TextBlock>
-                    <TextBlock Text="CONNECT  •  ACCESS  •  STEALTH" FontSize="9.5" FontWeight="SemiBold" Foreground="#9FC0E2" Margin="0,2,0,4"/>
-                    <TextBlock x:Name="SetupTitleText" Text="Install the LEO ACCESS controller" FontSize="13" FontWeight="SemiBold" Foreground="#FFFFFF"/>
-                    <TextBlock x:Name="SetupSubtitleText" Text="Per-user install · no administrator prompt · your settings are preserved." FontSize="11.5" Foreground="#C9E4FF" Margin="0,3,0,0" TextWrapping="Wrap"/>
-                </StackPanel>
+            <StackPanel>
+                <Image Source="pack://application:,,,/LeoAccess.Controller.Installer;component/Assets/leo-access-logo-horizontal.png"
+                       Width="520" Height="154" Stretch="Uniform" HorizontalAlignment="Left" RenderOptions.BitmapScalingMode="HighQuality"/>
+                <TextBlock x:Name="SetupTitleText" Text="Install the LEO ACCESS controller" FontSize="14" FontWeight="SemiBold" Foreground="#FFFFFF" Margin="0,4,0,0"/>
+                <TextBlock x:Name="SetupSubtitleText" Text="Per-user install - no administrator prompt - your settings are preserved." FontSize="11.5" Foreground="#C9E4FF" Margin="0,3,0,0" TextWrapping="Wrap"/>
             </StackPanel>
         </Border>
 

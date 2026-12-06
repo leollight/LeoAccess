@@ -97,7 +97,7 @@ export function UsersPage() {
       setLatestKey(created.rawActivationKey);
       setKeyNote('');
       setKeyAssignedEmail('');
-      setGlobalNotice(`Issued Controller activation key (${created.key.keyPreview}) with ${keyInitialCredits} initial Host credits.`);
+      setGlobalNotice(`Issued Controller activation key (${created.key.keyPreview}) with ${keyInitialCredits} initial Leon.`);
       await refreshData();
     } catch (err) {
       setGlobalError((err as Error).message);
@@ -135,7 +135,7 @@ export function UsersPage() {
         <div>
           <h2>People &amp; Accounts</h2>
           <p>
-            Select any Controller account below to inspect their activation details, registered Hosts, security settings, and Host-credit history.
+            Select any Controller account below to inspect their activation details, registered Hosts, security settings, and Leon history.
           </p>
         </div>
       </div>
@@ -144,7 +144,7 @@ export function UsersPage() {
         <div className="lc-card-header">
           <div>
             <h3 className="lc-card-title">Controller &amp; Platform Accounts</h3>
-            <p className="lc-card-subtitle">Click any email address or row to open full account details, registered Hosts, and Host-credit management</p>
+            <p className="lc-card-subtitle">Click any email address or row to open full account details, registered Hosts, and Leon management</p>
           </div>
         </div>
 
@@ -158,7 +158,7 @@ export function UsersPage() {
                   <th>Email</th>
                   <th>Username</th>
                   <th>Activated (UTC)</th>
-                  <th>Host Credits</th>
+                  <th>Leon Balance</th>
                 </tr>
               </thead>
               <tbody>
@@ -210,7 +210,7 @@ export function UsersPage() {
                   <p className="lc-card-subtitle">
                     Activated: {formatDateTime(selectedDetail.activatedAt ?? selectedDetail.account.createdAt)}
                     {selectedDetail.activatedViaKeyPreview ? ` • Key ${selectedDetail.activatedViaKeyPreview}` : ''}
-                    {' • '}Host Credits: <strong>{selectedDetail.hostCreditBalance}</strong>
+                    {' • '}Leon Balance: <strong>{selectedDetail.hostCreditBalance}</strong>
                   </p>
                 </div>
                 <div className="lc-btn-row">
@@ -249,7 +249,7 @@ export function UsersPage() {
 
               <div className="lc-grid-2">
                 <div>
-                  <h4 style={{ marginTop: 0 }}>Issue Additional Host Credits</h4>
+                  <h4 style={{ marginTop: 0 }}>Issue Additional Leon Balance</h4>
                   <form onSubmit={handleIssueCredits}>
                     <div className="lc-grid-2" style={{ gap: 10 }}>
                       <div className="lc-field">
@@ -283,7 +283,7 @@ export function UsersPage() {
                     </div>
                     <button type="submit" className="lc-btn lc-btn-primary lc-btn-sm" disabled={issuingCredits}>
                       {issuingCredits && <span className="lc-spinner" />}
-                      Issue Host Credits &amp; Notify User
+                      Issue Leon Balance &amp; Notify User
                     </button>
                   </form>
                 </div>
@@ -426,7 +426,7 @@ export function UsersPage() {
           <div className="lc-card-header">
             <div>
               <h3 className="lc-card-title">Controller Activation Keys</h3>
-              <p className="lc-card-subtitle">Assign initial Host credits and controlled redemption limits</p>
+              <p className="lc-card-subtitle">Assign initial Leon and controlled redemption limits</p>
             </div>
           </div>
 
@@ -465,7 +465,7 @@ export function UsersPage() {
             <div className="lc-grid-2" style={{ gap: 10 }}>
               <div className="lc-field">
                 <label className="lc-field-label" htmlFor="key-credits">
-                  Initial Host Credits
+                  Initial Leon Balance
                 </label>
                 <input
                   id="key-credits"

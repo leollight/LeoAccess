@@ -177,7 +177,7 @@ public sealed class Stage2DControllerAdminTests
             var rejectInvite = await vm.CreateInvitationAsync("REJECT-HOST", DevicePermission.ViewScreen, 15, false, false);
             var rejectDev = await EnrolDeviceAsync(backend.BaseUrl, "REJECT-HOST", rejectInvite.Token, "HW-2D-REJ");
             await vm.RejectDeviceAsync(rejectDev.Id);
-            Assert.Contains(vm.FilteredDevices, d => d.Id == rejectDev.Id && d.Status == DeviceStatus.Revoked);
+            Assert.DoesNotContain(vm.FilteredDevices, d => d.Id == rejectDev.Id);
 
             // Approve primary host, mark online, rename it
             await vm.ApproveDeviceAsync(pendingDevice.Id);
@@ -336,7 +336,7 @@ public sealed class Stage2DControllerAdminTests
                 Assert.Equal(Visibility.Visible, winViewer.NavInvitationsButton.Visibility);
                 Assert.Equal(Visibility.Collapsed, winViewer.NavUsersButton.Visibility);
                 Assert.Null(winViewer.FindName("NavAuditButton"));
-                Assert.Equal(Visibility.Collapsed, winViewer.NavNetworkButton.Visibility);
+                Assert.Null(winViewer.FindName("NavNetworkButton"));
 
                 win.Close();
                 winViewer.Close();

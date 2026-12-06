@@ -208,19 +208,11 @@ public sealed class SystemDiagnosticsAndLiveStatusTests
             var serialized = JsonSerializer.Serialize(completed, WebJson);
             Assert.DoesNotContain(TestJwtSecret, serialized, StringComparison.OrdinalIgnoreCase);
 
-            // Non-admin Controller must NOT read an Admin diagnostic run
+            // Diagnostics are administrator-only in both the UI and the backend.
             var forbiddenPoll = await controller.GetAsync($"/api/diagnostics/runs/{started.RunId:D}");
-            Assert.Equal(HttpStatusCode.NotFound, forbiddenPoll.StatusCode);
-
-            // Non-admin Controller gets safe Controller-scoped diagnostics (5 checks, no infra internals)
-            var ctrlStart = await controller.PostAsJsonAsync("/api/diagnostics/runs", new { });
-            Assert.Equal(HttpStatusCode.Accepted, ctrlStart.StatusCode);
-            var ctrlRun = (await ctrlStart.Content.ReadFromJsonAsync<DiagnosticRunDto>(WebJson))!;
-            Assert.Equal("User", ctrlRun.Scope);
-            Assert.Equal(5, ctrlRun.TotalChecks);
-            var ctrlDone = await WaitForDiagnosticRunAsync(controller, ctrlRun.RunId);
-            Assert.Equal(100, ctrlDone.ProgressPercent);
-            Assert.DoesNotContain(ctrlDone.Checks, c => c.Key == "build_packaging" || c.Key == "database_connectivity");
+            Assert.Equal(HttpStatusCode.Forbidden, forbiddenPoll.StatusCode);
+            var forbiddenStart = await controller.PostAsJsonAsync("/api/diagnostics/runs", new { });
+            Assert.Equal(HttpStatusCode.Forbidden, forbiddenStart.StatusCode);
         }
         finally
         {

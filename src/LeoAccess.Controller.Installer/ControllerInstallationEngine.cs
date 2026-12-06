@@ -49,6 +49,8 @@ public interface IControllerSystemExecutor
     void DeleteShortcutIfExists(string shortcutPath);
     void WritePerUserUninstallRegistry(string installDir, string uninstallerExePath, string version, long estimatedSizeKb);
     void RemovePerUserUninstallRegistry();
+    void RegisterDeepLinkProtocol(string controllerExePath);
+    void RemoveDeepLinkProtocol();
     bool LaunchProcess(string exePath, string arguments);
 }
 
@@ -57,6 +59,7 @@ public sealed class WindowsControllerSystemExecutor : IControllerSystemExecutor
 {
     public const string UninstallRegistrySubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\LeoAccess";
     public const string LegacyUninstallRegistrySubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\LeoAccessController";
+    public const string DeepLinkProtocolSubKey = @"Software\Classes\leoaccess";
 
     public bool CheckWindowsCompatibility(out string plainEnglishError)
     {
@@ -199,6 +202,24 @@ public sealed class WindowsControllerSystemExecutor : IControllerSystemExecutor
         Registry.CurrentUser.DeleteSubKeyTree(UninstallRegistrySubKey, throwOnMissingSubKey: false);
         Registry.CurrentUser.DeleteSubKeyTree(LegacyUninstallRegistrySubKey, throwOnMissingSubKey: false);
     }
+
+    public void RegisterDeepLinkProtocol(string controllerExePath)
+    {
+        if (string.IsNullOrWhiteSpace(controllerExePath))
+            return;
+
+        using var key = Registry.CurrentUser.CreateSubKey(DeepLinkProtocolSubKey);
+        if (key is null)
+            return;
+
+        key.SetValue(string.Empty, "URL:LEO ACCESS Protocol");
+        key.SetValue("URL Protocol", string.Empty);
+        using var command = key.CreateSubKey(@"shell\open\command");
+        command?.SetValue(string.Empty, $"\"{controllerExePath}\" \"%1\"");
+    }
+
+    public void RemoveDeepLinkProtocol() =>
+        Registry.CurrentUser.DeleteSubKeyTree(DeepLinkProtocolSubKey, throwOnMissingSubKey: false);
 
     public bool LaunchProcess(string exePath, string arguments)
     {
@@ -436,6 +457,7 @@ public sealed class ControllerInstallationEngine
 
             var estimatedKb = Math.Max(1024L, totalPayloadBytes / 1024L);
             _executor.WritePerUserUninstallRegistry(installDir, installedUninstallerPath, GetInstallerVersionString(), estimatedKb);
+            _executor.RegisterDeepLinkProtocol(targetExePath);
 
             if (backupDir is not null && Directory.Exists(backupDir))
             {
@@ -508,6 +530,7 @@ public sealed class ControllerInstallationEngine
         _executor.DeleteShortcutIfExists(_executor.GetStartMenuShortcutPath());
         _executor.DeleteShortcutIfExists(_executor.GetDesktopShortcutPath());
         _executor.RemovePerUserUninstallRegistry();
+        _executor.RemoveDeepLinkProtocol();
 
         progress?.Report(new ControllerInstallProgress("RemovingFiles", 80, "Removing application program files..."));
         var installDir = Path.GetFullPath(options.InstallDirectory);

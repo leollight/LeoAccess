@@ -287,7 +287,7 @@ public sealed class Stage2G1HostOnboardingTests
             await vm.RefreshAllAsync();
             var finalItem = Assert.Single(vm.FilteredInvitations, x => x.Id == created.Id);
             Assert.Equal(InvitationLifecycleState.Active, finalItem.LifecycleState);
-            Assert.Equal("Ready to connect", finalItem.ConnectionAvailabilityText);
+            Assert.Equal("Online", finalItem.ConnectionAvailabilityText);
         }
         finally
         {

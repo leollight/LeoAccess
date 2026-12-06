@@ -18,11 +18,16 @@ public sealed class PermissionsController : ControllerBase
 {
     private readonly ApplicationDbContext _db;
     private readonly ControlPlaneNotifier _notifier;
+    private readonly HostCreditService _creditService;
 
-    public PermissionsController(ApplicationDbContext db, ControlPlaneNotifier notifier)
+    public PermissionsController(
+        ApplicationDbContext db,
+        ControlPlaneNotifier notifier,
+        HostCreditService creditService)
     {
         _db = db;
         _notifier = notifier;
+        _creditService = creditService;
     }
 
     [HttpGet]
@@ -170,6 +175,10 @@ public sealed class PermissionsController : ControllerBase
 
         foreach (var s in activeSessionsToRevoke)
         {
+            await _creditService.ReleaseLeonReservationAsync(
+                s.Id,
+                s.EndReason ?? "Permission revoked before connection",
+                cancellationToken);
             await _notifier.NotifySessionRevokedAsync(s.Id, s.EndReason ?? "Permission revoked", cancellationToken);
             await _notifier.NotifySessionUpdatedAsync(EntityMappers.ToDto(s), cancellationToken);
         }

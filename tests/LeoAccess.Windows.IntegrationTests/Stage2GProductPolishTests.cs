@@ -47,6 +47,8 @@ public sealed class Stage2GProductPolishTests
         public bool StoppedRunning { get; private set; }
         public bool RegistryWritten { get; private set; }
         public bool RegistryRemoved { get; private set; }
+        public bool DeepLinkRegistered { get; private set; }
+        public bool DeepLinkRemoved { get; private set; }
         public string? LaunchedExe { get; private set; }
         public List<string> CreatedShortcuts { get; } = new();
         public List<string> DeletedShortcuts { get; } = new();
@@ -88,6 +90,10 @@ public sealed class Stage2GProductPolishTests
             RegistryWritten = true;
 
         public void RemovePerUserUninstallRegistry() => RegistryRemoved = true;
+
+        public void RegisterDeepLinkProtocol(string controllerExePath) => DeepLinkRegistered = true;
+
+        public void RemoveDeepLinkProtocol() => DeepLinkRemoved = true;
 
         public bool LaunchProcess(string exePath, string arguments)
         {

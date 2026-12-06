@@ -44,6 +44,7 @@ public partial class MainWindow : Window
     private readonly RemoteVideoRenderer _videoRenderer;
 
     private Guid? _activeSessionId;
+    private DeviceDto? _activeRemoteHost;
     private bool _hasRenderedWebRtcFrame;
     private bool _hudVisible;
     private bool _remoteControlActive;
@@ -70,6 +71,7 @@ public partial class MainWindow : Window
     private readonly TaskCompletionSource<bool> _emailDesignerReadySignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private string? _registrationTrackingToken;
     private string _registrationRequestId = Guid.NewGuid().ToString("N");
+    private string? _pendingDeepLinkTarget;
     private string _registrationEmail = string.Empty;
     private int _registrationPollFailures;
     private DispatcherTimer? _emailChangePollTimer;
@@ -206,10 +208,10 @@ public partial class MainWindow : Window
         PermissionsList.ItemsSource = _adminVm.PermissionViews;
         PermissionUserCombo.ItemsSource = _adminVm.AllUsers;
         PermissionDeviceCombo.ItemsSource = _adminVm.AllDevices;
-        NetworkDevicesList.ItemsSource = _adminVm.FilteredNetworkDevices;
-        NetworkHistoryList.ItemsSource = _adminVm.FilteredNetworkHistory;
         OverviewInvitationsList.ItemsSource = _adminVm.FilteredInvitations;
         SelectedUserHostsList.ItemsSource = _adminVm.SelectedAccountHosts;
+        ControllerCreditHistoryList.ItemsSource = _adminVm.CreditTransactions;
+        SelectedAccountCreditHistoryList.ItemsSource = _adminVm.SelectedAccountCreditHistory;
 
         EvaluatePortableInstallPrompt();
 
@@ -221,6 +223,15 @@ public partial class MainWindow : Window
     private void WireSessionClientEvents()
     {
         _sessionClient.StatusMessage += msg => BeginUi(() => SetActivityStatus(AuditSecretRedactor.Sanitize(msg)));
+        _sessionClient.DeviceUpdated += dev => BeginUi(() =>
+        {
+            if (_activeRemoteHost is not null && dev.Id == _activeRemoteHost.Id)
+            {
+                _activeRemoteHost = dev;
+                ConnectionHostIpText.Text = $"Host IP: {dev.ObservedPublicIp ?? dev.ReportedPrivateIp ?? "-"}";
+                UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
+            }
+        });
         _sessionClient.SessionInvalidated += msg => BeginUi(() => _ = HandleSessionInvalidatedAsync(msg));
         _sessionClient.WebRtcFrameDecoded += frame => _videoRenderer.SubmitFrame(frame);
         _sessionClient.WebRtcDiagnosticsUpdated += snapshot => BeginUi(() => UpdateDiagnosticsHud(snapshot));
@@ -303,12 +314,51 @@ public partial class MainWindow : Window
         });
     }
 
+    internal void HandleDeepLinkTarget(string rawLink)
+    {
+        if (!DeepLinkService.TryParseTarget(rawLink, out var target))
+            return;
+
+        _pendingDeepLinkTarget = target;
+        if (!_adminVm.IsSignedIn)
+        {
+            SetActivityStatus("Sign in to continue to your LEO ACCESS account.");
+            return;
+        }
+
+        ApplyPendingDeepLinkTarget();
+    }
+
+    private void ApplyPendingDeepLinkTarget()
+    {
+        var target = _pendingDeepLinkTarget;
+        if (string.IsNullOrWhiteSpace(target) || !_adminVm.IsSignedIn)
+            return;
+
+        _pendingDeepLinkTarget = null;
+        var section = target switch
+        {
+            "wallet" => AdminNavSection.Overview,
+            "connections" => AdminNavSection.Sessions,
+            "hosts" => AdminNavSection.Devices,
+            "support" => _adminVm.IsAdmin ? AdminNavSection.Settings : AdminNavSection.Help,
+            _ => AdminNavSection.Profile
+        };
+        NavigateToSection(section);
+        SetActivityStatus("Opened the requested LEO ACCESS page.");
+    }
+
     internal void NavigateToSection(AdminNavSection section)
     {
         if (section == AdminNavSection.Invitations && !_adminVm.CanManageInvitations)
             section = AdminNavSection.Overview;
-        else if (section is AdminNavSection.Users or AdminNavSection.Network or AdminNavSection.EmailNotifications or AdminNavSection.EmailConfiguration && !_adminVm.IsAdmin)
+        else if (section == AdminNavSection.Help && _adminVm.IsAdmin)
+            section = AdminNavSection.Settings;
+        else if (section is AdminNavSection.Users or AdminNavSection.EmailNotifications or AdminNavSection.EmailConfiguration && !_adminVm.IsAdmin)
             section = AdminNavSection.Overview;
+
+        if (section != AdminNavSection.LeoAccess && _activeSessionId is not null)
+            DisconnectSessionButton_Click(this, new RoutedEventArgs());
 
         _adminVm.CurrentSection = section;
 
@@ -325,7 +375,6 @@ public partial class MainWindow : Window
         SessionsView.Visibility = section == AdminNavSection.Sessions ? Visibility.Visible : Visibility.Collapsed;
         UsersView.Visibility = section == AdminNavSection.Users ? Visibility.Visible : Visibility.Collapsed;
         PermissionsView.Visibility = section == AdminNavSection.Permissions ? Visibility.Visible : Visibility.Collapsed;
-        NetworkView.Visibility = section == AdminNavSection.Network ? Visibility.Visible : Visibility.Collapsed;
         EmailNotificationsView.Visibility = section == AdminNavSection.EmailNotifications ? Visibility.Visible : Visibility.Collapsed;
         EmailConfigurationView.Visibility = section == AdminNavSection.EmailConfiguration ? Visibility.Visible : Visibility.Collapsed;
         SettingsView.Visibility = section == AdminNavSection.Settings ? Visibility.Visible : Visibility.Collapsed;
@@ -339,14 +388,11 @@ public partial class MainWindow : Window
         HighlightNavButton(NavSessionsButton, section == AdminNavSection.Sessions);
         HighlightNavButton(NavUsersButton, section == AdminNavSection.Users);
         HighlightNavButton(NavPermissionsButton, section == AdminNavSection.Permissions);
-        HighlightNavButton(NavNetworkButton, section == AdminNavSection.Network);
         HighlightNavButton(NavSettingsButton, section is AdminNavSection.Settings or AdminNavSection.Profile or AdminNavSection.EmailConfiguration);
         HighlightNavButton(NavHelpButton, section == AdminNavSection.Help);
 
         if (section == AdminNavSection.Help)
             HelpDiagnosticsOutputBox.Text = _adminVm.BuildRedactedDiagnosticsReport(GetCurrentAppVersion());
-        else if (section == AdminNavSection.Network && _adminVm.IsAdmin)
-            _ = _adminVm.RefreshNetworkDiagnosticsAsync();
         else if (section == AdminNavSection.EmailNotifications && _adminVm.IsAdmin)
             _ = LoadEmailNotificationsSectionAsync();
         else if (section == AdminNavSection.EmailConfiguration && _adminVm.IsAdmin)
@@ -482,13 +528,14 @@ public partial class MainWindow : Window
         ProfileSummaryNameText.Text = string.IsNullOrWhiteSpace(username)
             ? "-"
             : AccountIdentity.DisplayUsername(username);
-        ProfileSummaryEmailText.Text = string.IsNullOrWhiteSpace(email) ? "-" : email;
+        ProfileSummaryEmailText.Text = string.IsNullOrWhiteSpace(email) ? "-" : AccountIdentity.DisplayEmail(email);
         ProfileSummaryRoleText.Text = string.IsNullOrWhiteSpace(role) ? "Signed Out" : $"Role: {role}";
         ProfileRoleReadOnlyBox.Text = role;
         if (ProfileUsernameBox is not null
-            && (string.IsNullOrWhiteSpace(ProfileUsernameBox.Text) || ProfileUsernameBox.Text != username))
+            && (string.IsNullOrWhiteSpace(ProfileUsernameBox.Text)
+                || !string.Equals(ProfileUsernameBox.Text, username, StringComparison.OrdinalIgnoreCase)))
         {
-            ProfileUsernameBox.Text = username;
+            ProfileUsernameBox.Text = AccountIdentity.DisplayUsername(username);
         }
     }
 
@@ -500,6 +547,8 @@ public partial class MainWindow : Window
 
         AuthShellGrid.Visibility = isSignedIn ? Visibility.Collapsed : Visibility.Visible;
         AuthenticatedShellGrid.Visibility = isSignedIn ? Visibility.Visible : Visibility.Collapsed;
+        if (isSignedIn && _pendingDeepLinkTarget is not null)
+            Dispatcher.BeginInvoke(ApplyPendingDeepLinkTarget, System.Windows.Threading.DispatcherPriority.Background);
 
         Title = isSignedIn
             ? (isAdmin ? "Leo Access — Administrator Console" : "Leo Access — User Workspace")
@@ -531,7 +580,8 @@ public partial class MainWindow : Window
 
         NavInvitationsButton.Visibility = canInvite ? Visibility.Visible : Visibility.Collapsed;
         NavUsersButton.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
-        NavNetworkButton.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
+        NavHelpButton.Visibility = isAdmin ? Visibility.Collapsed : Visibility.Visible;
+        AdminDiagnosticsCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         ServerMigrationCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         if (isAdmin && _adminVm.ServerMigrationStatus is { } mig)
         {
@@ -547,10 +597,10 @@ public partial class MainWindow : Window
         HostCreditBadgeBorder.Visibility = showControllerCredits ? Visibility.Visible : Visibility.Collapsed;
         HostCreditBadgeText.Text = _adminVm.HostCreditBalanceSummary;
         ControllerCreditWalletCard.Visibility = showControllerCredits ? Visibility.Visible : Visibility.Collapsed;
-        ControllerWalletBalanceText.Text = $"Wallet Balance: \u264C {_adminVm.HostCreditBalance}";
+        ControllerWalletBalanceText.Text = $"Leon Balance: \u264C {_adminVm.HostCreditBalance}";
         ControllerWalletHintText.Text = _adminVm.HasExhaustedHostCredits
-            ? "Your wallet balance is zero. Contact your Administrator to add funds."
-            : "Your balance is authoritative server-side data. 1 credit is deducted only after a qualifying remote connection is established.";
+            ? "Your Leon balance is zero. Use Top Up to request more from your Administrator."
+            : "Your balance is authoritative server-side data. 1 Leon is deducted only after a qualifying remote connection is established.";
         InviteZeroCreditBanner.Visibility = _adminVm.HasExhaustedHostCredits ? Visibility.Visible : Visibility.Collapsed;
         GenerateInvitationButton.IsEnabled = canInvite && !_adminVm.HasExhaustedHostCredits;
         if (InviteAutoApproveCheck is not null)
@@ -635,7 +685,7 @@ public partial class MainWindow : Window
 
         AccountSecurityStatusText.Text = !isSignedIn
             ? "Not signed in. Enter your email address and password to continue."
-            : $"Signed in as {_sessionClient.SignedInEmail} ({_sessionClient.SignedInRole}).";
+            : $"Signed in as {AccountIdentity.DisplayEmail(_sessionClient.SignedInEmail)} ({_sessionClient.SignedInRole}).";
         NavSignOutButton.IsEnabled = isSignedIn;
 
         GeneratedInviteLinkBox.Text = _adminVm.LatestInvitationLink;
@@ -1071,7 +1121,7 @@ public partial class MainWindow : Window
         NavSignOutButton.IsEnabled = true;
         RefreshAllButton.IsEnabled = true;
         ConnectUnattendedButton.IsEnabled = true;
-        ConfigStatusText.Text = $"Signed in as {_sessionClient.SignedInEmail}";
+        ConfigStatusText.Text = $"Signed in as {AccountIdentity.DisplayEmail(_sessionClient.SignedInEmail)}";
         AuthActivationPanel.Visibility = Visibility.Collapsed;
         _adminVm.NotifyAuthChanged();
         await _adminVm.RefreshAllAsync();
@@ -1097,7 +1147,7 @@ public partial class MainWindow : Window
                 NavSignOutButton.IsEnabled = true;
                 RefreshAllButton.IsEnabled = true;
                 ConnectUnattendedButton.IsEnabled = true;
-                ConfigStatusText.Text = $"Signed in as {_sessionClient.SignedInEmail}";
+                ConfigStatusText.Text = $"Signed in as {AccountIdentity.DisplayEmail(_sessionClient.SignedInEmail)}";
                 _adminVm.NotifyAuthChanged();
                 await _adminVm.RefreshAllAsync();
                 SyncProfileFields();
@@ -1153,7 +1203,7 @@ public partial class MainWindow : Window
             NavSignOutButton.IsEnabled = true;
             RefreshAllButton.IsEnabled = true;
             ConnectUnattendedButton.IsEnabled = true;
-            ConfigStatusText.Text = $"Signed in as {_sessionClient.SignedInEmail}";
+            ConfigStatusText.Text = $"Signed in as {AccountIdentity.DisplayEmail(_sessionClient.SignedInEmail)}";
             _adminVm.NotifyAuthChanged();
             await _adminVm.RefreshAllAsync();
             SyncProfileFields();
@@ -1425,7 +1475,8 @@ public partial class MainWindow : Window
 
     private void HomeAddComputerButton_Click(object sender, RoutedEventArgs e) => QuickInviteButton_Click(sender, e);
 
-    private void HomeHelpButton_Click(object sender, RoutedEventArgs e) => NavigateToSection(AdminNavSection.Help);
+    private void HomeHelpButton_Click(object sender, RoutedEventArgs e) =>
+        NavigateToSection(_adminVm.IsAdmin ? AdminNavSection.Settings : AdminNavSection.Help);
 
     private async void BannerApprovePendingButton_Click(object sender, RoutedEventArgs e)
     {
@@ -1744,9 +1795,6 @@ public partial class MainWindow : Window
                         ? message.GetString()
                         : "The visual email designer reported an error.");
                     break;
-                case "pickImage":
-                    await UploadEmailDesignerImageAsync();
-                    break;
             }
         }
         catch (Exception ex)
@@ -1823,52 +1871,6 @@ public partial class MainWindow : Window
             : $"<style>{css}</style>{html}";
         return (body, project);
     }
-
-    private async Task UploadEmailDesignerImageAsync()
-    {
-        if (_selectedEmailTemplate is null)
-            return;
-
-        var open = new Microsoft.Win32.OpenFileDialog
-        {
-            Title = "Choose an email image",
-            Filter = "Images (*.png;*.jpg;*.jpeg;*.webp)|*.png;*.jpg;*.jpeg;*.webp"
-        };
-        if (open.ShowDialog(this) != true)
-            return;
-
-        var info = new FileInfo(open.FileName);
-        if (info.Length > 3 * 1024 * 1024)
-        {
-            ShowTemporaryGlobalError("Email images must be 3 MB or smaller.");
-            return;
-        }
-
-        var contentType = Path.GetExtension(open.FileName).ToLowerInvariant() switch
-        {
-            ".png" => "image/png",
-            ".webp" => "image/webp",
-            _ => "image/jpeg"
-        };
-        try
-        {
-            var url = await _sessionClient.UploadEmailTemplateAssetAsync(
-                _selectedEmailTemplate.Key,
-                open.FileName,
-                contentType,
-                await File.ReadAllBytesAsync(open.FileName),
-                CancellationToken.None);
-            if (_emailDesignerReady)
-                await EmailDesignerWebView.ExecuteScriptAsync($"insertImage({JsonSerializer.Serialize(url)});");
-        }
-        catch (Exception ex)
-        {
-            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
-        }
-    }
-
-    private async void EmailDesignerUploadImageButton_Click(object sender, RoutedEventArgs e)
-        => await UploadEmailDesignerImageAsync();
 
     private async void EmailDesignerReloadButton_Click(object sender, RoutedEventArgs e)
     {
@@ -2499,6 +2501,61 @@ public partial class MainWindow : Window
         return names.Count == 0 ? "None" : string.Join(", ", names);
     }
 
+    private async void DeviceActionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (DeviceActionCombo.SelectedItem is not ComboBoxItem item || item.Content is not string action)
+            return;
+
+        DeviceActionCombo.SelectedIndex = -1;
+        if (DevicesList.SelectedItem is not DeviceDto device)
+        {
+            SetActivityStatus("Select a computer first.");
+            return;
+        }
+
+        try
+        {
+            switch (action)
+            {
+                case "Connect":
+                    await StartRemoteSessionAsync(device);
+                    break;
+                case "Rename":
+                    var prompt = new TextPromptDialog(
+                        "Rename Host",
+                        "Choose a clear name for this Windows computer.",
+                        "Computer name",
+                        defaultValue: device.DisplayName)
+                    {
+                        Owner = this
+                    };
+                    if (prompt.ShowDialog() != true)
+                        return;
+                    await _adminVm.RenameDeviceAsync(device.Id, prompt.Value);
+                    await _adminVm.RefreshAllAsync();
+                    break;
+                case "Delete Host":
+                    if (!_confirmationService.Confirm(
+                            "Delete Host",
+                            $"Delete {device.DisplayName}?\n\nThis permanently removes the host from LEO ACCESS and ends any active connection. The host computer and its files will not be deleted. This action cannot be undone.",
+                            isDestructive: true))
+                        return;
+                    await _adminVm.RevokeDeviceAsync(device.Id, confirm: false);
+                    await _adminVm.RefreshAllAsync();
+                    SetActivityStatus($"Host '{device.DisplayName}' deleted.");
+                    break;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            SetActivityStatus($"{action} cancelled.");
+        }
+        catch (Exception ex)
+        {
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
+    }
+
     private async void DeviceConnectButton_Click(object sender, RoutedEventArgs e)
     {
         if (DevicesList.SelectedItem is not DeviceDto selected)
@@ -2622,6 +2679,71 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void WakeRemoteHostButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeRemoteHost is not { } host)
+            return;
+        if (!host.ConsentedPermissions.HasFlag(DevicePermission.WakeOnLan))
+        {
+            ActivityStatusText.Text = "Wake-on-LAN is not granted for this Host.";
+            return;
+        }
+
+        try
+        {
+            WakeRemoteHostButton.IsEnabled = false;
+            var result = await _adminVm.WakeDeviceAndWaitAsync(host.Id);
+            ActivityStatusText.Text = result.IsOnline
+                ? $"Wake successful for {host.DisplayName}: {result.Message}"
+                : $"Wake packets sent ({result.Sent}), but the Host is still offline. {result.Message}";
+        }
+        catch (Exception ex)
+        {
+            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+        finally
+        {
+            WakeRemoteHostButton.IsEnabled = true;
+        }
+    }
+
+    private async void UnlockRemoteHostButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeRemoteHost is not { } host)
+            return;
+        if (!IsDeviceLive(host))
+        {
+            ActivityStatusText.Text = "The Host must be online to unlock its Windows session.";
+            return;
+        }
+        if (!host.ConsentedPermissions.HasFlag(DevicePermission.RemoteUnlock))
+        {
+            ActivityStatusText.Text = "Remote unlock is not granted for this Host.";
+            return;
+        }
+
+        try
+        {
+            UnlockRemoteHostButton.IsEnabled = false;
+            var result = await _adminVm.UnlockHostAsync(host.Id);
+            ActivityStatusText.Text = result.Success
+                ? $"Host confirmed: {result.Message}"
+                : $"Unlock failed on the Host: {result.Message}";
+        }
+        catch (OperationCanceledException)
+        {
+            ActivityStatusText.Text = "Remote unlock cancelled.";
+        }
+        catch (Exception ex)
+        {
+            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+        finally
+        {
+            UnlockRemoteHostButton.IsEnabled = true;
+        }
+    }
+
     private async void WakeHostButton_Click(object sender, RoutedEventArgs e)
     {
         if (DevicesList.SelectedItem is not DeviceDto d)
@@ -2635,10 +2757,10 @@ public partial class MainWindow : Window
 
         try
         {
-            var sent = await _adminVm.WakeDeviceAsync(d.Id);
-            ActivityStatusText.Text = sent > 0
-                ? $"Wake-on-LAN packets sent to {d.DisplayName} ({sent})."
-                : "No wake packets could be dispatched (check the Host's MAC address and network).";
+            var result = await _adminVm.WakeDeviceAndWaitAsync(d.Id);
+            ActivityStatusText.Text = result.IsOnline
+                ? $"Wake successful for {d.DisplayName}: {result.Message}"
+                : $"Wake request sent to {d.DisplayName} ({result.Sent} packet(s)), but the Host is still offline. {result.Message}";
         }
         catch (Exception ex)
         {
@@ -2795,7 +2917,10 @@ public partial class MainWindow : Window
         try
         {
             UnlockHostButton.IsEnabled = false;
-            await _adminVm.UnlockHostAsync(d.Id);
+            var result = await _adminVm.UnlockHostAsync(d.Id);
+            ActivityStatusText.Text = result.Success
+                ? $"Host confirmed: {result.Message}"
+                : $"Unlock failed on the Host: {result.Message}";
         }
         catch (Exception ex)
         {
@@ -3303,6 +3428,12 @@ public partial class MainWindow : Window
             _adminVm.UserRoleFilter = text;
     }
 
+    private void UserStatusFilterChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_adminVm is not null && UserStatusFilterCombo?.SelectedItem is ComboBoxItem item && item.Content is string text)
+            _adminVm.UserStatusFilter = text;
+    }
+
     private async void UsersList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (UsersList.SelectedItem is not UserDto u)
@@ -3313,6 +3444,7 @@ public partial class MainWindow : Window
             _adminVm.SelectedAccountCreditHistory.Clear();
             SelectedUserHostsList.ItemsSource = null;
             SelectedHostDetailsText.Text = "Select a Host to inspect its details.";
+            AccountCreditHistoryCard.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -3320,34 +3452,51 @@ public partial class MainWindow : Window
         AccountsEmptyText.Visibility = Visibility.Collapsed;
         UserActionStatusText.Text = string.Empty;
         _pendingFundingIdempotencyKey = null;
-        FundAmountBox.Text = "5";
-        EditUserRoleCombo.SelectedIndex = AppRoles.IsAdministrator(u.Role) ? 1 : 0;
+        FundAmountBox.Text = "1";
 
         AccountUsernameText.Text = AccountIdentity.DisplayUsername(u.Username);
-        AccountEmailText.Text = u.Email;
+        AccountEmailText.Text = u.EmailDisplay;
         AccountIdText.Text = u.Id.ToString();
-        AccountRoleText.Text = u.Role;
+        AccountRoleText.Text = u.RoleDisplay;
         AccountMemberSinceText.Text = u.CreatedAt.LocalDateTime.ToString("g");
         AccountLastOnlineText.Text = "Last online: loading...";
         AccountEmailVerifiedText.Text = u.EmailVerified ? "Email verified" : "Email verification pending";
+        AccountLastKnownIpText.Text = $"IP: {u.LastKnownIpDisplay}";
         AccountLeonBalanceText.Text = $"\u264C {u.HostCreditBalance}";
+        var administratorAccount = AppRoles.IsAdministrator(u.Role);
+        AccountWalletCard.Visibility = administratorAccount ? Visibility.Collapsed : Visibility.Visible;
+        AccountCreditHistoryCard.Visibility = administratorAccount ? Visibility.Collapsed : Visibility.Visible;
 
         var suspended = u.IsDisabled;
         AccountStatusText.Text = suspended ? "SUSPENDED" : "ACTIVE";
         AccountStatusBadge.Background = (Brush)FindResource(suspended ? "DangerBgBrush" : "SuccessBgBrush");
         AccountStatusBadge.BorderBrush = (Brush)FindResource(suspended ? "DangerBorderBrush" : "SuccessBorderBrush");
         AccountStatusText.Foreground = (Brush)FindResource(suspended ? "DangerBrush" : "SuccessBrush");
+
+        var administratorTarget = AppRoles.IsAdministrator(u.Role);
+        var canManageTarget = !administratorTarget || _adminVm.IsPrimaryAdministrator;
         SuspendAccountButton.Visibility = suspended ? Visibility.Collapsed : Visibility.Visible;
+        SuspendAccountButton.IsEnabled = canManageTarget && !u.IsPrimaryAdministrator;
         RestoreAccountButton.Visibility = suspended ? Visibility.Visible : Visibility.Collapsed;
+        RestoreAccountButton.IsEnabled = canManageTarget;
+        DeleteUserButton.IsEnabled = canManageTarget && !u.IsPrimaryAdministrator;
+        ToggleAdminRoleButton.Visibility = _adminVm.IsPrimaryAdministrator && !u.IsPrimaryAdministrator
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        ToggleAdminRoleButton.Content = administratorTarget ? "Remove Administrator" : "Make Administrator";
 
         try
         {
             var detail = await _adminVm.LoadControllerAccountDetailsAsync(u.Id);
             var acct = detail.Account;
             AccountUsernameText.Text = AccountIdentity.DisplayUsername(acct.Username);
-            AccountEmailText.Text = acct.Email;
-            AccountRoleText.Text = acct.Role;
+            AccountEmailText.Text = acct.EmailDisplay;
+            AccountRoleText.Text = acct.RoleDisplay;
+            AccountLastKnownIpText.Text = $"IP: {acct.LastKnownIpDisplay}";
             AccountLeonBalanceText.Text = $"\u264C {acct.HostCreditBalance}";
+            var accountIsAdmin = AppRoles.IsAdministrator(acct.Role);
+            AccountWalletCard.Visibility = accountIsAdmin ? Visibility.Collapsed : Visibility.Visible;
+            AccountCreditHistoryCard.Visibility = accountIsAdmin ? Visibility.Collapsed : Visibility.Visible;
             AccountLastOnlineText.Text = detail.IsOnline
                 ? "Online now"
                 : $"Last online: {(detail.LastOnlineAt?.LocalDateTime.ToString("g") ?? "Never observed")}";
@@ -3374,7 +3523,7 @@ public partial class MainWindow : Window
             return;
         if (!_confirmationService.Confirm(
                 "Suspend Account",
-                $"Suspend {AccountIdentity.DisplayUsername(u.Username)} ({u.Email})?\n\nThe account will no longer be able to sign in or start new sessions. Existing sessions are revoked. Financial and audit records are retained.",
+                $"Suspend {AccountIdentity.DisplayUsername(u.Username)} ({u.EmailDisplay})?\n\nThe account will no longer be able to sign in or start new sessions. Existing sessions are revoked. Financial and audit records are retained.",
                 isDestructive: true))
             return;
 
@@ -3400,7 +3549,7 @@ public partial class MainWindow : Window
             return;
         if (!_confirmationService.Confirm(
                 "Restore Account",
-                $"Restore {AccountIdentity.DisplayUsername(u.Username)} ({u.Email})?\n\nThe account will be able to sign in and connect again.",
+                $"Restore {AccountIdentity.DisplayUsername(u.Username)} ({u.EmailDisplay})?\n\nThe account will be able to sign in and connect again.",
                 isDestructive: false))
             return;
 
@@ -3444,7 +3593,7 @@ public partial class MainWindow : Window
 
         SelectedHostDetailsText.Text =
             $"Computer       : {host.DisplayName}\n" +
-            $"Status         : {host.Status}\n" +
+            $"State          : {host.HostStateDisplay}\n" +
             $"Operating Sys. : {host.OperatingSystem}\n" +
             $"Owner          : {host.OwnerEmail}\n" +
             $"Public IP      : {host.ObservedPublicIp ?? "-"}\n" +
@@ -3452,27 +3601,27 @@ public partial class MainWindow : Window
             $"Consent Ceiling: {host.ConsentedPermissions}";
     }
 
-    private async void UpdateUserRoleButton_Click(object sender, RoutedEventArgs e)
+    private async void ToggleAdminRoleButton_Click(object sender, RoutedEventArgs e)
     {
-        if (UsersList.SelectedItem is not UserDto u)
+        if (UsersList.SelectedItem is not UserDto u || !_adminVm.IsPrimaryAdministrator || u.IsPrimaryAdministrator)
             return;
-        var role = (EditUserRoleCombo.SelectedItem as ComboBoxItem)?.Content as string ?? AppRoles.User;
-        if (string.Equals(u.Role, role, StringComparison.OrdinalIgnoreCase))
-        {
-            UserActionStatusText.Text = "The account already has that role.";
-            return;
-        }
 
+        var administrator = AppRoles.IsAdministrator(u.Role);
+        var targetRole = administrator ? AppRoles.User : AppRoles.Administrator;
         if (!_confirmationService.Confirm(
-                "Update Account Role",
-                $"Change {AccountIdentity.DisplayUsername(u.Username)} ({u.Email}) from {u.Role} to {role}?\n\nActive sessions are rotated and the account receives a notification email.",
-                isDestructive: AppRoles.IsAdministrator(u.Role)))
+                administrator ? "Remove Administrator" : "Make Administrator",
+                administrator
+                    ? $"Remove Administrator access from {AccountIdentity.DisplayUsername(u.Username)} ({u.EmailDisplay})?"
+                    : $"Make {AccountIdentity.DisplayUsername(u.Username)} ({u.EmailDisplay}) an Administrator?\n\nOnly the protected primary Administrator can manage Administrator roles.",
+                isDestructive: administrator))
             return;
 
         try
         {
-            var updated = await _adminVm.ChangeUserRoleAsync(u.Id, role);
-            UserActionStatusText.Text = $"Role updated to {updated.Role}. A notification email was queued.";
+            await _adminVm.ChangeUserRoleAsync(u.Id, targetRole);
+            UserActionStatusText.Text = administrator
+                ? "Administrator access removed."
+                : "Administrator access granted.";
             await RefreshSelectedAccountAsync(u.Id);
         }
         catch (OperationCanceledException)
@@ -3492,7 +3641,7 @@ public partial class MainWindow : Window
 
         if (!_confirmationService.Confirm(
                 "Delete Account",
-                $"Permanently delete {AccountIdentity.DisplayUsername(u.Username)} ({u.Email})?\nAccount ID: {u.Id}\n\nAccess, sessions, and owned Host access will be revoked. Financial and audit records are retained.",
+                $"Permanently delete {AccountIdentity.DisplayUsername(u.Username)} ({u.EmailDisplay})?\nAccount ID: {u.Id}\n\nAccess, sessions, and owned Host access will be revoked. Financial and audit records are retained.",
                 isDestructive: true))
             return;
 
@@ -3569,36 +3718,6 @@ public partial class MainWindow : Window
             key,
             "activation key",
             "ACT_****");
-    }
-
-    private async void RefreshNetworkButton_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            await _adminVm.RefreshNetworkDiagnosticsAsync();
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
-        }
-    }
-
-    private async void PurgeNetworkHistoryButton_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            await _adminVm.PurgeNetworkHistoryAsync();
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
-        }
-    }
-
-    private void NetworkSearchBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_adminVm is not null)
-            _adminVm.NetworkSearchText = NetworkSearchBox.Text;
     }
 
     private void PermissionsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -3702,7 +3821,9 @@ public partial class MainWindow : Window
 
     private async void ConnectUnattendedButton_Click(object sender, RoutedEventArgs e)
     {
-        var selected = DevicesList.SelectedItem as DeviceDto ?? OverviewOnlineDevicesList.SelectedItem as DeviceDto;
+        var selected = DevicesList.SelectedItem as DeviceDto
+            ?? OverviewOnlineDevicesList.SelectedItem as DeviceDto
+            ?? _activeRemoteHost;
         if (selected is null)
         {
             ActivityStatusText.Text = "Select an authorised online device from Devices or Overview first.";
@@ -3717,6 +3838,10 @@ public partial class MainWindow : Window
         try
         {
             _activeHostDisplayName = selected.DisplayName;
+            _activeRemoteHost = selected;
+            ConnectionHostIpText.Text = $"Host IP: {selected.ObservedPublicIp ?? selected.ReportedPrivateIp ?? "-"}";
+            CameraPanelOverlay.Visibility = Visibility.Collapsed;
+            ToggleCameraButton.Content = "Camera: Closed";
             NavigateToSection(AdminNavSection.LeoAccess);
             _hasRenderedWebRtcFrame = false;
             _videoRenderer.ClearSession();
@@ -3956,7 +4081,7 @@ public partial class MainWindow : Window
         try
         {
             await _sessionClient.ReportRemoteControlStateAsync(sid, controlActive: true, _remoteAudioEnabled);
-            ActivityStatusText.Text = "Remote control ACTIVE. Press Ctrl+Alt+Pause or click STOP CONTROL to release.";
+            ActivityStatusText.Text = "Remote input ACTIVE. Press Ctrl+Alt+Pause or click Stop Input to release.";
         }
         catch (Exception ex)
         {
@@ -3967,7 +4092,152 @@ public partial class MainWindow : Window
     }
 
     private async void StopControlNowButton_Click(object sender, RoutedEventArgs e) =>
-        await StopRemoteControlAsync(sendReleaseAll: true, "Immediate STOP CONTROL activated");
+        await StopRemoteControlAsync(sendReleaseAll: true, "Immediate Stop Input activated");
+
+    private async void ToggleCameraButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeRemoteHost is null)
+        {
+            ActivityStatusText.Text = "Select and connect to a Host first.";
+            return;
+        }
+
+        if (CameraPanelOverlay.Visibility == Visibility.Visible)
+        {
+            CameraPanelOverlay.Visibility = Visibility.Collapsed;
+            ToggleCameraButton.Content = "Camera: Closed";
+            return;
+        }
+
+        CameraPanelOverlay.Visibility = Visibility.Visible;
+        ToggleCameraButton.Content = "Camera: Open";
+        CameraPanelStatusText.Text = "Loading the latest stored photo...";
+        await LoadLatestCameraPanelAsync();
+    }
+
+    private void CameraPanelCloseButton_Click(object sender, RoutedEventArgs e)
+    {
+        CameraPanelOverlay.Visibility = Visibility.Collapsed;
+        ToggleCameraButton.Content = "Camera: Closed";
+    }
+
+    private async Task LoadLatestCameraPanelAsync()
+    {
+        if (_activeRemoteHost is not { } host)
+            return;
+
+        try
+        {
+            var bytes = await _adminVm.GetLatestCameraSnapshotAsync(host.Id);
+            ShowCameraPanelImage(bytes);
+            CameraPanelStatusText.Text = "Latest stored photo. Take Photo for a fresh capture.";
+        }
+        catch
+        {
+            CameraPanelImage.Source = null;
+            CameraPanelStatusText.Text = "No photo stored yet. Take Photo to request a fresh capture.";
+        }
+    }
+
+    private void ShowCameraPanelImage(byte[] bytes)
+    {
+        using var stream = new MemoryStream(bytes);
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        image.StreamSource = stream;
+        image.EndInit();
+        image.Freeze();
+        CameraPanelImage.Source = image;
+    }
+
+    private async void CameraPanelPhotoButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeRemoteHost is not { } host)
+            return;
+        if (!IsDeviceLive(host))
+        {
+            CameraPanelStatusText.Text = "The Host must be online to capture a fresh photo.";
+            return;
+        }
+        if (!host.ConsentedPermissions.HasFlag(DevicePermission.CameraAccess))
+        {
+            CameraPanelStatusText.Text = "CameraAccess is not granted for this Host.";
+            return;
+        }
+
+        CameraPanelPhotoButton.IsEnabled = false;
+        try
+        {
+            await _adminVm.RequestCameraSnapshotAsync(host.Id);
+            var bytes = await _adminVm.GetLatestCameraSnapshotAsync(host.Id);
+            ShowCameraPanelImage(bytes);
+            CameraPanelStatusText.Text = $"Fresh photo captured ({bytes.Length / 1024} KB).";
+        }
+        catch (Exception ex)
+        {
+            CameraPanelStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+        finally
+        {
+            CameraPanelPhotoButton.IsEnabled = true;
+        }
+    }
+
+    private async void CameraPanelVideoButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeRemoteHost is not { } host)
+            return;
+        if (!IsDeviceLive(host))
+        {
+            CameraPanelStatusText.Text = "The Host must be online to record a clip.";
+            return;
+        }
+        if (!host.ConsentedPermissions.HasFlag(DevicePermission.CameraAccess))
+        {
+            CameraPanelStatusText.Text = "CameraAccess is not granted for this Host.";
+            return;
+        }
+
+        CameraPanelVideoButton.IsEnabled = false;
+        try
+        {
+            CameraPanelStatusText.Text = "Recording a 10-second clip on the Host...";
+            await _adminVm.RecordCameraClipAsync(host.Id, 10);
+            await OpenLatestCameraVideoAsync(host.Id);
+            CameraPanelStatusText.Text = "Camera clip recorded, downloaded and opened.";
+        }
+        catch (Exception ex)
+        {
+            CameraPanelStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+        finally
+        {
+            CameraPanelVideoButton.IsEnabled = true;
+        }
+    }
+
+    private async void CameraPanelOpenVideoButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeRemoteHost is not { } host)
+            return;
+        try
+        {
+            await OpenLatestCameraVideoAsync(host.Id);
+        }
+        catch (Exception ex)
+        {
+            CameraPanelStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+    }
+
+    private async Task OpenLatestCameraVideoAsync(Guid hostId)
+    {
+        var bytes = await _adminVm.GetLatestCameraVideoAsync(hostId);
+        var path = Path.Combine(Path.GetTempPath(), $"leoaccess-camera-{hostId:N}.mp4");
+        await File.WriteAllBytesAsync(path, bytes);
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+    }
 
     private async void ToggleAudioButton_Click(object sender, RoutedEventArgs e)
     {
@@ -4043,10 +4313,23 @@ public partial class MainWindow : Window
         var canAudio = isConnected && perms.HasFlag(DevicePermission.AudioAccess);
 
         ToggleControlButton.IsEnabled = canControl;
-        ToggleControlButton.Content = _remoteControlActive ? "Stop Control" : "Start Control";
+        ToggleControlButton.Content = _remoteControlActive ? "Stop Input" : "Start Input";
         StopControlNowButton.IsEnabled = _remoteControlActive;
         ToggleAudioButton.IsEnabled = canAudio;
         ToggleAudioButton.Content = !canAudio ? "Audio: Blocked" : (_remoteAudioEnabled ? "Audio: On" : "Audio: Off");
+        var canCamera = isConnected && perms.HasFlag(DevicePermission.CameraAccess);
+        ToggleCameraButton.IsEnabled = canCamera;
+        if (!canCamera)
+        {
+            CameraPanelOverlay.Visibility = Visibility.Collapsed;
+            ToggleCameraButton.Content = "Camera: Closed";
+        }
+        WakeRemoteHostButton.IsEnabled = _activeRemoteHost is { } wakeHost
+            && wakeHost.ConsentedPermissions.HasFlag(DevicePermission.WakeOnLan)
+            && wakeHost.Status is DeviceStatus.Offline or DeviceStatus.Sleeping or DeviceStatus.Unreachable;
+        UnlockRemoteHostButton.IsEnabled = _activeRemoteHost is { } unlockHost
+            && IsDeviceLive(unlockHost)
+            && unlockHost.ConsentedPermissions.HasFlag(DevicePermission.RemoteUnlock);
         RemoteControlWarningBanner.Visibility = _remoteControlActive ? Visibility.Visible : Visibility.Collapsed;
 
         RefreshPermissionAudioStatusBar();
@@ -4246,15 +4529,87 @@ public partial class MainWindow : Window
             _ => RemoteMouseButton.None
         };
 
+    private (string Username, string UserId, string Email) GetMailIdentity()
+    {
+        var username = AccountIdentity.DisplayUsername(
+            _sessionClient.SignedInUsername
+            ?? _sessionClient.SignedInDisplayName
+            ?? _sessionClient.SignedInEmail
+            ?? "USER");
+        var userId = _sessionClient.SignedInUserId?.ToString() ?? "Unknown";
+        var email = AccountIdentity.DisplayEmail(_sessionClient.SignedInEmail) ?? "Unknown";
+        return (username, userId, email);
+    }
+
+    private void OpenSupportMailto(string subject, string body)
+    {
+        var url = $"mailto:Leoaccess.online@gmail.com?subject={Uri.EscapeDataString(subject)}&body={Uri.EscapeDataString(body)}";
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
+            SetActivityStatus("Email request opened in your default mail application.");
+        }
+        catch (Exception ex)
+        {
+            ShowTemporaryGlobalError($"Could not open the email application: {ex.Message}. Use Copy Email instead.");
+        }
+    }
+
+    private void CopySupportEmail(string subject, string body)
+    {
+        var text = $"To: Leoaccess.online@gmail.com{Environment.NewLine}Subject: {subject}{Environment.NewLine}{Environment.NewLine}{body}";
+        _clipboardService.SetText(text);
+        SetActivityStatus("Email details copied to the clipboard.");
+    }
+
     private void FundWalletButton_Click(object sender, RoutedEventArgs e)
     {
-        MessageBox.Show(
-            this,
-            "To add funds to your LEO ACCESS wallet, please contact your Administrator.",
-            "Fund Wallet",
-            MessageBoxButton.OK,
-            MessageBoxImage.Information);
-        SetActivityStatus("Fund Wallet: contact your Administrator to add Leon.");
+        var identity = GetMailIdentity();
+        var subject = $"{identity.Username} Requests Funding";
+        var body =
+            $"Username: {identity.Username}{Environment.NewLine}" +
+            $"User ID: {identity.UserId}{Environment.NewLine}" +
+            $"Account email: {identity.Email}{Environment.NewLine}{Environment.NewLine}" +
+            $"Requested Leon amount: {Environment.NewLine}{Environment.NewLine}" +
+            "Additional notes:";
+        OpenSupportMailto(subject, body);
+    }
+
+    private void CopyTopUpEmailButton_Click(object sender, RoutedEventArgs e)
+    {
+        var identity = GetMailIdentity();
+        var subject = $"{identity.Username} Requests Funding";
+        var body =
+            $"Username: {identity.Username}{Environment.NewLine}" +
+            $"User ID: {identity.UserId}{Environment.NewLine}" +
+            $"Account email: {identity.Email}{Environment.NewLine}{Environment.NewLine}" +
+            $"Requested Leon amount: {Environment.NewLine}{Environment.NewLine}" +
+            "Additional notes:";
+        CopySupportEmail(subject, body);
+    }
+
+    private void ContactAdminButton_Click(object sender, RoutedEventArgs e)
+    {
+        var identity = GetMailIdentity();
+        var subject = $"Need Admin Support \u2013 {identity.Username}";
+        var body =
+            $"Username: {identity.Username}{Environment.NewLine}" +
+            $"User ID: {identity.UserId}{Environment.NewLine}" +
+            $"Account email: {identity.Email}{Environment.NewLine}{Environment.NewLine}" +
+            $"Message:{Environment.NewLine}{Environment.NewLine}";
+        OpenSupportMailto(subject, body);
+    }
+
+    private void CopyContactAdminEmailButton_Click(object sender, RoutedEventArgs e)
+    {
+        var identity = GetMailIdentity();
+        var subject = $"Need Admin Support \u2013 {identity.Username}";
+        var body =
+            $"Username: {identity.Username}{Environment.NewLine}" +
+            $"User ID: {identity.UserId}{Environment.NewLine}" +
+            $"Account email: {identity.Email}{Environment.NewLine}{Environment.NewLine}" +
+            $"Message:{Environment.NewLine}{Environment.NewLine}";
+        CopySupportEmail(subject, body);
     }
 
     private async void AdminConnectControllerHostButton_Click(object sender, RoutedEventArgs e)
@@ -4328,7 +4683,7 @@ public partial class MainWindow : Window
         {
             var result = await _adminVm.IssueHostCreditsAsync(u.Id, qty, reason, _pendingFundingIdempotencyKey);
             _pendingFundingIdempotencyKey = null;
-            FundAmountBox.Text = "5";
+            FundAmountBox.Text = "1";
             UserActionStatusText.Text = result.EmailNotificationSent
                 ? $"Funded {AccountIdentity.DisplayUsername(u.Username)}: +{qty} Leon. New balance \u264C {result.NewBalance}. Confirmation email delivered."
                 : $"Funded {AccountIdentity.DisplayUsername(u.Username)}: +{qty} Leon. New balance \u264C {result.NewBalance}. Email delivery was not confirmed.";

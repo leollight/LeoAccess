@@ -45,7 +45,7 @@ public sealed class UnlockManager
 
     public bool HasCredential => File.Exists(CredentialPath);
 
-    public void Unlock()
+    public (bool Success, string Message) Unlock()
     {
         lock (_sync)
         {
@@ -53,15 +53,16 @@ public sealed class UnlockManager
             {
                 if (!File.Exists(CredentialPath))
                 {
+                    const string missing = "No unlock credential is stored on this Host.";
                     _log.Warn("Unlock requested but no credential is stored.");
-                    return;
+                    return (false, missing);
                 }
 
                 // Debounce repeated clicks: typing the credential twice would press Enter on the
                 // desktop after the first successful unlock.
                 var now = DateTimeOffset.UtcNow;
                 if (now - _lastUnlockAttemptUtc < TimeSpan.FromSeconds(5))
-                    return;
+                    return (false, "An unlock attempt was sent moments ago. Wait five seconds before retrying.");
                 _lastUnlockAttemptUtc = now;
 
                 var protectedBytes = File.ReadAllBytes(CredentialPath);
@@ -71,10 +72,12 @@ public sealed class UnlockManager
                 TypeText(credential);
                 PressEnter();
                 _log.Info("Unlock credential injected into the active desktop.");
+                return (true, "Unlock credential was sent to the Host lock screen.");
             }
             catch (Exception ex)
             {
                 _log.Warn($"Unlock failed: {ex.Message}");
+                return (false, $"Unlock failed on the Host: {ex.Message}");
             }
         }
     }

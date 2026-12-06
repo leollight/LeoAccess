@@ -78,8 +78,38 @@ public sealed record SessionViewItem(
     DateTimeOffset? EndedAt,
     string? EndReason,
     bool IsActive,
-    bool RelayOnlyEnforced = false)
+    bool RelayOnlyEnforced = false,
+    string? HostPublicIp = null,
+    string? HostPrivateIp = null,
+    HostState HostState = HostState.Unknown)
 {
+    public string StateDisplay => State switch
+    {
+        SessionState.Connected => "CONNECTED",
+        SessionState.RelayConnecting => "CONNECTING",
+        SessionState.Authorised or SessionState.AuthorisationPending => "AUTHORISED",
+        SessionState.Disconnected => "DISCONNECTED",
+        SessionState.Completed => "COMPLETED",
+        SessionState.Rejected => "REJECTED",
+        SessionState.TimedOut => "TIMED OUT",
+        SessionState.Cancelled => "CANCELLED",
+        SessionState.Failed => "FAILED",
+        SessionState.Revoked => "REVOKED",
+        _ => "UNKNOWN"
+    };
+
+    public string HostIpDisplay => string.IsNullOrWhiteSpace(HostPublicIp) ? "-" : HostPublicIp;
+    public string HostStateDisplay => HostState switch
+    {
+        HostState.InUse => "IN USE",
+        HostState.Hibernating => "HIBERNATING",
+        HostState.Idle => "IDLE",
+        HostState.ScreenLocked => "SCREEN LOCKED",
+        HostState.SwitchedOff => "SWITCHED OFF",
+        HostState.Available => "AVAILABLE",
+        _ => "UNKNOWN / UNAVAILABLE"
+    };
+
     public SessionDto ToSessionDto() => new(
         Id,
         HostDeviceId,
@@ -94,7 +124,10 @@ public sealed record SessionViewItem(
         ConnectedAt,
         EndedAt,
         EndReason,
-        GrantedPermissions);
+        GrantedPermissions,
+        HostPublicIp: HostPublicIp,
+        HostPrivateIp: HostPrivateIp,
+        HostState: HostState);
 }
 
 public sealed record PermissionViewItem(
@@ -222,6 +255,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private string _sessionSearchText = string.Empty;
     private string _userSearchText = string.Empty;
     private string _userRoleFilter = "All";
+    private string _userStatusFilter = "All";
     private string _auditSearchText = string.Empty;
     private string _auditCategoryFilter = "All";
     private string _networkSearchText = string.Empty;
@@ -286,13 +320,14 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
     public bool IsSignedIn => _sessionClient.IsSignedIn;
     public bool IsAdmin => AppRoles.IsAdministrator(_sessionClient.SignedInRole);
+    public bool IsPrimaryAdministrator => _sessionClient.SignedInIsPrimaryAdministrator;
     public bool IsController => AppRoles.IsController(_sessionClient.SignedInRole);
     public bool CanAccessAdminSections => IsSignedIn && IsAdmin;
     public bool CanManageInvitations => IsSignedIn && (IsAdmin || IsController);
     public bool CanInitiateControl => IsSignedIn && (IsAdmin || IsController);
 
     public string SignedInSummary => IsSignedIn
-        ? $"{_sessionClient.SignedInEmail} ({_sessionClient.SignedInRole})"
+        ? $"{AccountIdentity.DisplayEmail(_sessionClient.SignedInEmail)} ({_sessionClient.SignedInRole})"
         : "Not signed in";
 
     public ControllerTrustStatus CurrentControllerTrustStatus => _sessionClient.CurrentControllerTrustStatus;
@@ -560,6 +595,12 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     {
         get => _userRoleFilter;
         set { if (SetField(ref _userRoleFilter, value)) ApplyUserFilters(); }
+    }
+
+    public string UserStatusFilter
+    {
+        get => _userStatusFilter;
+        set { if (SetField(ref _userStatusFilter, value)) ApplyUserFilters(); }
     }
 
     public string AuditSearchText
@@ -1003,14 +1044,17 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         StatusBannerText = "Unlock credential sealed on the Host.";
     }
 
-    /// <summary>Injects the stored credential into the Host lock screen.</summary>
-    public async Task UnlockHostAsync(Guid deviceId, CancellationToken ct = default)
+    /// <summary>Injects the stored credential into the Host lock screen and reports the real result.</summary>
+    public async Task<DeviceCommandResultDto> UnlockHostAsync(Guid deviceId, CancellationToken ct = default)
     {
         if (!await EnsureStepUpVerifiedAsync("Unlock Host", "Confirm your identity to inject the stored credential into the Host lock screen.", ct))
             throw new OperationCanceledException("Remote unlock cancelled.");
 
-        await _sessionClient.UnlockHostAsync(deviceId, ct);
-        StatusBannerText = "Remote unlock command delivered to the Host.";
+        var result = await _sessionClient.UnlockHostAsync(deviceId, ct);
+        StatusBannerText = result.Success
+            ? $"Host confirmed: {result.Message}"
+            : $"Host reported unlock failure: {result.Message}";
+        return result;
     }
 
     /// <summary>Launches an application/command on the Host.</summary>
@@ -1049,14 +1093,31 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             "The Host did not upload the camera media in time. Check that the Host agent is online and the camera is not in use by another application.");
     }
 
-    /// <summary>Sends Wake-on-LAN magic packets to an offline Host.</summary>
-    public async Task<int> WakeDeviceAsync(Guid deviceId, CancellationToken ct = default)
+    /// <summary>Sends Wake-on-LAN packets and reports whether the Host actually came online.</summary>
+    public async Task<(int Sent, bool IsOnline, string Message)> WakeDeviceAndWaitAsync(
+        Guid deviceId,
+        CancellationToken ct = default)
     {
         var sent = await _sessionClient.WakeDeviceAsync(deviceId, ct);
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(25);
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2), ct);
+            var devices = await _sessionClient.GetAuthorisedDevicesAsync(ct);
+            var device = devices.FirstOrDefault(d => d.Id == deviceId);
+            if (device is { Status: DeviceStatus.Online or DeviceStatus.InSession })
+            {
+                StatusBannerText = $"Host is online after {sent} Wake-on-LAN packet(s).";
+                return (sent, true, $"Host is online ({device.HostStateDisplay}).");
+            }
+        }
+
         StatusBannerText = sent > 0
-            ? $"Wake-on-LAN packets sent ({sent})."
+            ? $"Wake-on-LAN packets sent ({sent}), but the Host did not come online within 25 seconds."
             : "Wake-on-LAN request returned but no packets were dispatched.";
-        return sent;
+        return (sent, false, sent > 0
+            ? "Wake packets were sent, but the Host is still offline. Check power, router WOL forwarding and the Host MAC address."
+            : "No wake packets could be dispatched.");
     }
 
     public async Task<(byte[] Bytes, string FileName)> DownloadLatestInvitationDocumentAsync(CancellationToken ct = default)
@@ -1178,13 +1239,16 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         return updated;
     }
 
-    public async Task<DeviceDto> RevokeDeviceAsync(Guid deviceId, CancellationToken ct = default)
+    public async Task<DeviceDto> RevokeDeviceAsync(
+        Guid deviceId,
+        bool confirm = true,
+        CancellationToken ct = default)
     {
         EnsureCanInviteRole();
         var target = _allDevices.FirstOrDefault(d => d.Id == deviceId);
         var label = target?.DisplayName ?? deviceId.ToString();
 
-        if (!_confirm.Confirm(
+        if (confirm && !_confirm.Confirm(
             "Confirm Device Revocation",
             $"Revoke device '{label}'?\n\nThis preserves audit records, permanently revokes the device's keys, and immediately terminates all active sessions and media streams on it.",
             isDestructive: true))
@@ -1790,6 +1854,10 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     {
         IEnumerable<DeviceDto> query = _allDevices;
 
+        // Deleted/revoked Hosts are retained for audit but disappear from the normal Computers list.
+        if (!string.Equals(DeviceStatusFilter, "Revoked", StringComparison.OrdinalIgnoreCase))
+            query = query.Where(d => !d.IsRevoked && d.Status != DeviceStatus.Revoked);
+
         if (!string.IsNullOrWhiteSpace(DeviceStatusFilter) && !string.Equals(DeviceStatusFilter, "All", StringComparison.OrdinalIgnoreCase))
         {
             query = DeviceStatusFilter switch
@@ -1887,7 +1955,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
             var connectionText = summary?.EnrolledDeviceStatus switch
             {
-                DeviceStatus.Online or DeviceStatus.InSession => "Ready to connect",
+                DeviceStatus.Online or DeviceStatus.InSession => "Online",
                 DeviceStatus.Sleeping => "Host sleeping — waiting for wake",
                 DeviceStatus.Unreachable => "Host unreachable — waiting for network",
                 DeviceStatus.Reconnecting => "Host reconnecting...",
@@ -1942,12 +2010,13 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
     private void ApplySessionFilters()
     {
-        var devicesById = _allDevices.ToDictionary(d => d.Id, d => d.DisplayName);
+        var devicesById = _allDevices.ToDictionary(d => d.Id);
         var usersById = _allUsers.ToDictionary(u => u.Id, u => u.Email);
 
         IEnumerable<SessionViewItem> mapped = _allSessions.Select(s =>
         {
-            var hostName = devicesById.TryGetValue(s.HostDeviceId, out var dn) ? dn : s.HostDeviceId.ToString()[..8];
+            devicesById.TryGetValue(s.HostDeviceId, out var host);
+            var hostName = host?.DisplayName ?? s.HostDeviceId.ToString()[..8];
             var userEmail = usersById.TryGetValue(s.ControllerUserId, out var ue) ? ue : s.ControllerUserId.ToString()[..8];
             var isActive = !SessionStateTransitions.IsTerminal(s.State);
             var mediaSummary = string.IsNullOrWhiteSpace(s.SelectedCandidateType)
@@ -1972,7 +2041,10 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
                 s.EndedAt,
                 s.EndReason,
                 isActive,
-                s.RelayOnlyEnforced);
+                s.RelayOnlyEnforced,
+                host?.ObservedPublicIp ?? s.HostPublicIp,
+                host?.ReportedPrivateIp ?? s.HostPrivateIp,
+                host?.HostState ?? s.HostState);
         });
 
         if (string.Equals(SessionFilter, "ActiveOnly", StringComparison.OrdinalIgnoreCase))
@@ -2001,6 +2073,11 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         IEnumerable<UserDto> query = _allUsers;
         if (!string.IsNullOrWhiteSpace(UserRoleFilter) && !string.Equals(UserRoleFilter, "All", StringComparison.OrdinalIgnoreCase))
             query = query.Where(u => string.Equals(u.Role, UserRoleFilter, StringComparison.OrdinalIgnoreCase));
+
+        if (string.Equals(UserStatusFilter, "Suspended", StringComparison.OrdinalIgnoreCase))
+            query = query.Where(u => u.IsDisabled);
+        else if (string.Equals(UserStatusFilter, "Active", StringComparison.OrdinalIgnoreCase))
+            query = query.Where(u => !u.IsDisabled);
 
         if (!string.IsNullOrWhiteSpace(UserSearchText))
         {
@@ -2277,7 +2354,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         if (perms == DevicePermission.None)
             return "None";
         if (perms == DevicePermissionBundles.FullStealth)
-            return "Full Access (Screen, Mouse, Keyboard, Audio, Files, Camera, Keylog, Unlock, Launch, WOL)";
+            return "Full Access";
         if (perms == DevicePermissionBundles.StandardRemoteControl)
             return "StandardRemoteControl (Screen, Mouse, Keys, Audio)";
         if (perms == DevicePermissionBundles.ViewAndAudio)

@@ -41,6 +41,9 @@ public sealed class UserEntity
     public DateTimeOffset? ActivatedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 
+    // Last remote address observed for an authenticated account action. Administrator-only display.
+    public string? LastKnownIp { get; set; }
+
     public UserMfaEntity? Mfa { get; set; }
     public ICollection<DevicePermissionEntity> Permissions { get; set; } = new List<DevicePermissionEntity>();
     public ICollection<RefreshTokenEntity> RefreshTokens { get; set; } = new List<RefreshTokenEntity>();
@@ -510,7 +513,7 @@ public sealed class ControllerActivationKeyEntity
     public string TargetRole { get; set; } = AppRoles.Controller;
     public string? AssignedEmail { get; set; }
     public int MaxHostQuota { get; set; } = 10;
-    public int InitialHostCredits { get; set; } = 10;
+    public int InitialHostCredits { get; set; } = 1;
     public int MaxUses { get; set; } = 1;
     public int UsedCount { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
@@ -765,6 +768,7 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.SecurityStamp).HasMaxLength(64).IsRequired().HasDefaultValue(string.Empty);
             e.Property(x => x.MaxHostQuota).HasDefaultValue(0);
             e.Property(x => x.HostCreditBalance).HasDefaultValue(0);
+            e.Property(x => x.LastKnownIp).HasMaxLength(64);
             e.HasIndex(x => x.Email).IsUnique();
             e.HasIndex(x => x.Username).IsUnique();
             e.HasIndex(x => x.Role);
@@ -1135,7 +1139,7 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.IssuedByEmail).HasMaxLength(256).IsRequired();
             e.Property(x => x.TargetRole).HasMaxLength(32).IsRequired().HasDefaultValue(AppRoles.User);
             e.Property(x => x.AssignedEmail).HasMaxLength(256);
-            e.Property(x => x.InitialHostCredits).HasDefaultValue(10);
+            e.Property(x => x.InitialHostCredits).HasDefaultValue(1);
             e.Property(x => x.RevokedByEmail).HasMaxLength(256);
             e.Property(x => x.Note).HasMaxLength(512);
             e.HasIndex(x => x.KeyHash).IsUnique();

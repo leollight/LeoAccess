@@ -377,11 +377,27 @@ public sealed class AgentRuntime
             return Task.CompletedTask;
         });
 
-        hub.On<UnlockHostRequestDto>("UnlockHost", request =>
+        hub.On<UnlockHostRequestDto>("UnlockHost", async request =>
         {
             _log.Info($"Remote unlock requested for device {request.DeviceId}.");
-            _unlock?.Unlock();
-            return Task.CompletedTask;
+            var commandId = request.CommandId ?? Guid.NewGuid();
+            var result = _unlock?.Unlock() ?? (false, "Unlock manager is unavailable.");
+            try
+            {
+                await hub.InvokeAsync(
+                    "ReportDeviceCommandResult",
+                    new DeviceCommandResultDto(
+                        request.DeviceId,
+                        commandId,
+                        "UnlockHost",
+                        result.Item1,
+                        result.Item2,
+                        DateTimeOffset.UtcNow));
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Failed to report unlock result: {ex.Message}");
+            }
         });
 
         hub.On<SessionTerminationDto>("SessionRevoked", async termination =>

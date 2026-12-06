@@ -544,7 +544,7 @@ public sealed class Stage2G12EndToEndAcceptanceTests
             (await devClient.PatchAsJsonAsync($"/api/devices/{devId}/status", new UpdateDeviceStatusDto(DeviceStatus.Online), WebJson)).EnsureSuccessStatusCode();
 
             await WaitForAsync(() =>
-                vm.FilteredInvitations.Any(i => i.Id == created.Id && i.LifecycleState == InvitationLifecycleState.Active && i.ConnectionAvailabilityText == "Ready to connect"));
+                vm.FilteredInvitations.Any(i => i.Id == created.Id && i.LifecycleState == InvitationLifecycleState.Active && i.ConnectionAvailabilityText == "Online"));
 
             var finalRow = Assert.Single(vm.FilteredInvitations, i => i.Id == created.Id);
             Assert.Equal(InvitationLifecycleState.Active, finalRow.LifecycleState);

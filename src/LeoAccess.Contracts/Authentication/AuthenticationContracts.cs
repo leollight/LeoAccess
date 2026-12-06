@@ -51,6 +51,16 @@ public static class AccountIdentity
     public static string DisplayUsername(string? username)
     {
         var value = (username ?? string.Empty).Trim();
+        return value.Length == 0 ? string.Empty : value.ToUpperInvariant();
+    }
+
+    /// <summary>
+    /// Presentation-only email formatting. Only the first displayed character is capitalised;
+    /// the canonical, stored email address is never changed.
+    /// </summary>
+    public static string DisplayEmail(string? email)
+    {
+        var value = (email ?? string.Empty).Trim();
         if (value.Length == 0)
             return string.Empty;
 
@@ -170,12 +180,17 @@ public sealed record UserDto(
     bool EmailTwoFactorEnabled = false,
     bool IsDeleted = false,
     DateTimeOffset? DeletedAt = null,
-    DateTimeOffset? LastOnlineAt = null)
+    DateTimeOffset? LastOnlineAt = null,
+    bool IsPrimaryAdministrator = false,
+    string? LastKnownIp = null)
 {
     public string AccountId => Id.ToString();
     public string DisplayName => AccountIdentity.DisplayUsername(Username ?? Email);
     public string UsernameDisplay => AccountIdentity.DisplayUsername(Username ?? Email);
+    public string EmailDisplay => AccountIdentity.DisplayEmail(Email);
     public string StatusDisplay => IsDeleted ? "Deleted" : (IsDisabled ? "Suspended" : "Active");
+    public string RoleDisplay => AppRoles.IsAdministrator(Role) ? "Administrator" : "User";
+    public string LastKnownIpDisplay => string.IsNullOrWhiteSpace(LastKnownIp) ? "Not observed" : LastKnownIp;
 }
 
 public sealed record UpdateUserQuotaDto(int MaxHostQuota);
@@ -239,7 +254,7 @@ public sealed record CreateActivationKeyRequestDto(
     int MaxHostQuota = 10,
     string? AssignedEmail = null,
     string? Note = null,
-    int InitialHostCredits = 10);
+    int InitialHostCredits = 1);
 
 public sealed record ActivationKeySummaryDto(
     Guid Id,
@@ -256,7 +271,7 @@ public sealed record ActivationKeySummaryDto(
     DateTimeOffset? LastUsedAt,
     string? Note,
     bool IsActive,
-    int InitialHostCredits = 10);
+    int InitialHostCredits = 1);
 
 public sealed record ActivationKeyCreatedDto(
     ActivationKeySummaryDto Key,
@@ -275,7 +290,7 @@ public sealed record CreateUserRequestDto(
     string Role,
     string Password,
     string? Username = null,
-    int InitialHostCredits = 10);
+    int InitialHostCredits = 1);
 
 public sealed record UpdateUserRoleDto(string Role);
 
@@ -298,7 +313,8 @@ public sealed record LoginResponseDto(
     int HostCreditBalance = 0,
     bool EmailTwoFactorEnabled = false,
     bool EmailTwoFactorRequired = false,
-    Guid? EmailTwoFactorChallengeId = null)
+    Guid? EmailTwoFactorChallengeId = null,
+    bool IsPrimaryAdministrator = false)
 {
     public string DisplayName => AccountIdentity.DisplayUsername(Username);
 }

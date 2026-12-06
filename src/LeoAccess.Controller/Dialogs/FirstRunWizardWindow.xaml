@@ -27,16 +27,11 @@
 
         <!-- Step Header & Progress -->
         <StackPanel Grid.Row="0" Margin="0,0,0,14">
-            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-emblem.png"
-                       Width="44" Height="44" Margin="0,0,12,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock FontSize="22" FontWeight="Black" FontFamily="Segoe UI Variable Display, Segoe UI">
-                        <Run Text="LEO " Foreground="#123BCE"/>
-                        <Run Text="ACCESS" Foreground="#0E9F76"/>
-                    </TextBlock>
-                    <TextBlock Text="CONNECT  •  ACCESS  •  STEALTH" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}"/>
-                </StackPanel>
+            <StackPanel Margin="0,0,0,12">
+                <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-logo-horizontal.png"
+                       Width="620" Height="184" Stretch="Uniform" HorizontalAlignment="Left"
+                       RenderOptions.BitmapScalingMode="HighQuality"/>
+                <TextBlock Text="CONNECT  ·  ACCESS  ·  STEALTH" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,4,0,0"/>
             </StackPanel>
             <DockPanel>
                 <TextBlock x:Name="StepCounterText" DockPanel.Dock="Right" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" Text="Step 1 of 6"/>

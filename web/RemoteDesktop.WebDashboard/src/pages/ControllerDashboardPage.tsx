@@ -99,7 +99,7 @@ export function ControllerDashboardPage() {
         <section className="lc-card">
           <div className="lc-card-header">
             <div>
-              <h3 className="lc-card-title">Ready to Connect</h3>
+              <h3 className="lc-card-title">Online Computers</h3>
               <p className="lc-card-subtitle">Online computers you are authorised to access</p>
             </div>
             <Link to="/controller/computers" className="lc-btn lc-btn-secondary lc-btn-sm">

@@ -98,6 +98,20 @@ public sealed class AuthController : ControllerBase
         ?? Environment.GetEnvironmentVariable("SUPPORT_EMAIL")
         ?? "support@leoaccess.online";
 
+    private async Task<bool> IsPrimaryAdministratorAsync(UserEntity user, CancellationToken cancellationToken)
+    {
+        if (!AppRoles.IsAdministrator(user.Role))
+            return false;
+
+        var bootstrap = await _db.SystemBootstraps.AsNoTracking()
+            .FirstOrDefaultAsync(b => b.Key == "PRIMARY_ADMIN", cancellationToken);
+        var configuredEmail = (_configuration["Security:PrimaryAdministratorEmail"]
+            ?? "Leoaccess.online@gmail.com").Trim().ToLowerInvariant();
+        return (bootstrap is not null && bootstrap.ClaimedByUserId == user.Id)
+            || string.Equals(user.Email, configuredEmail, StringComparison.OrdinalIgnoreCase)
+            || (bootstrap is not null && string.Equals(user.Email, bootstrap.ClaimedByEmail, StringComparison.OrdinalIgnoreCase));
+    }
+
     private static string NormalizeUsername(string username) =>
         username.Trim().ToLowerInvariant();
 
@@ -390,7 +404,8 @@ public sealed class AuthController : ControllerBase
             HostCreditBalance = 0,
             MaxHostQuota = 0,
             SecurityStamp = Guid.NewGuid().ToString("N"),
-            CreatedAt = now
+            CreatedAt = now,
+            LastKnownIp = remoteIp
         };
 
         var (rawVerifyToken, verifyHash) = _tokenService.IssuePrefixedOpaqueToken("VER");
@@ -574,10 +589,11 @@ public sealed class AuthController : ControllerBase
             user.ActivatedAt = now;
             user.ActivatedViaKeyId = keyEntity.Id;
             user.MaxHostQuota = 0;
+            user.LastKnownIp = remoteIp;
             var initialCreditTransaction = _creditService.PrepareInitialAllocation(
                 user,
-                keyEntity.InitialHostCredits,
-                $"Initial Leon allocation via activation key {keyEntity.KeyPreview}.",
+                1,
+                $"Initial Leon allocation (exactly 1) via activation key {keyEntity.KeyPreview}.",
                 keyEntity.IssuedByEmail,
                 keyEntity.IssuedByUserId == Guid.Empty ? null : keyEntity.IssuedByUserId,
                 now);
@@ -662,7 +678,8 @@ public sealed class AuthController : ControllerBase
                 ActivatedAt = now,
                 HostCreditBalance = 0,
                 SecurityStamp = Guid.NewGuid().ToString("N"),
-                CreatedAt = now
+                CreatedAt = now,
+                LastKnownIp = remoteIp
             };
 
             var (rawVerifyToken, verifyHash) = _tokenService.IssuePrefixedOpaqueToken("VER");
@@ -797,7 +814,8 @@ public sealed class AuthController : ControllerBase
                     Username: user.Username,
                     ActivatedAt: user.ActivatedAt ?? user.CreatedAt,
                     HostCreditBalance: user.HostCreditBalance,
-                    EmailTwoFactorEnabled: user.EmailTwoFactorEnabled));
+                    EmailTwoFactorEnabled: user.EmailTwoFactorEnabled,
+                    IsPrimaryAdministrator: true));
             }
 
             var (token, expiresAt, _) = _tokenService.IssueUserToken(user.Id, user.Email, user.Role, user.SecurityStamp);
@@ -815,7 +833,8 @@ public sealed class AuthController : ControllerBase
                 Username: user.Username,
                 ActivatedAt: user.ActivatedAt ?? user.CreatedAt,
                 HostCreditBalance: user.HostCreditBalance,
-                EmailTwoFactorEnabled: user.EmailTwoFactorEnabled));
+                EmailTwoFactorEnabled: user.EmailTwoFactorEnabled,
+                IsPrimaryAdministrator: true));
         }
         finally
         {
@@ -1450,14 +1469,15 @@ public sealed class AuthController : ControllerBase
                 EmailVerified = false,
                 EmailVerifiedAt = null,
                 SecurityStamp = Guid.NewGuid().ToString("N"),
-                CreatedAt = now
+                CreatedAt = now,
+                LastKnownIp = remoteIp
             };
 
             _db.Users.Add(createdUser);
             initialCreditTransaction = _creditService.PrepareInitialAllocation(
                 createdUser,
-                keyEntity.InitialHostCredits,
-                $"Initial Leon allocated via activation key {redeemedKey.KeyPreview}.",
+                1,
+                $"Initial Leon allocation (exactly 1) via activation key {redeemedKey.KeyPreview}.",
                 redeemedKey.IssuedByEmail,
                 redeemedKey.IssuedByUserId == Guid.Empty ? null : redeemedKey.IssuedByUserId,
                 now);
@@ -1856,6 +1876,7 @@ public sealed class AuthController : ControllerBase
         var (newRawRefresh, newRefreshHash, newRefreshExpiresAt) = _tokenService.IssueRefreshToken();
         existing.RevokedAt = now;
         existing.ReplacedByTokenHash = newRefreshHash;
+        existing.User.LastKnownIp = remoteIp;
 
         _db.RefreshTokens.Add(new RefreshTokenEntity
         {
@@ -1872,6 +1893,7 @@ public sealed class AuthController : ControllerBase
         var refreshUsername = string.IsNullOrWhiteSpace(existing.User.Username)
             ? (existing.User.Email.Contains('@') ? existing.User.Email[..existing.User.Email.IndexOf('@')] : existing.User.Email)
             : existing.User.Username;
+        var refreshIsPrimary = await IsPrimaryAdministratorAsync(existing.User, cancellationToken);
         return Ok(new LoginResponseDto(
             existing.User.Id,
             existing.User.Email,
@@ -1886,7 +1908,8 @@ public sealed class AuthController : ControllerBase
             Username: refreshUsername,
             ActivatedAt: existing.User.ActivatedAt ?? existing.User.CreatedAt,
             HostCreditBalance: existing.User.HostCreditBalance,
-            EmailTwoFactorEnabled: existing.User.EmailTwoFactorEnabled));
+            EmailTwoFactorEnabled: existing.User.EmailTwoFactorEnabled,
+            IsPrimaryAdministrator: refreshIsPrimary));
     }
 
     [HttpPost("logout")]
@@ -2667,7 +2690,8 @@ public sealed class AuthController : ControllerBase
                 MfaEnabled = false,
                 EmailVerified = false,
                 SecurityStamp = Guid.NewGuid().ToString("N"),
-                CreatedAt = now
+                CreatedAt = now,
+                LastKnownIp = remoteIp
             };
 
             _db.SystemBootstraps.Add(new SystemBootstrapEntity
@@ -2763,6 +2787,7 @@ public sealed class AuthController : ControllerBase
     {
         user.FailedLoginCount = 0;
         user.LockoutEnd = null;
+        user.LastKnownIp = remoteIp;
         if (string.IsNullOrWhiteSpace(user.SecurityStamp))
             user.SecurityStamp = Guid.NewGuid().ToString("N");
 
@@ -2803,6 +2828,7 @@ public sealed class AuthController : ControllerBase
         var loginUsername = string.IsNullOrWhiteSpace(user.Username)
             ? (user.Email.Contains('@') ? user.Email[..user.Email.IndexOf('@')] : user.Email)
             : user.Username;
+        var isPrimaryAdministrator = await IsPrimaryAdministratorAsync(user, cancellationToken);
         return Ok(new LoginResponseDto(
             user.Id,
             user.Email,
@@ -2817,7 +2843,8 @@ public sealed class AuthController : ControllerBase
             Username: loginUsername,
             ActivatedAt: user.ActivatedAt ?? user.CreatedAt,
             HostCreditBalance: user.HostCreditBalance,
-            EmailTwoFactorEnabled: user.EmailTwoFactorEnabled));
+            EmailTwoFactorEnabled: user.EmailTwoFactorEnabled,
+            IsPrimaryAdministrator: isPrimaryAdministrator));
     }
 
     private async Task<(bool Passed, ActionResult<LoginResponseDto>? FailureResponse)> EvaluateEmailTwoFactorOnLoginAsync(

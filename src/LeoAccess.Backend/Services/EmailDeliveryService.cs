@@ -470,7 +470,7 @@ $@"Hello {displayName},
 Your administrator ({issuedByEmail}) has issued {creditsIssued} additional Leon to your {org} User account.
 
 Credits issued: +{creditsIssued}
-New Host-credit balance: {newBalance}
+New Leon balance: {newBalance}
 Reason: {reason}
 
 Your updated balance is available immediately in the Controller application.

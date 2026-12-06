@@ -42,8 +42,8 @@ public static class EmailTemplateCatalog
             ["account_id"] = "LEO ACCESS account identifier.",
             ["amount"] = "Number of Leon added.",
             ["currency"] = "Unit label for the credited amount.",
-            ["balance"] = "Resulting Host-credit balance.",
-            ["previous_balance"] = "Host-credit balance before the transaction.",
+            ["balance"] = "Resulting Leon balance.",
+            ["previous_balance"] = "Leon balance before the transaction.",
             ["transaction_reference"] = "Unique credit transaction reference.",
             ["reason"] = "Administrator-supplied credit reason.",
             ["new_username"] = "Newly assigned username.",
@@ -178,7 +178,7 @@ public static class EmailTemplateCatalog
         new(
             EmailTemplateKeys.AccountFunded,
             "Account Funded",
-            "Sent after a wallet transaction has committed and the balance is updated.",
+            "Sent after a Leon transaction has committed and the balance is updated.",
             IsMandatory: true,
             DefaultSubject: "LEO ACCESS account funded: +{{amount}} {{currency}}",
             DefaultHtmlBody: BuildAccountFundedBody(),
@@ -273,7 +273,7 @@ public static class EmailTemplateCatalog
         return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["user_name"] = "Alex Morgan",
-            ["username"] = "alex.morgan",
+            ["username"] = "ALEX.MORGAN",
             ["email"] = "alex.morgan@example.com",
             ["account_id"] = "4d9c1f4e-7b6a-4f3d-9c2e-8a1b5d6e7f80",
             ["amount"] = "5",
@@ -282,15 +282,15 @@ public static class EmailTemplateCatalog
             ["previous_balance"] = "10",
             ["transaction_reference"] = "HCT-2026-000123",
             ["reason"] = "Administrator allocation",
-            ["new_username"] = "alex.morgan",
-            ["previous_username"] = "alex",
+            ["new_username"] = "ALEX.MORGAN",
+            ["previous_username"] = "ALEX",
             ["date"] = now.ToString("yyyy-MM-dd"),
             ["time"] = now.ToString("HH:mm") + " UTC",
             ["reset_link"] = $"{baseUrl}/reset-password?token=RST_SAMPLE_TOKEN_ONLY",
             ["verify_link"] = $"{baseUrl}/verify-email?token=VER_SAMPLE_TOKEN_ONLY",
             ["confirm_link"] = $"{baseUrl}/verify-email-change?token=EMC_SAMPLE_TOKEN_ONLY",
             ["expires_at"] = now.AddHours(24).ToString("yyyy-MM-dd HH:mm") + " UTC",
-            ["login_link"] = $"{baseUrl}/",
+            ["login_link"] = $"{baseUrl}/open/account?target=account",
             ["support_email"] = string.IsNullOrWhiteSpace(supportEmail) ? "support@leoaccess.online" : supportEmail.Trim()
         };
     }
@@ -312,12 +312,12 @@ public static class EmailTemplateCatalog
         return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["user_name"] = AccountIdentity.DisplayUsername(canonicalUsername),
-            ["username"] = canonicalUsername,
-            ["email"] = email,
+            ["username"] = AccountIdentity.DisplayUsername(canonicalUsername),
+            ["email"] = AccountIdentity.DisplayEmail(email),
             ["account_id"] = accountId.ToString(),
             ["date"] = now.UtcDateTime.ToString("yyyy-MM-dd"),
             ["time"] = now.UtcDateTime.ToString("HH:mm") + " UTC",
-            ["login_link"] = string.IsNullOrWhiteSpace(baseUrl) ? string.Empty : $"{baseUrl}/",
+            ["login_link"] = string.IsNullOrWhiteSpace(baseUrl) ? string.Empty : $"{baseUrl}/open/account?target=account",
             ["support_email"] = string.IsNullOrWhiteSpace(supportEmail) ? "support@leoaccess.online" : supportEmail.Trim()
         };
     }
@@ -533,7 +533,7 @@ public static class EmailTemplateCatalog
 <p style="margin:0 0 16px;font-size:14.5px;line-height:1.75;color:#334155;">Hello <strong>[[user_name]]</strong>,</p>
 <p style="margin:0 0 18px;font-size:14px;line-height:1.75;color:#334155;">Your LEO ACCESS account has been funded successfully. The transaction is confirmed and your balance is already updated.</p>
 <div style="background:linear-gradient(135deg,#0f8f6f,#22d3a7);border-radius:14px;padding:20px 22px;color:#ffffff;margin:0 0 18px;">
-<div style="font-size:10.5px;font-weight:800;letter-spacing:1.6px;text-transform:uppercase;opacity:0.85;">Amount credited</div>
+<div style="font-size:10.5px;font-weight:800;letter-spacing:1.6px;text-transform:uppercase;opacity:0.85;">Leon amount</div>
 <div style="font-size:32px;font-weight:800;line-height:1.2;margin-top:4px;">+[[amount]] <span style="font-size:15px;font-weight:700;">[[currency]]</span></div>
 <div style="font-size:12px;margin-top:8px;opacity:0.9;">New balance: <strong>[[balance]] [[currency]]</strong></div>
 </div>
@@ -544,7 +544,7 @@ public static class EmailTemplateCatalog
 {DetailRow("Reason", "[[reason]]")}
 {DetailRow("Confirmed", "[[date]] at [[time]]")}
 </table>
-{Button("[[login_link]]", "View your wallet", "#0f8f6f", "#22d3a7")}
+{Button("[[login_link]]", "View your Leon balance", "#0f8f6f", "#22d3a7")}
 <p style="margin:0;font-size:12px;line-height:1.7;color:#64748b;">Questions about this transaction? Contact <a href="mailto:[[support_email]]" style="color:#0f8f6f;text-decoration:none;font-weight:600;">[[support_email]]</a>.</p>
 """,
         """This confirmation is sent only after the credit transaction has committed successfully.""");
@@ -606,7 +606,7 @@ public static class EmailTemplateCatalog
         "#b45309", "#f59e0b", "Account status", "Your LEO ACCESS account has been suspended.",
         """
 <p style="margin:0 0 16px;font-size:14.5px;line-height:1.75;color:#334155;">Hello <strong>[[user_name]]</strong>,</p>
-<p style="margin:0 0 18px;font-size:14px;line-height:1.75;color:#334155;">Access to your LEO ACCESS account has been suspended by an Administrator. Your account records, wallet history, and audit trail are preserved.</p>
+<p style="margin:0 0 18px;font-size:14px;line-height:1.75;color:#334155;">Access to your LEO ACCESS account has been suspended by an Administrator. Your account records, Leon history, and audit trail are preserved.</p>
 <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:12px 14px;font-size:12px;line-height:1.7;color:#92400e;">
 <strong>Reason:</strong> [[reason]]<br/>
 <strong>Suspended:</strong> [[date]] at [[time]] UTC

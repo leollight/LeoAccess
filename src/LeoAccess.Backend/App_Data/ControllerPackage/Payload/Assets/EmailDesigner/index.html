@@ -54,7 +54,9 @@
     }
     .gjs-block:hover { border-color: var(--blue); color: var(--blue); }
     .gjs-block-label { font-weight: 600; }
-    .gjs-cv-canvas { top: 0; height: 100%; width: 100%; }
+    .gjs-cv-canvas { top: 0; height: 100%; width: 640px; max-width: 100%; margin: 0 auto; }
+    .gjs-rte-toolbar { border-radius: 8px; box-shadow: 0 12px 30px rgba(6,27,73,.18); }
+    .gjs-toolbar-item { font-weight: 700; }
     .gjs-pn-panel { position: relative; }
     .gjs-sm-sector-title { background: #f7faff; border-top: 1px solid var(--line); }
     .gjs-trt-trait__wrp { padding: 4px 8px; }
@@ -63,14 +65,9 @@
 <body>
 <div id="shell">
   <div id="toolbar">
-    <div class="brand">LEO ACCESS · EMAIL DESIGNER</div>
-    <button id="btn-desktop" class="active" title="Desktop preview">Desktop</button>
-    <button id="btn-mobile" title="Mobile preview">Mobile</button>
-    <button id="btn-undo" title="Undo">Undo</button>
-    <button id="btn-redo" title="Redo">Redo</button>
-    <button id="btn-image" title="Insert an image">Insert image</button>
+    <div class="brand">LEO ACCESS EMAIL DESIGNER</div>
     <div class="spacer"></div>
-    <div class="hint">Click any text to edit · use the right-hand style panel for colours and spacing</div>
+    <div class="hint">Click any text to edit directly. Select text for Bold and Italic, then use the style panel for font and font size.</div>
   </div>
   <div id="gjs"></div>
 </div>

@@ -72,7 +72,8 @@ public sealed class ActivationKeysController : ControllerBase
         var ttlMinutes = Math.Clamp(req.ExpiresInMinutes, 5, 43200);
         var maxUses = Math.Clamp(req.MaxUses, 1, 1000);
         var maxQuota = Math.Clamp(req.MaxHostQuota, 0, 1000);
-        var initialCredits = Math.Clamp(req.InitialHostCredits, 0, 100_000);
+        // Every newly activated ordinary account receives exactly one Leon, exactly once.
+        const int initialCredits = 1;
         var assignedEmail = string.IsNullOrWhiteSpace(req.AssignedEmail) ? null : req.AssignedEmail.Trim().ToLowerInvariant();
         var note = string.IsNullOrWhiteSpace(req.Note) ? null : (req.Note.Trim().Length <= 512 ? req.Note.Trim() : req.Note.Trim()[..512]);
 

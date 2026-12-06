@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -120,6 +121,7 @@ public sealed class SessionClient : IAsyncDisposable
     private int _reconnectAttemptCount;
     private int _consecutiveRecoveryFailures;
     private int _disposed;
+    private readonly ConcurrentDictionary<Guid, TaskCompletionSource<DeviceCommandResultDto>> _pendingDeviceCommands = new();
 
     public SessionClient()
         : this(configStore: null, hubReconnectDelays: null, recoveryBackoff: null, audioPlaybackSinkFactory: null, recoveryGracePeriod: null)
@@ -189,6 +191,7 @@ public sealed class SessionClient : IAsyncDisposable
     public string? SignedInRole => _auth?.Role;
     public bool SignedInMfaEnabled => _auth?.MfaEnabled ?? false;
     public bool SignedInEmailTwoFactorEnabled => _auth?.EmailTwoFactorEnabled ?? false;
+    public bool SignedInIsPrimaryAdministrator => _auth?.IsPrimaryAdministrator ?? false;
     public int SignedInHostCreditBalance => _auth?.HostCreditBalance ?? 0;
     public string? SignedInUsername => _auth?.Username;
     public DateTimeOffset? SignedInActivatedAt => _auth?.ActivatedAt;
@@ -775,9 +778,26 @@ public sealed class SessionClient : IAsyncDisposable
             new SetUnlockCredentialRequestDto(deviceId, credential ?? string.Empty, ValidStepUpToken),
             ct);
 
-    /// <summary>Injects the previously stored credential into the Host lock screen.</summary>
-    public Task UnlockHostAsync(Guid deviceId, CancellationToken ct = default) =>
-        InvokeDeviceCommandAsync("UnlockHost", new UnlockHostRequestDto(deviceId, ValidStepUpToken), ct);
+    /// <summary>Injects the previously stored credential and waits for the Host's real result.</summary>
+    public async Task<DeviceCommandResultDto> UnlockHostAsync(Guid deviceId, CancellationToken ct = default)
+    {
+        var commandId = Guid.NewGuid();
+        var completion = new TaskCompletionSource<DeviceCommandResultDto>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingDeviceCommands[commandId] = completion;
+        try
+        {
+            await InvokeDeviceCommandAsync(
+                "UnlockHost",
+                new UnlockHostRequestDto(deviceId, ValidStepUpToken, commandId),
+                ct);
+            return await completion.Task.WaitAsync(TimeSpan.FromSeconds(15), ct);
+        }
+        finally
+        {
+            _pendingDeviceCommands.TryRemove(commandId, out _);
+        }
+    }
 
     /// <summary>Launches an application/command in the Host's interactive session.</summary>
     public Task LaunchApplicationOnHostAsync(
@@ -2104,7 +2124,7 @@ public sealed class SessionClient : IAsyncDisposable
             NextRetryAtUtc: null,
             GracePeriodExpiresAtUtc: _recoveryDeadlineUtc,
             Headline: "Reconnection Cancelled",
-            Detail: "Automatic reconnection was cancelled. Click Retry Now to try again or End Session to close.",
+            Detail: "Automatic reconnection was cancelled. Select Connect to try again.",
             CanCancel: false,
             CanRetryNow: sid != Guid.Empty,
             RequiresNewConnection: false));
@@ -2171,7 +2191,7 @@ public sealed class SessionClient : IAsyncDisposable
                         NextRetryAtUtc: null,
                         GracePeriodExpiresAtUtc: deadline,
                         Headline: "Reconnection Failed",
-                        Detail: $"The recovery grace window expired while trying to reach {_activeHostDisplayName ?? "the Host"}. Click Retry Now or start a new session once the Host is awake.",
+                        Detail: $"The recovery grace window expired while trying to reach {_activeHostDisplayName ?? "the Host"}. Select Connect once the Host is awake.",
                         CanCancel: false,
                         CanRetryNow: true,
                         RequiresNewConnection: true));
@@ -2197,8 +2217,8 @@ public sealed class SessionClient : IAsyncDisposable
                         GracePeriodExpiresAtUtc: _recoveryDeadlineUtc,
                         Headline: isHostSleep ? "Host Sleeping or Unreachable" : "Reconnection Failed",
                         Detail: isHostSleep
-                            ? $"{_activeHostDisplayName ?? "The Host"} is still sleeping or unreachable after {attemptIndex} retry attempts. LeoAccess will resume automatically if the Host wakes within the grace window, or click Retry Now."
-                            : $"Automatic recovery stopped after {attemptIndex} attempts. Click Retry Now or End Session.",
+                            ? $"{_activeHostDisplayName ?? "The Host"} is still sleeping or unreachable after {attemptIndex} retry attempts. LeoAccess will resume automatically if the Host wakes within the grace window, or select Connect."
+                            : $"Automatic recovery stopped after {attemptIndex} attempts. Select Connect to try again.",
                         CanCancel: false,
                         CanRetryNow: true,
                         RequiresNewConnection: !isHostSleep));
@@ -2397,7 +2417,7 @@ public sealed class SessionClient : IAsyncDisposable
                 NextRetryAtUtc: null,
                 GracePeriodExpiresAtUtc: null,
                 Headline: "Session Active",
-                Detail: $"Connected to {_activeHostDisplayName ?? "the Host"}. Shared screen mode is active.",
+                Detail: $"Connected to {_activeHostDisplayName ?? "the Host"}.",
                 CanCancel: false,
                 CanRetryNow: false,
                 RequiresNewConnection: false));
@@ -2665,6 +2685,11 @@ public sealed class SessionClient : IAsyncDisposable
             HandleActiveSessionUpdate(sess);
         });
         _hubConnection.On<PermissionDto>("PermissionUpdated", perm => PermissionUpdated?.Invoke(perm));
+        _hubConnection.On<DeviceCommandResultDto>("DeviceCommandResult", result =>
+        {
+            if (_pendingDeviceCommands.TryRemove(result.CommandId, out var completion))
+                completion.TrySetResult(result);
+        });
         _hubConnection.On<AuditEventDto>("AuditCreated", audit => AuditCreated?.Invoke(audit));
         _hubConnection.On<InvitationSummaryDto>("InvitationUpdated", inv => InvitationUpdated?.Invoke(inv));
         _hubConnection.On<ControllerDeviceDto>("ControllerDeviceUpdated", ctrl =>

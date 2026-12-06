@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Common;
 using LeoAccess.Contracts.Configuration;
+using LeoAccess.Contracts.Credits;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Network;
 using LeoAccess.Contracts.Permissions;
@@ -82,19 +83,39 @@ public sealed class Stage2G15PlatformAlignmentTests
         using var promotedClient = factory.CreateClient();
         promotedClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", promotedSession.AccessToken);
 
-        // Demoting one of two Administrators is allowed; the last Administrator remains protected.
-        var demote = await promotedClient.PatchAsJsonAsync($"/api/users/{adminAuth.UserId}/role", new UpdateUserRoleDto(AppRoles.User), WebJson);
-        Assert.Equal(HttpStatusCode.OK, demote.StatusCode);
+        // Only the protected primary Administrator may manage Administrator roles.
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await promotedClient.PatchAsJsonAsync($"/api/users/{adminAuth.UserId}/role", new UpdateUserRoleDto(AppRoles.User), WebJson)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict,
-            (await promotedClient.PatchAsJsonAsync($"/api/users/{promotedSession.UserId}/role", new UpdateUserRoleDto(AppRoles.User), WebJson)).StatusCode);
+            (await admin.PatchAsJsonAsync($"/api/users/{adminAuth.UserId}/role", new UpdateUserRoleDto(AppRoles.User), WebJson)).StatusCode);
+
+        // A non-primary Administrator cannot suspend the primary Administrator.
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await promotedClient.PatchAsJsonAsync($"/api/users/{adminAuth.UserId}/status", new UpdateUserStatusDto(true), WebJson)).StatusCode);
+        // The primary Administrator cannot suspend itself.
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await admin.PatchAsJsonAsync($"/api/users/{adminAuth.UserId}/status", new UpdateUserStatusDto(true), WebJson)).StatusCode);
+
+        var beforeSuspend = (await admin.GetFromJsonAsync<ControllerAccountDetailDto>(
+            $"/api/users/{promotedSession.UserId}/details", WebJson))!;
+        Assert.Equal(HttpStatusCode.OK,
+            (await admin.PatchAsJsonAsync($"/api/users/{promotedSession.UserId}/status", new UpdateUserStatusDto(true), WebJson)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,
+            (await admin.PatchAsJsonAsync($"/api/users/{promotedSession.UserId}/status", new UpdateUserStatusDto(false), WebJson)).StatusCode);
+        var afterRestore = (await admin.GetFromJsonAsync<ControllerAccountDetailDto>(
+            $"/api/users/{promotedSession.UserId}/details", WebJson))!;
+        Assert.Equal(beforeSuspend.HostCreditBalance, afterRestore.HostCreditBalance);
+
+        var demote = await admin.PatchAsJsonAsync($"/api/users/{promotedSession.UserId}/role", new UpdateUserRoleDto(AppRoles.User), WebJson);
+        Assert.Equal(HttpStatusCode.OK, demote.StatusCode);
 
         // Direct-create/activation-key Administrator escalation remains prohibited.
         Assert.Equal(HttpStatusCode.Forbidden,
-            (await promotedClient.PostAsJsonAsync("/api/users", new CreateUserRequestDto("admin2@platform.local", "Admin Two", AppRoles.Administrator, "StrongPass#2026!"), WebJson)).StatusCode);
+            (await admin.PostAsJsonAsync("/api/users", new CreateUserRequestDto("admin2@platform.local", "Admin Two", AppRoles.Administrator, "StrongPass#2026!"), WebJson)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,
-            (await promotedClient.PostAsJsonAsync("/api/activation-keys", new CreateActivationKeyRequestDto(TargetRole: AppRoles.Administrator), WebJson)).StatusCode);
+            (await admin.PostAsJsonAsync("/api/activation-keys", new CreateActivationKeyRequestDto(TargetRole: AppRoles.Administrator), WebJson)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest,
-            (await promotedClient.PatchAsJsonAsync($"/api/users/{userAuth.UserId}/role", new UpdateUserRoleDto("Operator"), WebJson)).StatusCode);
+            (await admin.PatchAsJsonAsync($"/api/users/{userAuth.UserId}/role", new UpdateUserRoleDto("Operator"), WebJson)).StatusCode);
 
         // Invalid database roles still fail closed.
         using (var scope = factory.Services.CreateScope())

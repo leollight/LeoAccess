@@ -30,6 +30,7 @@ public static class ControllerSelfInstaller
     public const string InstallerExecutableName = "LeoAccess.Controller.Installer.exe";
     public const string UninstallRegistrySubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\LeoAccess";
     public const string LegacyUninstallRegistrySubKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\LeoAccessController";
+    public const string DeepLinkProtocolSubKey = @"Software\Classes\leoaccess";
 
     public static string GetDefaultInstallDirectory()
     {
@@ -198,6 +199,7 @@ public static class ControllerSelfInstaller
 
         try { Registry.CurrentUser.DeleteSubKeyTree(UninstallRegistrySubKey, throwOnMissingSubKey: false); } catch { }
         try { Registry.CurrentUser.DeleteSubKeyTree(LegacyUninstallRegistrySubKey, throwOnMissingSubKey: false); } catch { }
+        try { Registry.CurrentUser.DeleteSubKeyTree(DeepLinkProtocolSubKey, throwOnMissingSubKey: false); } catch { }
 
         if (removeUserConfig)
         {
@@ -257,6 +259,15 @@ public static class ControllerSelfInstaller
         key.SetValue("QuietUninstallString", $"\"{installedExe}\" --uninstall-self --silent", RegistryValueKind.String);
         key.SetValue("NoModify", 1, RegistryValueKind.DWord);
         key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+
+        using var protocol = Registry.CurrentUser.CreateSubKey(DeepLinkProtocolSubKey);
+        if (protocol is not null)
+        {
+            protocol.SetValue(string.Empty, "URL:LEO ACCESS Protocol");
+            protocol.SetValue("URL Protocol", string.Empty);
+            using var command = protocol.CreateSubKey(@"shell\open\command");
+            command?.SetValue(string.Empty, $"\"{installedExe}\" \"%1\"");
+        }
     }
 
     private static void CreateShortcuts(string targetExe, string workingDir)

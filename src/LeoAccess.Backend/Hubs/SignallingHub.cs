@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
@@ -23,6 +24,9 @@ public sealed class SignallingHub : Hub
     private const int MaxSdpBytes = 65_536;
     private const int MaxCandidateBytes = 4_096;
     private const int MaxPreviewBase64Bytes = 160_000;
+
+    // Command results are delivered asynchronously by the host; remember which caller is waiting.
+    private static readonly ConcurrentDictionary<Guid, string> PendingDeviceCommandCallers = new();
 
     private readonly ISessionParticipantAuthorizer _authorizer;
     private readonly SignallingConnectionTracker _tracker;
@@ -230,14 +234,47 @@ public sealed class SignallingHub : Hub
         await Clients.Group(DeviceGroupName(request.DeviceId)).SendAsync("SetUnlockCredential", request, Context.ConnectionAborted);
     }
 
-    /// <summary>Injects the stored credential into the Host's lock screen.</summary>
-    public async Task UnlockHost(UnlockHostRequestDto request)
+    /// <summary>Injects the stored credential into the Host's lock screen and returns a command id.</summary>
+    public async Task<Guid> UnlockHost(UnlockHostRequestDto request)
     {
         if (request is null || request.DeviceId == Guid.Empty)
             throw new HubException("Invalid unlock request.");
         await AuthorizeDeviceCommandAsync(request.DeviceId, DevicePermission.RemoteUnlock);
         await EnsureStepUpAsync(request.StepUpToken);
-        await Clients.Group(DeviceGroupName(request.DeviceId)).SendAsync("UnlockHost", request, Context.ConnectionAborted);
+
+        var commandId = request.CommandId.GetValueOrDefault();
+        if (commandId == Guid.Empty)
+            commandId = Guid.NewGuid();
+        PendingDeviceCommandCallers[commandId] = Context.ConnectionId;
+        var routed = request with { CommandId = commandId };
+        await Clients.Group(DeviceGroupName(request.DeviceId))
+            .SendAsync("UnlockHost", routed, Context.ConnectionAborted);
+        return commandId;
+    }
+
+    /// <summary>Receives the real result of a host command from the authenticated host agent.</summary>
+    public async Task ReportDeviceCommandResult(DeviceCommandResultDto result)
+    {
+        if (result is null || result.DeviceId == Guid.Empty || result.CommandId == Guid.Empty)
+            throw new HubException("Invalid device command result.");
+
+        var participantType = Context.User?.FindFirst("participant_type")?.Value;
+        var deviceClaim = Context.User?.FindFirst("device_id")?.Value;
+        if (!string.Equals(participantType, "device", StringComparison.OrdinalIgnoreCase)
+            || !Guid.TryParse(deviceClaim, out var deviceId)
+            || deviceId != result.DeviceId)
+        {
+            throw new HubException("Only the authenticated host may report a device command result.");
+        }
+
+        if (PendingDeviceCommandCallers.TryRemove(result.CommandId, out var callerConnectionId))
+        {
+            await Clients.Client(callerConnectionId)
+                .SendAsync("DeviceCommandResult", result, Context.ConnectionAborted);
+        }
+
+        await Clients.Group(ControlPlaneGroup)
+            .SendAsync("DeviceCommandResult", result, Context.ConnectionAborted);
     }
 
     public async Task JoinSessionChannel(Guid sessionId)

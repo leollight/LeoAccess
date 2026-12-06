@@ -114,7 +114,11 @@ public sealed class SessionsController : ControllerBase
                     d?.OwnerUserId == u.Id,
                     hasExplicitGrantRecord: g is not null,
                     hostConsentedCeiling: d?.ConsentedPermissions);
-            return EntityMappers.ToDto(s, perms);
+            return EntityMappers.ToDto(
+                s,
+                perms,
+                d,
+                d is null ? null : _tracker.GetDevicePresence(d.Id));
         }).ToList();
 
         return Ok(result);
@@ -149,7 +153,13 @@ public sealed class SessionsController : ControllerBase
             grantedPermissions = hostDev?.ConsentedPermissions ?? DevicePermissionBundles.FullStealth;
         }
 
-        return Ok(EntityMappers.ToDto(session, grantedPermissions));
+        var hostDevice = await _db.Devices.AsNoTracking()
+            .FirstOrDefaultAsync(d => d.Id == session.HostDeviceId, cancellationToken);
+        return Ok(EntityMappers.ToDto(
+            session,
+            grantedPermissions,
+            hostDevice,
+            hostDevice is null ? null : _tracker.GetDevicePresence(hostDevice.Id)));
     }
 
     [HttpPost]

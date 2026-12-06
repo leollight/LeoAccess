@@ -53,7 +53,7 @@ public static class ConnectionStatusTranslator
             FriendlyConnectionState.Connected => new FriendlyConnectionStatus(
                 state,
                 "Connected",
-                detailOverride ?? $"Session active with {target}. Shared screen mode — everything is encrypted end-to-end."),
+                detailOverride ?? $"Session active with {target}. Encrypted remote screen and input."),
 
             FriendlyConnectionState.Reconnecting => new FriendlyConnectionStatus(
                 state,
@@ -88,7 +88,7 @@ public static class ConnectionStatusTranslator
             FriendlyConnectionState.RecoveryCancelled => new FriendlyConnectionStatus(
                 state,
                 "Reconnection Cancelled",
-                detailOverride ?? $"Automatic reconnection to {target} was cancelled. Click Retry Now or End Session."),
+                detailOverride ?? $"Automatic reconnection to {target} was cancelled. Select Connect to try again."),
 
             FriendlyConnectionState.ConnectionFailed => new FriendlyConnectionStatus(
                 state,
@@ -97,8 +97,8 @@ public static class ConnectionStatusTranslator
 
             _ => new FriendlyConnectionStatus(
                 FriendlyConnectionState.Idle,
-                "Ready to connect",
-                detailOverride ?? "Choose an online computer from My Computers and click Connect.")
+                "DISCONNECTED",
+                detailOverride ?? string.Empty)
         };
     }
 

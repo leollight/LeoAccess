@@ -836,13 +836,58 @@ public static class EntityMappers
             ActivityState: device.ActivityState,
             ActivityUpdatedAt: device.ActivityUpdatedAt,
             LastCameraSnapshotAt: device.LastCameraSnapshotAt,
-            LastCameraVideoAt: device.LastCameraVideoAt);
+            LastCameraVideoAt: device.LastCameraVideoAt,
+            HostState: ResolveHostState(device, presence, hasActiveConnection));
+    }
+
+    public static HostState ResolveHostState(
+        DeviceEntity device,
+        SignallingConnectionTracker.HostPresenceSnapshot? presence = null,
+        bool? hasActiveConnection = null,
+        TimeSpan? heartbeatTimeout = null)
+    {
+        var effectiveStatus = ResolveEffectiveDeviceStatus(device, presence, hasActiveConnection, heartbeatTimeout: heartbeatTimeout);
+        if (effectiveStatus == DeviceStatus.InSession)
+            return HostState.InUse;
+
+        var powerState = presence?.PowerState?.Trim();
+        if (effectiveStatus == DeviceStatus.Sleeping
+            || string.Equals(powerState, "Suspend", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(powerState, "Hibernate", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(powerState, "Hibernating", StringComparison.OrdinalIgnoreCase))
+        {
+            return HostState.Hibernating;
+        }
+
+        if (string.Equals(device.ActivityState?.Trim(), "Active", StringComparison.OrdinalIgnoreCase))
+            return HostState.InUse;
+
+        if (presence?.IsSessionLocked == true
+            || string.Equals(device.ActivityState?.Trim(), "Locked", StringComparison.OrdinalIgnoreCase))
+        {
+            return HostState.ScreenLocked;
+        }
+
+        if (string.Equals(device.ActivityState?.Trim(), "Idle", StringComparison.OrdinalIgnoreCase))
+            return HostState.Idle;
+
+        if (effectiveStatus is DeviceStatus.Offline or DeviceStatus.Revoked)
+            return HostState.SwitchedOff;
+
+        if (effectiveStatus == DeviceStatus.Online)
+            return HostState.Available;
+
+        return HostState.Unknown;
     }
 
     public static SessionDto ToDto(SessionEntity session) =>
         ToDto(session, DevicePermission.None);
 
-    public static SessionDto ToDto(SessionEntity session, DevicePermission grantedPermissions) =>
+    public static SessionDto ToDto(
+        SessionEntity session,
+        DevicePermission grantedPermissions,
+        DeviceEntity? host = null,
+        SignallingConnectionTracker.HostPresenceSnapshot? presence = null) =>
         new(
             session.Id,
             session.HostDeviceId,
@@ -857,7 +902,10 @@ public static class EntityMappers
             session.ConnectedAt,
             session.EndedAt,
             session.EndReason,
-            grantedPermissions);
+            grantedPermissions,
+            HostPublicIp: host?.LastObservedPublicIp,
+            HostPrivateIp: host?.LastReportedPrivateIp,
+            HostState: host is null ? HostState.Unknown : ResolveHostState(host, presence));
 
     public static AuditEventDto ToDto(AuditEventEntity evt) =>
         new(

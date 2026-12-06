@@ -5,7 +5,6 @@ import { BrandLogo } from './BrandLogo';
 import {
   IconClipboard,
   IconDashboard,
-  IconGlobe,
   IconHelp,
   IconLaptop,
   IconLink,
@@ -82,8 +81,7 @@ export function AppShell({ portal }: AppShellProps) {
         { to: '/admin/users', label: 'People & Accounts', icon: <IconUsers /> },
         { to: '/admin/workstations', label: 'Controller Workstations', icon: <IconLaptop /> },
         { to: '/admin/permissions', label: 'Access Permissions', icon: <IconLock /> },
-        { to: '/admin/audit', label: 'Audit & Auth Log', icon: <IconClipboard /> },
-        { to: '/admin/network', label: 'Network & IP Audit', icon: <IconGlobe /> }
+        { to: '/admin/audit', label: 'Audit & Auth Log', icon: <IconClipboard /> }
       ]
     },
     {

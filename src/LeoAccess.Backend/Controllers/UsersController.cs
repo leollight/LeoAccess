@@ -76,7 +76,24 @@ public sealed class UsersController : ControllerBase
         return local.Length <= 64 ? local : local[..64];
     }
 
-    private static UserDto ToUserDto(UserEntity u) =>
+    private sealed record PrimaryAdministratorIdentity(Guid? UserId, string Email);
+
+    private async Task<PrimaryAdministratorIdentity> GetPrimaryAdministratorAsync(CancellationToken cancellationToken)
+    {
+        var bootstrap = await _db.SystemBootstraps.AsNoTracking()
+            .FirstOrDefaultAsync(b => b.Key == "PRIMARY_ADMIN", cancellationToken);
+        var configuredEmail = (_configuration["Security:PrimaryAdministratorEmail"]
+            ?? "Leoaccess.online@gmail.com").Trim().ToLowerInvariant();
+        return new PrimaryAdministratorIdentity(
+            bootstrap?.ClaimedByUserId == Guid.Empty ? null : bootstrap?.ClaimedByUserId,
+            configuredEmail);
+    }
+
+    private static bool IsPrimaryAdministrator(UserEntity user, PrimaryAdministratorIdentity primary) =>
+        (primary.UserId is Guid primaryId && user.Id == primaryId)
+        || string.Equals(user.Email, primary.Email, StringComparison.OrdinalIgnoreCase);
+
+    private static UserDto ToUserDto(UserEntity u, PrimaryAdministratorIdentity? primary = null) =>
         new(
             u.Id,
             u.Email,
@@ -93,7 +110,9 @@ public sealed class UsersController : ControllerBase
             u.HostCreditBalance,
             u.EmailTwoFactorEnabled,
             u.IsDeleted,
-            u.DeletedAt);
+            u.DeletedAt,
+            IsPrimaryAdministrator: primary is not null && IsPrimaryAdministrator(u, primary),
+            LastKnownIp: u.LastKnownIp);
 
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<UserDto>>> ListUsers(CancellationToken cancellationToken)
@@ -103,7 +122,8 @@ public sealed class UsersController : ControllerBase
             .Where(u => !u.IsDeleted)
             .OrderBy(u => u.CreatedAt)
             .ToListAsync(cancellationToken);
-        return Ok(entities.Select(ToUserDto).ToList());
+        var primary = await GetPrimaryAdministratorAsync(cancellationToken);
+        return Ok(entities.Select(u => ToUserDto(u, primary)).ToList());
     }
 
     [HttpPost]
@@ -221,7 +241,8 @@ public sealed class UsersController : ControllerBase
                 cancellationToken);
         }
 
-        return Created(string.Empty, ToUserDto(user));
+        var primary = await GetPrimaryAdministratorAsync(cancellationToken);
+        return Created(string.Empty, ToUserDto(user, primary));
     }
 
     [HttpPatch("{id:guid}/role")]
@@ -243,11 +264,29 @@ public sealed class UsersController : ControllerBase
         if (user is null || user.IsDeleted)
             return NotFound(new { error = "User not found." });
 
+        var primary = await GetPrimaryAdministratorAsync(cancellationToken);
+        var callerIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        var caller = Guid.TryParse(callerIdStr, out var callerId)
+            ? await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == callerId, cancellationToken)
+            : null;
+        if (caller is null || !IsPrimaryAdministrator(caller, primary))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                error = "Only the primary Administrator can change account roles."
+            });
+        }
+
         var normalizedRole = AppRoles.IsAdministrator(requestedRole)
             ? AppRoles.Administrator
             : AppRoles.User;
         if (string.Equals(user.Role, normalizedRole, StringComparison.Ordinal))
-            return Ok(ToUserDto(user));
+            return Ok(ToUserDto(user, primary));
+
+        if (IsPrimaryAdministrator(user, primary) && !AppRoles.IsAdministrator(normalizedRole))
+        {
+            return Conflict(new { error = "The protected primary Administrator account cannot be demoted." });
+        }
 
         if (AppRoles.IsAdministrator(user.Role) && !AppRoles.IsAdministrator(normalizedRole))
         {
@@ -303,7 +342,7 @@ public sealed class UsersController : ControllerBase
                 variables),
             cancellationToken);
 
-        return Ok(ToUserDto(user));
+        return Ok(ToUserDto(user, primary));
     }
 
     /// <summary>
@@ -444,6 +483,20 @@ public sealed class UsersController : ControllerBase
         if (user is null || user.IsDeleted)
             return NotFound(new { error = "User not found." });
 
+        var primary = await GetPrimaryAdministratorAsync(cancellationToken);
+        var caller = Guid.TryParse(callerIdStr, out var callerId)
+            ? await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == callerId, cancellationToken)
+            : null;
+        var callerIsPrimary = caller is not null && IsPrimaryAdministrator(caller, primary);
+        var targetIsPrimary = IsPrimaryAdministrator(user, primary);
+
+        if (request.IsDisabled && targetIsPrimary && !callerIsPrimary)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Only the primary Administrator can manage the protected primary Administrator." });
+        if (request.IsDisabled && targetIsPrimary)
+            return Conflict(new { error = "The protected primary Administrator account cannot be suspended." });
+        if (request.IsDisabled && AppRoles.IsAdministrator(user.Role) && !callerIsPrimary)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Only the primary Administrator can suspend another Administrator." });
+
         if (request.IsDisabled && AppRoles.IsAdministrator(user.Role))
         {
             var activeAdmins = await _db.Users.CountAsync(
@@ -452,7 +505,7 @@ public sealed class UsersController : ControllerBase
             if (activeAdmins == 0)
                 return Conflict(new { error = "At least one active Administrator account must remain." });
         }
-        if (request.IsDisabled && Guid.TryParse(callerIdStr, out var callerId) && callerId == id)
+        if (request.IsDisabled && Guid.TryParse(callerIdStr, out var selfId) && selfId == id)
         {
             var otherAdmins = await _db.Users.CountAsync(
                 u => u.Role == AppRoles.Administrator && !u.IsDisabled && !u.IsDeleted && u.Id != id,
@@ -531,6 +584,10 @@ public sealed class UsersController : ControllerBase
             await _notifier.NotifyDeviceUpdatedAsync(EntityMappers.ToDto(host), cancellationToken);
         foreach (var s in revokedSessions)
         {
+            await _creditService.ReleaseLeonReservationAsync(
+                s.Id,
+                s.EndReason ?? "User suspended before connection",
+                cancellationToken);
             await _notifier.NotifySessionRevokedAsync(s.Id, s.EndReason ?? "User suspended", cancellationToken);
             await _notifier.NotifySessionUpdatedAsync(EntityMappers.ToDto(s), cancellationToken);
         }
@@ -552,7 +609,7 @@ public sealed class UsersController : ControllerBase
                 cancellationToken);
         }
 
-        return Ok(ToUserDto(user));
+        return Ok(ToUserDto(user, primary));
     }
 
     [HttpDelete("{id:guid}")]
@@ -568,6 +625,19 @@ public sealed class UsersController : ControllerBase
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
         if (user is null || user.IsDeleted)
             return NotFound(new { error = "User not found." });
+
+        var primary = await GetPrimaryAdministratorAsync(cancellationToken);
+        var caller = Guid.TryParse(callerIdStr, out var callerUserId)
+            ? await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == callerUserId, cancellationToken)
+            : null;
+        var callerIsPrimary = caller is not null && IsPrimaryAdministrator(caller, primary);
+
+        if (IsPrimaryAdministrator(user, primary) && !callerIsPrimary)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Only the primary Administrator can manage the protected primary Administrator." });
+        if (IsPrimaryAdministrator(user, primary))
+            return Conflict(new { error = "The protected primary Administrator account cannot be deleted." });
+        if (AppRoles.IsAdministrator(user.Role) && !callerIsPrimary)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Only the primary Administrator can delete another Administrator." });
 
         if (AppRoles.IsAdministrator(user.Role))
         {
@@ -656,6 +726,13 @@ public sealed class UsersController : ControllerBase
         };
         _db.AuditEvents.Add(audit);
         await _db.SaveChangesAsync(cancellationToken);
+        foreach (var session in sessions)
+        {
+            await _creditService.ReleaseLeonReservationAsync(
+                session.Id,
+                "Account deleted before connection",
+                cancellationToken);
+        }
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
 
         var baseUrl = await _emailTemplates.ResolveBaseUrlAsync(Request, cancellationToken);
@@ -702,7 +779,8 @@ public sealed class UsersController : ControllerBase
         await _db.SaveChangesAsync(cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
 
-        return Ok(ToUserDto(user));
+        var primary = await GetPrimaryAdministratorAsync(cancellationToken);
+        return Ok(ToUserDto(user, primary));
     }
 
     [HttpGet("{id:guid}/details")]
@@ -767,8 +845,9 @@ public sealed class UsersController : ControllerBase
                  && s.State != SessionState.Revoked,
             cancellationToken);
 
+        var primary = await GetPrimaryAdministratorAsync(cancellationToken);
         return Ok(new ControllerAccountDetailDto(
-            ToUserDto(user),
+            ToUserDto(user, primary),
             user.ActivatedAt ?? user.CreatedAt,
             keyPreview,
             user.HostCreditBalance,

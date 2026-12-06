@@ -34,7 +34,8 @@ public sealed record DeviceDto(
     string? ActivityState = null,
     DateTimeOffset? ActivityUpdatedAt = null,
     DateTimeOffset? LastCameraSnapshotAt = null,
-    DateTimeOffset? LastCameraVideoAt = null)
+    DateTimeOffset? LastCameraVideoAt = null,
+    HostState HostState = HostState.Unknown)
 {
     /// <summary>Friendly label for the controller Computers list (never serialized).</summary>
     [JsonIgnore]
@@ -45,6 +46,33 @@ public sealed record DeviceDto(
         "Locked" => "Locked",
         _ => "Unknown"
     };
+
+    [JsonIgnore]
+    public string HostStateDisplay => HostState switch
+    {
+        HostState.InUse => "IN USE",
+        HostState.Hibernating => "HIBERNATING",
+        HostState.Idle => "IDLE",
+        HostState.ScreenLocked => "SCREEN LOCKED",
+        HostState.SwitchedOff => "SWITCHED OFF",
+        HostState.Available => "AVAILABLE",
+        _ => "UNKNOWN / UNAVAILABLE"
+    };
+}
+
+/// <summary>
+/// Canonical host availability used by the controller and web clients. Hibernating is an
+/// operating-system power state, distinct from a host that is simply idle.
+/// </summary>
+public enum HostState
+{
+    Unknown = 0,
+    InUse = 1,
+    Hibernating = 2,
+    Idle = 3,
+    ScreenLocked = 4,
+    SwitchedOff = 5,
+    Available = 6
 }
 
 public sealed record DeviceRegistrationDto(
@@ -190,7 +218,19 @@ public sealed record RecordCameraClipRequestDto(Guid DeviceId, int Seconds = 10,
 public sealed record SetUnlockCredentialRequestDto(Guid DeviceId, string Credential, string? StepUpToken = null);
 
 /// <summary>Controller request asking the host agent to unlock its Windows session.</summary>
-public sealed record UnlockHostRequestDto(Guid DeviceId, string? StepUpToken = null);
+public sealed record UnlockHostRequestDto(
+    Guid DeviceId,
+    string? StepUpToken = null,
+    Guid? CommandId = null);
+
+/// <summary>Result reported by the host agent after executing a device command.</summary>
+public sealed record DeviceCommandResultDto(
+    Guid DeviceId,
+    Guid CommandId,
+    string Command,
+    bool Success,
+    string Message,
+    DateTimeOffset CompletedAt);
 
 public sealed record DeviceCapabilitiesDto(
     int MonitorCount,

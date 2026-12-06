@@ -122,9 +122,9 @@ public sealed class EmailNotificationSystemTests
         var created = Assert.Single(messages, m => m.Category == "AccountCreated" && m.ToAddress == login.Email);
         var funded = Assert.Single(messages, m => m.Category == "AccountFunded" && m.ToAddress == login.Email);
 
-        Assert.Contains("New.controller", welcome.PlainTextBody, StringComparison.Ordinal);
+        Assert.Contains("NEW.CONTROLLER", welcome.PlainTextBody, StringComparison.Ordinal);
         Assert.Contains("new.controller", created.PlainTextBody, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("3", funded.PlainTextBody, StringComparison.Ordinal);
+        Assert.Contains("1", funded.PlainTextBody, StringComparison.Ordinal);
         Assert.Contains("Leon", funded.PlainTextBody, StringComparison.Ordinal);
         Assert.DoesNotContain("[[", welcome.HtmlBody, StringComparison.Ordinal);
         Assert.DoesNotContain("{{", welcome.HtmlBody, StringComparison.Ordinal);

@@ -120,7 +120,7 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Property<int>("InitialHostCredits")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
-                        .HasDefaultValue(10);
+                        .HasDefaultValue(1);
 
                     b.Property<string>("IssuedByEmail")
                         .IsRequired()
@@ -1944,6 +1944,10 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
 
                     b.Property<bool>("IsDisabled")
                         .HasColumnType("boolean");
+
+                    b.Property<string>("LastKnownIp")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
 
                     b.Property<DateTimeOffset?>("LockoutEnd")
                         .HasColumnType("timestamp with time zone");

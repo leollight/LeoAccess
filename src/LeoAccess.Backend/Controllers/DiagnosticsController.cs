@@ -9,7 +9,7 @@ namespace LeoAccess.Backend.Controllers;
 
 [ApiController]
 [Route("api/diagnostics")]
-[Authorize]
+[Authorize(Policy = "AdminOnly")]
 public sealed class DiagnosticsController : ControllerBase
 {
     private readonly ISystemDiagnosticsService _diagnosticsService;

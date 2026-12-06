@@ -100,7 +100,7 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Contains("User Workspace", win.RoleWorkspaceBadgeText.Text, StringComparison.Ordinal);
                     Assert.Equal(Visibility.Collapsed, win.NavUsersButton.Visibility);
                     Assert.Null(win.FindName("NavAuditButton"));
-                    Assert.Equal(Visibility.Collapsed, win.NavNetworkButton.Visibility);
+                    Assert.Null(win.FindName("NavNetworkButton"));
                     Assert.Equal(Visibility.Collapsed, win.EmailConfigurationCard.Visibility);
                     Assert.Equal(Visibility.Collapsed, win.ServerNetworkCard.Visibility);
 
@@ -117,7 +117,7 @@ public sealed class LeoAccessWpfRedesignTests
                     win.NavigateToSection(AdminNavSection.Profile);
                     Assert.Equal(Visibility.Visible, win.ProfileView.Visibility);
                     Assert.Equal("User Profile", win.ProfilePageHeadingText.Text);
-                    Assert.Equal(ctrlEmail, win.ProfileSummaryEmailText.Text);
+                    Assert.Equal(AccountIdentity.DisplayEmail(ctrlEmail), win.ProfileSummaryEmailText.Text);
                     var updated = await client.UpdateProfileAsync("Updated Controller Name", "updated.controller");
                     Assert.Equal("updated.controller", updated.Username);
 
@@ -142,7 +142,7 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Contains("Administrator Console", win.RoleWorkspaceBadgeText.Text, StringComparison.Ordinal);
                     Assert.Equal(Visibility.Visible, win.NavUsersButton.Visibility);
                     Assert.Null(win.FindName("NavAuditButton"));
-                    Assert.Equal(Visibility.Visible, win.NavNetworkButton.Visibility);
+                    Assert.Null(win.FindName("NavNetworkButton"));
                     Assert.Equal(Visibility.Visible, win.EmailConfigurationCard.Visibility);
                     Assert.Equal(Visibility.Visible, win.ServerNetworkCard.Visibility);
                     win.NavigateToSection(AdminNavSection.EmailConfiguration);

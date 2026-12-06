@@ -13,12 +13,8 @@
     storageManager: false,
     noticeOnUnload: false,
     showOffsets: true,
-    assetManager: { assets: [], upload: false, embedAsBase64: false },
-    deviceManager: {
-      devices: [
-        { id: 'desktop', name: 'Desktop', width: '' },
-        { id: 'mobile', name: 'Mobile', width: '375px' }
-      ]
+    richTextEditor: {
+      actions: ['bold', 'italic']
     },
     canvas: {
       styles: [
@@ -172,37 +168,6 @@
       projectData: editor.getProjectData()
     });
   };
-
-  window.insertImage = function (url) {
-    if (!url) return;
-    const html = '<img src="' + String(url).replace(/"/g, '&quot;') + '" alt="LEO ACCESS" style="display:block;max-width:100%;height:auto;margin:0 auto;" />';
-    const selected = editor.getSelected();
-    if (selected && typeof selected.append === 'function') selected.append(html);
-    else editor.getWrapper().append(html);
-  };
-
-  window.setDesignerDevice = function (device) {
-    editor.setDevice(device === 'mobile' ? 'Mobile' : 'Desktop');
-  };
-
-  window.undoDesigner = function () { editor.UndoManager.undo(); };
-  window.redoDesigner = function () { editor.UndoManager.redo(); };
-
-  document.getElementById('btn-desktop').addEventListener('click', function () {
-    window.setDesignerDevice('desktop');
-    document.getElementById('btn-desktop').classList.add('active');
-    document.getElementById('btn-mobile').classList.remove('active');
-  });
-  document.getElementById('btn-mobile').addEventListener('click', function () {
-    window.setDesignerDevice('mobile');
-    document.getElementById('btn-mobile').classList.add('active');
-    document.getElementById('btn-desktop').classList.remove('active');
-  });
-  document.getElementById('btn-undo').addEventListener('click', window.undoDesigner);
-  document.getElementById('btn-redo').addEventListener('click', window.redoDesigner);
-  document.getElementById('btn-image').addEventListener('click', function () {
-    post({ type: 'pickImage' });
-  });
 
   function announceReady() {
     if (window.__leoDesignerLoaded) return;

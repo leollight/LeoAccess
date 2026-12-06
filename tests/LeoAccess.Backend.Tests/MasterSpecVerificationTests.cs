@@ -124,10 +124,10 @@ public sealed class MasterSpecVerificationTests
             MaxHostQuota: 10,
             AssignedEmail: "alice.ctrl@example.com",
             Note: "Onboarding Alice",
-            InitialHostCredits: 3), WebJson);
+            InitialHostCredits: 1), WebJson);
         Assert.Equal(HttpStatusCode.Created, keyRes.StatusCode);
         var keyCreated = (await keyRes.Content.ReadFromJsonAsync<ActivationKeyCreatedDto>(WebJson))!;
-        Assert.Equal(3, keyCreated.Key.InitialHostCredits);
+        Assert.Equal(1, keyCreated.Key.InitialHostCredits);
 
         // 2. Controller activates account with Username -> receives 3 credits transactionally & ActivatedAt recorded
         var actRes = await anon.PostAsJsonAsync("/api/auth/activate-controller", new ActivateControllerAccountRequestDto(
@@ -141,7 +141,7 @@ public sealed class MasterSpecVerificationTests
         var aliceLogin = (await actRes.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
         Assert.Equal("alice.morgan", aliceLogin.Username);
         Assert.NotNull(aliceLogin.ActivatedAt);
-        Assert.Equal(3, aliceLogin.HostCreditBalance);
+        Assert.Equal(1, aliceLogin.HostCreditBalance);
 
         // 3. Duplicate activation attempt with same key is rejected
         var dupKeyRes = await anon.PostAsJsonAsync("/api/auth/activate-controller", new ActivateControllerAccountRequestDto(
@@ -185,10 +185,10 @@ public sealed class MasterSpecVerificationTests
         var aliceDetail = (await admin.GetFromJsonAsync<ControllerAccountDetailDto>($"/api/users/{aliceLogin.UserId}/details", WebJson))!;
         Assert.Equal("alice.ctrl@example.com", aliceDetail.Account.Email);
         Assert.Equal("alice.morgan", aliceDetail.Account.Username);
-        Assert.Equal(3, aliceDetail.HostCreditBalance);
+        Assert.Equal(1, aliceDetail.HostCreditBalance);
         Assert.Contains(aliceDetail.Hosts, h => h.Id == aliceHost.Id);
         Assert.DoesNotContain(aliceDetail.Hosts, h => h.Id == adminHost.Id);
-        Assert.Single(aliceDetail.CreditHistory, tx => tx.TransactionType == HostCreditTransactionType.ActivationAllocation && tx.Delta == 3);
+        Assert.Single(aliceDetail.CreditHistory, tx => tx.TransactionType == HostCreditTransactionType.ActivationAllocation && tx.Delta == 1);
 
         // 7. Admin issues +5 additional Host credits -> updates balance to 8, records ledger, sends email notification!
         factory.EmailCapture.Clear();
@@ -197,12 +197,12 @@ public sealed class MasterSpecVerificationTests
         Assert.Equal(HttpStatusCode.OK, issueRes.StatusCode);
         var issued = (await issueRes.Content.ReadFromJsonAsync<IssueHostCreditsResponseDto>(WebJson))!;
         Assert.Equal(5, issued.CreditsIssued);
-        Assert.Equal(8, issued.NewBalance);
+        Assert.Equal(6, issued.NewBalance);
         Assert.True(issued.EmailNotificationSent);
 
         var creditEmail = Assert.Single(factory.EmailCapture.SentMessages, m => m.ToAddress == "alice.ctrl@example.com");
         Assert.Contains("5", creditEmail.PlainTextBody, StringComparison.Ordinal);
-        Assert.Contains("8", creditEmail.PlainTextBody, StringComparison.Ordinal);
+        Assert.Contains("6", creditEmail.PlainTextBody, StringComparison.Ordinal);
 
         // 8. Verified email change synchronizes automatically across People & Accounts, Hosts, Workstations, and Invitations
         factory.EmailCapture.Clear();

@@ -9,6 +9,7 @@ namespace LeoAccess.Controller;
 public partial class App : Application
 {
     private static Mutex? _singleInstanceMutex;
+    private DeepLinkService? _deepLinkService;
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -20,9 +21,14 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        var incomingDeepLink = e.Args.FirstOrDefault(
+            arg => arg.StartsWith("leoaccess://", StringComparison.OrdinalIgnoreCase));
+
         _singleInstanceMutex = new Mutex(true, @"Local\LeoAccess.Controller.SingleInstance", out var createdNew);
         if (!createdNew)
         {
+            if (!string.IsNullOrWhiteSpace(incomingDeepLink))
+                DeepLinkService.ForwardToRunningInstance(incomingDeepLink);
             ActivateExistingWindow();
             Shutdown(0);
             return;
@@ -88,6 +94,19 @@ public partial class App : Application
             stepUpAuthPrompt: null);
         MainWindow = mainWindow;
         mainWindow.Show();
+
+        _deepLinkService = new DeepLinkService();
+        _deepLinkService.Start(target => mainWindow.Dispatcher.BeginInvoke(
+            () => mainWindow.HandleDeepLinkTarget($"leoaccess://open?target={target}")));
+        if (!string.IsNullOrWhiteSpace(incomingDeepLink))
+            mainWindow.HandleDeepLinkTarget(incomingDeepLink);
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _deepLinkService?.Dispose();
+        _singleInstanceMutex?.Dispose();
+        base.OnExit(e);
     }
 
     private static void ActivateExistingWindow()

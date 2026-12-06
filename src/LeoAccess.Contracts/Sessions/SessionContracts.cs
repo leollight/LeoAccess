@@ -1,3 +1,4 @@
+using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Signalling;
 
@@ -61,7 +62,24 @@ public sealed record SessionDto(
     DevicePermission GrantedPermissions = DevicePermission.None,
     RemoteSessionMode SessionMode = RemoteSessionMode.SharedDesktopSupport,
     DateTimeOffset? RecoveryDeadlineUtc = null,
-    string? InterruptionReason = null);
+    string? InterruptionReason = null,
+    string? HostPublicIp = null,
+    string? HostPrivateIp = null,
+    HostState HostState = HostState.Unknown)
+{
+    public string HostStateDisplay => HostState switch
+    {
+        HostState.InUse => "IN USE",
+        HostState.Hibernating => "HIBERNATING",
+        HostState.Idle => "IDLE",
+        HostState.ScreenLocked => "SCREEN LOCKED",
+        HostState.SwitchedOff => "SWITCHED OFF",
+        HostState.Available => "AVAILABLE",
+        _ => "UNKNOWN / UNAVAILABLE"
+    };
+
+    public string HostIpAddress => string.IsNullOrWhiteSpace(HostPublicIp) ? "-" : HostPublicIp;
+}
 
 public enum RemoteSessionMode
 {

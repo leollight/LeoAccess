@@ -311,13 +311,13 @@ public sealed class SystemDiagnosticsAndLiveStatusTests
             "/api/controller-devices/register",
             new RegisterControllerDeviceRequestDto(controllerOwnId, "EMPERORR", "Windows 11", "1.0.0", "fp-ctrl"),
             WebJson);
-        Assert.Equal(HttpStatusCode.Forbidden, revokedReg.StatusCode);
-        var revokedBody = await revokedReg.Content.ReadAsStringAsync();
-        Assert.Contains("controller_revoked", revokedBody, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, revokedReg.StatusCode);
+        var reRegistered = await revokedReg.Content.ReadFromJsonAsync<ControllerDeviceDto>(WebJson);
+        Assert.Equal(ControllerTrustStatus.Trusted, reRegistered!.TrustStatus);
 
         var revokedLive = (await controller.GetFromJsonAsync<LiveConnectionStatusDto>(
             $"/api/health/live-status?controllerDeviceId={controllerOwnId:D}", WebJson))!;
-        Assert.Equal("Revoked", revokedLive.ControllerTrustStatus);
+        Assert.Equal("Trusted", revokedLive.ControllerTrustStatus);
         Assert.False(revokedLive.ControllerOwnershipConflict);
     }
 

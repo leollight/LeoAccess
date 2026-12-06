@@ -170,14 +170,14 @@ public sealed class LeoAccessAuthAndProfileTests
         // 1. GET /api/auth/me returns authoritative identity & role
         var me = await ctrlHttp.GetFromJsonAsync<UserDto>("/api/auth/me", WebJson);
         Assert.NotNull(me);
-        Assert.Equal("Old Name", me!.DisplayName);
+        Assert.Equal("profile-ctrl", me!.Username);
         Assert.Equal(AppRoles.Controller, me.Role);
 
-        // 2. PATCH /api/auth/profile updates DisplayName only (cannot escalate role)
-        var patchRes = await ctrlHttp.PatchAsJsonAsync("/api/auth/profile", new UpdateProfileRequestDto("Alex Leo"), WebJson);
+        // 2. PATCH /api/auth/profile updates the canonical username only (cannot escalate role)
+        var patchRes = await ctrlHttp.PatchAsJsonAsync("/api/auth/profile", new UpdateProfileRequestDto("Alex Leo", "alex.leo"), WebJson);
         patchRes.EnsureSuccessStatusCode();
         var updatedProfile = (await patchRes.Content.ReadFromJsonAsync<UserDto>(WebJson))!;
-        Assert.Equal("Alex Leo", updatedProfile.DisplayName);
+        Assert.Equal("alex.leo", updatedProfile.Username);
         Assert.Equal(AppRoles.Controller, updatedProfile.Role);
 
         // 3. POST /api/auth/change-password rejects wrong current password
@@ -215,7 +215,7 @@ public sealed class LeoAccessAuthAndProfileTests
 
         var changeMsg = Assert.Single(factory.EmailCapture.SentMessages, m => m.Category == "EmailChangeVerification");
         Assert.Equal(newEmail, changeMsg.ToAddress);
-        Assert.Contains("Leo Access", changeMsg.Subject, StringComparison.Ordinal);
+        Assert.Contains("LEO ACCESS", changeMsg.Subject, StringComparison.Ordinal);
         var rawChangeToken = ExtractTokenFromEmail(changeMsg, "verify-email-change");
 
         // EMC token must NOT be accepted by regular /api/auth/verify-email

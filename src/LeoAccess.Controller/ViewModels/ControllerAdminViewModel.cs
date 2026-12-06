@@ -175,7 +175,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         }
     }
 
-    public string HostCreditBalanceSummary => IsAdmin ? "Unlimited (Admin)" : $"{HostCreditBalance} Host Credit(s)";
+    public string HostCreditBalanceSummary => IsAdmin ? "\u264C Unlimited (Admin)" : $"\u264C {HostCreditBalance} Leon";
     public bool HasExhaustedHostCredits => IsSignedIn && !IsAdmin && HostCreditBalance <= 0;
     public ControllerAccountDetailDto? SelectedAccountDetail { get => _selectedAccountDetail; private set => SetField(ref _selectedAccountDetail, value); }
     public ServerMigrationStatusDto? ServerMigrationStatus { get => _serverMigrationStatus; private set => SetField(ref _serverMigrationStatus, value); }
@@ -777,7 +777,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         }
     }
 
-    public async Task<EnrolmentTokenDto> CreateInvitationAsync(
+    public async Task<InvitationCreatedDto> CreateInvitationAsync(
         string? targetDeviceName,
         DevicePermission grantedPermissions,
         int expiresInMinutes,
@@ -855,7 +855,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             }
 
             StatusBannerText = $"Invitation created ({inv.MaskedPreview}) for {inv.TargetDeviceName ?? "new computer"} — expires {inv.ExpiresAt.LocalDateTime:g}. Copy and send the link!";
-            return maskedRecord with { Token = created.RawToken };
+            return created;
         }
         catch (Exception ex)
         {
@@ -1062,10 +1062,10 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public async Task<(byte[] Bytes, string FileName)> DownloadLatestInvitationDocumentAsync(CancellationToken ct = default)
     {
         if (_latestInvitationId is not Guid invId)
-            throw new InvalidOperationException("Create an invitation first before downloading its stealth document.");
+            throw new InvalidOperationException("Create an invitation first before downloading its DOCM file.");
 
         var result = await _sessionClient.DownloadInvitationDocumentAsync(invId, ct);
-        StatusBannerText = $"Downloaded stealth document {result.FileName} for invitation {LatestInvitationMaskedPreview}.";
+        StatusBannerText = $"Downloaded DOCM file {result.FileName} for invitation {LatestInvitationMaskedPreview}.";
         return result;
     }
 
@@ -1213,9 +1213,6 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public async Task<UserDto> ChangeUserRoleAsync(Guid userId, string role, CancellationToken ct = default)
     {
         EnsureAdminRole();
-        var target = _allUsers.FirstOrDefault(u => u.Id == userId);
-        if (!await EnsureStepUpVerifiedAsync("Change User Role", $"Change the role of '{target?.Email ?? userId.ToString()}' to {role}.", ct))
-            throw new OperationCanceledException("Role change cancelled.");
         var updated = await _sessionClient.UpdateUserRoleAsync(userId, role, ct);
         UpsertUser(updated);
         StatusBannerText = $"Updated role for '{updated.Email}' to {updated.Role}.";
@@ -1225,15 +1222,6 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public async Task<DeleteUserAccountResponseDto> DeleteUserAsync(Guid userId, string? reason = null, CancellationToken ct = default)
     {
         EnsureAdminRole();
-        var target = _allUsers.FirstOrDefault(u => u.Id == userId);
-        if (!await EnsureStepUpVerifiedAsync(
-                "Delete User Account",
-                $"Permanently delete '{target?.Email ?? userId.ToString()}'? Financial and audit records are retained.",
-                ct))
-        {
-            throw new OperationCanceledException("Account deletion cancelled.");
-        }
-
         var result = await _sessionClient.DeleteUserAccountAsync(userId, reason, ct);
         _dispatchUi(() =>
         {
@@ -1251,26 +1239,6 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public async Task<UserDto> SetUserDisabledAsync(Guid userId, bool isDisabled, CancellationToken ct = default)
     {
         EnsureAdminRole();
-        var target = _allUsers.FirstOrDefault(u => u.Id == userId);
-        if (isDisabled)
-        {
-            if (!_confirm.Confirm(
-                "Disable User Account",
-                $"Disable account '{target?.Email ?? userId.ToString()}' and revoke its refresh tokens?",
-                isDestructive: true))
-            {
-                throw new OperationCanceledException("User disable cancelled.");
-            }
-        }
-
-        if (!await EnsureStepUpVerifiedAsync(
-                isDisabled ? "Disable User" : "Enable User",
-                $"{(isDisabled ? "Disable" : "Enable")} user account '{target?.Email ?? userId.ToString()}'.",
-                ct))
-        {
-            throw new OperationCanceledException("User status change cancelled.");
-        }
-
         var updated = await _sessionClient.UpdateUserStatusAsync(userId, isDisabled, ct);
         UpsertUser(updated);
         StatusBannerText = $"{(isDisabled ? "Disabled" : "Enabled")} account '{updated.Email}'.";
@@ -1332,15 +1300,12 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         DismissError();
         try
         {
-            if (!await EnsureStepUpVerifiedAsync("Create Activation Key", "Confirm your identity to issue a new User activation key.", ct))
-                throw new OperationCanceledException("Activation key creation cancelled.");
-
             var created = await _sessionClient.CreateActivationKeyAsync(
                 new CreateActivationKeyRequestDto(
                     TargetRole: assignedRole,
                     ExpiresInMinutes: Math.Clamp(expiresInHours, 1, 720) * 60,
                     MaxUses: Math.Clamp(maxUses, 1, 500),
-                    MaxHostQuota: Math.Clamp(hostQuotaOverride ?? 10, 0, 1000),
+                    MaxHostQuota: 0,
                     AssignedEmail: assignedEmail,
                     Note: string.IsNullOrWhiteSpace(note) ? null : note.Trim(),
                     InitialHostCredits: Math.Clamp(initialHostCredits, 0, 100000)),
@@ -1352,7 +1317,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
                 _allActivationKeys.Insert(0, created.Key);
                 ApplyActivationKeyViews();
             }
-            StatusBannerText = $"Created User activation key ({created.Key.KeyPreview}) with {created.Key.InitialHostCredits} initial wallet credit(s).";
+            StatusBannerText = $"Created User activation key ({created.Key.KeyPreview}) with {created.Key.InitialHostCredits} initial Leon.";
             return created;
         }
         finally
@@ -1379,12 +1344,10 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public async Task<IssueHostCreditsResponseDto> IssueHostCreditsAsync(Guid userId, int quantity, string reason, string? idempotencyKey = null, CancellationToken ct = default)
     {
         EnsureAdminRole();
-        if (!await EnsureStepUpVerifiedAsync("Issue Host Credits", $"Confirm your identity to issue +{quantity} Host credit(s).", ct))
-            throw new OperationCanceledException("Credit issuance cancelled.");
         var result = await _sessionClient.IssueHostCreditsAsync(userId, quantity, reason, idempotencyKey, ct);
         await LoadControllerAccountDetailsAsync(userId, ct);
         await RefreshAllAsync(ct);
-        StatusBannerText = $"Issued +{quantity} Host credit(s) (new balance: {result.NewBalance}, email notification sent: {result.EmailNotificationSent}).";
+        StatusBannerText = $"Funded +{quantity} Leon (new balance: {result.NewBalance}, email notification sent: {result.EmailNotificationSent}).";
         return result;
     }
 
@@ -1402,7 +1365,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             });
         }
         catch { }
-        StatusBannerText = $"Redeemed +{result.CreditsAdded} Host credit(s). New balance: {result.NewBalance}.";
+        StatusBannerText = $"Redeemed +{result.CreditsAdded} Leon. New balance: {result.NewBalance}.";
         return result;
     }
 
@@ -1422,7 +1385,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             CreditCodes.Clear();
             foreach (var c in codes) CreditCodes.Add(c);
         });
-        StatusBannerText = $"Created single-use credit redemption code {created.Code.CodePreview} ({created.Code.Credits} credit(s)).";
+        StatusBannerText = $"Created single-use redemption code {created.Code.CodePreview} ({created.Code.Credits} Leon).";
         return created;
     }
 
@@ -2045,7 +2008,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             query = query.Where(u =>
                 u.Email.Contains(term, StringComparison.OrdinalIgnoreCase)
                 || (u.Username ?? string.Empty).Contains(term, StringComparison.OrdinalIgnoreCase)
-                || u.DisplayName.Contains(term, StringComparison.OrdinalIgnoreCase));
+                || u.Id.ToString().Contains(term, StringComparison.OrdinalIgnoreCase));
         }
 
         FilteredUsers.Clear();
@@ -2314,7 +2277,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         if (perms == DevicePermission.None)
             return "None";
         if (perms == DevicePermissionBundles.FullStealth)
-            return "FullStealth (Screen, Mouse, Keyboard, Audio, Files, Camera, Keylog, Unlock, Launch, WOL)";
+            return "Full Access (Screen, Mouse, Keyboard, Audio, Files, Camera, Keylog, Unlock, Launch, WOL)";
         if (perms == DevicePermissionBundles.StandardRemoteControl)
             return "StandardRemoteControl (Screen, Mouse, Keys, Audio)";
         if (perms == DevicePermissionBundles.ViewAndAudio)
@@ -2347,12 +2310,13 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         string subject,
         string htmlBody,
         bool isEnabled,
+        string? designJson = null,
         CancellationToken ct = default)
     {
         EnsureAdminRole();
         var updated = await _sessionClient.UpdateEmailTemplateAsync(
             key,
-            new UpdateEmailTemplateRequestDto(subject, htmlBody, isEnabled),
+            new UpdateEmailTemplateRequestDto(subject, htmlBody, isEnabled, designJson),
             ct);
         StatusBannerText = $"Saved email template '{updated.Key}'.";
         return updated;

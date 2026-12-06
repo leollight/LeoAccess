@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using LeoAccess.Backend.Services;
 using LeoAccess.Contracts.EmailNotifications;
 using LeoAccess.Infrastructure.Persistence;
@@ -121,6 +122,61 @@ public sealed class EmailNotificationsController : ControllerBase
         return result.Accepted
             ? Ok(result)
             : BadRequest(result);
+    }
+
+    [HttpPost("templates/{key}/assets")]
+    [RequestSizeLimit(3 * 1024 * 1024)]
+    public async Task<ActionResult<EmailAssetUploadResponseDto>> UploadAsset(
+        string key,
+        IFormFile file,
+        CancellationToken ct)
+    {
+        var definition = EmailTemplateCatalog.Find(key);
+        if (definition is null)
+            return NotFound(new { error = "Email template not found." });
+        if (file is null || file.Length == 0)
+            return BadRequest(new { error = "Choose an image file." });
+        if (file.Length > 3 * 1024 * 1024)
+            return BadRequest(new { error = "Email images must be 3 MB or smaller." });
+
+        var contentType = (file.ContentType ?? string.Empty).ToLowerInvariant();
+        if (contentType is not ("image/png" or "image/jpeg" or "image/webp"))
+            return BadRequest(new { error = "Use a PNG, JPEG, or WebP image." });
+
+        await using var stream = file.OpenReadStream();
+        using var ms = new MemoryStream();
+        await stream.CopyToAsync(ms, ct);
+        var bytes = ms.ToArray();
+        if (bytes.Length == 0)
+            return BadRequest(new { error = "The image file is empty." });
+
+        var asset = new EmailTemplateAssetEntity
+        {
+            Id = Guid.NewGuid(),
+            TemplateKey = definition.Key,
+            FileName = Path.GetFileName(file.FileName ?? "email-image"),
+            ContentType = contentType,
+            Content = bytes,
+            CreatedAt = DateTimeOffset.UtcNow,
+            CreatedByEmail = ActorEmail
+        };
+        _db.EmailTemplateAssets.Add(asset);
+        await _db.SaveChangesAsync(ct);
+
+        var baseUrl = await _templates.ResolveBaseUrlAsync(Request, ct) ?? $"{Request.Scheme}://{Request.Host}";
+        var url = $"{baseUrl.TrimEnd('/')}/api/email-notifications/assets/{asset.Id}";
+        return Ok(new EmailAssetUploadResponseDto(url, asset.FileName, asset.Content.Length));
+    }
+
+    [HttpGet("assets/{id:guid}")]
+    [AllowAnonymous]
+    public async Task<IActionResult> GetAsset(Guid id, CancellationToken ct)
+    {
+        var asset = await _db.EmailTemplateAssets.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id, ct);
+        if (asset is null)
+            return NotFound();
+        Response.Headers.CacheControl = "public,max-age=86400";
+        return File(asset.Content, asset.ContentType, asset.FileName);
     }
 
     [HttpPost("templates/{key}/restore-default")]

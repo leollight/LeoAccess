@@ -84,6 +84,7 @@ public sealed class StaleSessionCleanupService : BackgroundService, IStaleSessio
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         var notifier = scope.ServiceProvider.GetRequiredService<ControlPlaneNotifier>();
+        var creditService = scope.ServiceProvider.GetRequiredService<HostCreditService>();
         var tracker = scope.ServiceProvider.GetService<SignallingConnectionTracker>();
 
         // 1. Mark hosts with no active SignalR connection and stale/missing heartbeats as Offline (or Sleeping).
@@ -194,6 +195,21 @@ public sealed class StaleSessionCleanupService : BackgroundService, IStaleSessio
         }
 
         await db.SaveChangesAsync(cancellationToken);
+
+        foreach (var item in cleaned)
+        {
+            try
+            {
+                await creditService.ReleaseLeonReservationAsync(
+                    item.Session.Id,
+                    $"Reservation released by stale-session cleanup ({item.Session.State}).",
+                    cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not release the Leon reservation for stale session {SessionId}.", item.Session.Id);
+            }
+        }
 
         foreach (var item in cleaned)
         {

@@ -32,7 +32,10 @@ public sealed record ControllerInstallResult(
     string InstallDirectory,
     string? InstalledExecutablePath,
     string? StartMenuShortcutPath,
-    string? DesktopShortcutPath);
+    string? DesktopShortcutPath)
+{
+    public bool LaunchedSuccessfully { get; init; }
+}
 
 public interface IControllerSystemExecutor
 {
@@ -46,7 +49,7 @@ public interface IControllerSystemExecutor
     void DeleteShortcutIfExists(string shortcutPath);
     void WritePerUserUninstallRegistry(string installDir, string uninstallerExePath, string version, long estimatedSizeKb);
     void RemovePerUserUninstallRegistry();
-    void LaunchProcess(string exePath, string arguments);
+    bool LaunchProcess(string exePath, string arguments);
 }
 
 [SupportedOSPlatform("windows")]
@@ -197,16 +200,24 @@ public sealed class WindowsControllerSystemExecutor : IControllerSystemExecutor
         Registry.CurrentUser.DeleteSubKeyTree(LegacyUninstallRegistrySubKey, throwOnMissingSubKey: false);
     }
 
-    public void LaunchProcess(string exePath, string arguments)
+    public bool LaunchProcess(string exePath, string arguments)
     {
         if (!File.Exists(exePath))
-            return;
+            return false;
 
-        Process.Start(new ProcessStartInfo(exePath, arguments)
+        try
         {
-            UseShellExecute = true,
-            WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory
-        });
+            var process = Process.Start(new ProcessStartInfo(exePath, arguments)
+            {
+                UseShellExecute = true,
+                WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory
+            });
+            return process is not null;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     [ComImport]
@@ -283,6 +294,10 @@ public sealed class ControllerInstallationEngine
     public static string ResolveDefaultPayloadDirectory()
     {
         var baseDir = AppContext.BaseDirectory;
+        var supportingPayload = Path.Combine(baseDir, "Supporting Files", "Payload");
+        if (TryFindControllerExe(supportingPayload) is not null)
+            return supportingPayload;
+
         var siblingPayload = Path.Combine(baseDir, "Payload");
         if (TryFindControllerExe(siblingPayload) is not null)
             return siblingPayload;
@@ -429,19 +444,23 @@ public sealed class ControllerInstallationEngine
 
             progress?.Report(new ControllerInstallProgress("Complete", 100, "Leo Access is installed and ready!"));
 
+            var launched = false;
             if (options.LaunchAfterInstall)
-            {
-                _executor.LaunchProcess(targetExePath, string.Empty);
-            }
+                launched = _executor.LaunchProcess(targetExePath, string.Empty);
 
             return new ControllerInstallResult(
                 true,
                 false,
-                "Leo Access has been installed cleanly. Your existing settings and saved computers were kept.",
+                launched
+                    ? "Leo Access has been installed and is starting."
+                    : "Leo Access has been installed cleanly. Use the shortcut to start it.",
                 installDir,
                 targetExePath,
                 startMenuPath,
-                desktopPath);
+                desktopPath)
+            {
+                LaunchedSuccessfully = launched
+            };
         }
         catch (Exception ex)
         {

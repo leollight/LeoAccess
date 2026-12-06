@@ -78,6 +78,18 @@ public partial class MainWindow : Window
         }
 
         _finished = true;
+
+        if (result.Success && result.LaunchedSuccessfully)
+        {
+            ProgressStatusText.Text = "Completed! LEO ACCESS is starting...";
+            ResultDetailText.Text = result.UserMessage;
+            PrimaryActionButton.IsEnabled = false;
+            CancelOrCloseButton.Visibility = Visibility.Collapsed;
+            await Task.Delay(1200);
+            Close();
+            return;
+        }
+
         ProgressStatusText.Text = result.Success ? "Completed!" : "Could not finish setup";
         ResultDetailText.Text = result.UserMessage;
         CancelOrCloseButton.Visibility = Visibility.Collapsed;

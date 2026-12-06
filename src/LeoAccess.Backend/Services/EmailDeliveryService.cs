@@ -467,7 +467,7 @@ $@"<!DOCTYPE html>
         var plain =
 $@"Hello {displayName},
 
-Your administrator ({issuedByEmail}) has issued {creditsIssued} additional Host credit(s) to your {org} User account.
+Your administrator ({issuedByEmail}) has issued {creditsIssued} additional Leon to your {org} User account.
 
 Credits issued: +{creditsIssued}
 New Host-credit balance: {newBalance}
@@ -483,11 +483,11 @@ $@"<!DOCTYPE html>
   <div style=""max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;"">
     <div style=""background:#0b1b3b;color:#ffffff;padding:18px 28px;font-weight:700;font-size:16px;"">{encodedOrg}</div>
     <div style=""padding:28px;"">
-      <h1 style=""margin:0 0 12px;font-size:20px;color:#0b1b3b;"">Host Credits Issued (+{creditsIssued})</h1>
+      <h1 style=""margin:0 0 12px;font-size:20px;color:#0b1b3b;"">Leon Issued (+{creditsIssued})</h1>
       <p style=""margin:0 0 14px;line-height:1.6;color:#334155;"">Hello {encodedName},</p>
-      <p style=""margin:0 0 16px;line-height:1.6;color:#334155;"">Administrator <strong>{encodedIssuer}</strong> issued <strong>{creditsIssued}</strong> additional Host credit(s) to your account.</p>
+      <p style=""margin:0 0 16px;line-height:1.6;color:#334155;"">Administrator <strong>{encodedIssuer}</strong> issued <strong>{creditsIssued}</strong> additional Leon to your account.</p>
       <div style=""background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;margin-bottom:16px;"">
-        <div><strong>Credits Issued:</strong> +{creditsIssued}</div>
+        <div><strong>Leon issued:</strong> +{creditsIssued}</div>
         <div><strong>New Balance:</strong> {newBalance}</div>
         <div><strong>Reason:</strong> {encodedReason}</div>
       </div>
@@ -499,7 +499,7 @@ $@"<!DOCTYPE html>
 
         return new EmailMessage(
             toEmail,
-            $"{org}: {creditsIssued} Host credit(s) added (new balance: {newBalance})",
+            $"{org}: {creditsIssued} Leon added (new balance: {newBalance})",
             plain,
             html,
             "HostCreditsIssued");

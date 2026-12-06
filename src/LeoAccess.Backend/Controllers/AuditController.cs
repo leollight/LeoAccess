@@ -91,7 +91,6 @@ public sealed class AuditController : ControllerBase
         var users = rawUsers.Select(u => new UserDto(
             u.Id,
             u.Email,
-            u.DisplayName,
             u.Role,
             u.MfaEnabled,
             u.CreatedAt,

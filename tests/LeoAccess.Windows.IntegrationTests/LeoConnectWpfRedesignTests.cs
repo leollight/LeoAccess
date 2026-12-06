@@ -99,7 +99,7 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Equal(Visibility.Visible, win.AuthenticatedShellGrid.Visibility);
                     Assert.Contains("User Workspace", win.RoleWorkspaceBadgeText.Text, StringComparison.Ordinal);
                     Assert.Equal(Visibility.Collapsed, win.NavUsersButton.Visibility);
-                    Assert.Equal(Visibility.Collapsed, win.NavAuditButton.Visibility);
+                    Assert.Null(win.FindName("NavAuditButton"));
                     Assert.Equal(Visibility.Collapsed, win.NavNetworkButton.Visibility);
                     Assert.Equal(Visibility.Collapsed, win.EmailConfigurationCard.Visibility);
                     Assert.Equal(Visibility.Collapsed, win.ServerNetworkCard.Visibility);
@@ -118,8 +118,8 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Equal(Visibility.Visible, win.ProfileView.Visibility);
                     Assert.Equal("User Profile", win.ProfilePageHeadingText.Text);
                     Assert.Equal(ctrlEmail, win.ProfileSummaryEmailText.Text);
-                    var updated = await client.UpdateProfileAsync("Updated Controller Name");
-                    Assert.Equal("Updated Controller Name", updated.DisplayName);
+                    var updated = await client.UpdateProfileAsync("Updated Controller Name", "updated.controller");
+                    Assert.Equal("updated.controller", updated.Username);
 
                     // 6. Universal Host architecture: Host Identity Designer removed; Email 2FA & Host Credits available in Profile
                     Assert.Null(win.FindName("HostDesignerView"));
@@ -141,7 +141,7 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.True(client.IsSignedIn);
                     Assert.Contains("Administrator Console", win.RoleWorkspaceBadgeText.Text, StringComparison.Ordinal);
                     Assert.Equal(Visibility.Visible, win.NavUsersButton.Visibility);
-                    Assert.Equal(Visibility.Visible, win.NavAuditButton.Visibility);
+                    Assert.Null(win.FindName("NavAuditButton"));
                     Assert.Equal(Visibility.Visible, win.NavNetworkButton.Visibility);
                     Assert.Equal(Visibility.Visible, win.EmailConfigurationCard.Visibility);
                     Assert.Equal(Visibility.Visible, win.ServerNetworkCard.Visibility);

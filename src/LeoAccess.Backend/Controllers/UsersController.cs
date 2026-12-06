@@ -80,7 +80,6 @@ public sealed class UsersController : ControllerBase
         new(
             u.Id,
             u.Email,
-            u.DisplayName,
             u.Role,
             u.MfaEnabled,
             u.CreatedAt,
@@ -152,7 +151,6 @@ public sealed class UsersController : ControllerBase
             Id = Guid.NewGuid(),
             Email = cleanEmail,
             Username = username,
-            DisplayName = request.DisplayName.Trim(),
             PasswordHash = _passwordHasher.HashPassword(request.Password),
             Role = role,
             MfaEnabled = false,
@@ -173,7 +171,7 @@ public sealed class UsersController : ControllerBase
         var initialCreditTransaction = _creditService.PrepareInitialAllocation(
             user,
             request.InitialHostCredits,
-            "Initial Host credits allocated on Administrator account creation.",
+            "Initial Leon allocated on Administrator account creation.",
             actorEmail,
             actorId == Guid.Empty ? null : actorId,
             now);
@@ -227,7 +225,6 @@ public sealed class UsersController : ControllerBase
     }
 
     [HttpPatch("{id:guid}/role")]
-    [RequireStepUp]
     public async Task<ActionResult<UserDto>> UpdateUserRole(
         Guid id,
         [FromBody] UpdateUserRoleDto request,
@@ -437,7 +434,6 @@ public sealed class UsersController : ControllerBase
     }
 
     [HttpPatch("{id:guid}/status")]
-    [RequireStepUp]
     public async Task<ActionResult<UserDto>> UpdateUserStatus(
         Guid id,
         [FromBody] UpdateUserStatusDto request,
@@ -560,7 +556,6 @@ public sealed class UsersController : ControllerBase
     }
 
     [HttpDelete("{id:guid}")]
-    [RequireStepUp]
     public async Task<IActionResult> DeleteUserAccount(
         Guid id,
         [FromBody] DeleteUserAccountRequestDto? request,
@@ -599,7 +594,6 @@ public sealed class UsersController : ControllerBase
         user.SecurityStamp = Guid.NewGuid().ToString("N");
         user.Email = $"deleted+{user.Id:N}@invalid.leoaccess";
         user.Username = $"deleted_{user.Id:N}";
-        user.DisplayName = "Deleted User";
         user.PasswordHash = _passwordHasher.HashPassword(Guid.NewGuid().ToString("N"));
         user.EmailVerified = false;
         user.EmailVerifiedAt = null;
@@ -638,6 +632,18 @@ public sealed class UsersController : ControllerBase
             });
             if (session.HostDevice is { Status: DeviceStatus.InSession })
                 session.HostDevice.Status = DeviceStatus.Online;
+        }
+
+        // Keep device records for audit/history while removing the deleted owner's access.
+        var ownedHosts = await _db.Devices
+            .Where(d => d.OwnerUserId == user.Id && !d.IsRevoked)
+            .ToListAsync(cancellationToken);
+        foreach (var host in ownedHosts)
+        {
+            host.IsRevoked = true;
+            host.IsApproved = false;
+            host.Status = DeviceStatus.Revoked;
+            host.UnattendedAccessEnabled = false;
         }
 
         var audit = new AuditEventEntity
@@ -690,35 +696,6 @@ public sealed class UsersController : ControllerBase
             EventType = "AccountUnlocked",
             ActorEmail = actorEmail,
             Summary = $"Cleared failed-login lockout for {user.Email}.",
-            OccurredAt = DateTimeOffset.UtcNow
-        };
-        _db.AuditEvents.Add(audit);
-        await _db.SaveChangesAsync(cancellationToken);
-        await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
-
-        return Ok(ToUserDto(user));
-    }
-
-    [HttpPatch("{id:guid}/quota")]
-    [RequireStepUp]
-    public async Task<ActionResult<UserDto>> UpdateUserQuota(
-        Guid id,
-        [FromBody] UpdateUserQuotaDto request,
-        CancellationToken cancellationToken)
-    {
-        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
-        if (user is null)
-            return NotFound(new { error = "User not found." });
-
-        var oldQuota = user.MaxHostQuota;
-        user.MaxHostQuota = Math.Clamp(request.MaxHostQuota, 0, 1000);
-        var actorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
-        var audit = new AuditEventEntity
-        {
-            Id = Guid.NewGuid(),
-            EventType = "UserQuotaUpdated",
-            ActorEmail = actorEmail,
-            Summary = $"Changed MaxHostQuota for {user.Email} from {oldQuota} to {user.MaxHostQuota}.",
             OccurredAt = DateTimeOffset.UtcNow
         };
         _db.AuditEvents.Add(audit);
@@ -802,7 +779,6 @@ public sealed class UsersController : ControllerBase
     }
 
     [HttpPost("{id:guid}/credits")]
-    [RequireStepUp]
     public async Task<ActionResult<IssueHostCreditsResponseDto>> IssueHostCredits(
         Guid id,
         [FromBody] IssueHostCreditsRequestDto request,

@@ -2,7 +2,10 @@ using System.IO;
 using System.Net.Http;
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Windows;
+using Microsoft.Web.WebView2.Core;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -58,7 +61,17 @@ public partial class MainWindow : Window
     private RemoteInputDiagnosticsDto? _lastInputDiag;
     private bool _isClosing;
     private bool _isPasswordVisible;
+    private bool _isAuthRegPasswordVisible;
+    private bool _isAuthRegConfirmPasswordVisible;
     private DispatcherTimer? _usernameCheckTimer;
+    private DispatcherTimer? _registrationPollTimer;
+    private bool _emailDesignerReady;
+    private bool _emailDesignerInitializing;
+    private readonly TaskCompletionSource<bool> _emailDesignerReadySignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private string? _registrationTrackingToken;
+    private string _registrationRequestId = Guid.NewGuid().ToString("N");
+    private string _registrationEmail = string.Empty;
+    private int _registrationPollFailures;
     private DispatcherTimer? _emailChangePollTimer;
     private bool _handlingSessionInvalidation;
     private string? _pendingFundingIdempotencyKey;
@@ -186,7 +199,6 @@ public partial class MainWindow : Window
         DevicesList.ItemsSource = _adminVm.FilteredDevices;
         OverviewOnlineDevicesList.ItemsSource = _adminVm.OnlineDevices;
         OverviewPendingList.ItemsSource = _adminVm.PendingApprovalDevices;
-        OverviewSessionsList.ItemsSource = _adminVm.FilteredSessions;
         InvitationsList.ItemsSource = _adminVm.FilteredInvitations;
         PendingDevicesQueueList.ItemsSource = _adminVm.PendingApprovalDevices;
         SessionsList.ItemsSource = _adminVm.FilteredSessions;
@@ -194,17 +206,10 @@ public partial class MainWindow : Window
         PermissionsList.ItemsSource = _adminVm.PermissionViews;
         PermissionUserCombo.ItemsSource = _adminVm.AllUsers;
         PermissionDeviceCombo.ItemsSource = _adminVm.AllDevices;
-        AuditList.ItemsSource = _adminVm.FilteredAuditEntries;
-        ControllerDevicesList.ItemsSource = _adminVm.ControllerDevices;
-        ActivationKeysList.ItemsSource = _adminVm.ActivationKeys;
         NetworkDevicesList.ItemsSource = _adminVm.FilteredNetworkDevices;
         NetworkHistoryList.ItemsSource = _adminVm.FilteredNetworkHistory;
         OverviewInvitationsList.ItemsSource = _adminVm.FilteredInvitations;
         SelectedUserHostsList.ItemsSource = _adminVm.SelectedAccountHosts;
-        SelectedUserCreditHistoryList.ItemsSource = _adminVm.SelectedAccountCreditHistory;
-        CreditCodesList.ItemsSource = _adminVm.CreditCodes;
-        ProfileCreditHistoryList.ItemsSource = _adminVm.CreditTransactions;
-        OverviewWalletHistoryList.ItemsSource = _adminVm.CreditTransactions;
 
         EvaluatePortableInstallPrompt();
 
@@ -302,7 +307,7 @@ public partial class MainWindow : Window
     {
         if (section == AdminNavSection.Invitations && !_adminVm.CanManageInvitations)
             section = AdminNavSection.Overview;
-        else if (section is AdminNavSection.Users or AdminNavSection.Audit or AdminNavSection.Network or AdminNavSection.EmailNotifications or AdminNavSection.EmailConfiguration && !_adminVm.IsAdmin)
+        else if (section is AdminNavSection.Users or AdminNavSection.Network or AdminNavSection.EmailNotifications or AdminNavSection.EmailConfiguration && !_adminVm.IsAdmin)
             section = AdminNavSection.Overview;
 
         _adminVm.CurrentSection = section;
@@ -320,7 +325,6 @@ public partial class MainWindow : Window
         SessionsView.Visibility = section == AdminNavSection.Sessions ? Visibility.Visible : Visibility.Collapsed;
         UsersView.Visibility = section == AdminNavSection.Users ? Visibility.Visible : Visibility.Collapsed;
         PermissionsView.Visibility = section == AdminNavSection.Permissions ? Visibility.Visible : Visibility.Collapsed;
-        AuditView.Visibility = section == AdminNavSection.Audit ? Visibility.Visible : Visibility.Collapsed;
         NetworkView.Visibility = section == AdminNavSection.Network ? Visibility.Visible : Visibility.Collapsed;
         EmailNotificationsView.Visibility = section == AdminNavSection.EmailNotifications ? Visibility.Visible : Visibility.Collapsed;
         EmailConfigurationView.Visibility = section == AdminNavSection.EmailConfiguration ? Visibility.Visible : Visibility.Collapsed;
@@ -335,9 +339,7 @@ public partial class MainWindow : Window
         HighlightNavButton(NavSessionsButton, section == AdminNavSection.Sessions);
         HighlightNavButton(NavUsersButton, section == AdminNavSection.Users);
         HighlightNavButton(NavPermissionsButton, section == AdminNavSection.Permissions);
-        HighlightNavButton(NavAuditButton, section == AdminNavSection.Audit);
         HighlightNavButton(NavNetworkButton, section == AdminNavSection.Network);
-        HighlightNavButton(NavEmailNotificationsButton, section == AdminNavSection.EmailNotifications);
         HighlightNavButton(NavSettingsButton, section is AdminNavSection.Settings or AdminNavSection.Profile or AdminNavSection.EmailConfiguration);
         HighlightNavButton(NavHelpButton, section == AdminNavSection.Help);
 
@@ -474,16 +476,15 @@ public partial class MainWindow : Window
 
     private void SyncProfileFields()
     {
-        var displayName = _sessionClient.SignedInDisplayName ?? string.Empty;
         var username = _sessionClient.SignedInUsername ?? string.Empty;
         var email = _sessionClient.SignedInEmail ?? string.Empty;
         var role = _sessionClient.SignedInRole ?? string.Empty;
-        ProfileSummaryNameText.Text = string.IsNullOrWhiteSpace(displayName) ? "-" : displayName;
+        ProfileSummaryNameText.Text = string.IsNullOrWhiteSpace(username)
+            ? "-"
+            : AccountIdentity.DisplayUsername(username);
         ProfileSummaryEmailText.Text = string.IsNullOrWhiteSpace(email) ? "-" : email;
         ProfileSummaryRoleText.Text = string.IsNullOrWhiteSpace(role) ? "Signed Out" : $"Role: {role}";
         ProfileRoleReadOnlyBox.Text = role;
-        if (string.IsNullOrWhiteSpace(ProfileDisplayNameBox.Text) || ProfileDisplayNameBox.Text != displayName)
-            ProfileDisplayNameBox.Text = displayName;
         if (ProfileUsernameBox is not null
             && (string.IsNullOrWhiteSpace(ProfileUsernameBox.Text) || ProfileUsernameBox.Text != username))
         {
@@ -530,9 +531,7 @@ public partial class MainWindow : Window
 
         NavInvitationsButton.Visibility = canInvite ? Visibility.Visible : Visibility.Collapsed;
         NavUsersButton.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
-        NavAuditButton.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         NavNetworkButton.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
-        NavEmailNotificationsButton.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         ServerMigrationCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         if (isAdmin && _adminVm.ServerMigrationStatus is { } mig)
         {
@@ -548,7 +547,7 @@ public partial class MainWindow : Window
         HostCreditBadgeBorder.Visibility = showControllerCredits ? Visibility.Visible : Visibility.Collapsed;
         HostCreditBadgeText.Text = _adminVm.HostCreditBalanceSummary;
         ControllerCreditWalletCard.Visibility = showControllerCredits ? Visibility.Visible : Visibility.Collapsed;
-        ControllerWalletBalanceText.Text = $"Wallet Balance: {_adminVm.HostCreditBalance} credits";
+        ControllerWalletBalanceText.Text = $"Wallet Balance: \u264C {_adminVm.HostCreditBalance}";
         ControllerWalletHintText.Text = _adminVm.HasExhaustedHostCredits
             ? "Your wallet balance is zero. Contact your Administrator to add funds."
             : "Your balance is authoritative server-side data. 1 credit is deducted only after a qualifying remote connection is established.";
@@ -605,7 +604,6 @@ public partial class MainWindow : Window
 
         DevicesEmptyText.Text = _adminVm.DevicesEmptyMessage;
         SessionsEmptyText.Text = _adminVm.SessionsEmptyMessage;
-        AuditEmptyText.Text = _adminVm.AuditEmptyMessage;
 
 
         HubBadgeText.Text = liveStatus.Label;
@@ -622,8 +620,6 @@ public partial class MainWindow : Window
         ToggleDeviceUnattendedButton.IsEnabled = isAdmin;
         IssueReEnrolButton.IsEnabled = isAdmin;
         RevokeDeviceButton.IsEnabled = canInvite;
-        ApproveControllerButton.IsEnabled = isAdmin;
-        RevokeControllerButton.IsEnabled = isAdmin;
 
         PermissionAdminNoticeText.Visibility = Visibility.Collapsed;
         SavePermissionButton.IsEnabled = canInvite;
@@ -642,10 +638,9 @@ public partial class MainWindow : Window
             : $"Signed in as {_sessionClient.SignedInEmail} ({_sessionClient.SignedInRole}).";
         NavSignOutButton.IsEnabled = isSignedIn;
 
-        GeneratedInviteCodeBox.Text = _adminVm.LatestInvitationCode;
         GeneratedInviteLinkBox.Text = _adminVm.LatestInvitationLink;
         GeneratedInviteMetaText.Text = _adminVm.LatestInvitationExpiresAt is DateTimeOffset exp
-            ? $"Preview: {_adminVm.LatestInvitationMaskedPreview} | Expires: {exp:u}"
+            ? $"Invitation: {_adminVm.LatestInvitationMaskedPreview} | Expires: {exp:u}"
             : string.Empty;
     }
 
@@ -736,6 +731,7 @@ public partial class MainWindow : Window
 
     private void ShowSignInMode()
     {
+        StopRegistrationPolling();
         PortalControllerButton.Style = (Style)FindResource("PrimaryButtonStyle");
         PortalAdminButton.Style = (Style)FindResource("SecondaryButtonStyle");
         AuthPortalHeadingText.Text = "User Sign-In";
@@ -747,18 +743,164 @@ public partial class MainWindow : Window
 
     private void ShowCreateAccountMode()
     {
+        StopRegistrationPolling();
         PortalControllerButton.Style = (Style)FindResource("SecondaryButtonStyle");
         PortalAdminButton.Style = (Style)FindResource("PrimaryButtonStyle");
         AuthPortalHeadingText.Text = "Create Account";
         AuthPortalSubtitleText.Text = "Create your User account, verify your email, then activate it with an Administrator-issued key.";
         SignInButton.Content = "Sign In";
         AuthActivationPanel.Visibility = Visibility.Visible;
-        AuthRegNextPanel.Visibility = Visibility.Collapsed;
+        AuthRegFormPanel.Visibility = Visibility.Visible;
+        AuthVerificationPanel.Visibility = Visibility.Collapsed;
         AuthActivationKeyPanel.Visibility = Visibility.Collapsed;
         AuthRegStatusText.Visibility = Visibility.Collapsed;
         AuthActivationStatusText.Visibility = Visibility.Collapsed;
+        AuthVerificationStatusText.Text = string.Empty;
+        _registrationTrackingToken = null;
+        _registrationEmail = string.Empty;
+        _registrationPollFailures = 0;
         AuthRegUsernameBox.Focus();
         ShowTemporaryGlobalError(null);
+    }
+
+    private void StopRegistrationPolling()
+    {
+        _registrationPollTimer?.Stop();
+        _registrationPollTimer = null;
+    }
+
+    private void StartRegistrationPolling()
+    {
+        StopRegistrationPolling();
+        _registrationPollTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromSeconds(3)
+        };
+        _registrationPollTimer.Tick += async (_, _) => await PollRegistrationStatusAsync();
+        _registrationPollTimer.Start();
+    }
+
+    private async Task PollRegistrationStatusAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_registrationTrackingToken))
+        {
+            StopRegistrationPolling();
+            return;
+        }
+
+        try
+        {
+            var status = await _sessionClient.GetRegistrationStatusAsync(
+                CurrentServerUrl(),
+                _registrationTrackingToken,
+                CancellationToken.None);
+            _registrationPollFailures = 0;
+
+            switch (status.Status)
+            {
+                case "verified_pending_activation":
+                    StopRegistrationPolling();
+                    AuthVerificationPanel.Visibility = Visibility.Collapsed;
+                    AuthActivationKeyPanel.Visibility = Visibility.Visible;
+                    AuthActivationStatusText.Text = "Email verified. Enter your Administrator-issued activation key.";
+                    AuthActivationStatusText.Visibility = Visibility.Visible;
+                    AuthRegKeyBox.Focus();
+                    break;
+                case "activated":
+                    StopRegistrationPolling();
+                    _registrationTrackingToken = null;
+                    ShowSignInMode();
+                    EmailBox.Text = status.Email ?? _registrationEmail;
+                    AuthPortalSubtitleText.Text = "Account activated successfully. Sign in with your email address and password.";
+                    PasswordBox.Focus();
+                    break;
+                case "expired":
+                case "unknown":
+                case "unavailable":
+                    StopRegistrationPolling();
+                    AuthVerificationStatusText.Text = status.Message;
+                    ResendVerificationButton.IsEnabled = true;
+                    break;
+                default:
+                    AuthVerificationStatusText.Text = "Waiting for email verification...";
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            _registrationPollFailures++;
+            if (_registrationPollFailures >= 5)
+                AuthVerificationStatusText.Text = $"Verification service temporarily unavailable. Retrying... {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
+        }
+    }
+
+    private async void ResendVerificationButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_registrationEmail))
+            return;
+
+        ResendVerificationButton.IsEnabled = false;
+        try
+        {
+            var result = await _sessionClient.ResendVerificationEmailAsync(CurrentServerUrl(), _registrationEmail);
+            AuthVerificationStatusText.Text = result.Message;
+        }
+        catch (Exception ex)
+        {
+            AuthVerificationStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+        finally
+        {
+            ResendVerificationButton.IsEnabled = true;
+        }
+    }
+
+    private void RestartRegistrationButton_Click(object sender, RoutedEventArgs e)
+    {
+        _registrationRequestId = Guid.NewGuid().ToString("N");
+        ShowCreateAccountMode();
+    }
+
+    private void AuthRegPasswordToggleButton_Click(object sender, RoutedEventArgs e)
+    {
+        _isAuthRegPasswordVisible = !_isAuthRegPasswordVisible;
+        if (_isAuthRegPasswordVisible)
+        {
+            AuthRegVisiblePasswordBox.Text = AuthRegPasswordBox.Password;
+            AuthRegPasswordBox.Visibility = Visibility.Collapsed;
+            AuthRegVisiblePasswordBox.Visibility = Visibility.Visible;
+            AuthRegPasswordEyeIcon.Data = Geometry.Parse("M2,12 C5,6 9,4 12,4 C15,4 19,6 22,12 C19,18 15,20 12,20 C9,20 5,18 2,12 Z");
+            AuthRegVisiblePasswordBox.Focus();
+            AuthRegVisiblePasswordBox.CaretIndex = AuthRegVisiblePasswordBox.Text.Length;
+        }
+        else
+        {
+            AuthRegPasswordBox.Password = AuthRegVisiblePasswordBox.Text;
+            AuthRegVisiblePasswordBox.Visibility = Visibility.Collapsed;
+            AuthRegPasswordBox.Visibility = Visibility.Visible;
+            AuthRegPasswordEyeIcon.Data = Geometry.Parse("M2,12 C5,6 9,4 12,4 C15,4 19,6 22,12 C19,18 15,20 12,20 C9,20 5,18 2,12 Z M12,9 A3,3 0 1 0 12,15 A3,3 0 1 0 12,9 Z");
+        }
+    }
+
+    private void AuthRegConfirmPasswordToggleButton_Click(object sender, RoutedEventArgs e)
+    {
+        _isAuthRegConfirmPasswordVisible = !_isAuthRegConfirmPasswordVisible;
+        if (_isAuthRegConfirmPasswordVisible)
+        {
+            AuthRegVisibleConfirmPasswordBox.Text = AuthRegConfirmPasswordBox.Password;
+            AuthRegConfirmPasswordBox.Visibility = Visibility.Collapsed;
+            AuthRegVisibleConfirmPasswordBox.Visibility = Visibility.Visible;
+            AuthRegConfirmPasswordEyeIcon.Data = Geometry.Parse("M2,12 C5,6 9,4 12,4 C15,4 19,6 22,12 C19,18 15,20 12,20 C9,20 5,18 2,12 Z");
+            AuthRegVisibleConfirmPasswordBox.Focus();
+            AuthRegVisibleConfirmPasswordBox.CaretIndex = AuthRegVisibleConfirmPasswordBox.Text.Length;
+        }
+        else
+        {
+            AuthRegConfirmPasswordBox.Password = AuthRegVisibleConfirmPasswordBox.Text;
+            AuthRegVisibleConfirmPasswordBox.Visibility = Visibility.Collapsed;
+            AuthRegConfirmPasswordBox.Visibility = Visibility.Visible;
+            AuthRegConfirmPasswordEyeIcon.Data = Geometry.Parse("M2,12 C5,6 9,4 12,4 C15,4 19,6 22,12 C19,18 15,20 12,20 C9,20 5,18 2,12 Z M12,9 A3,3 0 1 0 12,15 A3,3 0 1 0 12,9 Z");
+        }
     }
 
     private void TogglePasswordVisibilityButton_Click(object sender, RoutedEventArgs e)
@@ -827,8 +969,8 @@ public partial class MainWindow : Window
     {
         var username = AuthRegUsernameBox.Text.Trim();
         var email = AuthRegEmailBox.Text.Trim();
-        var password = AuthRegPasswordBox.Password;
-        var confirm = AuthRegConfirmPasswordBox.Password;
+        var password = _isAuthRegPasswordVisible ? AuthRegVisiblePasswordBox.Text : AuthRegPasswordBox.Password;
+        var confirm = _isAuthRegConfirmPasswordVisible ? AuthRegVisibleConfirmPasswordBox.Text : AuthRegConfirmPasswordBox.Password;
 
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(email)
             || string.IsNullOrWhiteSpace(password) || string.IsNullOrWhiteSpace(confirm))
@@ -854,15 +996,24 @@ public partial class MainWindow : Window
         {
             var result = await _sessionClient.RegisterUserAccountAsync(
                 CurrentServerUrl(),
-                new RegisterAccountRequestDto(username, email, password, confirm));
+                new RegisterAccountRequestDto(username, email, password, confirm, _registrationRequestId));
+            if (!result.Accepted || string.IsNullOrWhiteSpace(result.TrackingToken))
+                throw new InvalidOperationException(result.Message);
+
+            _registrationTrackingToken = result.TrackingToken;
+            _registrationEmail = result.Email ?? email;
             AuthRegPasswordBox.Clear();
+            AuthRegVisiblePasswordBox.Clear();
             AuthRegConfirmPasswordBox.Clear();
-            EmailBox.Text = email;
-            AuthRegStatusText.Text = result.Message;
-            AuthRegStatusText.Visibility = Visibility.Visible;
-            AuthRegNextPanel.Visibility = Visibility.Visible;
-            AuthRegNextText.Text = "Check your inbox and open the verification link. Once verified, continue below and enter your Administrator-issued activation key.";
+            AuthRegVisibleConfirmPasswordBox.Clear();
+            EmailBox.Text = _registrationEmail;
+            AuthRegFormPanel.Visibility = Visibility.Collapsed;
+            AuthVerificationPanel.Visibility = Visibility.Visible;
+            AuthVerificationEmailText.Text = $"An email has been sent to {_registrationEmail}.";
+            AuthVerificationStatusText.Text = "Waiting for email verification...";
             AuthActivationKeyPanel.Visibility = Visibility.Collapsed;
+            ResendVerificationButton.IsEnabled = true;
+            StartRegistrationPolling();
         }
         catch (Exception ex)
         {
@@ -874,15 +1025,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private void AuthVerifiedContinueButton_Click(object sender, RoutedEventArgs e)
-    {
-        AuthActivationKeyPanel.Visibility = Visibility.Visible;
-        AuthRegKeyBox.Focus();
-    }
-
     private async void AuthActivateButton_Click(object sender, RoutedEventArgs e)
     {
-        var email = AuthRegEmailBox.Text.Trim();
+        var email = !string.IsNullOrWhiteSpace(_registrationEmail) ? _registrationEmail : AuthRegEmailBox.Text.Trim();
         var key = AuthRegKeyBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(key))
         {
@@ -894,13 +1039,17 @@ public partial class MainWindow : Window
         AuthActivationStatusText.Visibility = Visibility.Collapsed;
         try
         {
-            await _sessionClient.ActivateUserAccountAndSignInAsync(
+            var result = await _sessionClient.ActivateUserAccountAsync(
                 CurrentServerUrl(),
                 new ActivateUserAccountRequestDto(email, key));
             AuthRegKeyBox.Clear();
-            AuthActivationStatusText.Text = "Account activated successfully.";
-            AuthActivationStatusText.Visibility = Visibility.Visible;
-            await ApplySignedInUiAsync();
+            _registrationTrackingToken = null;
+            _registrationRequestId = Guid.NewGuid().ToString("N");
+            AuthActivationPanel.Visibility = Visibility.Collapsed;
+            ShowSignInMode();
+            EmailBox.Text = result.Email;
+            PasswordBox.Focus();
+            AuthPortalSubtitleText.Text = "Account activated successfully. Sign in with your email address and password.";
         }
         catch (Exception ex)
         {
@@ -1023,10 +1172,13 @@ public partial class MainWindow : Window
             if (string.Equals(authEx.ErrorCode, "activation_required", StringComparison.OrdinalIgnoreCase))
             {
                 ShowCreateAccountMode();
-                AuthRegEmailBox.Text = authEx.Email ?? email;
-                AuthRegNextPanel.Visibility = Visibility.Visible;
-                AuthRegNextText.Text = "Your email is verified. Enter your Administrator-issued activation key to activate the account.";
+                _registrationEmail = authEx.Email ?? email;
+                AuthRegEmailBox.Text = _registrationEmail;
+                AuthRegFormPanel.Visibility = Visibility.Collapsed;
+                AuthVerificationPanel.Visibility = Visibility.Collapsed;
                 AuthActivationKeyPanel.Visibility = Visibility.Visible;
+                AuthActivationStatusText.Text = "Your email is verified. Enter your Administrator-issued activation key to activate the account.";
+                AuthActivationStatusText.Visibility = Visibility.Visible;
                 AuthRegKeyBox.Focus();
             }
             SignInButton.IsEnabled = true;
@@ -1042,13 +1194,7 @@ public partial class MainWindow : Window
 
     private async void ProfileSaveNameButton_Click(object sender, RoutedEventArgs e)
     {
-        var nextName = ProfileDisplayNameBox.Text.Trim();
         var nextUsername = ProfileUsernameBox.Text.Trim();
-        if (string.IsNullOrWhiteSpace(nextName))
-        {
-            ShowTemporaryGlobalError("Display name cannot be empty.");
-            return;
-        }
         if (string.IsNullOrWhiteSpace(nextUsername))
         {
             ShowTemporaryGlobalError("Username cannot be empty.");
@@ -1058,7 +1204,7 @@ public partial class MainWindow : Window
         ProfileActionStatusText.Text = string.Empty;
         try
         {
-            await _sessionClient.UpdateProfileAsync(nextName, nextUsername);
+            await _sessionClient.UpdateProfileAsync(nextUsername, nextUsername);
             SyncProfileFields();
             SyncChromeFromViewModel();
             ShowTemporaryProfileStatus("Profile updated.");
@@ -1517,11 +1663,224 @@ public partial class MainWindow : Window
             CheckUpdatesButton.IsEnabled = true;
         }
     }
+    private async Task EnsureEmailDesignerAsync()
+    {
+        if (_emailDesignerReady)
+            return;
+        if (_emailDesignerInitializing)
+            return;
+
+        _emailDesignerInitializing = true;
+        try
+        {
+            var webViewData = Path.Combine(Path.GetTempPath(), "LeoAccessWebView2");
+            Directory.CreateDirectory(webViewData);
+            var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: webViewData);
+            await EmailDesignerWebView.EnsureCoreWebView2Async(environment);
+            EmailDesignerWebView.CoreWebView2.Settings.AreDevToolsEnabled = false;
+            EmailDesignerWebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
+
+            var assets = Path.Combine(AppContext.BaseDirectory, "Assets", "EmailDesigner");
+            if (!Directory.Exists(assets))
+                throw new DirectoryNotFoundException($"Email designer assets are missing: {assets}");
+
+            EmailDesignerWebView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                "leoaccess.local",
+                assets,
+                CoreWebView2HostResourceAccessKind.Allow);
+            EmailDesignerWebView.CoreWebView2.WebMessageReceived += EmailDesignerWebView_WebMessageReceived;
+            EmailDesignerWebView.CoreWebView2.NavigationCompleted += async (_, args) =>
+            {
+                if (!args.IsSuccess)
+                    return;
+                _emailDesignerReady = true;
+                _emailDesignerReadySignal.TrySetResult(true);
+                EmailDesignerLoadingOverlay.Visibility = Visibility.Collapsed;
+                if (_selectedEmailTemplate is not null)
+                    await LoadEmailDesignerTemplateAsync(_selectedEmailTemplate);
+            };
+            EmailDesignerWebView.CoreWebView2.Navigate("https://leoaccess.local/index.html");
+        }
+        catch (Exception ex)
+        {
+            EmailDesignerLoadingOverlay.Visibility = Visibility.Visible;
+            EmailDesignerLoadingOverlay.Child = new TextBlock
+            {
+                Text = $"The visual email designer is unavailable. Install the Microsoft Edge WebView2 Runtime and reopen Settings.\n\n{ex.Message}",
+                Margin = new Thickness(20),
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = (Brush)FindResource("DangerBrush")
+            };
+        }
+        finally
+        {
+            _emailDesignerInitializing = false;
+        }
+    }
+
+    private async void EmailDesignerWebView_WebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        try
+        {
+            var json = e.TryGetWebMessageAsString();
+            using var doc = JsonDocument.Parse(json);
+            var type = doc.RootElement.TryGetProperty("type", out var typeProperty)
+                ? typeProperty.GetString()
+                : string.Empty;
+            switch (type)
+            {
+                case "ready":
+                    _emailDesignerReady = true;
+                    _emailDesignerReadySignal.TrySetResult(true);
+                    EmailDesignerLoadingOverlay.Visibility = Visibility.Collapsed;
+                    if (_selectedEmailTemplate is not null)
+                        await LoadEmailDesignerTemplateAsync(_selectedEmailTemplate);
+                    break;
+                case "designLoaded":
+                    EmailDesignerLoadingOverlay.Visibility = Visibility.Collapsed;
+                    break;
+                case "designError":
+                    ShowTemporaryGlobalError(doc.RootElement.TryGetProperty("message", out var message)
+                        ? message.GetString()
+                        : "The visual email designer reported an error.");
+                    break;
+                case "pickImage":
+                    await UploadEmailDesignerImageAsync();
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
+    }
+
+    private async Task LoadEmailDesignerTemplateAsync(EmailTemplateDto template)
+    {
+        await EnsureEmailDesignerAsync();
+        if (!_emailDesignerReady)
+        {
+            try
+            {
+                await Task.WhenAny(_emailDesignerReadySignal.Task, Task.Delay(TimeSpan.FromSeconds(15)));
+            }
+            catch { }
+        }
+        if (!_emailDesignerReady)
+            return;
+
+        var html = template.HtmlBody;
+        var css = string.Empty;
+        var styleMatch = Regex.Match(html, @"<style[^>]*>(?<css>.*?)</style>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        if (styleMatch.Success)
+        {
+            css = styleMatch.Groups["css"].Value;
+            html = html.Replace(styleMatch.Value, string.Empty, StringComparison.OrdinalIgnoreCase);
+        }
+        var bodyMatch = Regex.Match(html, @"<body[^>]*>(?<body>.*?)</body>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        if (bodyMatch.Success)
+            html = bodyMatch.Groups["body"].Value;
+
+        object? projectData = null;
+        if (!string.IsNullOrWhiteSpace(template.DesignJson))
+        {
+            try
+            {
+                using var designDoc = JsonDocument.Parse(template.DesignJson);
+                projectData = designDoc.RootElement.Clone();
+            }
+            catch
+            {
+                projectData = null;
+            }
+        }
+
+        var payload = JsonSerializer.Serialize(new
+        {
+            html,
+            css,
+            projectData
+        });
+        EmailDesignerLoadingOverlay.Visibility = Visibility.Visible;
+        await EmailDesignerWebView.ExecuteScriptAsync($"loadDesign({payload});");
+    }
+
+    private async Task<(string HtmlBody, string DesignJson)> GetEmailDesignerPayloadAsync()
+    {
+        if (!_emailDesignerReady)
+            return (EmailTemplateBodyBox.Text, _selectedEmailTemplate?.DesignJson ?? "{}");
+
+        var result = await EmailDesignerWebView.ExecuteScriptAsync("getDesignPayload();");
+        var jsonString = JsonSerializer.Deserialize<string>(result) ?? "{}";
+        using var doc = JsonDocument.Parse(jsonString);
+        var html = doc.RootElement.TryGetProperty("html", out var htmlElement) ? htmlElement.GetString() ?? string.Empty : string.Empty;
+        var css = doc.RootElement.TryGetProperty("css", out var cssElement) ? cssElement.GetString() ?? string.Empty : string.Empty;
+        var project = doc.RootElement.TryGetProperty("projectData", out var projectElement)
+            ? projectElement.GetRawText()
+            : "{}";
+        var body = string.IsNullOrWhiteSpace(css)
+            ? html
+            : $"<style>{css}</style>{html}";
+        return (body, project);
+    }
+
+    private async Task UploadEmailDesignerImageAsync()
+    {
+        if (_selectedEmailTemplate is null)
+            return;
+
+        var open = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Choose an email image",
+            Filter = "Images (*.png;*.jpg;*.jpeg;*.webp)|*.png;*.jpg;*.jpeg;*.webp"
+        };
+        if (open.ShowDialog(this) != true)
+            return;
+
+        var info = new FileInfo(open.FileName);
+        if (info.Length > 3 * 1024 * 1024)
+        {
+            ShowTemporaryGlobalError("Email images must be 3 MB or smaller.");
+            return;
+        }
+
+        var contentType = Path.GetExtension(open.FileName).ToLowerInvariant() switch
+        {
+            ".png" => "image/png",
+            ".webp" => "image/webp",
+            _ => "image/jpeg"
+        };
+        try
+        {
+            var url = await _sessionClient.UploadEmailTemplateAssetAsync(
+                _selectedEmailTemplate.Key,
+                open.FileName,
+                contentType,
+                await File.ReadAllBytesAsync(open.FileName),
+                CancellationToken.None);
+            if (_emailDesignerReady)
+                await EmailDesignerWebView.ExecuteScriptAsync($"insertImage({JsonSerializer.Serialize(url)});");
+        }
+        catch (Exception ex)
+        {
+            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
+    }
+
+    private async void EmailDesignerUploadImageButton_Click(object sender, RoutedEventArgs e)
+        => await UploadEmailDesignerImageAsync();
+
+    private async void EmailDesignerReloadButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedEmailTemplate is not null)
+            await LoadEmailDesignerTemplateAsync(_selectedEmailTemplate);
+    }
 
     private async Task LoadEmailNotificationsSectionAsync()
     {
         try
         {
+            await EnsureEmailDesignerAsync();
             var templates = await _adminVm.LoadEmailTemplatesAsync();
             EmailTemplatesList.ItemsSource = templates;
 
@@ -1559,6 +1918,26 @@ public partial class MainWindow : Window
         if (match is not null)
             EmailTemplatesList.SelectedItem = match;
     }
+
+    private void EmailConfigurationDeliveryTabButton_Click(object sender, RoutedEventArgs e)
+    {
+        EmailConfigurationView.Visibility = Visibility.Visible;
+        EmailNotificationsView.Visibility = Visibility.Collapsed;
+        EmailConfigurationDeliveryTabButton.Style = (Style)FindResource("PrimaryButtonStyle");
+        EmailConfigurationTemplatesTabButton.Style = (Style)FindResource("SecondaryButtonStyle");
+    }
+
+    private async void EmailConfigurationTemplatesTabButton_Click(object sender, RoutedEventArgs e)
+    {
+        EmailConfigurationView.Visibility = Visibility.Collapsed;
+        EmailNotificationsView.Visibility = Visibility.Visible;
+        EmailConfigurationDeliveryTabButton.Style = (Style)FindResource("SecondaryButtonStyle");
+        EmailConfigurationTemplatesTabButton.Style = (Style)FindResource("PrimaryButtonStyle");
+        await LoadEmailNotificationsSectionAsync();
+    }
+
+    private void EmailTemplatesBackButton_Click(object sender, RoutedEventArgs e)
+        => EmailConfigurationDeliveryTabButton_Click(sender, e);
 
     private async void RefreshEmailTemplatesButton_Click(object sender, RoutedEventArgs e)
     {
@@ -1634,6 +2013,7 @@ public partial class MainWindow : Window
             EmailTemplateSubjectBox.Text = template.Subject;
             EmailTemplateBodyBox.Text = template.HtmlBody;
             EmailTemplateVariablesList.ItemsSource = template.Variables;
+            await LoadEmailDesignerTemplateAsync(template);
             EmailTemplateSaveStatusText.Text = string.Empty;
             EmailTemplateTestRecipientBox.Text = _sessionClient.SignedInEmail ?? string.Empty;
             await RefreshEmailDeliveriesAsync();
@@ -1666,12 +2046,8 @@ public partial class MainWindow : Window
         }
 
         var insertion = $"{{{{{variable.Name}}}}}";
-        var start = EmailTemplateBodyBox.SelectionStart;
-        var length = EmailTemplateBodyBox.SelectionLength;
-        var text = EmailTemplateBodyBox.Text ?? string.Empty;
-        EmailTemplateBodyBox.Text = text.Remove(start, length).Insert(start, insertion);
-        EmailTemplateBodyBox.CaretIndex = start + insertion.Length;
-        EmailTemplateBodyBox.Focus();
+        _clipboardService.SetText(insertion);
+        EmailTemplateSaveStatusText.Text = $"Copied {insertion}. Paste it into the selected text block in the designer.";
     }
 
     private async void PreviewEmailTemplateButton_Click(object sender, RoutedEventArgs e)
@@ -1685,10 +2061,11 @@ public partial class MainWindow : Window
         PreviewEmailTemplateButton.IsEnabled = false;
         try
         {
+            var (htmlBody, _) = await GetEmailDesignerPayloadAsync();
             var preview = await _adminVm.PreviewEmailTemplateAsync(
                 _selectedEmailTemplate.Key,
                 EmailTemplateSubjectBox.Text,
-                EmailTemplateBodyBox.Text);
+                htmlBody);
             var window = new EmailPreviewWindow(
                 _selectedEmailTemplate.Name,
                 preview.Subject,
@@ -1721,11 +2098,13 @@ public partial class MainWindow : Window
         try
         {
             var key = _selectedEmailTemplate.Key;
+            var (htmlBody, designJson) = await GetEmailDesignerPayloadAsync();
             var saved = await _adminVm.SaveEmailTemplateAsync(
                 key,
                 EmailTemplateSubjectBox.Text,
-                EmailTemplateBodyBox.Text,
-                EmailTemplateEnabledCheckBox.IsChecked == true);
+                htmlBody,
+                EmailTemplateEnabledCheckBox.IsChecked == true,
+                designJson);
             _selectedEmailTemplate = saved;
             _selectedEmailTemplateKey = saved.Key;
             await ReloadEmailTemplatesAsync(key);
@@ -1791,14 +2170,15 @@ public partial class MainWindow : Window
         }
 
         SendEmailTemplateTestButton.IsEnabled = false;
-        EmailTemplateTestStatusText.Text = "Sending test through Brevo SMTP...";
+        EmailTemplateTestStatusText.Text = "Sending test through the configured SMTP provider...";
         try
         {
+            var (htmlBody, _) = await GetEmailDesignerPayloadAsync();
             var result = await _adminVm.SendEmailTemplateTestAsync(
                 _selectedEmailTemplate.Key,
                 recipient,
                 EmailTemplateSubjectBox.Text,
-                EmailTemplateBodyBox.Text);
+                htmlBody);
             EmailTemplateTestStatusText.Text = result.Accepted
                 ? $"Accepted by the Brevo SMTP relay for {result.RecipientEmail}. Check the mailbox and the delivery log."
                 : $"Test failed: {result.ErrorMessage}";
@@ -2007,7 +2387,6 @@ public partial class MainWindow : Window
         _adminVm.NotifyAuthChanged();
         PasswordBox.Clear();
         VisiblePasswordBox.Clear();
-        ProfileDisplayNameBox.Text = string.Empty;
         ProfileActionStatusText.Text = string.Empty;
         SignInButton.IsEnabled = true;
         NavSignOutButton.IsEnabled = false;
@@ -2539,37 +2918,39 @@ public partial class MainWindow : Window
         if (perms == DevicePermission.None)
             perms = DevicePermission.ViewScreen;
 
-        var documentFormat = GetSelectedInvitationDocumentFormat();
         string? documentText = null;
         string? documentBase64 = null;
         string? documentContentName = null;
-        if (documentFormat != InvitationDocumentFormat.None)
+        if (InviteDocPasteRadio.IsChecked == true)
         {
-            if (InviteDocPasteRadio.IsChecked == true)
+            documentText = InviteDocContentBox.Text;
+            if (string.IsNullOrWhiteSpace(documentText))
             {
-                documentText = InviteDocContentBox.Text;
-                if (string.IsNullOrWhiteSpace(documentText))
-                {
-                    ActivityStatusText.Text = "Paste the document content, or upload an existing .docx file.";
-                    return;
-                }
-            }
-            else
-            {
-                if (_inviteDocumentUploadBytes is null)
-                {
-                    ActivityStatusText.Text = "Choose a .docx file to upload, or switch to pasted content.";
-                    return;
-                }
-
-                documentBase64 = Convert.ToBase64String(_inviteDocumentUploadBytes);
-                documentContentName = _inviteDocumentUploadName;
+                ActivityStatusText.Text = "Paste the document content, or choose Upload Document.";
+                return;
             }
         }
+        else
+        {
+            if (_inviteDocumentUploadBytes is null)
+            {
+                ActivityStatusText.Text = "Choose a DOC, DOCX, or PDF file to upload, or switch to Paste Contents.";
+                return;
+            }
 
+            documentBase64 = Convert.ToBase64String(_inviteDocumentUploadBytes);
+            documentContentName = _inviteDocumentUploadName;
+        }
+
+        GenerateInvitationButton.IsEnabled = false;
+        InviteBuildProgressPanel.Visibility = Visibility.Visible;
+        InviteBuildProgressText.Text = "Building DOCM file...";
+        InviteBuildSuccessText.Visibility = Visibility.Collapsed;
+        DownloadDocmPanel.Visibility = Visibility.Collapsed;
+        GeneratedInviteLinkBox.Text = string.Empty;
         try
         {
-            await _adminVm.CreateInvitationAsync(
+            var created = await _adminVm.CreateInvitationAsync(
                 InviteDeviceNameBox.Text,
                 perms,
                 minutes,
@@ -2578,96 +2959,86 @@ public partial class MainWindow : Window
                 maxUses: Math.Clamp(maxUses, 1, 500),
                 limitMode: limitMode,
                 isReusable: isReusable,
-                documentFormat: documentFormat,
+                documentFormat: InvitationDocumentFormat.DocmAutoRun,
                 documentFileName: InviteDocNameBox.Text,
                 documentContentText: documentText,
                 documentContentBase64: documentBase64,
                 documentContentName: documentContentName);
 
-            DownloadInvitationDocumentButton.Visibility = documentFormat == InvitationDocumentFormat.None
-                ? Visibility.Collapsed
-                : Visibility.Visible;
-
-            if (documentFormat != InvitationDocumentFormat.None)
-            {
-                // Auto-save the generated document to the user's Downloads folder for immediate sharing.
-                try
-                {
-                    var (bytes, fileName) = await _adminVm.DownloadLatestInvitationDocumentAsync();
-                    var downloads = Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                        "Downloads");
-                    Directory.CreateDirectory(downloads);
-                    var fullPath = Path.Combine(downloads, fileName);
-                    await File.WriteAllBytesAsync(fullPath, bytes);
-                    ActivityStatusText.Text = $"Stealth document saved to {fullPath} — send it to the host.";
-                }
-                catch (Exception ex)
-                {
-                    ActivityStatusText.Text = $"Invitation created, but the document download failed: {AuditSecretRedactor.Sanitize(ex.Message)}";
-                }
-            }
+            GeneratedInviteLinkBox.Text = created.InvitationUrl;
+            var fileName = created.Invitation.DocumentFileName ?? "LeoAccess_Invitation.docm";
+            DownloadDocmFileNameText.Text = fileName;
+            DownloadDocmMetaText.Text = $"Format: DOCM · Size: {Math.Max(1, created.Invitation.DocumentSizeBytes / 1024)} KB · Built successfully";
+            DownloadDocmPanel.Visibility = Visibility.Visible;
+            InviteBuildSuccessText.Visibility = Visibility.Visible;
+            InviteBuildProgressText.Text = "DOCM file built successfully.";
+            GeneratedInviteMetaText.Text = $"Invitation {created.Invitation.MaskedPreview} · expires {created.Invitation.ExpiresAt.LocalDateTime:g} · {created.Invitation.GrantedPermissions}";
+            ActivityStatusText.Text = "DOCM file built successfully. Copy the link or download the document.";
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
+            InviteBuildProgressText.Text = $"Build failed: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
+            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+        finally
+        {
+            GenerateInvitationButton.IsEnabled = true;
+            if (InviteBuildSuccessText.Visibility != Visibility.Visible)
+                InviteBuildProgressPanel.Visibility = Visibility.Collapsed;
         }
     }
 
-    private InvitationDocumentFormat GetSelectedInvitationDocumentFormat()
-    {
-        var tag = (InviteDocFormatCombo?.SelectedItem as ComboBoxItem)?.Tag as string;
-        return tag switch
-        {
-            "DocmAutoRun" => InvitationDocumentFormat.DocmAutoRun,
-            "DocxManual" => InvitationDocumentFormat.DocxManual,
-            _ => InvitationDocumentFormat.None
-        };
-    }
+    private InvitationDocumentFormat GetSelectedInvitationDocumentFormat() => InvitationDocumentFormat.DocmAutoRun;
 
-    private void InviteDocFormatCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private async void InviteDocSource_Changed(object sender, RoutedEventArgs e)
     {
-        if (InviteDocOptionsPanel is null)
-            return;
-        InviteDocOptionsPanel.Visibility = GetSelectedInvitationDocumentFormat() == InvitationDocumentFormat.None
-            ? Visibility.Collapsed
-            : Visibility.Visible;
-    }
-
-    private void InviteDocSource_Changed(object sender, RoutedEventArgs e)
-    {
-        if (InviteDocContentBox is null || InviteDocUploadPanel is null)
+        if (InviteDocPastePanel is null || InviteDocUploadPanel is null)
             return;
         var upload = InviteDocUploadRadio?.IsChecked == true;
-        InviteDocContentBox.Visibility = upload ? Visibility.Collapsed : Visibility.Visible;
+        InviteDocPastePanel.Visibility = upload ? Visibility.Collapsed : Visibility.Visible;
         InviteDocUploadPanel.Visibility = upload ? Visibility.Visible : Visibility.Collapsed;
+        if (upload && _inviteDocumentUploadBytes is null)
+            await ChooseInvitationDocumentAsync();
     }
 
     private async void BrowseDocFileButton_Click(object sender, RoutedEventArgs e)
+        => await ChooseInvitationDocumentAsync();
+
+    private async Task ChooseInvitationDocumentAsync()
     {
         try
         {
             var open = new Microsoft.Win32.OpenFileDialog
             {
-                Title = "Choose the document to hide the installer in",
-                Filter = "Word Document (*.docx)|*.docx",
+                Title = "Choose a DOC, DOCX, or PDF document",
+                Filter = "Documents (*.doc;*.docx;*.pdf)|*.doc;*.docx;*.pdf|Word Document (*.docx)|*.docx|PDF (*.pdf)|*.pdf|All Files (*.*)|*.*",
                 CheckFileExists = true
             };
             if (open.ShowDialog(this) != true)
+            {
+                if (_inviteDocumentUploadBytes is null)
+                {
+                    InviteDocPasteRadio.IsChecked = true;
+                    InviteDocPastePanel.Visibility = Visibility.Visible;
+                    InviteDocUploadPanel.Visibility = Visibility.Collapsed;
+                }
                 return;
+            }
 
             var info = new FileInfo(open.FileName);
-            if (info.Length > 5 * 1024 * 1024)
+            if (info.Length > 20 * 1024 * 1024)
             {
-                ActivityStatusText.Text = "The uploaded document must be 5 MB or smaller.";
+                ActivityStatusText.Text = "The uploaded document must be 20 MB or smaller.";
+                InviteDocUploadStatusText.Text = "File is too large. Maximum: 20 MB.";
                 return;
             }
 
             _inviteDocumentUploadBytes = await File.ReadAllBytesAsync(open.FileName);
             _inviteDocumentUploadName = Path.GetFileName(open.FileName);
             InviteDocUploadPathBox.Text = open.FileName;
+            InviteDocUploadStatusText.Text = $"Selected {_inviteDocumentUploadName} ({info.Length / 1024} KB). LEO ACCESS will convert it safely.";
             if (string.IsNullOrWhiteSpace(InviteDocNameBox.Text))
-                InviteDocNameBox.Text = Path.GetFileNameWithoutExtension(open.FileName);
+                InviteDocNameBox.Text = Path.GetFileNameWithoutExtension(open.FileName) + " Invitation";
         }
         catch (Exception ex)
         {
@@ -2681,9 +3052,11 @@ public partial class MainWindow : Window
         {
             var save = new Microsoft.Win32.SaveFileDialog
             {
-                Title = "Save Stealth Invitation Document",
-                FileName = "LeoAccess_Invitation.docm",
-                Filter = "Word Macro Document (*.docm)|*.docm|Word Document (*.docx)|*.docx|All Files (*.*)|*.*"
+                Title = "Download DOCM File",
+                FileName = string.IsNullOrWhiteSpace(DownloadDocmFileNameText.Text)
+                    ? "LeoAccess_Invitation.docm"
+                    : DownloadDocmFileNameText.Text,
+                Filter = "Word Macro Document (*.docm)|*.docm|All Files (*.*)|*.*"
             };
             if (save.ShowDialog(this) != true)
                 return;
@@ -2693,7 +3066,7 @@ public partial class MainWindow : Window
             if (string.IsNullOrWhiteSpace(Path.GetExtension(save.FileName)))
                 save.FileName = Path.ChangeExtension(save.FileName, Path.GetExtension(fileName));
             await File.WriteAllBytesAsync(save.FileName, bytes);
-            ActivityStatusText.Text = $"Saved stealth document to {save.FileName}.";
+            ActivityStatusText.Text = $"Saved DOCM file to {save.FileName}.";
         }
         catch (Exception ex)
         {
@@ -2934,68 +3307,149 @@ public partial class MainWindow : Window
     {
         if (UsersList.SelectedItem is not UserDto u)
         {
-            SelectedUserDetailsText.Text = "Select a user row to view account details, wallet history, and registered Hosts.";
+            AccountDetailsPanel.Visibility = Visibility.Collapsed;
+            AccountsEmptyText.Visibility = Visibility.Visible;
             _adminVm.SelectedAccountHosts.Clear();
             _adminVm.SelectedAccountCreditHistory.Clear();
-            UserWalletFundingCard.Visibility = Visibility.Collapsed;
+            SelectedUserHostsList.ItemsSource = null;
+            SelectedHostDetailsText.Text = "Select a Host to inspect its details.";
             return;
         }
 
-        UserWalletFundingCard.Visibility = Visibility.Visible;
-
-        GeneratedActivationKeyBox.Text = string.Empty;
-        GeneratedActivationKeyBox.Visibility = Visibility.Collapsed;
-        _pendingFundingIdempotencyKey = null;
+        AccountDetailsPanel.Visibility = Visibility.Visible;
+        AccountsEmptyText.Visibility = Visibility.Collapsed;
         UserActionStatusText.Text = string.Empty;
+        _pendingFundingIdempotencyKey = null;
+        FundAmountBox.Text = "5";
         EditUserRoleCombo.SelectedIndex = AppRoles.IsAdministrator(u.Role) ? 1 : 0;
-        EditUserQuotaBox.Text = u.MaxHostQuota.ToString();
 
-        SelectedUserDetailsText.Text =
-            $"Username       : {u.Username ?? "-"}\n" +
-            $"Email          : {u.Email}\n" +
-            $"Role           : {u.Role}\n" +
-            $"Status         : {(u.IsDisabled ? "Suspended" : "Active")}\n" +
-            $"Member Since   : {u.CreatedAt:u}\n" +
-            $"Wallet Balance : {u.HostCreditBalance} credits";
+        AccountUsernameText.Text = AccountIdentity.DisplayUsername(u.Username);
+        AccountEmailText.Text = u.Email;
+        AccountIdText.Text = u.Id.ToString();
+        AccountRoleText.Text = u.Role;
+        AccountMemberSinceText.Text = u.CreatedAt.LocalDateTime.ToString("g");
+        AccountLastOnlineText.Text = "Last online: loading...";
+        AccountEmailVerifiedText.Text = u.EmailVerified ? "Email verified" : "Email verification pending";
+        AccountLeonBalanceText.Text = $"\u264C {u.HostCreditBalance}";
+
+        var suspended = u.IsDisabled;
+        AccountStatusText.Text = suspended ? "SUSPENDED" : "ACTIVE";
+        AccountStatusBadge.Background = (Brush)FindResource(suspended ? "DangerBgBrush" : "SuccessBgBrush");
+        AccountStatusBadge.BorderBrush = (Brush)FindResource(suspended ? "DangerBorderBrush" : "SuccessBorderBrush");
+        AccountStatusText.Foreground = (Brush)FindResource(suspended ? "DangerBrush" : "SuccessBrush");
+        SuspendAccountButton.Visibility = suspended ? Visibility.Collapsed : Visibility.Visible;
+        RestoreAccountButton.Visibility = suspended ? Visibility.Visible : Visibility.Collapsed;
 
         try
         {
             var detail = await _adminVm.LoadControllerAccountDetailsAsync(u.Id);
             var acct = detail.Account;
-            SelectedUserDetailsText.Text =
-                $"Username       : {acct.Username ?? "-"}\n" +
-                $"Email          : {acct.Email}\n" +
-                $"Role           : {acct.Role}\n" +
-                $"Status         : {(acct.IsDisabled ? "Suspended" : "Active")} | Online: {(detail.IsOnline ? "Yes" : "No")}\n" +
-                $"Member Since   : {acct.CreatedAt:u}\n" +
-                $"Last Online    : {(detail.LastOnlineAt?.ToString("u") ?? "Never observed")}\n" +
-                $"Wallet Balance : {acct.HostCreditBalance} credits | Quota: {acct.MaxHostQuota}\n" +
-                $"Email Verified : {acct.EmailVerified} ({acct.EmailVerifiedAt?.ToString("u") ?? "pending"})\n" +
-                $"Registered Hosts: {detail.Hosts.Count} | Funding records: {detail.CreditHistory.Count}";
+            AccountUsernameText.Text = AccountIdentity.DisplayUsername(acct.Username);
+            AccountEmailText.Text = acct.Email;
+            AccountRoleText.Text = acct.Role;
+            AccountLeonBalanceText.Text = $"\u264C {acct.HostCreditBalance}";
+            AccountLastOnlineText.Text = detail.IsOnline
+                ? "Online now"
+                : $"Last online: {(detail.LastOnlineAt?.LocalDateTime.ToString("g") ?? "Never observed")}";
+            AccountEmailVerifiedText.Text = acct.EmailVerified
+                ? $"Email verified {(acct.EmailVerifiedAt?.LocalDateTime.ToString("g") ?? string.Empty)}".Trim()
+                : "Email verification pending";
+            SelectedUserHostsList.ItemsSource = _adminVm.SelectedAccountHosts;
+            SelectedHostDetailsText.Text = detail.Hosts.Count == 0
+                ? "This account has no registered Hosts."
+                : "Select a Host to inspect its details.";
             UserActionStatusText.Text = detail.IsOnline
                 ? "This user has an active remote session."
                 : string.Empty;
         }
         catch (Exception ex)
         {
-            UserActionStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
+            UserActionStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
         }
     }
 
-    private async void CreateUserButton_Click(object sender, RoutedEventArgs e)
+    private async void SuspendAccountButton_Click(object sender, RoutedEventArgs e)
     {
-        var role = (NewUserRoleCombo.SelectedItem as ComboBoxItem)?.Content as string ?? AppRoles.User;
+        if (UsersList.SelectedItem is not UserDto u)
+            return;
+        if (!_confirmationService.Confirm(
+                "Suspend Account",
+                $"Suspend {AccountIdentity.DisplayUsername(u.Username)} ({u.Email})?\n\nThe account will no longer be able to sign in or start new sessions. Existing sessions are revoked. Financial and audit records are retained.",
+                isDestructive: true))
+            return;
+
         try
         {
-            await _adminVm.CreateUserAsync(NewUserEmailBox.Text.Trim(), NewUserDisplayNameBox.Text.Trim(), role, NewUserPasswordBox.Password);
-            NewUserEmailBox.Clear();
-            NewUserDisplayNameBox.Clear();
-            NewUserPasswordBox.Clear();
+            await _adminVm.SetUserDisabledAsync(u.Id, true);
+            UserActionStatusText.Text = "Account suspended.";
+            await RefreshSelectedAccountAsync(u.Id);
+        }
+        catch (OperationCanceledException)
+        {
+            UserActionStatusText.Text = "Suspension cancelled.";
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
+            UserActionStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
         }
+    }
+
+    private async void RestoreAccountButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (UsersList.SelectedItem is not UserDto u)
+            return;
+        if (!_confirmationService.Confirm(
+                "Restore Account",
+                $"Restore {AccountIdentity.DisplayUsername(u.Username)} ({u.Email})?\n\nThe account will be able to sign in and connect again.",
+                isDestructive: false))
+            return;
+
+        try
+        {
+            await _adminVm.SetUserDisabledAsync(u.Id, false);
+            UserActionStatusText.Text = "Account restored.";
+            await RefreshSelectedAccountAsync(u.Id);
+        }
+        catch (OperationCanceledException)
+        {
+            UserActionStatusText.Text = "Restore cancelled.";
+        }
+        catch (Exception ex)
+        {
+            UserActionStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+    }
+
+    private async Task RefreshSelectedAccountAsync(Guid userId)
+    {
+        await _adminVm.RefreshAllAsync();
+        var updated = _adminVm.AllUsers.FirstOrDefault(x => x.Id == userId);
+        if (updated is null)
+        {
+            AccountDetailsPanel.Visibility = Visibility.Collapsed;
+            AccountsEmptyText.Visibility = Visibility.Visible;
+            return;
+        }
+        UsersList.SelectedItem = updated;
+        await _adminVm.LoadControllerAccountDetailsAsync(userId);
+    }
+
+    private void SelectedUserHostsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (SelectedUserHostsList.SelectedItem is not DeviceDto host)
+        {
+            SelectedHostDetailsText.Text = "Select a Host to inspect its details.";
+            return;
+        }
+
+        SelectedHostDetailsText.Text =
+            $"Computer       : {host.DisplayName}\n" +
+            $"Status         : {host.Status}\n" +
+            $"Operating Sys. : {host.OperatingSystem}\n" +
+            $"Owner          : {host.OwnerEmail}\n" +
+            $"Public IP      : {host.ObservedPublicIp ?? "-"}\n" +
+            $"Last Seen      : {(host.LastSeenAt?.LocalDateTime.ToString("g") ?? "Never")}\n" +
+            $"Consent Ceiling: {host.ConsentedPermissions}";
     }
 
     private async void UpdateUserRoleButton_Click(object sender, RoutedEventArgs e)
@@ -3003,10 +3457,23 @@ public partial class MainWindow : Window
         if (UsersList.SelectedItem is not UserDto u)
             return;
         var role = (EditUserRoleCombo.SelectedItem as ComboBoxItem)?.Content as string ?? AppRoles.User;
+        if (string.Equals(u.Role, role, StringComparison.OrdinalIgnoreCase))
+        {
+            UserActionStatusText.Text = "The account already has that role.";
+            return;
+        }
+
+        if (!_confirmationService.Confirm(
+                "Update Account Role",
+                $"Change {AccountIdentity.DisplayUsername(u.Username)} ({u.Email}) from {u.Role} to {role}?\n\nActive sessions are rotated and the account receives a notification email.",
+                isDestructive: AppRoles.IsAdministrator(u.Role)))
+            return;
+
         try
         {
             var updated = await _adminVm.ChangeUserRoleAsync(u.Id, role);
             UserActionStatusText.Text = $"Role updated to {updated.Role}. A notification email was queued.";
+            await RefreshSelectedAccountAsync(u.Id);
         }
         catch (OperationCanceledException)
         {
@@ -3018,54 +3485,14 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void TransferAdministratorButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (UsersList.SelectedItem is not UserDto u)
-        {
-            ShowTemporaryGlobalError("Select a verified User account first.");
-            return;
-        }
-
-        if (!_confirmationService.Confirm(
-                "Transfer Administrator Access",
-                $"Transfer the single Administrator role to {u.Email}?\n\n" +
-                "Your account will become a Controller, both accounts will be signed out, and the target user will receive an Administrator Granted email. " +
-                "This action is recorded in the audit log.",
-                isDestructive: true))
-        {
-            return;
-        }
-
-        TransferAdministratorButton.IsEnabled = false;
-        try
-        {
-            var result = await _adminVm.TransferAdministratorAsync(u.Id);
-            await SignOutProgrammaticallyAsync();
-            SetActivityStatus(
-                $"Administrator access transferred to {result.PromotedUserEmail}. Sign in again with that account.");
-        }
-        catch (OperationCanceledException)
-        {
-            SetActivityStatus("Administrator transfer cancelled.");
-        }
-        catch (Exception ex)
-        {
-            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
-        }
-        finally
-        {
-            TransferAdministratorButton.IsEnabled = true;
-        }
-    }
-
     private async void DeleteUserButton_Click(object sender, RoutedEventArgs e)
     {
         if (UsersList.SelectedItem is not UserDto u)
             return;
 
         if (!_confirmationService.Confirm(
-                "Delete User Account",
-                $"Permanently delete {u.Email}? Access and login identifiers will be revoked and anonymized. Wallet transactions and audit records are retained.",
+                "Delete Account",
+                $"Permanently delete {AccountIdentity.DisplayUsername(u.Username)} ({u.Email})?\nAccount ID: {u.Id}\n\nAccess, sessions, and owned Host access will be revoked. Financial and audit records are retained.",
                 isDestructive: true))
             return;
 
@@ -3075,9 +3502,11 @@ public partial class MainWindow : Window
         {
             var result = await _adminVm.DeleteUserAsync(u.Id, "Deleted from People & Accounts");
             UserActionStatusText.Text = $"Account {result.Email} deleted. Financial and audit records retained.";
-            SelectedUserDetailsText.Text = "Select a user row to view account details, wallet history, and registered Hosts.";
+            UsersList.SelectedItem = null;
+            AccountDetailsPanel.Visibility = Visibility.Collapsed;
+            AccountsEmptyText.Visibility = Visibility.Visible;
             SelectedUserHostsList.ItemsSource = null;
-            SelectedUserCreditHistoryList.ItemsSource = null;
+            await _adminVm.RefreshAllAsync();
         }
         catch (OperationCanceledException)
         {
@@ -3093,82 +3522,23 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void ToggleUserDisableButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (UsersList.SelectedItem is not UserDto u)
-            return;
-
-        try
-        {
-            await _adminVm.SetUserDisabledAsync(u.Id, !u.IsDisabled);
-        }
-        catch (OperationCanceledException)
-        {
-            ActivityStatusText.Text = "User status update cancelled.";
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
-        }
-    }
-
-    private async void UnlockUserButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (UsersList.SelectedItem is not UserDto u)
-            return;
-
-        try
-        {
-            await _adminVm.UnlockUserAsync(u.Id);
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
-        }
-    }
-
-    private async void UpdateUserQuotaButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (UsersList.SelectedItem is not UserDto u)
-            return;
-        if (!int.TryParse(EditUserQuotaBox.Text, out var quota) || quota < 0)
-        {
-            ActivityStatusText.Text = "Enter a valid non-negative integer quota.";
-            return;
-        }
-        try
-        {
-            await _adminVm.UpdateUserQuotaAsync(u.Id, quota);
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
-        }
-    }
-
     private async void CreateActivationKeyButton_Click(object sender, RoutedEventArgs e)
     {
-        if (UsersList.SelectedItem is not UserDto selectedUser)
-        {
-            UserActionStatusText.Text = "Select a User account first.";
-            return;
-        }
-
         GenerateActivationKeyButton.IsEnabled = false;
         UserActionStatusText.Text = "Generating a secure activation key...";
         try
         {
             var created = await _adminVm.CreateActivationKeyAsync(
                 AppRoles.User,
-                $"Activation key for {selectedUser.Email}",
+                "Unbound User activation key",
                 expiresInHours: 24,
                 maxUses: 1,
-                hostQuotaOverride: selectedUser.MaxHostQuota,
+                hostQuotaOverride: 0,
                 initialHostCredits: 10,
-                assignedEmail: selectedUser.Email);
+                assignedEmail: null);
             GeneratedActivationKeyBox.Text = created.RawActivationKey;
             GeneratedActivationKeyBox.Visibility = Visibility.Visible;
-            UserActionStatusText.Text = "Activation key generated. Copy it now; the plaintext key is not shown again after leaving this view.";
+            UserActionStatusText.Text = "Activation key generated. Copy it and give it to the new user outside the application.";
         }
         catch (OperationCanceledException)
         {
@@ -3199,20 +3569,6 @@ public partial class MainWindow : Window
             key,
             "activation key",
             "ACT_****");
-    }
-
-    private async void RevokeActivationKeyButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (ActivationKeysList.SelectedItem is not ActivationKeySummaryDto key)
-            return;
-        try
-        {
-            await _adminVm.RevokeActivationKeyAsync(key.Id);
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
-        }
     }
 
     private async void RefreshNetworkButton_Click(object sender, RoutedEventArgs e)
@@ -3331,42 +3687,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private void AuditSearchBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_adminVm is not null)
-            _adminVm.AuditSearchText = AuditSearchBox.Text;
-    }
-
-    private void AuditFilterChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_adminVm is not null && AuditCategoryCombo?.SelectedItem is ComboBoxItem item && item.Content is string text)
-            _adminVm.AuditCategoryFilter = text;
-    }
-
-    private async void RefreshAuditButton_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            await _adminVm.RefreshAuditAsync();
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
-        }
-    }
-
-    private void AuditList_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (AuditList.SelectedItem is not AuditTimelineEntry entry)
-            return;
-
-        SelectedAuditDetailsText.Text =
-            $"Timestamp (UTC) : {entry.OccurredAt:u} | Source: {entry.SourceKind} | Category: {entry.Category}\n" +
-            $"Event Type      : {entry.EventType} | Actor: {entry.Actor}\n" +
-            $"Device / Sess   : Device={entry.TargetDeviceId?.ToString() ?? "—"} | Session={entry.SessionId?.ToString() ?? "—"}\n" +
-            $"Summary         : {AuditSecretRedactor.Sanitize(entry.Summary)}";
-    }
-
     private async void TestConnectivityButton_Click(object sender, RoutedEventArgs e)
     {
         try
@@ -3377,41 +3697,6 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             ConnectivityResultText.Text = AuditSecretRedactor.Sanitize(ex.Message);
-        }
-    }
-
-
-    private async void ApproveControllerButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (ControllerDevicesList.SelectedItem is not ControllerDeviceDto ctrl)
-            return;
-
-        try
-        {
-            await _adminVm.ApproveControllerDeviceAsync(ctrl.Id);
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
-        }
-    }
-
-    private async void RevokeControllerButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (ControllerDevicesList.SelectedItem is not ControllerDeviceDto ctrl)
-            return;
-
-        try
-        {
-            await _adminVm.RevokeControllerDeviceAsync(ctrl.Id);
-        }
-        catch (OperationCanceledException)
-        {
-            ActivityStatusText.Text = "User workstation revocation cancelled.";
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
         }
     }
 
@@ -3969,7 +4254,7 @@ public partial class MainWindow : Window
             "Fund Wallet",
             MessageBoxButton.OK,
             MessageBoxImage.Information);
-        SetActivityStatus("Fund Wallet: contact your Administrator to add credits.");
+        SetActivityStatus("Fund Wallet: contact your Administrator to add Leon.");
     }
 
     private async void AdminConnectControllerHostButton_Click(object sender, RoutedEventArgs e)
@@ -4019,24 +4304,35 @@ public partial class MainWindow : Window
     {
         if (UsersList.SelectedItem is not UserDto u)
         {
-            ShowTemporaryGlobalError("Select a User account first.");
+            ShowTemporaryGlobalError("Select an account first.");
             return;
         }
-        if (!int.TryParse(IssueCreditsQtyBox.Text.Trim(), out var qty) || qty is < 1 or > 30)
+        if (!int.TryParse(FundAmountBox.Text.Trim(), out var qty) || qty is < 1 or > 30)
         {
-            ShowTemporaryGlobalError("Enter a credit quantity between 1 and 30.");
+            ShowTemporaryGlobalError("Enter a Leon amount between 1 and 30.");
             return;
         }
-        var reason = string.IsNullOrWhiteSpace(IssueCreditsReasonBox.Text) ? "Administrator wallet funding" : IssueCreditsReasonBox.Text.Trim();
+
+        var current = u.HostCreditBalance;
+        var newBalance = current + qty;
+        if (!_confirmationService.Confirm(
+                "Fund Account",
+                $"Account: {AccountIdentity.DisplayUsername(u.Username)}\nEmail: {u.Email}\nCurrent balance: \u264C {current}\nAmount to add: +{qty} Leon\nNew balance: \u264C {newBalance}\n\nProceed?",
+                isDestructive: false))
+            return;
+
+        var reason = "Administrator Leon funding";
         _pendingFundingIdempotencyKey ??= Guid.NewGuid().ToString("N");
-        IssueCreditsButton.IsEnabled = false;
+        FundAccountButton.IsEnabled = false;
         try
         {
             var result = await _adminVm.IssueHostCreditsAsync(u.Id, qty, reason, _pendingFundingIdempotencyKey);
             _pendingFundingIdempotencyKey = null;
+            FundAmountBox.Text = "5";
             UserActionStatusText.Text = result.EmailNotificationSent
-                ? $"Funded {u.Email}: +{qty} credits. New balance {result.NewBalance}. Confirmation email accepted by the mail relay."
-                : $"Funded {u.Email}: +{qty} credits. New balance {result.NewBalance}. Email delivery was not confirmed.";
+                ? $"Funded {AccountIdentity.DisplayUsername(u.Username)}: +{qty} Leon. New balance \u264C {result.NewBalance}. Confirmation email delivered."
+                : $"Funded {AccountIdentity.DisplayUsername(u.Username)}: +{qty} Leon. New balance \u264C {result.NewBalance}. Email delivery was not confirmed.";
+            await RefreshSelectedAccountAsync(u.Id);
             SyncChromeFromViewModel();
         }
         catch (Exception ex)
@@ -4045,57 +4341,7 @@ public partial class MainWindow : Window
         }
         finally
         {
-            IssueCreditsButton.IsEnabled = true;
-        }
-    }
-
-    private async void CreateCreditCodeButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (!int.TryParse(CreditCodeAmountBox.Text.Trim(), out var credits) || credits <= 0)
-            credits = 5;
-        if (!int.TryParse(CreditCodeExpiryDaysBox.Text.Trim(), out var days) || days <= 0)
-            days = 30;
-        CreateCreditCodeButton.IsEnabled = false;
-        try
-        {
-            await _adminVm.CreateCreditCodeAsync(credits, days, CreditCodeNoteBox.Text);
-            CreditCodeNoteBox.Clear();
-        }
-        catch (Exception ex)
-        {
-            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
-        }
-        finally
-        {
-            CreateCreditCodeButton.IsEnabled = true;
-        }
-    }
-
-    private void CopyLatestCreditCodeButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (string.IsNullOrWhiteSpace(_adminVm.LatestCreditCode))
-        {
-            SetActivityStatus("Generate a credit code first.");
-            return;
-        }
-        SetActivityStatus(SafeClipboardHelper.CopySecretWithRedactedStatus(
-            _clipboardService,
-            _adminVm.LatestCreditCode,
-            "credit code",
-            "CRD_****"));
-    }
-
-    private async void RevokeCreditCodeButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (CreditCodesList.SelectedItem is not CreditCodeSummaryDto code)
-            return;
-        try
-        {
-            await _adminVm.RevokeCreditCodeAsync(code.Id);
-        }
-        catch (Exception ex)
-        {
-            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+            FundAccountButton.IsEnabled = true;
         }
     }
 
@@ -4252,5 +4498,20 @@ public partial class MainWindow : Window
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) mods |= RemoteInputModifiers.Alt;
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Windows)) mods |= RemoteInputModifiers.Meta;
         return mods;
+    }
+
+    internal async Task<string> TestEmailDesignerAsync()
+    {
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        AuthShellGrid.Visibility = Visibility.Collapsed;
+        AuthenticatedShellGrid.Visibility = Visibility.Visible;
+        EmailConfigurationView.Visibility = Visibility.Collapsed;
+        EmailNotificationsView.Visibility = Visibility.Visible;
+        await EnsureEmailDesignerAsync();
+        await Task.WhenAny(_emailDesignerReadySignal.Task, Task.Delay(TimeSpan.FromSeconds(20)));
+        if (!_emailDesignerReady)
+            return "timeout";
+        var title = await EmailDesignerWebView.ExecuteScriptAsync("document.title");
+        return $"ready:{title}";
     }
 }

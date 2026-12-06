@@ -519,7 +519,7 @@ public sealed class SessionClient : IAsyncDisposable
         }
 
         if (_auth is not null)
-            _auth = _auth with { DisplayName = updated.DisplayName, Username = updated.Username };
+            _auth = _auth with { Username = updated.Username };
         return updated;
     }
 
@@ -1299,6 +1299,38 @@ public sealed class SessionClient : IAsyncDisposable
             request,
             ct);
 
+    public async Task<string> UploadEmailTemplateAssetAsync(
+        string key,
+        string fileName,
+        string contentType,
+        byte[] bytes,
+        CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        using var form = new MultipartFormDataContent();
+        var file = new ByteArrayContent(bytes);
+        file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
+        form.Add(file, "file", System.IO.Path.GetFileName(fileName));
+
+        using var req = new HttpRequestMessage(
+            HttpMethod.Post,
+            $"{_backendBaseUrl}/api/email-notifications/templates/{Uri.EscapeDataString(key)}/assets")
+        {
+            Content = form
+        };
+        req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+        using var res = await _httpClient.SendAsync(req, ct);
+        if (!res.IsSuccessStatusCode)
+        {
+            var err = await res.Content.ReadAsStringAsync(ct);
+            throw CreateAuthException((int)res.StatusCode, err, "Email image upload failed");
+        }
+
+        var result = await res.Content.ReadFromJsonAsync<EmailAssetUploadResponseDto>(JsonOptions, ct)
+            ?? throw new InvalidOperationException("Empty email image upload response.");
+        return result.Url;
+    }
+
     public Task<RenderedEmailPreviewDto> PreviewEmailTemplateAsync(
         string key,
         PreviewEmailTemplateRequestDto request,
@@ -1401,7 +1433,7 @@ public sealed class SessionClient : IAsyncDisposable
             ?? new UsernameAvailabilityDto(false, "Username availability could not be checked.", username.Trim().ToLowerInvariant());
     }
 
-    public async Task<AuthActionMessageDto> RegisterUserAccountAsync(
+    public async Task<RegisterAccountResponseDto> RegisterUserAccountAsync(
         string backendBaseUrl,
         RegisterAccountRequestDto request,
         CancellationToken ct = default)
@@ -1417,11 +1449,25 @@ public sealed class SessionClient : IAsyncDisposable
             throw CreateAuthException((int)res.StatusCode, err, "Account registration failed");
         }
 
-        return await res.Content.ReadFromJsonAsync<AuthActionMessageDto>(JsonOptions, ct)
-            ?? new AuthActionMessageDto(true, "Account created. Check your email to verify the address.");
+        return await res.Content.ReadFromJsonAsync<RegisterAccountResponseDto>(JsonOptions, ct)
+            ?? new RegisterAccountResponseDto(true, "Account created. Check your email to verify the address.");
     }
 
-    public async Task<LoginResponseDto> ActivateUserAccountAndSignInAsync(
+    public async Task<RegistrationStatusDto> GetRegistrationStatusAsync(
+        string backendBaseUrl,
+        string trackingToken,
+        CancellationToken ct = default)
+    {
+        var baseUrl = string.IsNullOrWhiteSpace(backendBaseUrl) ? _backendBaseUrl : backendBaseUrl.Trim().TrimEnd('/');
+        if (string.IsNullOrWhiteSpace(baseUrl) || string.IsNullOrWhiteSpace(trackingToken))
+            throw new InvalidOperationException("Registration tracking information is missing.");
+
+        var url = $"{baseUrl}/api/auth/registration-status?token={Uri.EscapeDataString(trackingToken)}";
+        return await _httpClient.GetFromJsonAsync<RegistrationStatusDto>(url, JsonOptions, ct)
+            ?? throw new InvalidOperationException("Empty registration status response.");
+    }
+
+    public async Task<ActivateUserAccountResponseDto> ActivateUserAccountAsync(
         string backendBaseUrl,
         ActivateUserAccountRequestDto request,
         CancellationToken ct = default)
@@ -1441,28 +1487,13 @@ public sealed class SessionClient : IAsyncDisposable
             throw CreateAuthException((int)res.StatusCode, err, "Account activation failed");
         }
 
-        var auth = await res.Content.ReadFromJsonAsync<LoginResponseDto>(JsonOptions, ct)
-            ?? throw new InvalidOperationException("Empty account activation response.");
-        if (string.IsNullOrWhiteSpace(auth.AccessToken))
-            throw new InvalidOperationException(auth.Message ?? "Account activation did not return a session.");
-
         _backendBaseUrl = normalizedBaseUrl;
         var cfg = _configStore.Load();
         cfg.BackendBaseUrl = _backendBaseUrl;
         _configStore.Save(cfg);
 
-        _controllerDeviceId = cfg.ControllerDeviceId;
-        _controllerDeviceName = string.IsNullOrWhiteSpace(cfg.ControllerDeviceName)
-            ? Environment.MachineName
-            : cfg.ControllerDeviceName;
-        _controllerKeyFingerprint = cfg.ControllerKeyFingerprint;
-
-        _auth = auth;
-        await _configStore.DiscoverRuntimeConfigAsync(_httpClient, _backendBaseUrl, _auth.AccessToken, ct);
-        await EnsureControlHubConnectedAsync(ct);
-        await RegisterCurrentControllerDeviceBestEffortAsync(ct);
-        StatusMessage?.Invoke($"Signed in as {_auth.Email} ({_auth.Role}).");
-        return _auth;
+        return await res.Content.ReadFromJsonAsync<ActivateUserAccountResponseDto>(JsonOptions, ct)
+            ?? throw new InvalidOperationException("Empty account activation response.");
     }
 
     public async Task<LoginResponseDto> ActivateControllerAccountAsync(

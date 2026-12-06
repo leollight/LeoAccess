@@ -89,7 +89,11 @@ public sealed class Stage2GProductPolishTests
 
         public void RemovePerUserUninstallRegistry() => RegistryRemoved = true;
 
-        public void LaunchProcess(string exePath, string arguments) => LaunchedExe = exePath;
+        public bool LaunchProcess(string exePath, string arguments)
+        {
+            LaunchedExe = exePath;
+            return true;
+        }
     }
 
     private sealed class MemoryClipboard : IClipboardService

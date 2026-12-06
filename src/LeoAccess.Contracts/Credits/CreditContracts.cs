@@ -10,7 +10,9 @@ public enum HostCreditTransactionType
     ActivationAllocation = 0,
     AdminIssuance = 1,
     CodeRedemption = 2,
-    ConnectionConsumption = 3
+    ConnectionConsumption = 3,
+    ConnectionReservation = 4,
+    ConnectionReservationReleased = 5
 }
 
 public sealed record HostCreditTransactionDto(

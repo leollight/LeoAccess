@@ -19,10 +19,17 @@
     <Resource Include="Assets\leo-access-wordmark-white.png" />
   </ItemGroup>
   <ItemGroup>
+    <Content Include="Assets\EmailDesigner\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="LeoAccess.Windows.IntegrationTests" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
+    <PackageReference Include="Microsoft.Web.WebView2" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\LeoAccess.Contracts\LeoAccess.Contracts.csproj" />

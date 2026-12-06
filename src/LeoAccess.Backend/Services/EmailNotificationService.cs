@@ -142,7 +142,8 @@ public sealed class EmailTemplateService
             row.HtmlBody,
             row.UpdatedAt,
             row.UpdatedByEmail,
-            EmailTemplateCatalog.BuildVariableDtos(row.TemplateKey, baseUrl ?? string.Empty, SupportEmail));
+            EmailTemplateCatalog.BuildVariableDtos(row.TemplateKey, baseUrl ?? string.Empty, SupportEmail),
+            row.DesignJson);
     }
 
     public async Task<(EmailTemplateDto? Template, string? Error)> UpdateAsync(
@@ -167,6 +168,7 @@ public sealed class EmailTemplateService
 
         row.Subject = request.Subject.Trim();
         row.HtmlBody = request.HtmlBody;
+        row.DesignJson = string.IsNullOrWhiteSpace(request.DesignJson) ? row.DesignJson : request.DesignJson;
         row.IsMandatory = definition.IsMandatory;
         row.IsEnabled = definition.IsMandatory || request.IsEnabled;
         row.UpdatedAt = DateTimeOffset.UtcNow;
@@ -193,6 +195,7 @@ public sealed class EmailTemplateService
 
         row.Subject = definition.DefaultSubject;
         row.HtmlBody = definition.DefaultHtmlBody;
+        row.DesignJson = null;
         row.IsMandatory = definition.IsMandatory;
         row.IsEnabled = true;
         row.UpdatedAt = DateTimeOffset.UtcNow;
@@ -270,7 +273,8 @@ public sealed class EmailTemplateService
                 row.HtmlBody,
                 row.UpdatedAt,
                 row.UpdatedByEmail,
-                []);
+                [],
+                row.DesignJson);
     }
 }
 

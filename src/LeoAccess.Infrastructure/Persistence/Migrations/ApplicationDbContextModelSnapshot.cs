@@ -805,11 +805,56 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.ToTable("email_provider_settings", (string)null);
                 });
 
+            modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.EmailTemplateAssetEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Content")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreatedByEmail")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("TemplateKey")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedByEmail");
+
+                    b.HasIndex("TemplateKey");
+
+                    b.ToTable("email_template_assets", (string)null);
+                });
+
             modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.EmailTemplateEntity", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<string>("DesignJson")
+                        .HasColumnType("text");
 
                     b.Property<string>("HtmlBody")
                         .IsRequired()
@@ -1586,6 +1631,52 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.ToTable("refresh_tokens", (string)null);
                 });
 
+            modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.RegistrationSessionEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ConsumedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("LastPolledAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RequestId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("RequestId")
+                        .IsUnique();
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("registration_sessions", (string)null);
+                });
+
             modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.RevokedCredentialEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1820,11 +1911,6 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("DeletedAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<string>("DisplayName")
-                        .IsRequired()
-                        .HasMaxLength(128)
-                        .HasColumnType("character varying(128)");
-
                     b.Property<string>("Email")
                         .IsRequired()
                         .HasMaxLength(256)
@@ -1865,7 +1951,7 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Property<int>("MaxHostQuota")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
-                        .HasDefaultValue(10);
+                        .HasDefaultValue(0);
 
                     b.Property<bool>("MfaEnabled")
                         .HasColumnType("boolean");
@@ -1908,6 +1994,8 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
 
                     b.ToTable("users", null, t =>
                         {
+                            t.HasCheckConstraint("CK_users_Balance_NonNegative", "\"HostCreditBalance\" >= 0");
+
                             t.HasCheckConstraint("CK_users_Role_Valid", "\"Role\" IN ('Administrator', 'User')");
 
                             t.HasCheckConstraint("CK_users_Username_Lowercase", "\"Username\" = LOWER(\"Username\")");
@@ -2119,6 +2207,17 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.RegistrationSessionEntity", b =>
+                {
+                    b.HasOne("LeoAccess.Infrastructure.Persistence.UserEntity", "User")
+                        .WithMany("RegistrationSessions")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.SessionEntity", b =>
                 {
                     b.HasOne("LeoAccess.Infrastructure.Persistence.UserEntity", "ControllerUser")
@@ -2218,6 +2317,8 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Navigation("Permissions");
 
                     b.Navigation("RefreshTokens");
+
+                    b.Navigation("RegistrationSessions");
                 });
 #pragma warning restore 612, 618
         }

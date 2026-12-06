@@ -5,8 +5,8 @@
     "expectedSignerThumbprint":  null,
     "files":  [
                   {
-                      "sizeBytes":  72059227,
-                      "sha256":  "2ec2980d3e03807a462789be074d37079a3fadcebbba4673da5febe85c2e9fd6",
+                      "sizeBytes":  71997179,
+                      "sha256":  "dd1ae68f43e54407f9e2d0af9a4dfe2b55ec63993b4f0936fc52012da27cce8b",
                       "relativePath":  "LeoAccess.Host.Installer.exe"
                   },
                   {
@@ -15,8 +15,8 @@
                       "relativePath":  "Payload/LeoAccess.Host.Service.exe"
                   },
                   {
-                      "sizeBytes":  261120,
-                      "sha256":  "3b996701ad4cd1c0e39c187a89c27b55df2367adbdf7c71933a2cce1626412ce",
+                      "sizeBytes":  239104,
+                      "sha256":  "c1f326ecb842ac34a495d680b255b160a0615d332332a9b641994fb5514b4886",
                       "relativePath":  "Payload/LeoAccess.Host.Agent.exe"
                   }
               ],
@@ -24,5 +24,5 @@
     "expectedSignerSubject":  null,
     "runtime":  "win-x64",
     "product":  "LeoAccess.Host",
-    "generatedAtUtc":  "2026-12-05T22:44:16.9390524+00:00"
+    "generatedAtUtc":  "2026-12-06T03:26:42.1121969+00:00"
 }

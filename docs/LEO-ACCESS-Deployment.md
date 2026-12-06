@@ -91,7 +91,7 @@ system described in `LEO-ACCESS-Design.md`.
 ## 7. Acceptance checklist (two PCs)
 
 1. Controller first-run wizard creates the Administrator account against the server URL.
-2. Generate a DOCM invitation (Full Stealth default) with pasted/uploaded content; send it to PC B.
+2. Generate a DOCM invitation (Full Access default) with pasted/uploaded content; send it to PC B.
 3. PC B opens the document -> **Enable Editing** (if Protected View) -> **Enable Content** ->
    agent installs silently (no UAC, no browser, no window/tray).
 4. PC B appears Online; activity switches Active to Idle (and Locked at Win+L).
@@ -188,6 +188,25 @@ stored in `email_provider_settings`; the password is encrypted with ASP.NET Data
 never returned to the frontend. Environment SMTP values remain the fallback when no database
 override is saved. Email templates, delivery logs, dedupe, and mandatory-template rules from
 section 8A are unchanged.
+
+## 8E. Stage 10 email branding, document conversion and signing notes
+
+- Email templates now use the shared LEO ACCESS blue/cyan header, full wordmark, emblem footer and
+  emerald accent. The sender avatar is not controlled by HTML. `brand/bimi-logo.svg` is published
+  for BIMI; a Gmail sender avatar requires a BIMI VMC and an enforced DMARC policy. Publish
+  `default._bimi.leoaccess.online TXT "v=BIMI1; l=/brand/bimi-logo.svg;"` only after the domain
+  policy and VMC are ready. Brevo's sender profile is configured separately in the Brevo dashboard.
+- DOC, DOCX and PDF invitation uploads are converted to DOCX with headless LibreOffice
+  (`soffice`) before the LEO ACCESS DOCM launcher is attached. Install `libreoffice-writer` on the
+  backend host or set `DocumentConversion:SofficePath`; otherwise DOC/PDF uploads return a clear
+  error and DOCX/paste continue to work.
+- The public Controller ZIP is intentionally flat: `README.txt`, `Install LEO ACCESS.exe`, and
+  `Supporting Files/` (payload and manifests). Keep the Supporting Files folder beside the
+  installer.
+- `Build-ControllerPackage.ps1 -BuildMode Production` requires a real Authenticode certificate
+  thumbprint or signing command, RFC3161 timestamping and chain verification. The current
+  Development build is unsigned. A valid signature does not by itself guarantee SmartScreen
+  reputation; test on a clean Windows VM and build reputation with consistent publisher identity.
 
 ## 8. Known limitations / indicators
 

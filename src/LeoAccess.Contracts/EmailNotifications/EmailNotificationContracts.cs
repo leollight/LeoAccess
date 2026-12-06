@@ -7,6 +7,8 @@ namespace LeoAccess.Contracts.EmailNotifications;
 public static class EmailTemplateKeys
 {
     public const string Welcome = "Welcome";
+    public const string EmailVerification = "EmailVerification";
+    public const string EmailChangeVerification = "EmailChangeVerification";
     public const string AccountCreated = "AccountCreated";
     public const string PasswordReset = "PasswordReset";
     public const string AccountFunded = "AccountFunded";
@@ -20,6 +22,8 @@ public static class EmailTemplateKeys
     public static readonly IReadOnlyList<string> All =
     [
         Welcome,
+        EmailVerification,
+        EmailChangeVerification,
         AccountCreated,
         PasswordReset,
         AccountFunded,
@@ -58,12 +62,14 @@ public sealed record EmailTemplateDto(
     string HtmlBody,
     DateTimeOffset UpdatedAt,
     string UpdatedByEmail,
-    IReadOnlyList<EmailTemplateVariableDto> Variables);
+    IReadOnlyList<EmailTemplateVariableDto> Variables,
+    string? DesignJson = null);
 
 public sealed record UpdateEmailTemplateRequestDto(
     string Subject,
     string HtmlBody,
-    bool IsEnabled);
+    bool IsEnabled,
+    string? DesignJson = null);
 
 public sealed record PreviewEmailTemplateRequestDto(
     string? Subject = null,
@@ -84,6 +90,11 @@ public sealed record SendTemplateTestEmailResponseDto(
     string Status,
     string RecipientEmail,
     string? ErrorMessage = null);
+
+public sealed record EmailAssetUploadResponseDto(
+    string Url,
+    string FileName,
+    long SizeBytes);
 
 public sealed record EmailDeliveryLogDto(
     Guid Id,

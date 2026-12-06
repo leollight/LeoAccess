@@ -54,7 +54,7 @@ public partial class QuickInviteDialog : Window
                 maxUses = 1;
             var isReusable = QuickInviteReusableCheck.IsChecked == true || maxUses > 1;
 
-            var token = await _adminVm.CreateInvitationAsync(
+            var created = await _adminVm.CreateInvitationAsync(
                 QuickInviteDeviceBox.Text.Trim(),
                 perms,
                 minutes,
@@ -65,7 +65,7 @@ public partial class QuickInviteDialog : Window
                 isReusable: isReusable);
 
             QuickInviteLinkBox.Text = _adminVm.LatestInvitationLink;
-            QuickInviteStatusText.Text = $"Expires at {token.ExpiresAt.LocalDateTime:g}. Copy and share this link — recipients use the standard universal Leo Access Host app.";
+            QuickInviteStatusText.Text = $"Expires at {created.Invitation.ExpiresAt.LocalDateTime:g}. Copy and share this link — recipients use the standard universal Leo Access Host app.";
             QuickInviteResultCard.Visibility = Visibility.Visible;
         }
         catch (Exception ex)

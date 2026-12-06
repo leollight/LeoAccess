@@ -159,13 +159,13 @@ public sealed class Stage2DAdministrationBackendTests
         var ctrl1 = await reg1.Content.ReadFromJsonAsync<ControllerDeviceDto>(JsonOptions);
         Assert.Equal(ControllerTrustStatus.Trusted, ctrl1!.TrustStatus);
 
-        // Second Controller for admin enters PendingApproval
+        // Stage 10 retires workstation approval: every authenticated workstation is trusted.
         var ctrl2Id = Guid.NewGuid();
         var reg2 = await adminClient.PostAsJsonAsync("/api/controller-devices/register", new RegisterControllerDeviceRequestDto(
             ctrl2Id, "ADMIN-WS-2", "Windows 11", "1.0.0", "FP-CTRL-2"));
         Assert.Equal(HttpStatusCode.Created, reg2.StatusCode);
         var ctrl2 = await reg2.Content.ReadFromJsonAsync<ControllerDeviceDto>(JsonOptions);
-        Assert.Equal(ControllerTrustStatus.PendingApproval, ctrl2!.TrustStatus);
+        Assert.Equal(ControllerTrustStatus.Trusted, ctrl2!.TrustStatus);
 
         // Prepare online host device
         var inviteRes = await adminClient.PostAsJsonAsync("/api/devices/enrolment-token", new CreateEnrolmentTokenRequestDto(
@@ -177,16 +177,6 @@ public sealed class Stage2DAdministrationBackendTests
             "HOST-TRUST-01", "Windows 11", "1.0.0", hostKey.PublicKeyBase64, invite!.Token, DefaultCaps()));
         var host = await enrolRes.Content.ReadFromJsonAsync<DeviceDto>(JsonOptions);
         await adminClient.PatchAsJsonAsync($"/api/devices/{host!.Id}/status", new UpdateDeviceStatusDto(DeviceStatus.Online));
-
-        // Unapproved Controller is blocked (403) from starting sessions
-        var deniedSess = await adminClient.PostAsJsonAsync("/api/sessions", new SessionRequestDto(host.Id, ctrl2Id, "ADMIN-WS-2", true));
-        Assert.Equal(HttpStatusCode.Forbidden, deniedSess.StatusCode);
-
-        // Approve ctrl2 -> allowed to start session
-        var approveCtrl2 = await adminClient.PostAsync($"/api/controller-devices/{ctrl2Id}/approve", null);
-        approveCtrl2.EnsureSuccessStatusCode();
-        var approvedCtrl2 = await approveCtrl2.Content.ReadFromJsonAsync<ControllerDeviceDto>(JsonOptions);
-        Assert.Equal(ControllerTrustStatus.Trusted, approvedCtrl2!.TrustStatus);
 
         var okSessRes = await adminClient.PostAsJsonAsync("/api/sessions", new SessionRequestDto(host.Id, ctrl2Id, "ADMIN-WS-2", true));
         Assert.Equal(HttpStatusCode.Created, okSessRes.StatusCode);
@@ -203,7 +193,9 @@ public sealed class Stage2DAdministrationBackendTests
 
         var reReg = await adminClient.PostAsJsonAsync("/api/controller-devices/register", new RegisterControllerDeviceRequestDto(
             ctrl2Id, "ADMIN-WS-2", "Windows 11", "1.0.0", "FP-CTRL-2"));
-        Assert.Equal(HttpStatusCode.Forbidden, reReg.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, reReg.StatusCode);
+        var reRegDevice = await reReg.Content.ReadFromJsonAsync<ControllerDeviceDto>(JsonOptions);
+        Assert.Equal(ControllerTrustStatus.Trusted, reRegDevice!.TrustStatus);
 
         // Step-up reauthentication validation
         var badReauth = await adminClient.PostAsJsonAsync("/api/auth/reauthenticate", new ReauthenticateRequestDto("WrongPassword"));

@@ -147,7 +147,7 @@ public sealed class AuthController : ControllerBase
             var fundedVariables = new Dictionary<string, string>(variables, StringComparer.OrdinalIgnoreCase)
             {
                 ["amount"] = credits.ToString(),
-                ["currency"] = "Host credits",
+                ["currency"] = "Leon",
                 ["balance"] = initialCreditTransaction.BalanceAfter.ToString(),
                 ["previous_balance"] = (initialCreditTransaction.BalanceAfter - credits).ToString(),
                 ["transaction_reference"] = initialCreditTransaction.Id.ToString(),
@@ -279,7 +279,7 @@ public sealed class AuthController : ControllerBase
     [HttpPost("register")]
     [AllowAnonymous]
     [EnableRateLimiting("AuthEndpoints")]
-    public async Task<ActionResult<AuthActionMessageDto>> Register(
+    public async Task<ActionResult<RegisterAccountResponseDto>> Register(
         [FromBody] RegisterAccountRequestDto request,
         CancellationToken cancellationToken)
     {
@@ -314,19 +314,70 @@ public sealed class AuthController : ControllerBase
                 "invalid_username"));
         }
 
+        var now = DateTimeOffset.UtcNow;
+        var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var requestId = string.IsNullOrWhiteSpace(request.RegistrationRequestId)
+            ? Guid.NewGuid().ToString("N")
+            : request.RegistrationRequestId.Trim().ToLowerInvariant();
+        if (requestId.Length > 128)
+            requestId = requestId[..128];
+
+        // A retried registration from the same client resumes the same pending account instead of
+        // creating a duplicate. The tracking token is rotated and returned again.
+        var existingSession = await _db.RegistrationSessions
+            .Include(s => s.User)
+            .FirstOrDefaultAsync(s => s.RequestId == requestId, cancellationToken);
+        if (existingSession is not null)
+        {
+            var existingUser = existingSession.User;
+            if (existingUser.IsDeleted)
+                return Conflict(new AuthErrorResponseDto("This registration can no longer be resumed.", "registration_unavailable"));
+
+            if (existingUser.ActivatedAt is not null)
+                return Conflict(new AuthErrorResponseDto("This account is already active. Sign in instead.", "account_already_active"));
+
+            var (rawResumeTracking, resumeTrackingHash) = _tokenService.IssuePrefixedOpaqueToken("REG");
+            existingSession.TokenHash = resumeTrackingHash;
+            existingSession.CreatedAt = now;
+            existingSession.ExpiresAt = now.AddHours(24);
+            existingSession.ConsumedAt = null;
+            existingSession.LastPolledAt = null;
+
+            var (rawResumeVerifyToken, resumeVerifyHash) = _tokenService.IssuePrefixedOpaqueToken("VER");
+            var resumeVerifyExpiresAt = now.AddMinutes(Math.Clamp(_securityOptions.EmailVerificationTokenLifetimeMinutes, 5, 60 * 72));
+            _db.EmailVerificationTokens.Add(new EmailVerificationTokenEntity
+            {
+                Id = Guid.NewGuid(),
+                UserId = existingUser.Id,
+                TokenHash = resumeVerifyHash,
+                CreatedAt = now,
+                ExpiresAt = resumeVerifyExpiresAt,
+                RequestedFromIp = remoteIp
+            });
+            await _db.SaveChangesAsync(cancellationToken);
+
+            var resumedEmailSent = await TrySendVerificationEmailAsync(existingUser, rawResumeVerifyToken, resumeVerifyExpiresAt, cancellationToken);
+            return Ok(new RegisterAccountResponseDto(
+                true,
+                resumedEmailSent
+                    ? "Registration resumed. Check your email for the verification link."
+                    : "Registration resumed. Email verification is required, but SMTP delivery is not currently configured on this server.",
+                "registration_pending_verification",
+                rawResumeTracking,
+                existingUser.Email,
+                existingSession.ExpiresAt));
+        }
+
         if (await _db.Users.AnyAsync(u => u.Email == cleanEmail, cancellationToken))
             return Conflict(new AuthErrorResponseDto("An account with this email address already exists.", "email_exists"));
         if (await _db.Users.AnyAsync(u => u.Username.ToLower() == cleanUsername, cancellationToken))
             return Conflict(new AuthErrorResponseDto("That username is already taken.", "username_taken"));
 
-        var now = DateTimeOffset.UtcNow;
-        var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
         var user = new UserEntity
         {
             Id = Guid.NewGuid(),
             Email = cleanEmail,
             Username = cleanUsername,
-            DisplayName = cleanUsername,
             PasswordHash = _passwordHasher.HashPassword(request.Password),
             Role = AppRoles.User,
             MfaEnabled = false,
@@ -337,13 +388,16 @@ public sealed class AuthController : ControllerBase
             EmailVerifiedAt = null,
             ActivatedAt = null,
             HostCreditBalance = 0,
-            MaxHostQuota = 10,
+            MaxHostQuota = 0,
             SecurityStamp = Guid.NewGuid().ToString("N"),
             CreatedAt = now
         };
 
         var (rawVerifyToken, verifyHash) = _tokenService.IssuePrefixedOpaqueToken("VER");
         var verifyExpiresAt = now.AddMinutes(Math.Clamp(_securityOptions.EmailVerificationTokenLifetimeMinutes, 5, 60 * 72));
+        var (rawTrackingToken, trackingHash) = _tokenService.IssuePrefixedOpaqueToken("REG");
+        var trackingExpiresAt = now.AddHours(24);
+
         _db.Users.Add(user);
         _db.EmailVerificationTokens.Add(new EmailVerificationTokenEntity
         {
@@ -353,6 +407,15 @@ public sealed class AuthController : ControllerBase
             CreatedAt = now,
             ExpiresAt = verifyExpiresAt,
             RequestedFromIp = remoteIp
+        });
+        _db.RegistrationSessions.Add(new RegistrationSessionEntity
+        {
+            Id = Guid.NewGuid(),
+            UserId = user.Id,
+            TokenHash = trackingHash,
+            RequestId = requestId,
+            CreatedAt = now,
+            ExpiresAt = trackingExpiresAt
         });
         var audit = new AuditEventEntity
         {
@@ -379,15 +442,55 @@ public sealed class AuthController : ControllerBase
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
         var emailSent = await TrySendVerificationEmailAsync(user, rawVerifyToken, verifyExpiresAt, cancellationToken);
         var message = emailSent
-            ? "Account created. Check your email for the verification link. After verifying, enter your Administrator-issued activation key to activate the account."
+            ? $"An email has been sent to {user.Email}. Please verify your email address to continue."
             : "Account created. Email verification is required, but SMTP delivery is not currently configured on this server.";
-        return Ok(new AuthActionMessageDto(true, message, "registration_pending_verification"));
+        return Ok(new RegisterAccountResponseDto(
+            true,
+            message,
+            "registration_pending_verification",
+            rawTrackingToken,
+            user.Email,
+            trackingExpiresAt));
+    }
+
+    [HttpGet("registration-status")]
+    [AllowAnonymous]
+    [EnableRateLimiting("AuthEndpoints")]
+    public async Task<ActionResult<RegistrationStatusDto>> GetRegistrationStatus(
+        [FromQuery] string token,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+            return BadRequest(new AuthErrorResponseDto("Registration tracking token is required.", "tracking_token_required"));
+
+        var tokenHash = _tokenService.HashOpaqueToken(token.Trim());
+        var session = await _db.RegistrationSessions
+            .Include(s => s.User)
+            .FirstOrDefaultAsync(s => s.TokenHash == tokenHash, cancellationToken);
+        if (session is null)
+            return NotFound(new RegistrationStatusDto("unknown", "Registration was not found. Start again or sign in.", null, null, false, false, false));
+
+        var now = DateTimeOffset.UtcNow;
+        if (session.ExpiresAt <= now && session.User.ActivatedAt is null)
+            return Ok(new RegistrationStatusDto("expired", "Registration tracking expired. Start again or request a new verification email.", session.User.Email, session.User.Username, session.User.EmailVerified, !session.User.EmailVerified, false, session.ExpiresAt));
+
+        session.LastPolledAt = now;
+        await _db.SaveChangesAsync(cancellationToken);
+
+        var user = session.User;
+        if (user.IsDeleted)
+            return Ok(new RegistrationStatusDto("unavailable", "This registration is no longer available.", user.Email, user.Username, false, false, false, session.ExpiresAt));
+        if (user.ActivatedAt is not null)
+            return Ok(new RegistrationStatusDto("activated", "Account activated. Sign in to continue.", user.Email, user.Username, true, false, true, session.ExpiresAt));
+        if (user.EmailVerified)
+            return Ok(new RegistrationStatusDto("verified_pending_activation", "Email verified. Enter your activation key.", user.Email, user.Username, true, true, false, session.ExpiresAt));
+        return Ok(new RegistrationStatusDto("pending_verification", "Waiting for email verification.", user.Email, user.Username, false, true, false, session.ExpiresAt));
     }
 
     [HttpPost("activate-account")]
     [AllowAnonymous]
     [EnableRateLimiting("AuthEndpoints")]
-    public async Task<ActionResult<LoginResponseDto>> ActivateUserAccount(
+    public async Task<ActionResult<ActivateUserAccountResponseDto>> ActivateUserAccount(
         [FromBody] ActivateUserAccountRequestDto request,
         CancellationToken cancellationToken)
     {
@@ -470,14 +573,20 @@ public sealed class AuthController : ControllerBase
 
             user.ActivatedAt = now;
             user.ActivatedViaKeyId = keyEntity.Id;
-            user.MaxHostQuota = keyEntity.MaxHostQuota;
+            user.MaxHostQuota = 0;
             var initialCreditTransaction = _creditService.PrepareInitialAllocation(
                 user,
                 keyEntity.InitialHostCredits,
-                $"Initial wallet credits allocated via activation key {keyEntity.KeyPreview}.",
+                $"Initial Leon allocation via activation key {keyEntity.KeyPreview}.",
                 keyEntity.IssuedByEmail,
                 keyEntity.IssuedByUserId == Guid.Empty ? null : keyEntity.IssuedByUserId,
                 now);
+
+            var sessions = await _db.RegistrationSessions
+                .Where(s => s.UserId == user.Id && s.ConsumedAt == null)
+                .ToListAsync(cancellationToken);
+            foreach (var session in sessions)
+                session.ConsumedAt = now;
 
             var audit = new AuditEventEntity
             {
@@ -485,7 +594,7 @@ public sealed class AuthController : ControllerBase
                 EventType = "UserAccountActivated",
                 ActorUserId = user.Id,
                 ActorEmail = user.Email,
-                Summary = $"Activated User account {user.Email} using key {keyEntity.KeyPreview} (Quota={user.MaxHostQuota}, InitialCredits={user.HostCreditBalance}).",
+                Summary = $"Activated User account {user.Email} using key {keyEntity.KeyPreview} (InitialLeons={user.HostCreditBalance}).",
                 OccurredAt = now
             };
             _db.AuditEvents.Add(audit);
@@ -493,36 +602,11 @@ public sealed class AuthController : ControllerBase
             await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
             await SendRegistrationNotificationsAsync(user, initialCreditTransaction, cancellationToken);
 
-            var (rawRefresh, refreshHash, refreshExpiresAt) = _tokenService.IssueRefreshToken();
-            _db.RefreshTokens.Add(new RefreshTokenEntity
-            {
-                Id = Guid.NewGuid(),
-                UserId = user.Id,
-                TokenHash = refreshHash,
-                CreatedAt = now,
-                ExpiresAt = refreshExpiresAt,
-                CreatedByIp = remoteIp
-            });
-            await _db.SaveChangesAsync(cancellationToken);
-
-            var (token, expiresAt, _) = _tokenService.IssueUserToken(user.Id, user.Email, user.Role, user.SecurityStamp);
-            return Created(string.Empty, new LoginResponseDto(
-                user.Id,
+            return Ok(new ActivateUserAccountResponseDto(
+                true,
                 user.Email,
-                user.DisplayName,
-                user.Role,
-                token,
-                expiresAt,
-                rawRefresh,
-                refreshExpiresAt,
-                user.MfaEnabled,
-                EmailVerified: true,
-                EmailVerificationRequired: false,
-                Message: "Account activated successfully.",
-                Username: user.Username,
-                ActivatedAt: user.ActivatedAt,
-                HostCreditBalance: user.HostCreditBalance,
-                EmailTwoFactorEnabled: false));
+                AccountIdentity.DisplayUsername(user.Username),
+                "Account activated successfully. Sign in with your email address and password."));
         }
         finally
         {
@@ -568,7 +652,6 @@ public sealed class AuthController : ControllerBase
                 Id = Guid.NewGuid(),
                 Email = cleanEmail,
                 Username = resolvedAdminUsername,
-                DisplayName = string.IsNullOrWhiteSpace(request.DisplayName) ? "Primary Administrator" : request.DisplayName.Trim(),
                 PasswordHash = _passwordHasher.HashPassword(request.Password),
                 Role = AppRoles.Administrator,
                 MfaEnabled = false,
@@ -702,7 +785,6 @@ public sealed class AuthController : ControllerBase
                 return Created(string.Empty, new LoginResponseDto(
                     user.Id,
                     user.Email,
-                    user.DisplayName,
                     user.Role,
                     AccessToken: string.Empty,
                     ExpiresAt: now,
@@ -722,7 +804,6 @@ public sealed class AuthController : ControllerBase
             return Created(string.Empty, new LoginResponseDto(
                 user.Id,
                 user.Email,
-                user.DisplayName,
                 user.Role,
                 token,
                 expiresAt,
@@ -1119,13 +1200,7 @@ public sealed class AuthController : ControllerBase
             });
             await _db.SaveChangesAsync(cancellationToken);
 
-            var trustedBase = await AccountEmailComposer.ResolveTrustedPublicBaseUrlAsync(_db, _relayOptions, Request, _env.IsDevelopment(), cancellationToken);
-            if (!string.IsNullOrWhiteSpace(trustedBase))
-            {
-                var reminder = AccountEmailComposer.BuildUnverifiedResetReminderMessage(
-                    user.Email, user.DisplayName, trustedBase, rawVerify, verifyExpiresAt, GetOrganisationName());
-                await _emailSender.SendAsync(reminder, cancellationToken);
-            }
+            await TrySendVerificationEmailAsync(user, rawVerify, verifyExpiresAt, cancellationToken);
 
             return Ok(new AuthActionMessageDto(true, genericMessage, "forgot_password_accepted"));
         }
@@ -1363,10 +1438,9 @@ public sealed class AuthController : ControllerBase
                 Id = Guid.NewGuid(),
                 Email = cleanEmail,
                 Username = resolvedUsername,
-                DisplayName = cleanDisplayName,
                 PasswordHash = _passwordHasher.HashPassword(request.Password),
                 Role = AppRoles.Controller,
-                MaxHostQuota = keyEntity.MaxHostQuota,
+                MaxHostQuota = 0,
                 HostCreditBalance = 0,
                 ActivatedViaKeyId = keyEntity.Id,
                 ActivatedAt = now,
@@ -1383,7 +1457,7 @@ public sealed class AuthController : ControllerBase
             initialCreditTransaction = _creditService.PrepareInitialAllocation(
                 createdUser,
                 keyEntity.InitialHostCredits,
-                $"Initial Host credits allocated via activation key {redeemedKey.KeyPreview}.",
+                $"Initial Leon allocated via activation key {redeemedKey.KeyPreview}.",
                 redeemedKey.IssuedByEmail,
                 redeemedKey.IssuedByUserId == Guid.Empty ? null : redeemedKey.IssuedByUserId,
                 now);
@@ -1423,7 +1497,6 @@ public sealed class AuthController : ControllerBase
             return Created(string.Empty, new LoginResponseDto(
                 createdUser.Id,
                 createdUser.Email,
-                createdUser.DisplayName,
                 createdUser.Role,
                 AccessToken: string.Empty,
                 ExpiresAt: now,
@@ -1455,7 +1528,6 @@ public sealed class AuthController : ControllerBase
         return Created(string.Empty, new LoginResponseDto(
             createdUser.Id,
             createdUser.Email,
-            createdUser.DisplayName,
             createdUser.Role,
             token,
             expiresAt,
@@ -1803,7 +1875,6 @@ public sealed class AuthController : ControllerBase
         return Ok(new LoginResponseDto(
             existing.User.Id,
             existing.User.Email,
-            existing.User.DisplayName,
             existing.User.Role,
             accessToken,
             expiresAt,
@@ -1874,7 +1945,6 @@ public sealed class AuthController : ControllerBase
         return Ok(new UserDto(
             user.Id,
             user.Email,
-            user.DisplayName,
             user.Role,
             user.MfaEnabled,
             user.CreatedAt,
@@ -1938,7 +2008,6 @@ public sealed class AuthController : ControllerBase
         return Ok(new UserDto(
             user.Id,
             user.Email,
-            user.DisplayName,
             user.Role,
             user.MfaEnabled,
             user.CreatedAt,
@@ -2014,98 +2083,63 @@ public sealed class AuthController : ControllerBase
         if (request is null)
             return BadRequest(new AuthErrorResponseDto("Profile update payload is required.", "invalid_display_name"));
 
-        var rawDisplayName = request.DisplayName ?? string.Empty;
-        if (rawDisplayName.Any(char.IsControl))
-            return BadRequest(new AuthErrorResponseDto("Display name cannot contain control characters.", "invalid_display_name"));
-
-        var cleanDisplayName = System.Text.RegularExpressions.Regex.Replace(rawDisplayName.Trim(), @"\s+", " ");
-        if (string.IsNullOrWhiteSpace(cleanDisplayName) || cleanDisplayName.Length < 2)
-            return BadRequest(new AuthErrorResponseDto("Display name must be between 2 and 80 characters.", "invalid_display_name"));
-        if (cleanDisplayName.Length > 80)
-            return BadRequest(new AuthErrorResponseDto("Display name must be 80 characters or fewer.", "invalid_display_name"));
+        var requestedUsername = request.NewUsername?.Trim();
+        if (string.IsNullOrWhiteSpace(requestedUsername))
+            return BadRequest(new AuthErrorResponseDto("Username is required.", "invalid_username"));
+        if (requestedUsername.Any(char.IsControl))
+            return BadRequest(new AuthErrorResponseDto("Username cannot contain control characters.", "invalid_username"));
+        if (!System.Text.RegularExpressions.Regex.IsMatch(
+                requestedUsername,
+                @"^[A-Za-z0-9][A-Za-z0-9._-]{1,62}[A-Za-z0-9]$",
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+        {
+            return BadRequest(new AuthErrorResponseDto(
+                "Username must be 3-64 characters and use letters, numbers, dots, hyphens, or underscores.",
+                "invalid_username"));
+        }
 
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
         if (user is null || user.IsDisabled)
             return Unauthorized();
 
-        var previousName = user.DisplayName;
         var previousUsername = string.IsNullOrWhiteSpace(user.Username)
             ? (user.Email.Contains('@') ? user.Email[..user.Email.IndexOf('@')] : user.Email)
             : user.Username;
-        var requestedUsername = request.NewUsername?.Trim();
-        string? cleanNewUsername = null;
+        var cleanNewUsername = requestedUsername.ToLowerInvariant();
+        if (string.Equals(cleanNewUsername, previousUsername, StringComparison.Ordinal))
+            return Ok(ToUserDtoForAuth(user));
 
-        if (!string.IsNullOrWhiteSpace(requestedUsername)
-            && !string.Equals(requestedUsername, user.Username, StringComparison.Ordinal))
-        {
-            if (requestedUsername.Any(char.IsControl))
-                return BadRequest(new AuthErrorResponseDto("Username cannot contain control characters.", "invalid_username"));
-            if (!System.Text.RegularExpressions.Regex.IsMatch(
-                    requestedUsername,
-                    @"^[A-Za-z0-9][A-Za-z0-9._-]{1,62}[A-Za-z0-9]$",
-                    System.Text.RegularExpressions.RegexOptions.CultureInvariant))
-            {
-                return BadRequest(new AuthErrorResponseDto(
-                    "Username must be 3-64 characters and use letters, numbers, dots, hyphens, or underscores.",
-                    "invalid_username"));
-            }
+        var duplicate = await _db.Users
+            .AsNoTracking()
+            .AnyAsync(u => u.Id != user.Id && u.Username.ToLower() == cleanNewUsername, cancellationToken);
+        if (duplicate)
+            return Conflict(new AuthErrorResponseDto("That username is already in use.", "username_taken"));
 
-            var lowered = requestedUsername.ToLowerInvariant();
-            var duplicate = await _db.Users
-                .AsNoTracking()
-                .AnyAsync(u => u.Id != user.Id && u.Username.ToLower() == lowered, cancellationToken);
-            if (duplicate)
-                return Conflict(new AuthErrorResponseDto("That username is already in use.", "username_taken"));
-
-            cleanNewUsername = requestedUsername.ToLowerInvariant();
-        }
-
-        user.DisplayName = cleanDisplayName;
+        user.Username = cleanNewUsername;
         var now = DateTimeOffset.UtcNow;
         var audit = new AuditEventEntity
         {
             Id = Guid.NewGuid(),
-            EventType = "ProfileUpdated",
+            EventType = "UsernameChanged",
             ActorUserId = user.Id,
             ActorEmail = user.Email,
-            Summary = $"User '{user.Email}' updated display name from '{previousName}' to '{cleanDisplayName}'.",
+            Summary = $"User '{user.Email}' changed username from '{previousUsername}' to '{cleanNewUsername}'.",
             OccurredAt = now
         };
         _db.AuditEvents.Add(audit);
 
-        AuditEventEntity? usernameAudit = null;
-        if (cleanNewUsername is not null)
-        {
-            user.Username = cleanNewUsername;
-            usernameAudit = new AuditEventEntity
-            {
-                Id = Guid.NewGuid(),
-                EventType = "UsernameChanged",
-                ActorUserId = user.Id,
-                ActorEmail = user.Email,
-                Summary = $"User '{user.Email}' changed username from '{previousUsername}' to '{cleanNewUsername}'.",
-                OccurredAt = now
-            };
-            _db.AuditEvents.Add(usernameAudit);
-        }
-
         await _db.SaveChangesAsync(cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
-        if (usernameAudit is not null)
-        {
-            await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(usernameAudit), cancellationToken);
-            await SendUsernameChangedNotificationAsync(
-                user,
-                previousUsername,
-                cleanNewUsername!,
-                usernameAudit.Id,
-                cancellationToken);
-        }
+        await SendUsernameChangedNotificationAsync(
+            user,
+            previousUsername,
+            cleanNewUsername,
+            audit.Id,
+            cancellationToken);
 
         return Ok(new UserDto(
             user.Id,
             user.Email,
-            user.DisplayName,
             user.Role,
             user.MfaEnabled,
             user.CreatedAt,
@@ -2210,7 +2244,6 @@ public sealed class AuthController : ControllerBase
         return Ok(new LoginResponseDto(
             user.Id,
             user.Email,
-            user.DisplayName,
             user.Role,
             accessToken,
             expiresAt,
@@ -2308,14 +2341,25 @@ public sealed class AuthController : ControllerBase
         var sent = false;
         if (!string.IsNullOrWhiteSpace(baseUrl))
         {
-            var msg = AccountEmailComposer.BuildEmailChangeVerificationMessage(
+            var variables = EmailTemplateCatalog.BuildUserVariables(
+                user.Username,
+                user.Username,
                 cleanNewEmail,
-                user.DisplayName,
+                user.Id,
                 baseUrl,
-                rawChangeToken,
-                expiresAt,
-                GetOrganisationName());
-            var sendResult = await _emailSender.SendAsync(msg, cancellationToken);
+                _emailTemplates.SupportEmail,
+                DateTimeOffset.UtcNow);
+            variables["confirm_link"] = $"{baseUrl.TrimEnd('/')}/verify-email-change?token={Uri.EscapeDataString(rawChangeToken)}";
+            variables["expires_at"] = $"{expiresAt.UtcDateTime:yyyy-MM-dd HH:mm} UTC";
+            var tokenKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawChangeToken)))[..16];
+            var sendResult = await _emailNotifications.SendAsync(
+                new EmailNotificationEvent(
+                    EmailTemplateKeys.EmailChangeVerification,
+                    $"email-change:{user.Id:N}:{tokenKey}",
+                    cleanNewEmail,
+                    user.Id,
+                    variables),
+                cancellationToken);
             sent = sendResult.Sent;
         }
 
@@ -2440,6 +2484,27 @@ public sealed class AuthController : ControllerBase
         return Ok(events);
     }
 
+    private static UserDto ToUserDtoForAuth(UserEntity user) =>
+        new(
+            user.Id,
+            user.Email,
+            user.Role,
+            user.MfaEnabled,
+            user.CreatedAt,
+            user.IsDisabled,
+            user.LockoutEnd,
+            user.MaxHostQuota,
+            user.EmailVerified,
+            user.EmailVerifiedAt,
+            string.IsNullOrWhiteSpace(user.Username)
+                ? (user.Email.Contains('@') ? user.Email[..user.Email.IndexOf('@')] : user.Email)
+                : user.Username,
+            user.ActivatedAt ?? user.CreatedAt,
+            user.HostCreditBalance,
+            user.EmailTwoFactorEnabled,
+            user.IsDeleted,
+            user.DeletedAt);
+
     private async Task<bool> TrySendVerificationEmailAsync(
         UserEntity user,
         string rawVerifyToken,
@@ -2450,14 +2515,26 @@ public sealed class AuthController : ControllerBase
         if (string.IsNullOrWhiteSpace(baseUrl))
             return false;
 
-        var email = AccountEmailComposer.BuildEmailVerificationMessage(
+        var variables = EmailTemplateCatalog.BuildUserVariables(
+            user.Username,
+            user.Username,
             user.Email,
-            user.DisplayName,
+            user.Id,
             baseUrl,
-            rawVerifyToken,
-            expiresAtUtc,
-            GetOrganisationName());
-        var result = await _emailSender.SendAsync(email, ct);
+            _emailTemplates.SupportEmail,
+            DateTimeOffset.UtcNow);
+        variables["verify_link"] = $"{baseUrl.TrimEnd('/')}/verify-email?token={Uri.EscapeDataString(rawVerifyToken)}";
+        variables["expires_at"] = $"{expiresAtUtc.UtcDateTime:yyyy-MM-dd HH:mm} UTC";
+
+        var tokenKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawVerifyToken)))[..16];
+        var result = await _emailNotifications.SendAsync(
+            new EmailNotificationEvent(
+                EmailTemplateKeys.EmailVerification,
+                $"email-verification:{user.Id:N}:{tokenKey}",
+                user.Email,
+                user.Id,
+                variables),
+            ct);
         return result.Sent;
     }
 
@@ -2584,7 +2661,7 @@ public sealed class AuthController : ControllerBase
             {
                 Id = Guid.NewGuid(),
                 Email = cleanEmail,
-                DisplayName = "Primary Administrator",
+                Username = cleanEmail.Contains('@') ? cleanEmail[..cleanEmail.IndexOf('@')] : cleanEmail,
                 PasswordHash = _passwordHasher.HashPassword(Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))),
                 Role = AppRoles.Administrator,
                 MfaEnabled = false,
@@ -2729,7 +2806,6 @@ public sealed class AuthController : ControllerBase
         return Ok(new LoginResponseDto(
             user.Id,
             user.Email,
-            user.DisplayName,
             user.Role,
             token,
             expiresAt,

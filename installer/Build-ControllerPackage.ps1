@@ -59,7 +59,7 @@ if (Test-Path $propsPath) {
 }
 
 # Publish the one-click Controller Setup Installer + stage Controller Payload inside ControllerSetup\Payload
-$setupArgs = @("publish", (Join-Path $RepoRoot "src\LeoAccess.Controller.Installer\LeoAccess.Controller.Installer.csproj"), "-c", $Configuration, "-r", $Runtime, "--self-contained:$SelfContained", "-o", $SetupDir) + $restoreArgs
+$setupArgs = @("publish", (Join-Path $RepoRoot "src\LeoAccess.Controller.Installer\LeoAccess.Controller.Installer.csproj"), "-c", $Configuration, "-r", $Runtime, "--self-contained:$SelfContained", "-p:PublishSingleFile=true", "-p:IncludeNativeLibrariesForSelfExtract=true", "-p:EnableCompressionInSingleFile=true", "-o", $SetupDir) + $restoreArgs
 & dotnet @setupArgs
 if ($LASTEXITCODE -ne 0) { throw "Failed to publish LeoAccess.Controller.Installer." }
 

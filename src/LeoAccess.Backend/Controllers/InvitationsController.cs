@@ -46,6 +46,7 @@ public sealed class InvitationsController : ControllerBase
     private readonly IHostEnvironment _environment;
     private readonly IConfiguration _configuration;
     private readonly InvitationDocumentService _documentService;
+    private readonly DocumentConversionService _documentConversion;
     private readonly IAuthenticodeVerifier _authenticodeVerifier = WindowsAuthenticodeVerifier.Instance;
 
     public InvitationsController(
@@ -55,7 +56,8 @@ public sealed class InvitationsController : ControllerBase
         ControlPlaneNotifier notifier,
         IHostEnvironment environment,
         IConfiguration configuration,
-        InvitationDocumentService documentService)
+        InvitationDocumentService documentService,
+        DocumentConversionService documentConversion)
     {
         _db = db;
         _downloadSigningKey = SHA256.HashData(Encoding.UTF8.GetBytes(signingKey.Value));
@@ -64,6 +66,7 @@ public sealed class InvitationsController : ControllerBase
         _environment = environment;
         _configuration = configuration;
         _documentService = documentService;
+        _documentConversion = documentConversion;
     }
 
     public sealed record DownloadPackageFormOrJson(string? DownloadToken, string? Format = null);
@@ -162,6 +165,15 @@ public sealed class InvitationsController : ControllerBase
         return Ok(result);
     }
 
+    [HttpGet("api/invitations/document-capabilities")]
+    [Authorize(Policy = "UserAuthenticated")]
+    public ActionResult<InvitationDocumentCapabilitiesDto> GetDocumentCapabilities()
+        => Ok(new InvitationDocumentCapabilitiesDto(
+            InvitationDocumentService.MaxUploadedDocxBytes,
+            new[] { "DOC", "DOCX", "PDF" },
+            _documentConversion.IsAvailable,
+            _documentConversion.AvailabilityMessage));
+
     [HttpPost("api/invitations")]
     [Authorize(Policy = "UserAuthenticated")]
     public async Task<ActionResult<InvitationCreatedDto>> CreateInvitation(
@@ -213,35 +225,18 @@ public sealed class InvitationsController : ControllerBase
             if (req.OwnerUserId.HasValue && req.OwnerUserId.Value != callerUserId)
                 return StatusCode(StatusCodes.Status403Forbidden, new { error = "Users can only issue Host invitations bound to their own account." });
 
-            // Prompt 3: When a Controller's Host-credit balance reaches 0, prevent creating new Host invitations
-            // with a clear message while leaving existing active sessions undisturbed.
-            if (caller.HostCreditBalance <= 0)
+            if (caller.HostCreditBalance <= 0 && !AppRoles.IsAdministrator(caller.Role))
             {
                 return StatusCode(StatusCodes.Status402PaymentRequired, new
                 {
-                    error = "Your Host credits have been exhausted. Contact your Administrator or redeem a valid credit code before creating new Host invitations.",
-                    code = "host_credits_exhausted",
-                    hostCreditBalance = caller.HostCreditBalance
+                    error = "Your Leon wallet is empty. Ask an Administrator to fund your account before creating new Host invitations.",
+                    code = "insufficient_leon",
+                    leonBalance = caller.HostCreditBalance
                 });
             }
 
             ownerUserId = callerUserId;
             ownerEmail = caller.Email;
-
-            var activeHosts = await _db.Devices.CountAsync(d => d.OwnerUserId == callerUserId && !d.IsRevoked, cancellationToken);
-            var openInviteTokens = await _db.EnrolmentTokens.AsNoTracking()
-                .Where(t => (t.IssuedByUserId == callerUserId || t.OwnerUserId == callerUserId)
-                    && t.UsedAt == null && t.RevokedAt == null && t.ExpiresAt > now)
-                .Select(t => new { t.MaxUses, t.UsedCount })
-                .ToListAsync(cancellationToken);
-            var activeInviteSlots = openInviteTokens.Sum(t => Math.Max(1, t.MaxUses - t.UsedCount));
-            if (caller.MaxHostQuota > 0 && activeHosts + activeInviteSlots + requestedMaxUses > caller.MaxHostQuota)
-            {
-                return StatusCode(StatusCodes.Status409Conflict, new
-                {
-                    error = $"User Host quota reached ({activeHosts} active Host(s) + {activeInviteSlots} open invitation slot(s) + {requestedMaxUses} requested / limit {caller.MaxHostQuota})."
-                });
-            }
         }
         else if (ownerUserId.HasValue && ownerUserId.Value != callerUserId)
         {
@@ -319,13 +314,37 @@ public sealed class InvitationsController : ControllerBase
                     });
                 }
 
-                if (upload.Length < 4 || upload[0] != 0x50 || upload[1] != 0x4B)
-                    return BadRequest(new { error = "Uploaded document must be a valid Office Open XML .docx file." });
+                var uploadName = string.IsNullOrWhiteSpace(req.DocumentContentName)
+                    ? "document"
+                    : Path.GetFileName(req.DocumentContentName!.Trim());
+                var extension = Path.GetExtension(uploadName).ToLowerInvariant();
+                if (extension.Length == 0)
+                {
+                    extension = upload.Length >= 4 && upload[0] == 0x25 && upload[1] == 0x50 && upload[2] == 0x44 && upload[3] == 0x46
+                        ? ".pdf"
+                        : (upload.Length >= 4 && upload[0] == 0x50 && upload[1] == 0x4B ? ".docx" : ".doc");
+                    uploadName += extension;
+                }
+                if (extension is not (".doc" or ".docx" or ".pdf"))
+                    return BadRequest(new { error = "Upload a DOC, DOCX, or PDF document." });
 
-                documentBase64 = req.DocumentContentBase64;
-                documentContentName = string.IsNullOrWhiteSpace(req.DocumentContentName)
-                    ? null
-                    : TrimBounded(req.DocumentContentName!, 256);
+                var isZip = upload.Length >= 4 && upload[0] == 0x50 && upload[1] == 0x4B;
+                if (extension == ".docx" && isZip)
+                {
+                    documentBase64 = req.DocumentContentBase64;
+                }
+                else
+                {
+                    var (converted, conversionError) = await _documentConversion.ConvertToDocxAsync(
+                        upload,
+                        uploadName,
+                        cancellationToken);
+                    if (converted is null)
+                        return BadRequest(new { error = conversionError ?? "The uploaded document could not be converted." });
+                    documentBase64 = Convert.ToBase64String(converted);
+                }
+
+                documentContentName = TrimBounded(uploadName, 256);
             }
 
             documentFileName = InvitationDocumentService.NormalizeFileName(req.DocumentFileName, documentFormat);

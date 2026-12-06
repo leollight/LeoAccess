@@ -174,9 +174,10 @@ public sealed class Stage2G14DistributionAndSecurityTests
             using var zip = new ZipArchive(ms, ZipArchiveMode.Read);
             Assert.Null(zip.GetEntry("host-invitation.rdinvite"));
             Assert.Null(zip.GetEntry("host-package-manifest.json"));
-            Assert.NotNull(zip.GetEntry("controller-package-manifest.json"));
-            Assert.NotNull(zip.GetEntry("LeoAccess.Controller.Installer.exe"));
-            Assert.NotNull(zip.GetEntry("Payload/LeoAccess.Controller.exe"));
+            Assert.NotNull(zip.GetEntry("Supporting Files/controller-package-manifest.json"));
+            Assert.NotNull(zip.GetEntry("Install LEO ACCESS.exe"));
+            Assert.NotNull(zip.GetEntry("Supporting Files/Payload/LeoAccess.Controller.exe"));
+            Assert.NotNull(zip.GetEntry("README.txt"));
             Assert.DoesNotContain(zip.Entries, e => e.Name.EndsWith(".rdinvite", StringComparison.OrdinalIgnoreCase)
                                                  || e.Name.EndsWith(".key", StringComparison.OrdinalIgnoreCase)
                                                  || e.Name.EndsWith(".pfx", StringComparison.OrdinalIgnoreCase));
@@ -266,7 +267,7 @@ public sealed class Stage2G14DistributionAndSecurityTests
         var opInv1 = (await opInv1Res.Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
 
         var opInv2Res = await op1.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto("OP1-HOST-2"), WebJson);
-        Assert.Equal(HttpStatusCode.Conflict, opInv2Res.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, opInv2Res.StatusCode);
 
         // Controller isolation: op2 cannot see or revoke op1's invitation
         var op2List = (await op2.GetFromJsonAsync<IReadOnlyList<InvitationSummaryDto>>("/api/invitations", WebJson))!;

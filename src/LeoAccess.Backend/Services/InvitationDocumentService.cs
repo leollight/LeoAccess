@@ -25,7 +25,7 @@ public sealed class InvitationDocumentService
 {
     public const string PayloadPrefix = "LA-KEY:";
     public const int MaxPastedTextBytes = 64 * 1024;
-    public const int MaxUploadedDocxBytes = 5 * 1024 * 1024;
+    public const int MaxUploadedDocxBytes = 20 * 1024 * 1024;
 
     public const string DocmContentType = "application/vnd.ms-word.document.macroEnabled.12";
     public const string DocxContentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";

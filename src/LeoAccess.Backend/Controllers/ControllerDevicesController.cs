@@ -80,14 +80,12 @@ public sealed class ControllerDevicesController : ControllerBase
                     error = "user workstation belongs to another user account."
                 });
 
-            if (existing.TrustStatus == ControllerTrustStatus.Revoked)
-                return StatusCode(StatusCodes.Status403Forbidden, new
-                {
-                    code = "controller_revoked",
-                    error = "This user workstation has been revoked by an administrator.",
-                    reason = existing.RevocationReason
-                });
-
+            existing.TrustStatus = ControllerTrustStatus.Trusted;
+            existing.RevokedAt = null;
+            existing.RevokedByEmail = null;
+            existing.RevocationReason = null;
+            existing.ApprovedAt ??= now;
+            existing.ApprovedByEmail ??= caller.Email;
             existing.DeviceName = cleanName;
             existing.OperatingSystem = cleanOs;
             existing.AppVersion = cleanVer;
@@ -109,13 +107,9 @@ public sealed class ControllerDevicesController : ControllerBase
             return Ok(updatedDto);
         }
 
-        var hasOtherActiveControllers = await _db.ControllerDevices
-            .AnyAsync(c => c.UserId == callerId && c.TrustStatus != ControllerTrustStatus.Revoked, cancellationToken);
-
-        // Prompt 6 User autonomy: first workstation for any authorised Administrator or Controller is auto-trusted
-        // so normal connections do not require an Administrator to be online. Additional workstations still require review,
-        // and the Administrator can revoke any workstation immediately.
-        var autoTrust = !hasOtherActiveControllers;
+        // Workstation trust approval was retired in Stage 10. Device identity remains bound to the account;
+        // every authenticated workstation is trusted automatically.
+        var autoTrust = true;
         var entity = new ControllerDeviceEntity
         {
             Id = request.ControllerDeviceId,

@@ -12,7 +12,17 @@ public sealed class UserEntity
     public Guid Id { get; set; }
     public string Email { get; set; } = string.Empty;
     public string Username { get; set; } = string.Empty;
-    public string DisplayName { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Backward-compatible, non-persisted alias. The canonical account identity is Username.
+    /// </summary>
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public string DisplayName
+    {
+        get => Username;
+        set => Username = (value ?? string.Empty).Trim().ToLowerInvariant();
+    }
+
     public string PasswordHash { get; set; } = string.Empty;
     public string Role { get; set; } = AppRoles.User;
     public bool MfaEnabled { get; set; }
@@ -35,6 +45,7 @@ public sealed class UserEntity
     public ICollection<DevicePermissionEntity> Permissions { get; set; } = new List<DevicePermissionEntity>();
     public ICollection<RefreshTokenEntity> RefreshTokens { get; set; } = new List<RefreshTokenEntity>();
     public ICollection<EmailVerificationTokenEntity> EmailVerificationTokens { get; set; } = new List<EmailVerificationTokenEntity>();
+    public ICollection<RegistrationSessionEntity> RegistrationSessions { get; set; } = new List<RegistrationSessionEntity>();
     public ICollection<PasswordResetTokenEntity> PasswordResetTokens { get; set; } = new List<PasswordResetTokenEntity>();
     public ICollection<HostCreditTransactionEntity> CreditTransactions { get; set; } = new List<HostCreditTransactionEntity>();
     public ICollection<EmailTwoFactorChallengeEntity> EmailTwoFactorChallenges { get; set; } = new List<EmailTwoFactorChallengeEntity>();
@@ -50,6 +61,20 @@ public sealed class EmailVerificationTokenEntity
     public DateTimeOffset? ConsumedAt { get; set; }
     public DateTimeOffset? InvalidatedAt { get; set; }
     public string RequestedFromIp { get; set; } = string.Empty;
+
+    public UserEntity User { get; set; } = null!;
+}
+
+public sealed class RegistrationSessionEntity
+{
+    public Guid Id { get; set; }
+    public Guid UserId { get; set; }
+    public string TokenHash { get; set; } = string.Empty;
+    public string RequestId { get; set; } = string.Empty;
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset ExpiresAt { get; set; }
+    public DateTimeOffset? ConsumedAt { get; set; }
+    public DateTimeOffset? LastPolledAt { get; set; }
 
     public UserEntity User { get; set; } = null!;
 }
@@ -557,10 +582,22 @@ public sealed class EmailTemplateEntity
     public string TemplateKey { get; set; } = string.Empty;
     public string Subject { get; set; } = string.Empty;
     public string HtmlBody { get; set; } = string.Empty;
+    public string? DesignJson { get; set; }
     public bool IsEnabled { get; set; } = true;
     public bool IsMandatory { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public string UpdatedByEmail { get; set; } = string.Empty;
+}
+
+public sealed class EmailTemplateAssetEntity
+{
+    public Guid Id { get; set; }
+    public string TemplateKey { get; set; } = string.Empty;
+    public string FileName { get; set; } = string.Empty;
+    public string ContentType { get; set; } = string.Empty;
+    public byte[] Content { get; set; } = [];
+    public DateTimeOffset CreatedAt { get; set; }
+    public string CreatedByEmail { get; set; } = string.Empty;
 }
 
 public sealed class EmailDeliveryLogEntity
@@ -623,6 +660,7 @@ public sealed class ApplicationDbContext : DbContext
     public DbSet<SystemBootstrapEntity> SystemBootstraps => Set<SystemBootstrapEntity>();
     public DbSet<RefreshTokenEntity> RefreshTokens => Set<RefreshTokenEntity>();
     public DbSet<EmailVerificationTokenEntity> EmailVerificationTokens => Set<EmailVerificationTokenEntity>();
+    public DbSet<RegistrationSessionEntity> RegistrationSessions => Set<RegistrationSessionEntity>();
     public DbSet<PasswordResetTokenEntity> PasswordResetTokens => Set<PasswordResetTokenEntity>();
     public DbSet<DeviceEntity> Devices => Set<DeviceEntity>();
     public DbSet<DeviceCameraMediaEntity> DeviceCameraMedia => Set<DeviceCameraMediaEntity>();
@@ -648,6 +686,7 @@ public sealed class ApplicationDbContext : DbContext
     public DbSet<CreditRedemptionCodeEntity> CreditRedemptionCodes => Set<CreditRedemptionCodeEntity>();
     public DbSet<EmailTwoFactorChallengeEntity> EmailTwoFactorChallenges => Set<EmailTwoFactorChallengeEntity>();
     public DbSet<EmailTemplateEntity> EmailTemplates => Set<EmailTemplateEntity>();
+    public DbSet<EmailTemplateAssetEntity> EmailTemplateAssets => Set<EmailTemplateAssetEntity>();
     public DbSet<EmailDeliveryLogEntity> EmailDeliveryLogs => Set<EmailDeliveryLogEntity>();
     public DbSet<EmailProviderSettingsEntity> EmailProviderSettings => Set<EmailProviderSettingsEntity>();
 
@@ -713,18 +752,18 @@ public sealed class ApplicationDbContext : DbContext
             {
                 t.HasCheckConstraint("CK_users_Role_Valid", "\"Role\" IN ('Administrator', 'User')");
                 t.HasCheckConstraint("CK_users_Username_Lowercase", "\"Username\" = LOWER(\"Username\")");
+                t.HasCheckConstraint("CK_users_Balance_NonNegative", "\"HostCreditBalance\" >= 0");
             });
             e.HasKey(x => x.Id);
             e.Property(x => x.Email).HasMaxLength(256).IsRequired();
             e.Property(x => x.Username).HasMaxLength(64).IsRequired().HasDefaultValue(string.Empty);
-            e.Property(x => x.DisplayName).HasMaxLength(128).IsRequired();
             e.Property(x => x.PasswordHash).HasMaxLength(512).IsRequired();
             e.Property(x => x.Role).HasMaxLength(32).IsRequired().HasDefaultValue(AppRoles.User);
             e.Property(x => x.EmailTwoFactorEnabled).HasDefaultValue(false);
             e.Property(x => x.EmailVerified).HasDefaultValue(false);
             e.Property(x => x.IsDeleted).HasDefaultValue(false);
             e.Property(x => x.SecurityStamp).HasMaxLength(64).IsRequired().HasDefaultValue(string.Empty);
-            e.Property(x => x.MaxHostQuota).HasDefaultValue(10);
+            e.Property(x => x.MaxHostQuota).HasDefaultValue(0);
             e.Property(x => x.HostCreditBalance).HasDefaultValue(0);
             e.HasIndex(x => x.Email).IsUnique();
             e.HasIndex(x => x.Username).IsUnique();
@@ -788,6 +827,22 @@ public sealed class ApplicationDbContext : DbContext
             e.HasIndex(x => x.ExpiresAt);
             e.HasOne(x => x.User)
                 .WithMany(u => u.EmailVerificationTokens)
+                .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<RegistrationSessionEntity>(e =>
+        {
+            e.ToTable("registration_sessions");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.TokenHash).HasMaxLength(128).IsRequired();
+            e.Property(x => x.RequestId).HasMaxLength(128).IsRequired();
+            e.HasIndex(x => x.TokenHash).IsUnique();
+            e.HasIndex(x => x.RequestId).IsUnique();
+            e.HasIndex(x => x.UserId);
+            e.HasIndex(x => x.ExpiresAt);
+            e.HasOne(x => x.User)
+                .WithMany(u => u.RegistrationSessions)
                 .HasForeignKey(x => x.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
@@ -1198,8 +1253,22 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.TemplateKey).HasMaxLength(64).IsRequired();
             e.Property(x => x.Subject).HasMaxLength(300).IsRequired();
             e.Property(x => x.HtmlBody).IsRequired();
+            e.Property(x => x.DesignJson);
             e.Property(x => x.UpdatedByEmail).HasMaxLength(256).IsRequired();
             e.HasIndex(x => x.TemplateKey).IsUnique();
+        });
+
+        modelBuilder.Entity<EmailTemplateAssetEntity>(e =>
+        {
+            e.ToTable("email_template_assets");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.TemplateKey).HasMaxLength(64).IsRequired();
+            e.Property(x => x.FileName).HasMaxLength(256).IsRequired();
+            e.Property(x => x.ContentType).HasMaxLength(64).IsRequired();
+            e.Property(x => x.Content).IsRequired();
+            e.Property(x => x.CreatedByEmail).HasMaxLength(256).IsRequired();
+            e.HasIndex(x => x.TemplateKey);
+            e.HasIndex(x => x.CreatedByEmail);
         });
 
         modelBuilder.Entity<EmailDeliveryLogEntity>(e =>

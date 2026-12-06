@@ -354,13 +354,28 @@ public sealed class SessionsController : ControllerBase
             return StatusCode(StatusCodes.Status403Forbidden, new { error = reason, session = EntityMappers.ToDto(rejected) });
         }
 
+        var sessionId = Guid.NewGuid();
+        if (!isAdmin)
+        {
+            var reservation = await _creditService.TryReserveLeonForSessionAsync(userId, sessionId, device.Id, cancellationToken);
+            if (!reservation.Success)
+            {
+                return StatusCode(StatusCodes.Status402PaymentRequired, new
+                {
+                    error = "Your Leon wallet is empty. Ask an Administrator to fund your account before connecting.",
+                    code = "insufficient_leon",
+                    leonBalance = reservation.Balance
+                });
+            }
+        }
+
         var (ctrlObservedIp, _) = NetworkObservationService.ExtractClientAddresses(HttpContext);
         var ctrlEntity = request.ControllerDeviceId is Guid cid && cid != Guid.Empty
             ? await _db.ControllerDevices.AsNoTracking().FirstOrDefaultAsync(c => c.Id == cid, cancellationToken)
             : null;
         var session = new SessionEntity
         {
-            Id = Guid.NewGuid(),
+            Id = sessionId,
             HostDeviceId = device.Id,
             ControllerUserId = userId,
             ControllerDeviceId = request.ControllerDeviceId ?? Guid.NewGuid(),
@@ -656,7 +671,7 @@ public sealed class SessionsController : ControllerBase
             // idempotent (session-connect:{id}), so a later retry is safe.
             try
             {
-                var consumed = await _creditService.TryConsumeCreditForConnectedSessionAsync(session, cancellationToken);
+                var consumed = await _creditService.ConsumeLeonForConnectedSessionAsync(session, cancellationToken);
                 if (!consumed)
                 {
                     _logger.LogInformation(
@@ -668,9 +683,24 @@ public sealed class SessionsController : ControllerBase
             {
                 _logger.LogError(
                     ex,
-                    "Host credit consumption failed for session {SessionId} after Connected transition was committed; idempotency key session-connect:{SessionId} allows safe retry.",
+                    "Leon consumption failed for session {SessionId} after Connected transition was committed; idempotency key session-connect:{SessionId} allows safe retry.",
                     session.Id,
                     session.Id);
+            }
+        }
+        else if (request.NextState is SessionState.Cancelled or SessionState.Rejected
+                 or SessionState.TimedOut or SessionState.Failed or SessionState.Revoked)
+        {
+            try
+            {
+                await _creditService.ReleaseLeonReservationAsync(
+                    session.Id,
+                    $"Reservation released because session ended as {request.NextState}.",
+                    cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not release the Leon reservation for session {SessionId}.", session.Id);
             }
         }
 

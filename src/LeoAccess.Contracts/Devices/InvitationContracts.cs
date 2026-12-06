@@ -203,7 +203,8 @@ public sealed record InvitationSummaryDto(
     int ActiveSimultaneousSessions = 0,
     string? Notes = null,
     InvitationDocumentFormat DocumentFormat = InvitationDocumentFormat.None,
-    string? DocumentFileName = null)
+    string? DocumentFileName = null,
+    int DocumentSizeBytes = 0)
 {
     public bool HasDocument => DocumentFormat != InvitationDocumentFormat.None;
 }
@@ -211,7 +212,22 @@ public sealed record InvitationSummaryDto(
 public sealed record InvitationCreatedDto(
     InvitationSummaryDto Invitation,
     string RawToken,
-    string InvitationUrl);
+    string InvitationUrl)
+{
+    /// <summary>Backward-compatible aliases for the single-invitation UI and integration tests.</summary>
+    public string Token => RawToken;
+    public Guid Id => Invitation.Id;
+    public string MaskedPreview => Invitation.MaskedPreview;
+    public DateTimeOffset ExpiresAt => Invitation.ExpiresAt;
+    public Guid? OwnerUserId => Invitation.OwnerUserId;
+    public DevicePermission GrantedPermissions => Invitation.GrantedPermissions;
+}
+
+public sealed record InvitationDocumentCapabilitiesDto(
+    long MaxUploadBytes,
+    IReadOnlyList<string> Formats,
+    bool ConversionAvailable,
+    string ConversionMessage);
 
 public sealed record InvitationHandoffVerifyRequestDto(string Token);
 

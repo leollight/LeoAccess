@@ -68,7 +68,7 @@ CameraAccess (1<<8) · KeylogAccess (1<<9) · RemoteUnlock (1<<10)
 ApplicationLaunch (1<<11) · WakeOnLan (1<<12)
 ```
 
-- Default invitations: **FullStealth** (all capabilities pre-selected).
+- Default invitations: **Full Access** (all capabilities pre-selected).
 - Existing devices are backfilled by migration.
 - Device panel shows capability chips and disables actions that are not granted.
 - Camera window: latest preview, take photo, record 3–60 s, open latest video.

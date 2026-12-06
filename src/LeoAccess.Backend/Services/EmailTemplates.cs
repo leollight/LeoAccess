@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
+using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.EmailNotifications;
 
 namespace LeoAccess.Backend.Services;
@@ -25,6 +26,9 @@ public sealed record EmailTemplateDefinition(
 /// </summary>
 public static class EmailTemplateCatalog
 {
+    private const string EmailLogoUrl = "https://connect.leoaccess.online/brand/leo-access-logo-white.png";
+    private const string EmailEmblemUrl = "https://connect.leoaccess.online/brand/leo-access-emblem-white.png";
+
     private static readonly Regex PlaceholderPattern = new(
         @"\{\{\s*([A-Za-z0-9_]+)\s*\}\}",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -32,11 +36,11 @@ public static class EmailTemplateCatalog
     private static readonly IReadOnlyDictionary<string, string> VariableDescriptions =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["user_name"] = "Recipient display name.",
+            ["user_name"] = "Recipient username, capitalised for presentation.",
             ["username"] = "Recipient account username.",
             ["email"] = "Recipient email address.",
             ["account_id"] = "LEO ACCESS account identifier.",
-            ["amount"] = "Number of Host credits added.",
+            ["amount"] = "Number of Leon added.",
             ["currency"] = "Unit label for the credited amount.",
             ["balance"] = "Resulting Host-credit balance.",
             ["previous_balance"] = "Host-credit balance before the transaction.",
@@ -47,6 +51,9 @@ public static class EmailTemplateCatalog
             ["date"] = "Event date (UTC).",
             ["time"] = "Event time (UTC).",
             ["reset_link"] = "Single-use, expiring password reset URL.",
+            ["verify_link"] = "Single-use email verification URL.",
+            ["confirm_link"] = "Single-use email-change confirmation URL.",
+            ["expires_at"] = "Expiry date and time for the secure action.",
             ["login_link"] = "Trusted LEO ACCESS sign-in/download URL.",
             ["support_email"] = "Configured support email address."
         };
@@ -55,6 +62,18 @@ public static class EmailTemplateCatalog
     [
         Var("user_name", true), Var("username"), Var("email"), Var("account_id"),
         Var("login_link", true), Var("support_email"), Var("date"), Var("time")
+    ];
+
+    private static readonly EmailTemplateVariableDefinition[] EmailVerificationVariables =
+    [
+        Var("user_name", true), Var("username"), Var("email"), Var("account_id"),
+        Var("verify_link", true), Var("expires_at"), Var("support_email")
+    ];
+
+    private static readonly EmailTemplateVariableDefinition[] EmailChangeVerificationVariables =
+    [
+        Var("user_name", true), Var("username"), Var("email"), Var("account_id"),
+        Var("confirm_link", true), Var("expires_at"), Var("support_email")
     ];
 
     private static readonly EmailTemplateVariableDefinition[] AccountCreatedVariables =
@@ -124,6 +143,22 @@ public static class EmailTemplateCatalog
             DefaultSubject: "Welcome to LEO ACCESS, {{user_name}}",
             DefaultHtmlBody: BuildWelcomeBody(),
             Variables: WelcomeVariables),
+        new(
+            EmailTemplateKeys.EmailVerification,
+            "Email Verification",
+            "Single-use link that verifies ownership of a new or changed email address.",
+            IsMandatory: true,
+            DefaultSubject: "Verify your LEO ACCESS email address",
+            DefaultHtmlBody: BuildEmailVerificationBody(),
+            Variables: EmailVerificationVariables),
+        new(
+            EmailTemplateKeys.EmailChangeVerification,
+            "Email Change Verification",
+            "Single-use link that confirms a requested email-address change.",
+            IsMandatory: true,
+            DefaultSubject: "Confirm your new LEO ACCESS email address",
+            DefaultHtmlBody: BuildEmailChangeVerificationBody(),
+            Variables: EmailChangeVerificationVariables),
         new(
             EmailTemplateKeys.AccountCreated,
             "Account Created Confirmation",
@@ -242,7 +277,7 @@ public static class EmailTemplateCatalog
             ["email"] = "alex.morgan@example.com",
             ["account_id"] = "4d9c1f4e-7b6a-4f3d-9c2e-8a1b5d6e7f80",
             ["amount"] = "5",
-            ["currency"] = "Host credits",
+            ["currency"] = "Leon",
             ["balance"] = "15",
             ["previous_balance"] = "10",
             ["transaction_reference"] = "HCT-2026-000123",
@@ -252,6 +287,9 @@ public static class EmailTemplateCatalog
             ["date"] = now.ToString("yyyy-MM-dd"),
             ["time"] = now.ToString("HH:mm") + " UTC",
             ["reset_link"] = $"{baseUrl}/reset-password?token=RST_SAMPLE_TOKEN_ONLY",
+            ["verify_link"] = $"{baseUrl}/verify-email?token=VER_SAMPLE_TOKEN_ONLY",
+            ["confirm_link"] = $"{baseUrl}/verify-email-change?token=EMC_SAMPLE_TOKEN_ONLY",
+            ["expires_at"] = now.AddHours(24).ToString("yyyy-MM-dd HH:mm") + " UTC",
             ["login_link"] = $"{baseUrl}/",
             ["support_email"] = string.IsNullOrWhiteSpace(supportEmail) ? "support@leoaccess.online" : supportEmail.Trim()
         };
@@ -270,10 +308,11 @@ public static class EmailTemplateCatalog
             ? string.Empty
             : trustedBaseUrl.TrimEnd('/');
 
+        var canonicalUsername = string.IsNullOrWhiteSpace(username) ? ResolveUsername(email) : username.Trim();
         return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["user_name"] = string.IsNullOrWhiteSpace(displayName) ? email : displayName.Trim(),
-            ["username"] = string.IsNullOrWhiteSpace(username) ? ResolveUsername(email) : username.Trim(),
+            ["user_name"] = AccountIdentity.DisplayUsername(canonicalUsername),
+            ["username"] = canonicalUsername,
             ["email"] = email,
             ["account_id"] = accountId.ToString(),
             ["date"] = now.UtcDateTime.ToString("yyyy-MM-dd"),
@@ -351,6 +390,10 @@ public static class EmailTemplateCatalog
         string contentHtml,
         string footerNote)
     {
+        // The legacy accent arguments remain for source compatibility, but every template uses the
+        // same approved blue-to-cyan header and emerald accent line.
+        _ = accentA;
+        _ = accentB;
         var html = $$"""
 <!DOCTYPE html>
 <html lang="en">
@@ -359,30 +402,34 @@ public static class EmailTemplateCatalog
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>LEO ACCESS</title>
 </head>
-<body style="margin:0;padding:0;background:#eef3fb;font-family:'Segoe UI',Arial,sans-serif;color:#0f172a;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#eef3fb;padding:28px 12px;">
+<body style="margin:0;padding:0;background:#eaf1fb;font-family:'Segoe UI',Arial,sans-serif;color:#0f172a;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#eaf1fb;padding:26px 12px;">
 <tr><td align="center">
-<table role="presentation" width="620" cellpadding="0" cellspacing="0" border="0" style="max-width:620px;width:100%;background:#ffffff;border-radius:18px;overflow:hidden;border:1px solid #dbe6f5;box-shadow:0 18px 55px rgba(11,27,59,0.14);">
-<tr><td style="height:6px;background:linear-gradient(90deg,{{accentA}},{{accentB}});font-size:0;line-height:0;">&nbsp;</td></tr>
-<tr><td style="background:#081a3a;padding:22px 30px;">
+<table role="presentation" width="640" cellpadding="0" cellspacing="0" border="0" style="max-width:640px;width:100%;background:#ffffff;border-radius:20px;overflow:hidden;border:1px solid #cfdff2;box-shadow:0 22px 65px rgba(6,27,73,0.16);">
+<tr><td style="height:5px;background:#20C997;font-size:0;line-height:0;">&nbsp;</td></tr>
+<tr><td style="background:#123BCE;background-image:linear-gradient(120deg,#123BCE 0%,#1769FF 58%,#00AFFF 100%);padding:26px 32px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
-<td style="font-size:19px;font-weight:800;letter-spacing:2.4px;color:#ffffff;">LEO <span style="color:#35d6ff;">ACCESS</span></td>
-<td align="right" style="font-size:10px;font-weight:700;letter-spacing:1.8px;color:#8fb5df;text-transform:uppercase;">Secure control plane</td>
+<td><img src="{{EmailLogoUrl}}" width="250" alt="LEO ACCESS" style="display:block;width:250px;max-width:78%;height:auto;border:0;"/></td>
+<td align="right" style="font-size:10px;font-weight:700;letter-spacing:1.8px;color:#DDF6FF;text-transform:uppercase;">Secure control plane</td>
 </tr></table>
 </td></tr>
-<tr><td style="padding:34px 34px 10px;">
-<div style="font-size:10.5px;font-weight:800;letter-spacing:2px;text-transform:uppercase;color:{{accentA}};margin-bottom:10px;">{{eyebrow}}</div>
-<h1 style="margin:0 0 18px;font-size:26px;line-height:1.25;font-weight:800;color:#081a3a;">{{headline}}</h1>
+<tr><td style="height:4px;background:#20C997;font-size:0;line-height:0;">&nbsp;</td></tr>
+<tr><td style="padding:34px 34px 8px;">
+<div style="font-size:10.5px;font-weight:800;letter-spacing:2px;text-transform:uppercase;color:#1769FF;margin-bottom:10px;">{{eyebrow}}</div>
+<h1 style="margin:0 0 18px;font-size:27px;line-height:1.25;font-weight:800;color:#061B49;">{{headline}}</h1>
 {{contentHtml}}
 </td></tr>
 <tr><td style="padding:8px 34px 30px;">
-<div style="border-top:1px solid #e4ecf7;padding-top:18px;font-size:11.5px;line-height:1.7;color:#64748b;">
-<div style="font-weight:700;color:#334155;margin-bottom:4px;">LEO ACCESS</div>
-{{footerNote}}
+<div style="border-top:1px solid #e2ebf7;padding-top:18px;font-size:11.5px;line-height:1.7;color:#5b6f88;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+<td style="vertical-align:middle;"><img src="{{EmailEmblemUrl}}" width="34" height="34" alt="LEO ACCESS emblem" style="display:block;width:34px;height:34px;border:0;"/></td>
+<td style="padding-left:10px;vertical-align:middle;"><div style="font-weight:800;color:#123BCE;letter-spacing:1.4px;">LEO ACCESS</div><div style="font-size:11px;color:#6b7f98;">by DAVINCII</div></td>
+</tr></table>
+<div style="margin-top:12px;">{{footerNote}}</div>
 </div>
 </td></tr>
 </table>
-<div style="max-width:620px;margin:14px auto 0;font-size:10.5px;line-height:1.6;color:#8a9ab3;text-align:center;">This is an automated notification from the LEO ACCESS control plane. Do not reply with passwords or secret keys.</div>
+<div style="max-width:640px;margin:14px auto 0;font-size:10.5px;line-height:1.6;color:#7d8fa6;text-align:center;">This is an automated notification from the LEO ACCESS control plane. Do not reply with passwords or secret keys.</div>
 </td></tr>
 </table>
 </body>
@@ -407,6 +454,32 @@ public static class EmailTemplateCatalog
 <a href="{urlPlaceholder}" style="display:inline-block;padding:14px 26px;font-size:14px;font-weight:800;color:#ffffff;text-decoration:none;border-radius:10px;">{label}</a>
 </td></tr></table>
 """;
+
+    private static string BuildEmailVerificationBody() => BuildShell(
+        "#123BCE", "#1769FF", "Verify your email", "Confirm your LEO ACCESS email address.",
+        """
+<p style="margin:0 0 16px;font-size:14.5px;line-height:1.75;color:#334155;">Hello <strong>[[user_name]]</strong>,</p>
+<p style="margin:0 0 18px;font-size:14px;line-height:1.75;color:#334155;">An account was created for <strong>[[email]]</strong>. Confirm this address to continue with activation.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:26px 0 18px;"><tr>
+<td style="border-radius:10px;background:#1769FF;background-image:linear-gradient(90deg,#123BCE,#00AFFF);">
+<a href="[[verify_link]]" style="display:inline-block;padding:15px 28px;font-size:14px;font-weight:800;color:#ffffff;text-decoration:none;border-radius:10px;letter-spacing:0.4px;">VERIFY EMAIL ADDRESS</a>
+</td></tr></table>
+<p style="margin:0;font-size:12px;line-height:1.7;color:#64748b;">This single-use link expires at <strong>[[expires_at]]</strong>. If you did not create this account, you can ignore this email.</p>
+""",
+        """Keep your account secure. This verification link is single-use and expires automatically.""");
+
+    private static string BuildEmailChangeVerificationBody() => BuildShell(
+        "#123BCE", "#1769FF", "Confirm your new email", "Approve your LEO ACCESS email change.",
+        """
+<p style="margin:0 0 16px;font-size:14.5px;line-height:1.75;color:#334155;">Hello <strong>[[user_name]]</strong>,</p>
+<p style="margin:0 0 18px;font-size:14px;line-height:1.75;color:#334155;">Confirm the new email address for your LEO ACCESS account: <strong>[[email]]</strong>.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:26px 0 18px;"><tr>
+<td style="border-radius:10px;background:#1769FF;background-image:linear-gradient(90deg,#123BCE,#00AFFF);">
+<a href="[[confirm_link]]" style="display:inline-block;padding:15px 28px;font-size:14px;font-weight:800;color:#ffffff;text-decoration:none;border-radius:10px;letter-spacing:0.4px;">CONFIRM EMAIL CHANGE</a>
+</td></tr></table>
+<p style="margin:0;font-size:12px;line-height:1.7;color:#64748b;">This single-use link expires at <strong>[[expires_at]]</strong>. All active sessions are signed out after confirmation.</p>
+""",
+        """If you did not request this change, ignore this email and consider changing your password.""");
 
     private static string BuildWelcomeBody() => BuildShell(
         "#1769ff", "#00c8ff", "Welcome aboard", "Your LEO ACCESS journey starts here.",
@@ -455,7 +528,7 @@ public static class EmailTemplateCatalog
         """This recovery link is expiring and single-use. Never forward it to anyone.""");
 
     private static string BuildAccountFundedBody() => BuildShell(
-        "#0f8f6f", "#22d3a7", "Balance updated", "Host credits added to your account.",
+        "#0f8f6f", "#22d3a7", "Balance updated", "Leon added to your account.",
         $"""
 <p style="margin:0 0 16px;font-size:14.5px;line-height:1.75;color:#334155;">Hello <strong>[[user_name]]</strong>,</p>
 <p style="margin:0 0 18px;font-size:14px;line-height:1.75;color:#334155;">Your LEO ACCESS account has been funded successfully. The transaction is confirmed and your balance is already updated.</p>

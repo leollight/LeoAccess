@@ -48,10 +48,25 @@ public sealed class UserRegistrationWorkflowTests
 
         factory.EmailCapture.Clear();
         var register = await anon.PostAsJsonAsync("/api/auth/register", new RegisterAccountRequestDto(
-            "New.User", "new.user@example.com", "UserPass#2026!", "UserPass#2026!"), WebJson);
+            "New.User", "new.user@example.com", "UserPass#2026!", "UserPass#2026!", "stage10-reg-1"), WebJson);
         Assert.Equal(HttpStatusCode.OK, register.StatusCode);
-        var registration = (await register.Content.ReadFromJsonAsync<AuthActionMessageDto>(WebJson))!;
+        var registration = (await register.Content.ReadFromJsonAsync<RegisterAccountResponseDto>(WebJson))!;
         Assert.Equal("registration_pending_verification", registration.Code);
+        Assert.False(string.IsNullOrWhiteSpace(registration.TrackingToken));
+
+        var initialStatus = await anon.GetFromJsonAsync<RegistrationStatusDto>(
+            $"/api/auth/registration-status?token={Uri.EscapeDataString(registration.TrackingToken!)}", WebJson);
+        Assert.Equal("pending_verification", initialStatus!.Status);
+
+        // A retried registration from the same client resumes the same pending account.
+        factory.EmailCapture.Clear();
+        var retry = await anon.PostAsJsonAsync("/api/auth/register", new RegisterAccountRequestDto(
+            "New.User", "new.user@example.com", "UserPass#2026!", "UserPass#2026!", "stage10-reg-1"), WebJson);
+        Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+        var retried = (await retry.Content.ReadFromJsonAsync<RegisterAccountResponseDto>(WebJson))!;
+        Assert.Equal("new.user@example.com", retried.Email);
+        Assert.False(string.IsNullOrWhiteSpace(retried.TrackingToken));
+        registration = retried;
 
         var verifyEmail = Assert.Single(factory.EmailCapture.SentMessages, m => m.Category == "EmailVerification");
         var verificationToken = ExtractVerificationToken(verifyEmail);
@@ -84,6 +99,9 @@ public sealed class UserRegistrationWorkflowTests
         Assert.Equal(HttpStatusCode.OK, verify.StatusCode);
         var verified = (await verify.Content.ReadFromJsonAsync<VerifyEmailResponseDto>(WebJson))!;
         Assert.True(verified.ActivationRequired);
+        var verifiedStatus = await anon.GetFromJsonAsync<RegistrationStatusDto>(
+            $"/api/auth/registration-status?token={Uri.EscapeDataString(registration.TrackingToken!)}", WebJson);
+        Assert.Equal("verified_pending_activation", verifiedStatus!.Status);
 
         // Email verification alone does not grant dashboard access.
         var pendingLogin = await anon.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
@@ -112,11 +130,22 @@ public sealed class UserRegistrationWorkflowTests
 
         var activate = await anon.PostAsJsonAsync("/api/auth/activate-account", new ActivateUserAccountRequestDto(
             "new.user@example.com", key.RawActivationKey), WebJson);
-        Assert.Equal(HttpStatusCode.Created, activate.StatusCode);
-        var active = (await activate.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
-        Assert.Equal(AppRoles.User, active.Role);
-        Assert.False(string.IsNullOrWhiteSpace(active.AccessToken));
-        Assert.Equal(3, active.HostCreditBalance);
+        Assert.Equal(HttpStatusCode.OK, activate.StatusCode);
+        var active = (await activate.Content.ReadFromJsonAsync<ActivateUserAccountResponseDto>(WebJson))!;
+        Assert.True(active.Activated);
+        Assert.Equal("new.user@example.com", active.Email);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var activated = await db.Users.SingleAsync(u => u.Email == "new.user@example.com");
+            Assert.Equal(3, activated.HostCreditBalance);
+            Assert.NotNull(activated.ActivatedAt);
+        }
+
+        var activatedStatus = await anon.GetFromJsonAsync<RegistrationStatusDto>(
+            $"/api/auth/registration-status?token={Uri.EscapeDataString(registration.TrackingToken!)}", WebJson);
+        Assert.Equal("activated", activatedStatus!.Status);
 
         var reuse = await anon.PostAsJsonAsync("/api/auth/activate-account", new ActivateUserAccountRequestDto(
             "new.user@example.com", key.RawActivationKey), WebJson);

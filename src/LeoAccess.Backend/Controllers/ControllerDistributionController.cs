@@ -146,7 +146,7 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
         await using var zipMs = new MemoryStream();
         using (var archive = new ZipArchive(zipMs, ZipArchiveMode.Create, leaveOpen: true))
         {
-            var readmeEntry = archive.CreateEntry("README-CONTROLLER-SETUP.txt", CompressionLevel.Optimal);
+            var readmeEntry = archive.CreateEntry("README.txt", CompressionLevel.Optimal);
             await using (var writer = new StreamWriter(readmeEntry.Open(), Encoding.UTF8))
             {
                 await writer.WriteAsync(BuildControllerReadme(manifest?.Version ?? "1.0.0-stage2g1.5"));
@@ -154,22 +154,34 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
 
             if (Directory.Exists(controllerDir))
             {
-                foreach (var file in Directory.EnumerateFiles(controllerDir, "*", SearchOption.AllDirectories))
-                {
-                    var fileName = Path.GetFileName(file);
-                    // Strictly forbid any Host invitation, key, or secret artifact inside Controller download.
-                    if (fileName.EndsWith(".key", StringComparison.OrdinalIgnoreCase)
-                        || fileName.EndsWith(".pfx", StringComparison.OrdinalIgnoreCase)
-                        || fileName.EndsWith(".rdinvite", StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
+                // Clean end-user layout: one obvious installer, a short README, and a Supporting Files folder.
+                var installerPath = Path.Combine(controllerDir, "LeoAccess.Controller.Installer.exe");
+                if (System.IO.File.Exists(installerPath))
+                    await AddEntryAsync(archive, installerPath, "Install LEO ACCESS.exe", cancellationToken);
 
-                    var relPath = Path.GetRelativePath(controllerDir, file).Replace('\\', '/');
-                    var entry = archive.CreateEntry(relPath, CompressionLevel.Optimal);
-                    await using var es = entry.Open();
-                    await using var fs = System.IO.File.OpenRead(file);
-                    await fs.CopyToAsync(es, cancellationToken);
+                var payloadDir = Path.Combine(controllerDir, "Payload");
+                if (Directory.Exists(payloadDir))
+                {
+                    foreach (var file in Directory.EnumerateFiles(payloadDir, "*", SearchOption.AllDirectories))
+                    {
+                        var fileName = Path.GetFileName(file);
+                        if (fileName.EndsWith(".key", StringComparison.OrdinalIgnoreCase)
+                            || fileName.EndsWith(".pfx", StringComparison.OrdinalIgnoreCase)
+                            || fileName.EndsWith(".rdinvite", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        var relPath = Path.GetRelativePath(payloadDir, file).Replace('\\', '/');
+                        await AddEntryAsync(archive, file, $"Supporting Files/Payload/{relPath}", cancellationToken);
+                    }
+                }
+
+                foreach (var metadataName in new[] { "controller-package-manifest.json", "version-manifest.json" })
+                {
+                    var metadataPath = Path.Combine(controllerDir, metadataName);
+                    if (System.IO.File.Exists(metadataPath))
+                        await AddEntryAsync(archive, metadataPath, $"Supporting Files/{metadataName}", cancellationToken);
                 }
             }
         }
@@ -315,16 +327,28 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
         response.Headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'";
     }
 
+    private static async Task AddEntryAsync(
+        ZipArchive archive,
+        string sourcePath,
+        string entryName,
+        CancellationToken cancellationToken)
+    {
+        var entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
+        await using var output = entry.Open();
+        await using var input = System.IO.File.OpenRead(sourcePath);
+        await input.CopyToAsync(output, cancellationToken);
+    }
+
     private static string BuildControllerReadme(string version) =>
-$@"LeoAccess Windows Controller ({version})
-==========================================
-1. Extract all files to a folder.
-2. Run LeoAccess.Controller.Installer.exe to install the Controller app.
-3. Open LeoAccess Controller and enter:
-   - Your LeoAccess Server URL
-   - Activate your account using an Administrator-issued Activation Key (ACT_...)
-     OR sign in with your existing Administrator / Controller credentials.
-4. Downloading this Controller never grants Host access automatically.
+$@"LEO ACCESS for Windows ({version})
+==================================
+1. Extract the ZIP to a folder.
+2. Run ""Install LEO ACCESS.exe"".
+3. The installer launches LEO ACCESS and closes automatically after a successful launch.
+4. Sign in with your verified LEO ACCESS email address and password.
+
+Keep the ""Supporting Files"" folder next to the installer until installation completes.
+Downloading the Controller never grants Host access automatically.
 ";
 
     // =========================================================================

@@ -378,7 +378,7 @@ public sealed class Stage2G12EndToEndAcceptanceTests
 
                 Assert.Equal(Visibility.Visible, declineWin.ConsentPanel.Visibility);
                 Assert.Contains("Contoso Labs", declineWin.WizardHeadlineText.Text);
-                Assert.Contains("Installer Admin", declineWin.InvitedByText.Text);
+                Assert.Contains("inst-2g12", declineWin.InvitedByText.Text);
                 Assert.DoesNotContain("Helpdesk Agent", declineWin.InvitedByText.Text);
                 Assert.False(declineWin.ConsentAgreeCheckBox.IsChecked ?? false);
                 Assert.False(declineWin.InstallHostButton.IsEnabled);

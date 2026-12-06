@@ -43,10 +43,27 @@ public sealed record AuthStatusDto(
     bool EmailDeliveryConfigured = false,
     bool TwoFactorEnforcedOnLogin = false);
 
+public static class AccountIdentity
+{
+    /// <summary>
+    /// Presentation-only username formatting. The stored account identifier is never changed.
+    /// </summary>
+    public static string DisplayUsername(string? username)
+    {
+        var value = (username ?? string.Empty).Trim();
+        if (value.Length == 0)
+            return string.Empty;
+
+        var first = char.ToUpperInvariant(value[0]);
+        return value.Length == 1 ? first.ToString() : first + value[1..];
+    }
+}
+
 public sealed record AdminSetupRequestDto(
     string Email,
     string DisplayName,
-    string Password);
+    string Password,
+    string? Username = null);
 
 public sealed record LoginRequestDto(
     string Email,
@@ -139,13 +156,12 @@ public sealed record MfaRecoveryRegenerateRequestDto(
 public sealed record UserDto(
     Guid Id,
     string Email,
-    string DisplayName,
     string Role,
     bool MfaEnabled,
     DateTimeOffset CreatedAt,
     bool IsDisabled = false,
     DateTimeOffset? LockoutEnd = null,
-    int MaxHostQuota = 10,
+    int MaxHostQuota = 0,
     bool EmailVerified = false,
     DateTimeOffset? EmailVerifiedAt = null,
     string? Username = null,
@@ -154,7 +170,13 @@ public sealed record UserDto(
     bool EmailTwoFactorEnabled = false,
     bool IsDeleted = false,
     DateTimeOffset? DeletedAt = null,
-    DateTimeOffset? LastOnlineAt = null);
+    DateTimeOffset? LastOnlineAt = null)
+{
+    public string AccountId => Id.ToString();
+    public string DisplayName => AccountIdentity.DisplayUsername(Username ?? Email);
+    public string UsernameDisplay => AccountIdentity.DisplayUsername(Username ?? Email);
+    public string StatusDisplay => IsDeleted ? "Deleted" : (IsDisabled ? "Suspended" : "Active");
+}
 
 public sealed record UpdateUserQuotaDto(int MaxHostQuota);
 
@@ -162,7 +184,26 @@ public sealed record RegisterAccountRequestDto(
     string Username,
     string Email,
     string Password,
-    string? ConfirmPassword = null);
+    string? ConfirmPassword = null,
+    string? RegistrationRequestId = null);
+
+public sealed record RegisterAccountResponseDto(
+    bool Accepted,
+    string Message,
+    string? Code = null,
+    string? TrackingToken = null,
+    string? Email = null,
+    DateTimeOffset? TrackingExpiresAt = null);
+
+public sealed record RegistrationStatusDto(
+    string Status,
+    string Message,
+    string? Email = null,
+    string? Username = null,
+    bool EmailVerified = false,
+    bool ActivationRequired = false,
+    bool Activated = false,
+    DateTimeOffset? TrackingExpiresAt = null);
 
 public sealed record UsernameAvailabilityDto(
     bool Available,
@@ -172,6 +213,12 @@ public sealed record UsernameAvailabilityDto(
 public sealed record ActivateUserAccountRequestDto(
     string Email,
     string ActivationKey);
+
+public sealed record ActivateUserAccountResponseDto(
+    bool Activated,
+    string Email,
+    string Username,
+    string Message);
 
 public sealed record DeleteUserAccountRequestDto(
     string? Reason = null);
@@ -237,7 +284,6 @@ public sealed record UpdateUserStatusDto(bool IsDisabled);
 public sealed record LoginResponseDto(
     Guid UserId,
     string Email,
-    string DisplayName,
     string Role,
     string AccessToken,
     DateTimeOffset ExpiresAt,
@@ -252,7 +298,10 @@ public sealed record LoginResponseDto(
     int HostCreditBalance = 0,
     bool EmailTwoFactorEnabled = false,
     bool EmailTwoFactorRequired = false,
-    Guid? EmailTwoFactorChallengeId = null);
+    Guid? EmailTwoFactorChallengeId = null)
+{
+    public string DisplayName => AccountIdentity.DisplayUsername(Username);
+}
 
 public sealed record AuthenticationEventDto(
     Guid Id,

@@ -130,15 +130,15 @@ public sealed class Stage2DControllerAdminTests
             Assert.False(vm.HasError);
             Assert.Equal(ControllerTrustStatus.Trusted, vm.CurrentControllerTrustStatus);
 
-            // Register a second Controller workstation -> starts PendingApproval
+            // Register a second Controller workstation -> Stage 10 trusts authenticated workstations automatically.
             await using var secondCtrlClient = new SessionClient(cfg2);
             await secondCtrlClient.SignInAsync(backend.BaseUrl, "admin-ui@leoaccess.local", adminPass);
-            Assert.Equal(ControllerTrustStatus.PendingApproval, secondCtrlClient.CurrentControllerTrustStatus);
+            Assert.Equal(ControllerTrustStatus.Trusted, secondCtrlClient.CurrentControllerTrustStatus);
 
-            // Refresh admin VM -> sees both Controller devices & trust counts
+            // Refresh admin VM -> both workstations are trusted.
             await vm.RefreshAllAsync();
-            Assert.Equal(1, vm.TrustedControllersCount);
-            Assert.Equal(1, vm.PendingControllersCount);
+            Assert.Equal(2, vm.TrustedControllersCount);
+            Assert.Equal(0, vm.PendingControllersCount);
 
             // 2. Invitation creation (ViewAndAudio bundle) + safe clipboard copy (no secret in status banner)
             var invite = await vm.CreateInvitationAsync(
@@ -302,7 +302,7 @@ public sealed class Stage2DControllerAdminTests
 
                 Assert.Equal(Visibility.Visible, win.NavInvitationsButton.Visibility);
                 Assert.Equal(Visibility.Visible, win.NavUsersButton.Visibility);
-                Assert.Equal(Visibility.Visible, win.NavAuditButton.Visibility);
+                Assert.Null(win.FindName("NavAuditButton"));
 
                 // Exercise all navigation sections
                 foreach (var section in Enum.GetValues<AdminNavSection>())
@@ -335,7 +335,7 @@ public sealed class Stage2DControllerAdminTests
 
                 Assert.Equal(Visibility.Visible, winViewer.NavInvitationsButton.Visibility);
                 Assert.Equal(Visibility.Collapsed, winViewer.NavUsersButton.Visibility);
-                Assert.Equal(Visibility.Collapsed, winViewer.NavAuditButton.Visibility);
+                Assert.Null(winViewer.FindName("NavAuditButton"));
                 Assert.Equal(Visibility.Collapsed, winViewer.NavNetworkButton.Visibility);
 
                 win.Close();

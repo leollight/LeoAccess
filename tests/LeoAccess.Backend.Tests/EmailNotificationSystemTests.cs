@@ -122,10 +122,10 @@ public sealed class EmailNotificationSystemTests
         var created = Assert.Single(messages, m => m.Category == "AccountCreated" && m.ToAddress == login.Email);
         var funded = Assert.Single(messages, m => m.Category == "AccountFunded" && m.ToAddress == login.Email);
 
-        Assert.Contains("New Controller", welcome.PlainTextBody, StringComparison.Ordinal);
+        Assert.Contains("New.controller", welcome.PlainTextBody, StringComparison.Ordinal);
         Assert.Contains("new.controller", created.PlainTextBody, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("3", funded.PlainTextBody, StringComparison.Ordinal);
-        Assert.Contains("Host credits", funded.PlainTextBody, StringComparison.Ordinal);
+        Assert.Contains("Leon", funded.PlainTextBody, StringComparison.Ordinal);
         Assert.DoesNotContain("[[", welcome.HtmlBody, StringComparison.Ordinal);
         Assert.DoesNotContain("{{", welcome.HtmlBody, StringComparison.Ordinal);
         Assert.DoesNotContain("[[", funded.HtmlBody, StringComparison.Ordinal);
@@ -156,7 +156,7 @@ public sealed class EmailNotificationSystemTests
         var list = await admin.GetFromJsonAsync<IReadOnlyList<EmailTemplateSummaryDto>>(
             "/api/email-notifications/templates", WebJson);
         Assert.NotNull(list);
-        Assert.Equal(10, list!.Count);
+        Assert.Equal(12, list!.Count);
         Assert.Contains(list, t => t.Key == EmailTemplateKeys.PasswordReset && t.IsMandatory);
 
         var reset = await admin.GetFromJsonAsync<EmailTemplateDto>(

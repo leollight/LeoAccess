@@ -953,6 +953,7 @@ public static class EntityMappers
             activeSimultaneousSessions,
             entity.Notes,
             entity.DocumentFormat,
-            entity.DocumentFileName);
+            entity.DocumentFileName,
+            entity.DocumentBytes?.Length ?? 0);
     }
 }

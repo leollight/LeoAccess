@@ -313,7 +313,7 @@ public sealed class Stage2G16AuthRecoveryAndEmailTests
         var unverifiedForgot = await anon.PostAsJsonAsync("/api/auth/forgot-password", new ForgotPasswordRequestDto("owner@example.com"), WebJson);
         Assert.Equal(HttpStatusCode.OK, unverifiedForgot.StatusCode);
         var reminderEmail = Assert.Single(factory.EmailCapture.SentMessages);
-        Assert.Equal("EmailVerificationReminder", reminderEmail.Category);
+        Assert.Equal("EmailVerification", reminderEmail.Category);
         Assert.DoesNotContain("/reset-password", reminderEmail.PlainTextBody);
 
         // Verify using fresh reminder token (initial token was invalidated!)

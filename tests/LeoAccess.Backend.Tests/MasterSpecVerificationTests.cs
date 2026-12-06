@@ -316,7 +316,7 @@ public sealed class MasterSpecVerificationTests
             new CreateInvitationRequestDto("BLOCKED-HOST"), WebJson);
         Assert.Equal(HttpStatusCode.PaymentRequired, blockedInvRes.StatusCode);
         var blockedJson = await blockedInvRes.Content.ReadAsStringAsync();
-        Assert.Contains("host_credits_exhausted", blockedJson, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("insufficient_leon", blockedJson, StringComparison.OrdinalIgnoreCase);
 
         using (var scope = factory.Services.CreateScope())
         {

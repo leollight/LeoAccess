@@ -105,7 +105,7 @@ public sealed class HostCreditService
             BalanceAfter = user.HostCreditBalance,
             TransactionType = HostCreditTransactionType.ActivationAllocation,
             IdempotencyKey = $"activation:{user.Id}",
-            Reason = string.IsNullOrWhiteSpace(reason) ? "Initial Host credits allocated on account activation." : reason.Trim(),
+            Reason = string.IsNullOrWhiteSpace(reason) ? "Initial Leon allocated on account activation." : reason.Trim(),
             ActorUserId = actorUserId,
             ActorEmail = actorEmail,
             CreatedAt = now
@@ -124,9 +124,9 @@ public sealed class HostCreditService
         CancellationToken ct = default)
     {
         if (credits is <= 0 or > 30)
-            return (StatusCodes.Status400BadRequest, "Credit quantity must be between 1 and 30.", null);
+            return (StatusCodes.Status400BadRequest, "Leon amount must be between 1 and 30.", null);
 
-        var cleanReason = string.IsNullOrWhiteSpace(reason) ? "Administrator Host-credit allocation" : reason.Trim();
+        var cleanReason = string.IsNullOrWhiteSpace(reason) ? "Administrator Leon allocation" : reason.Trim();
         if (cleanReason.Length > 512)
             cleanReason = cleanReason[..512];
 
@@ -143,7 +143,7 @@ public sealed class HostCreditService
                 return (StatusCodes.Status404NotFound, "User account was not found.", null);
 
             if (!AppRoles.IsController(targetUser.Role))
-                return (StatusCodes.Status400BadRequest, "Host credits apply only to User accounts.", null);
+                return (StatusCodes.Status400BadRequest, "Leon applies only to User accounts.", null);
 
             if (!string.IsNullOrWhiteSpace(idempotencyKey))
             {
@@ -187,7 +187,7 @@ public sealed class HostCreditService
                 EventType = "HostCreditsIssued",
                 ActorUserId = adminUserId == Guid.Empty ? null : adminUserId,
                 ActorEmail = adminEmail,
-                Summary = $"Issued {credits} Host credit(s) to {targetUser.Email} (NewBalance={targetUser.HostCreditBalance}). Reason: {cleanReason}",
+                Summary = $"Issued {credits} Leon to {targetUser.Email} (NewBalance={targetUser.HostCreditBalance}). Reason: {cleanReason}",
                 OccurredAt = now
             };
 
@@ -239,11 +239,11 @@ public sealed class HostCreditService
             _emailTemplates.SupportEmail,
             now);
         variables["amount"] = credits.ToString();
-        variables["currency"] = "Host credits";
+        variables["currency"] = "Leon";
         variables["balance"] = newBalance.ToString();
         variables["previous_balance"] = previousBalance.ToString();
         variables["transaction_reference"] = transactionId.ToString();
-        variables["reason"] = string.IsNullOrWhiteSpace(reason) ? "Host credit allocation" : reason.Trim();
+        variables["reason"] = string.IsNullOrWhiteSpace(reason) ? "Leon allocation" : reason.Trim();
 
         var result = await _emailNotifications.SendAsync(
             new EmailNotificationEvent(
@@ -255,6 +255,164 @@ public sealed class HostCreditService
             ct);
 
         return result.Sent;
+    }
+
+    /// <summary>
+    /// Reserves exactly 1 Leon before a billable User session starts. Administrators are unlimited.
+    /// The reservation is converted into the final charge only when the session reaches Connected.
+    /// </summary>
+    public async Task<(bool Success, int Balance)> TryReserveLeonForSessionAsync(
+        Guid userId,
+        Guid sessionId,
+        Guid hostDeviceId,
+        CancellationToken ct = default)
+    {
+        var reservationKey = $"session-reserve:{sessionId}";
+        await WalletLock.WaitAsync(ct);
+        try
+        {
+            var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
+            if (user is null)
+                return (false, 0);
+            if (AppRoles.IsAdministrator(user.Role))
+                return (true, user.HostCreditBalance);
+
+            if (await _db.HostCreditTransactions.AnyAsync(t => t.IdempotencyKey == reservationKey, ct))
+                return (true, user.HostCreditBalance);
+            if (user.HostCreditBalance < 1)
+                return (false, user.HostCreditBalance);
+
+            user.HostCreditBalance -= 1;
+            var tx = new HostCreditTransactionEntity
+            {
+                Id = Guid.NewGuid(),
+                UserId = user.Id,
+                Delta = -1,
+                BalanceAfter = user.HostCreditBalance,
+                TransactionType = HostCreditTransactionType.ConnectionReservation,
+                IdempotencyKey = reservationKey,
+                Reason = $"Reserved 1 Leon for pending session {sessionId}.",
+                ActorUserId = user.Id,
+                ActorEmail = user.Email,
+                SessionId = sessionId,
+                HostDeviceId = hostDeviceId,
+                CreatedAt = DateTimeOffset.UtcNow
+            };
+            _db.HostCreditTransactions.Add(tx);
+            await _db.SaveChangesAsync(ct);
+            return (true, user.HostCreditBalance);
+        }
+        finally
+        {
+            WalletLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Releases a session reservation when the connection fails, is cancelled, or times out.
+    /// Idempotent and never releases a reservation that has already become a charge.
+    /// </summary>
+    public async Task<bool> ReleaseLeonReservationAsync(Guid sessionId, string reason, CancellationToken ct = default)
+    {
+        var reservationKey = $"session-reserve:{sessionId}";
+        var releaseKey = $"session-release:{sessionId}";
+        var refunded = false;
+        await WalletLock.WaitAsync(ct);
+        try
+        {
+            if (await _db.HostCreditTransactions.AnyAsync(t => t.IdempotencyKey == releaseKey, ct))
+                return false;
+
+            var reservation = await _db.HostCreditTransactions
+                .FirstOrDefaultAsync(t => t.IdempotencyKey == reservationKey, ct);
+            if (reservation is null || reservation.TransactionType != HostCreditTransactionType.ConnectionReservation)
+                return false;
+
+            var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == reservation.UserId, ct);
+            if (user is null)
+                return false;
+
+            user.HostCreditBalance += 1;
+            var tx = new HostCreditTransactionEntity
+            {
+                Id = Guid.NewGuid(),
+                UserId = user.Id,
+                Delta = 1,
+                BalanceAfter = user.HostCreditBalance,
+                TransactionType = HostCreditTransactionType.ConnectionReservationReleased,
+                IdempotencyKey = releaseKey,
+                Reason = string.IsNullOrWhiteSpace(reason) ? $"Released reservation for session {sessionId}." : reason,
+                ActorUserId = user.Id,
+                ActorEmail = user.Email,
+                SessionId = sessionId,
+                HostDeviceId = reservation.HostDeviceId,
+                CreatedAt = DateTimeOffset.UtcNow
+            };
+            _db.HostCreditTransactions.Add(tx);
+            await _db.SaveChangesAsync(ct);
+            refunded = true;
+        }
+        finally
+        {
+            WalletLock.Release();
+        }
+        return refunded;
+    }
+
+    /// <summary>
+    /// Converts an existing reservation into the final connection charge exactly once.
+    /// Falls back to a direct atomic charge for sessions created before reservations existed.
+    /// </summary>
+    public async Task<bool> ConsumeLeonForConnectedSessionAsync(SessionEntity session, CancellationToken ct = default)
+    {
+        var reservationKey = $"session-reserve:{session.Id}";
+        var lockHeld = true;
+        await WalletLock.WaitAsync(ct);
+        try
+        {
+            var controller = await _db.Users.FirstOrDefaultAsync(u => u.Id == session.ControllerUserId, ct);
+            if (controller is null)
+                return false;
+            if (AppRoles.IsAdministrator(controller.Role))
+                return true;
+
+            var reservation = await _db.HostCreditTransactions
+                .FirstOrDefaultAsync(t => t.IdempotencyKey == reservationKey, ct);
+            if (reservation is not null)
+            {
+                if (reservation.TransactionType == HostCreditTransactionType.ConnectionConsumption)
+                    return false;
+                if (reservation.TransactionType != HostCreditTransactionType.ConnectionReservation)
+                    return false;
+
+                reservation.TransactionType = HostCreditTransactionType.ConnectionConsumption;
+                reservation.Reason = $"Consumed 1 Leon on successful connection to {session.HostDevice?.DisplayName ?? session.HostDeviceId.ToString()}.";
+                _db.AuditEvents.Add(new AuditEventEntity
+                {
+                    Id = Guid.NewGuid(),
+                    EventType = "LeonConsumed",
+                    ActorUserId = controller.Id,
+                    ActorEmail = controller.Email,
+                    TargetDeviceId = session.HostDeviceId,
+                    SessionId = session.Id,
+                    Summary = $"Consumed 1 Leon for User {controller.Email} on session {session.Id} (Remaining={controller.HostCreditBalance}).",
+                    OccurredAt = DateTimeOffset.UtcNow
+                });
+                await _db.SaveChangesAsync(ct);
+                return true;
+            }
+
+            // Sessions created before the reservation ledger existed fall back to the original
+            // idempotent charge path. Release the lock first because that path takes it itself.
+            WalletLock.Release();
+            lockHeld = false;
+            return await TryConsumeCreditForConnectedSessionAsync(session, ct);
+        }
+        finally
+        {
+            if (lockHeld)
+                WalletLock.Release();
+        }
     }
 
     /// <summary>
@@ -270,8 +428,15 @@ public sealed class HostCreditService
         await WalletLock.WaitAsync(ct);
         try
         {
-            if (await _db.HostCreditTransactions.AnyAsync(t => t.IdempotencyKey == idempotencyKey, ct))
+            if (await _db.HostCreditTransactions.AnyAsync(
+                    t => t.IdempotencyKey == idempotencyKey
+                         || (t.SessionId == session.Id
+                             && (t.TransactionType == HostCreditTransactionType.ConnectionConsumption
+                                 || t.TransactionType == HostCreditTransactionType.ConnectionReservation)),
+                    ct))
+            {
                 return false;
+            }
 
             var controller = await _db.Users.FirstOrDefaultAsync(u => u.Id == session.ControllerUserId, ct);
             if (controller is null || !AppRoles.IsController(controller.Role))
@@ -290,7 +455,7 @@ public sealed class HostCreditService
                 BalanceAfter = controller.HostCreditBalance,
                 TransactionType = HostCreditTransactionType.ConnectionConsumption,
                 IdempotencyKey = idempotencyKey,
-                Reason = $"Consumed 1 Host credit on successful connection to {session.HostDevice?.DisplayName ?? session.HostDeviceId.ToString()}.",
+                Reason = $"Consumed 1 Leon on successful connection to {session.HostDevice?.DisplayName ?? session.HostDeviceId.ToString()}.",
                 ActorUserId = controller.Id,
                 ActorEmail = controller.Email,
                 SessionId = session.Id,
@@ -305,7 +470,7 @@ public sealed class HostCreditService
                 ActorEmail = controller.Email,
                 TargetDeviceId = session.HostDeviceId,
                 SessionId = session.Id,
-                Summary = $"Consumed 1 Host credit for User {controller.Email} on session {session.Id} (Remaining={controller.HostCreditBalance}).",
+                Summary = $"Consumed 1 Leon for User {controller.Email} on session {session.Id} (Remaining={controller.HostCreditBalance}).",
                 OccurredAt = now
             };
 
@@ -362,7 +527,7 @@ public sealed class HostCreditService
             EventType = "CreditCodeCreated",
             ActorUserId = adminUserId == Guid.Empty ? null : adminUserId,
             ActorEmail = adminEmail,
-            Summary = $"Generated single-use credit redemption code {preview} worth {credits} Host credit(s) (Expires {entity.ExpiresAt:u}).",
+            Summary = $"Generated single-use credit redemption code {preview} worth {credits} Leon (Expires {entity.ExpiresAt:u}).",
             OccurredAt = now
         };
 
@@ -430,7 +595,7 @@ public sealed class HostCreditService
                 return (StatusCodes.Status401Unauthorized, "User account is unavailable.", null);
 
             if (!AppRoles.IsController(user.Role))
-                return (StatusCodes.Status403Forbidden, "Only User accounts redeem Host credit codes.", null);
+                return (StatusCodes.Status403Forbidden, "Only User accounts redeem Leon codes.", null);
 
             redeemedUser = user;
 
@@ -495,7 +660,7 @@ public sealed class HostCreditService
                 BalanceAfter = newBalance,
                 TransactionType = HostCreditTransactionType.CodeRedemption,
                 IdempotencyKey = $"code-redeem:{codeEntity.Id}",
-                Reason = $"Redeemed credit code {codeEntity.CodePreview} (+{creditsAdded} credits).",
+                Reason = $"Redeemed code {codeEntity.CodePreview} (+{creditsAdded} Leon).",
                 ActorUserId = user.Id,
                 ActorEmail = user.Email,
                 CreditCodeId = codeEntity.Id,
@@ -507,7 +672,7 @@ public sealed class HostCreditService
                 EventType = "CreditCodeRedeemed",
                 ActorUserId = user.Id,
                 ActorEmail = user.Email,
-                Summary = $"User {user.Email} redeemed code {codeEntity.CodePreview} (+{creditsAdded} credits, NewBalance={newBalance}).",
+                Summary = $"User {user.Email} redeemed code {codeEntity.CodePreview} (+{creditsAdded} Leon, NewBalance={newBalance}).",
                 OccurredAt = now
             };
 

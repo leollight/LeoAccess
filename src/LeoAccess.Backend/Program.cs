@@ -119,7 +119,8 @@ if (!string.IsNullOrWhiteSpace(dataProtectionKeysPath))
     dataProtection.PersistKeysToFileSystem(new DirectoryInfo(dataProtectionKeysPath));
 }
 builder.Services.AddSingleton<AtRestProtector>();
-builder.Services.AddSingleton<InvitationDocumentService>();
+builder.Services.AddSingleton<DocumentConversionService>();
+                builder.Services.AddSingleton<InvitationDocumentService>();
 builder.Services.AddScoped<ServerMigrationService>();
 builder.Services.AddSingleton<ISystemDiagnosticsService, SystemDiagnosticsService>();
 builder.Services.AddSingleton<StaleSessionCleanupService>();

@@ -126,7 +126,17 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = string.IsNullOrWhiteSpace(error) ? "LEO ACCESS package manifest is unavailable." : error });
         }
 
-        return Ok(manifest);
+        // The public ZIP uses the clean end-user layout; keep the integrity manifest aligned with it.
+        var publicFiles = manifest.Files.Select(file => file.RelativePath switch
+        {
+            "LeoAccess.Controller.Installer.exe" => new HostPackageManifestEntryDto(
+                "Install LEO ACCESS.exe", file.Sha256, file.SizeBytes),
+            var path when path.StartsWith("Payload/", StringComparison.Ordinal) => new HostPackageManifestEntryDto(
+                "Supporting Files/" + path, file.Sha256, file.SizeBytes),
+            _ => file
+        }).ToList();
+
+        return Ok(manifest with { Files = publicFiles });
     }
 
     [HttpGet("api/downloads/controller/package")]

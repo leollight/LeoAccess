@@ -23,9 +23,17 @@ export function BrandLogo({ variant = 'light', size = 'md', subtitle }: BrandLog
       />
       <div style={{ lineHeight: 1.15 }}>
         <img
-          src={variant === 'dark' ? '/brand/leo-access-wordmark-white.png' : '/brand/leo-access-wordmark.png'}
+          src="/brand/leo-access-wordmark.png"
           alt="LEO ACCESS"
-          style={{ height: iconPx * 0.62, width: 'auto', display: 'block' }}
+          style={{
+            height: iconPx * 0.62,
+            width: 'auto',
+            display: 'block',
+            filter:
+              variant === 'dark'
+                ? 'drop-shadow(0 0 1px rgba(255,255,255,0.85)) drop-shadow(0 0 6px rgba(110,205,255,0.35))'
+                : undefined
+          }}
         />
         {subtitle && (
           <div style={{ fontSize: '0.73rem', color: subColor, fontWeight: 500, marginTop: 2 }}>

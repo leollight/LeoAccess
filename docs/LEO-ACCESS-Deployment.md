@@ -52,17 +52,23 @@ Requirements: Ubuntu 22.04+ / Windows Server, .NET 10 ASP.NET runtime, PostgreSQ
 ## 4. Website build (download-only, Node.js 20+)
 
 The website is a single premium landing page with one action: **Download Controller**.
-There is no web dashboard, login or permissions UI.
+There is no web dashboard, login or permissions UI. The landing page now includes an
+interactive 3D brand object and Earth; see `docs/Website-3D-Experience.md` for the architecture,
+asset licensing, QA flags and performance/fallback notes.
 
 ```powershell
 cd web\RemoteDesktop.WebDashboard
-npm install
+npm ci
+npm test
 npm run build
 Remove-Item ..\..\src\LeoAccess.Backend\wwwroot\assets -Recurse -Force
 Copy-Item dist\* ..\..\src\LeoAccess.Backend\wwwroot -Recurse -Force
 ```
 
 Brand assets are generated with `python scripts\Build-BrandAssets.py --source "<master logo>.png"`.
+The 3D brand traces and bleed textures under `public/brand/3d/` are derived from the approved
+logo; the original colours are preserved in both themes. Earth and map assets are local and
+credited in `public/earth/README.md`.
 
 ## 5. Controller package (download target)
 

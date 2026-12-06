@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /hubs/
+Disallow: /verify-email
+Disallow: /verify-email-change
+Disallow: /reset-password
+
+Sitemap: https://connect.leoaccess.online/sitemap.xml

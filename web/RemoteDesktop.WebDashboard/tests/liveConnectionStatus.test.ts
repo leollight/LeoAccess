@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 import {
   DEFAULT_STALE_HEARTBEAT_MS,
   evaluateLiveConnectionStatus
-} from '../src/utils/liveConnectionStatus.js';
+} from '../src/utils/liveConnectionStatus.ts';
 
 describe('evaluateLiveConnectionStatus', () => {
   const now = 1_700_000_100_000;

@@ -174,7 +174,7 @@ export function LandingPage() {
       <main id="top">
         <section className="hero">
           <div className="eyebrow">
-            <span className="live-dot" /> STEALTH REMOTE ACCESS · WINDOWS 10 / 11 · x64
+            <span className="live-dot" /> SECURE REMOTE ACCESS · WINDOWS 10 / 11 · x64
           </div>
 
           <img className="hero-mark" src="/brand/leo-access-icon-512.png" alt="LEO ACCESS emblem" />
@@ -187,14 +187,14 @@ export function LandingPage() {
             />
           </h1>
 
-          <div className="tagline" aria-label="Connect, Access, Stealth">
+          <div className="tagline" aria-label="Connect, Access, Control">
             <span className="tagline-rule" />
             <span className="tagline-dot" />
             <span>CONNECT</span>
             <span className="tagline-dot" />
             <span>ACCESS</span>
             <span className="tagline-dot" />
-            <span>STEALTH</span>
+            <span>CONTROL</span>
             <span className="tagline-rule" />
           </div>
 
@@ -241,7 +241,7 @@ export function LandingPage() {
             <h2>Built for complete control.</h2>
             <p>
               The web is a download page. The app is the command centre — every panel,
-              every permission and every stealth action in one place.
+              every permission and every remote action in one place.
             </p>
           </div>
 
@@ -266,7 +266,7 @@ export function LandingPage() {
               then operate from a single device panel.
             </p>
             <ul className="control-list">
-              <li>Full-stealth invitations by default — every capability visible and toggleable.</li>
+              <li>Full Access invitations by default — every capability visible and toggleable.</li>
               <li>Dedicated camera and keylog panels, not hidden buttons.</li>
               <li>Server-enforced permissions, host consent ceiling, step-up confirmation.</li>
             </ul>

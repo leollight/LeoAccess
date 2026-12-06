@@ -32,6 +32,7 @@ import {
 } from './geo';
 import { useDisposableGeometry } from './useDisposableGeometry';
 import { Atmosphere } from './Atmosphere';
+import type { Theme } from '../hooks/useTheme';
 
 const SUN_DIRECTION = new Vector3(4.6, 2.4, 5.2).normalize();
 const TWO_PI = Math.PI * 2;
@@ -47,6 +48,7 @@ export interface EarthSceneProps {
   countries: CountryCollection | null;
   quality: QualityProfile;
   reducedMotion: boolean;
+  theme: Theme;
   interactive: boolean;
   overlay: boolean;
   autoRotate: boolean;
@@ -443,13 +445,18 @@ function FrameGovernor({ enabled, onDegrade }: { enabled: boolean; onDegrade: ()
   return null;
 }
 
-function EarthEffects({ level }: { level: QualityProfile['effects'] }) {
+function EarthEffects({ level, light }: { level: QualityProfile['effects']; light: boolean }) {
   if (level === 'none') return null;
 
-  if (level === 'bloom') {
+  if (level === 'bloom' || light) {
     return (
       <EffectComposer multisampling={0} enableNormalPass={false}>
-        <Bloom intensity={0.34} luminanceThreshold={0.3} luminanceSmoothing={0.5} mipmapBlur />
+        <Bloom
+          intensity={light ? 0.28 : 0.34}
+          luminanceThreshold={0.3}
+          luminanceSmoothing={0.5}
+          mipmapBlur
+        />
       </EffectComposer>
     );
   }
@@ -471,6 +478,7 @@ function EarthRig({
   countries,
   quality,
   reducedMotion,
+  theme,
   interactive,
   overlay,
   autoRotate,
@@ -481,6 +489,8 @@ function EarthRig({
   apiRef
 }: EarthSceneProps) {
   const { camera, gl, size } = useThree();
+  const light = theme === 'light';
+  const backgroundColor = light ? '#e8f2fb' : '#02050c';
   const earthMeshRef = useRef<Mesh | null>(null);
   const pivotRef = useRef<Group>(null);
   const initial = useMemo(() => {
@@ -520,6 +530,10 @@ function EarthRig({
     perspective.lookAt(0, 0, 0);
     perspective.updateProjectionMatrix();
   }, [camera, initial.zoom]);
+
+  useEffect(() => {
+    gl.setClearColor(backgroundColor, 1);
+  }, [backgroundColor, gl]);
 
   useEffect(() => {
     apiRef.current = {
@@ -744,21 +758,23 @@ function EarthRig({
 
   return (
     <>
-      <color attach="background" args={['#02050c']} />
+      <color attach="background" args={[backgroundColor]} />
       <ambientLight intensity={0.075} />
       <directionalLight position={SUN_DIRECTION.clone().multiplyScalar(12)} intensity={2.65} color="#fff3df" />
       <directionalLight position={[-5, -2, 6]} intensity={0.3} color="#2b6dff" />
       <hemisphereLight args={['#5ecbff', '#01030a', 0.15]} />
 
-      <Stars
-        radius={90}
-        depth={60}
-        count={quality.stars}
-        factor={3.4}
-        saturation={0}
-        fade
-        speed={reducedMotion ? 0 : 0.24}
-      />
+      {!light ? (
+        <Stars
+          radius={90}
+          depth={60}
+          count={quality.stars}
+          factor={3.4}
+          saturation={0}
+          fade
+          speed={reducedMotion ? 0 : 0.24}
+        />
+      ) : null}
 
       <group position={[offsetX, 0, 0]}>
         <group ref={pivotRef} rotation={[initial.x, initial.y, 0]}>
@@ -778,7 +794,7 @@ function EarthRig({
       </group>
 
       <FrameGovernor enabled={quality.effects !== 'none' && quality.tier !== 'low'} onDegrade={onDegrade} />
-      <EarthEffects level={quality.effects} />
+      <EarthEffects level={quality.effects} light={light} />
     </>
   );
 }

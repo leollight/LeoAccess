@@ -6,22 +6,25 @@ experience layered over the existing marketing, download, authentication and acc
 ## What is rendered
 
 - **Hero brand object** — the approved LEO ACCESS emblem and wordmark are traced into an
-  extruded, beveled 3D object. The original approved artwork is used as the colour source, so the
-  lion emblem, navy `LEO` and green `ACCESS` keep their original colours in light and dark themes.
-  Drag/swipe rotation, damping, inertia, idle float, studio lighting and reflections are enabled.
+  extruded, beveled 3D object floating directly on the page background, with no enclosing panel
+  or decorative HUD. The rear is a solid mirrored artwork cap using the same approved textures,
+  so the design remains visible from front, side and rear. The original approved artwork is used
+  as the colour source; subtle theme-aware glints add occasional reflections without recolouring
+  the logo. Drag/swipe rotation, damping, inertia, idle float and studio lighting are preserved.
 - **Earth section** — a locally hosted Earth with NASA day/night imagery, clouds, elevation,
   ocean roughness, atmosphere, country boundaries from Natural Earth, decorative city nodes and
   great-circle arcs. It supports 360° rotation, vertical inspection, damped zoom, country
-  selection and a smooth return to the global view.
+  selection and a smooth return to the global view. The Earth container has a dark orbital
+  background in Dark Mode and a soft ice-blue background in Light Mode.
 - **Full-screen mobile Earth** — the inline mobile globe is a passive preview; a dedicated
   full-screen overlay enables touch rotation, pinch zoom and country selection without capturing
   normal page scrolling. Escape or the close control exits.
 - **UI/scroll motion** — GSAP scroll reveals/parallax, Framer Motion navigation and panels, CSS
   transitions, a short boot animation and reduced-motion handling.
 
-The network arcs, city nodes and “global network” graphics are explicitly labelled as
-illustrative and are not live telemetry. Country facts come from the Natural Earth 1:110m
-dataset.
+The network arcs and city nodes remain decorative and use Natural Earth geography; the visible
+technical HUD captions were removed in the refinement. Country facts come from the Natural Earth
+1:110m dataset. The Africa preset selects Nigeria.
 
 ## Assets and licensing
 

@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { Suspense, useEffect, useRef } from 'react';
 import type { QualityProfile } from '../../three/quality';
+import type { Theme } from '../../hooks/useTheme';
 import { LazyEarthExperience } from './LazyEarth';
 import { SceneBoundary } from './SceneBoundary';
 
@@ -9,17 +10,14 @@ interface ExploreEarthOverlayProps {
   quality: QualityProfile;
   reducedMotion: boolean;
   no3d: boolean;
+  theme: Theme;
   onClose: () => void;
 }
 
-function OverlayPoster({ label }: { label: string }) {
+function OverlayPoster() {
   return (
     <div className="explore-poster">
       <img src="/earth/earth-poster.webp" width="1400" height="1400" alt="" decoding="async" />
-      <div className="explore-poster-label">
-        <span className="hud-dot" />
-        {label}
-      </div>
     </div>
   );
 }
@@ -29,6 +27,7 @@ export function ExploreEarthOverlay({
   quality,
   reducedMotion,
   no3d,
+  theme,
   onClose
 }: ExploreEarthOverlayProps) {
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -74,14 +73,15 @@ export function ExploreEarthOverlay({
         >
           <div className="explore-canvas">
             {no3d ? (
-              <OverlayPoster label="STATIC ORBITAL VIEW · 3D DISABLED" />
+              <OverlayPoster />
             ) : (
-              <SceneBoundary label="full-screen earth" fallback={<OverlayPoster label="STATIC ORBITAL VIEW" />}>
-                <Suspense fallback={<OverlayPoster label="LOADING ORBITAL VIEW" />}>
+              <SceneBoundary label="full-screen earth" fallback={<OverlayPoster />}>
+                <Suspense fallback={<OverlayPoster />}>
                   <LazyEarthExperience
                     mode="overlay"
                     quality={quality}
                     reducedMotion={reducedMotion}
+                    theme={theme}
                   />
                 </Suspense>
               </SceneBoundary>
@@ -91,10 +91,7 @@ export function ExploreEarthOverlay({
           <header className="explore-header">
             <div className="explore-identity">
               <img src="/brand/leo-access-icon-64.png" width="36" height="36" alt="" />
-              <div>
-                <span>LEO ACCESS / ORBITAL EXPLORER</span>
-                <small>COUNTRY INTELLIGENCE · ILLUSTRATIVE NETWORK</small>
-              </div>
+              <span>LEO ACCESS</span>
             </div>
             <button ref={closeRef} type="button" className="explore-close" onClick={onClose}>
               <span>Close</span>
@@ -104,13 +101,6 @@ export function ExploreEarthOverlay({
               </svg>
             </button>
           </header>
-
-          <footer className="explore-footer" aria-hidden="true">
-            <span>NASA BLUE MARBLE / BLACK MARBLE</span>
-            <span>NATURAL EARTH 1:110M</span>
-            <span>DRAG · PINCH · SCROLL TO ZOOM · SELECT A COUNTRY</span>
-            <span>DECORATIVE ARCS · NOT LIVE DATA</span>
-          </footer>
         </motion.div>
       ) : null}
     </AnimatePresence>

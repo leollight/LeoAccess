@@ -293,6 +293,18 @@ export function buildBrandModel(
   emblemWrap.position.y = (fittedWordSize.y + gap) / 2;
   wordmarkWrap.position.y = -(emblemSize.y + gap) / 2;
 
+  // Give the rear of the object the same approved artwork. The mirrored groups place
+  // their textured front faces outward from the back, so the rear is not a blank plate.
+  const rearEmblem = emblem.group.clone(true);
+  rearEmblem.rotation.y = Math.PI;
+  rearEmblem.position.z = -0.28;
+  emblemWrap.add(rearEmblem);
+
+  const rearWordmark = wordmarkGroup.clone(true);
+  rearWordmark.rotation.y = Math.PI;
+  rearWordmark.position.z = -0.028;
+  wordmarkWrap.add(rearWordmark);
+
   root.add(emblemWrap);
   root.add(wordmarkWrap);
 

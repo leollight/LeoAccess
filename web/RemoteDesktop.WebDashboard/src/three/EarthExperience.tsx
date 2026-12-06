@@ -27,6 +27,7 @@ import {
   type CountryFeature
 } from './geo';
 import { useInView } from '../hooks/useInView';
+import type { Theme } from '../hooks/useTheme';
 import { useMediaQuery, usePageVisible } from '../hooks/useEnvironment';
 
 export type EarthMode = 'inline' | 'overlay';
@@ -35,6 +36,7 @@ interface EarthExperienceProps {
   mode: EarthMode;
   quality: QualityProfile;
   reducedMotion: boolean;
+  theme: Theme;
   onExplore?: () => void;
   onReady?: () => void;
 }
@@ -48,7 +50,7 @@ const PRESETS = [
   { label: 'Europe · France', admin: 'France' },
   { label: 'North America · United States', admin: 'United States of America' },
   { label: 'South America · Brazil', admin: 'Brazil' },
-  { label: 'Africa · Egypt', admin: 'Egypt' },
+  { label: 'Africa · Nigeria', admin: 'Nigeria' },
   { label: 'Middle East · Saudi Arabia', admin: 'Saudi Arabia' },
   { label: 'Asia · Japan', admin: 'Japan' },
   { label: 'Oceania · Australia', admin: 'Australia' },
@@ -75,7 +77,7 @@ class CanvasErrorBoundary extends Component<
   }
 }
 
-function StaticGlobe({ mode, label }: { mode: EarthMode; label?: string }) {
+function StaticGlobe({ mode }: { mode: EarthMode }) {
   return (
     <div className={`earth-static ${mode}`}>
       <div className="earth-static-aura" aria-hidden="true" />
@@ -88,12 +90,6 @@ function StaticGlobe({ mode, label }: { mode: EarthMode; label?: string }) {
         loading={mode === 'inline' ? 'lazy' : 'eager'}
         decoding="async"
       />
-      {label ? (
-        <div className="earth-static-message">
-          <span className="hud-dot" />
-          {label}
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -111,11 +107,9 @@ function EarthLoading({ progress, mode }: { progress: number; mode: EarthMode })
       />
       <div className="earth-loading-ring" aria-hidden="true" />
       <div className="earth-loading-copy">
-        <span>ASSEMBLING ORBITAL VIEW</span>
         <div className="earth-loading-bar">
           <span style={{ width: `${Math.max(8, Math.round(progress * 100))}%` }} />
         </div>
-        <small>{Math.round(progress * 100)}% · NASA BLUE MARBLE / NATURAL EARTH</small>
       </div>
     </div>
   );
@@ -173,7 +167,6 @@ function CountryPanel({
           <dd>{formatUsdMillions(properties.GDP_MD)}</dd>
         </div>
       </dl>
-      <p className="country-source">Natural Earth 1:110m dataset · illustrative selection</p>
       <button type="button" className="btn btn-ghost btn-sm country-reset" onClick={onReset}>
         Return to global view
       </button>
@@ -185,13 +178,14 @@ function EarthRuntime({
   mode,
   quality,
   reducedMotion,
+  theme,
   onExplore,
   onReady,
   onRetry
 }: EarthExperienceProps & { onRetry: () => void }) {
   const texturesState = useEarthTextures(quality.hdTextures);
   const [countries, setCountries] = useState<CountryCollection | null>(null);
-  const [countriesError, setCountriesError] = useState(false);
+  const [, setCountriesError] = useState(false);
   const [selected, setSelected] = useState<SelectedTerritory | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [canvasReady, setCanvasReady] = useState(false);
@@ -324,7 +318,7 @@ function EarthRuntime({
   const errorMessage = canvasFailed
     ? 'The WebGL scene stopped unexpectedly.'
     : textureFailed
-      ? 'Could not load the orbital textures.'
+      ? 'Could not load the 3D assets.'
       : 'The interactive globe could not start on this device.';
 
   return (
@@ -339,7 +333,7 @@ function EarthRuntime({
       <div className="earth-visual" aria-hidden={!interactive}>
         {ready && !failed ? (
           <CanvasErrorBoundary
-            fallback={<StaticGlobe mode={mode} label="STATIC ORBITAL VIEW" />}
+            fallback={<StaticGlobe mode={mode} />}
             onError={() => setCanvasFailed(true)}
           >
             <Canvas
@@ -356,7 +350,7 @@ function EarthRuntime({
                 gl.toneMapping = ACESFilmicToneMapping;
                 gl.toneMappingExposure = 1.08;
                 gl.outputColorSpace = SRGBColorSpace;
-                gl.setClearColor('#02050c', 1);
+                gl.setClearColor(theme === 'light' ? '#e8f2fb' : '#02050c', 1);
                 gl.domElement.addEventListener(
                   'webglcontextlost',
                   event => {
@@ -373,6 +367,7 @@ function EarthRuntime({
                 countries={countries}
                 quality={sceneQuality}
                 reducedMotion={reducedMotion}
+                theme={theme}
                 interactive={interactive}
                 overlay={mode === 'overlay'}
                 autoRotate={autoRotate}
@@ -388,24 +383,11 @@ function EarthRuntime({
 
         {!ready && !failed ? <EarthLoading progress={texturesState.progress} mode={mode} /> : null}
         {ready && !failed && !canvasReady ? <EarthLoading progress={1} mode={mode} /> : null}
-        {failed ? <StaticGlobe mode={mode} label="STATIC ORBITAL VIEW" /> : null}
+        {failed ? <StaticGlobe mode={mode} /> : null}
       </div>
 
       {!failed && ready ? (
         <>
-          <div className="earth-hud earth-hud-top" aria-hidden="true">
-            <span className="hud-dot" />
-            <span>ORBITAL VIEW</span>
-            <span className="hud-slash">/</span>
-            <span>NASA BLUE MARBLE</span>
-            <span className="hud-tag">ILLUSTRATIVE NETWORK</span>
-          </div>
-
-          <div className="earth-instructions" aria-hidden="true">
-            <span className="instruction-line" />
-            {interactive ? 'DRAG TO ROTATE · CLICK A COUNTRY' : 'TAP TO EXPLORE'}
-          </div>
-
           {interactive ? (
             <>
               <label className="earth-jump glass">
@@ -470,13 +452,6 @@ function EarthRuntime({
             </button>
           ) : null}
 
-          {mode === 'inline' ? (
-            <div className="earth-legend" aria-hidden="true">
-              <span><i className="legend-line" /> NATURAL EARTH 1:110M</span>
-              <span><i className="legend-arc" /> DECORATIVE NETWORK ARCS · NOT LIVE DATA</span>
-            </div>
-          ) : null}
-
           <AnimatePresence>
             {selected ? (
               <CountryPanel key={countryName(selected.feature)} selected={selected} onReset={resetView} />
@@ -497,17 +472,12 @@ function EarthRuntime({
             ) : null}
           </AnimatePresence>
 
-          {countriesError ? (
-            <div className="earth-data-warning">BOUNDARIES OFFLINE · GLOBE STILL ACTIVE</div>
-          ) : null}
-          {degraded ? <div className="earth-data-warning">ADAPTIVE QUALITY · PERFORMANCE MODE</div> : null}
         </>
       ) : null}
 
       {failed ? (
         <div className="earth-error-panel glass">
-          <span className="section-kicker">3D VIEW</span>
-          <h3>Orbital view unavailable.</h3>
+          <h3>3D view unavailable.</h3>
           <p>{errorMessage}</p>
           <div className="earth-error-actions">
             <button type="button" className="btn btn-primary btn-sm" onClick={onRetry}>
@@ -534,10 +504,9 @@ export function EarthExperience(props: EarthExperienceProps) {
   if (!webgl) {
     return (
       <div className={`earth-experience ${mode} no-webgl`}>
-        <StaticGlobe mode={mode} label="STATIC ORBITAL VIEW" />
+        <StaticGlobe mode={mode} />
         <div className="earth-error-panel glass">
-          <span className="section-kicker">WEBGL FALLBACK</span>
-          <h3>Static orbital view.</h3>
+          <h3>3D view unavailable.</h3>
           <p>
             This browser does not expose WebGL. All page content, navigation and the Windows download
             remain fully available.

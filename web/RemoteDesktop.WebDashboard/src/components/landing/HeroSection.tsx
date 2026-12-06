@@ -2,15 +2,17 @@ import { BrandStage } from './BrandStage';
 import { FeatureIcon } from './FeatureIcon';
 import { CAPABILITIES, DOWNLOAD_URL } from './content';
 import type { QualityProfile } from '../../three/quality';
+import type { Theme } from '../../hooks/useTheme';
 
 interface HeroSectionProps {
   quality: QualityProfile;
   reducedMotion: boolean;
   no3d: boolean;
+  theme: Theme;
   onBrandReady?: () => void;
 }
 
-export function HeroSection({ quality, reducedMotion, no3d, onBrandReady }: HeroSectionProps) {
+export function HeroSection({ quality, reducedMotion, no3d, theme, onBrandReady }: HeroSectionProps) {
   return (
     <section className="hero" id="top" aria-labelledby="hero-title">
       <div className="hero-grid">
@@ -65,6 +67,7 @@ export function HeroSection({ quality, reducedMotion, no3d, onBrandReady }: Hero
           quality={quality}
           reducedMotion={reducedMotion}
           no3d={no3d}
+          theme={theme}
           onReady={onBrandReady}
         />
       </div>

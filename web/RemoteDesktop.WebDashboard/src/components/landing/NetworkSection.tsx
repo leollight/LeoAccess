@@ -1,5 +1,6 @@
-import { Suspense, type ReactNode } from 'react';
+import { Suspense } from 'react';
 import type { QualityProfile } from '../../three/quality';
+import type { Theme } from '../../hooks/useTheme';
 import { useInView } from '../../hooks/useInView';
 import { LazyEarthExperience } from './LazyEarth';
 import { SceneBoundary } from './SceneBoundary';
@@ -8,11 +9,12 @@ interface NetworkSectionProps {
   quality: QualityProfile;
   reducedMotion: boolean;
   no3d: boolean;
+  theme: Theme;
   suspended: boolean;
   onExplore: () => void;
 }
 
-function NetworkPoster({ label = 'ORBITAL VIEW / STANDBY', children }: { label?: string; children?: ReactNode }) {
+function NetworkPoster() {
   return (
     <div className="network-poster">
       <div className="network-poster-aura" aria-hidden="true" />
@@ -26,11 +28,6 @@ function NetworkPoster({ label = 'ORBITAL VIEW / STANDBY', children }: { label?:
         loading="lazy"
         decoding="async"
       />
-      <div className="network-poster-label" aria-hidden="true">
-        <span className="hud-dot" />
-        {label}
-      </div>
-      {children}
     </div>
   );
 }
@@ -39,6 +36,7 @@ export function NetworkSection({
   quality,
   reducedMotion,
   no3d,
+  theme,
   suspended,
   onExplore
 }: NetworkSectionProps) {
@@ -49,18 +47,19 @@ export function NetworkSection({
     <section id="network" className="network-section" ref={sectionRef} aria-labelledby="network-title">
       <div className="network-canvas-layer" aria-hidden={!canRender}>
         {canRender ? (
-          <SceneBoundary label="earth scene" fallback={<NetworkPoster label="STATIC ORBITAL VIEW" />}>
-            <Suspense fallback={<NetworkPoster label="LOADING ORBITAL VIEW" />}>
+          <SceneBoundary label="earth scene" fallback={<NetworkPoster />}>
+            <Suspense fallback={<NetworkPoster />}>
               <LazyEarthExperience
                 mode="inline"
                 quality={quality}
                 reducedMotion={reducedMotion}
+                theme={theme}
                 onExplore={onExplore}
               />
             </Suspense>
           </SceneBoundary>
         ) : (
-          <NetworkPoster label={suspended ? 'ORBITAL VIEW / PAUSED' : 'ORBITAL VIEW / STANDBY'} />
+          <NetworkPoster />
         )}
       </div>
 
@@ -73,17 +72,6 @@ export function NetworkSection({
           One control plane.
           <span>Every horizon.</span>
         </h2>
-        <p>
-          A photoreal Earth rendered in your browser. Rotate the globe, inspect a country and read
-          Natural Earth geography — then return to the global view in one motion. No Cesium token,
-          map subscription or external API key.
-        </p>
-
-        <ul className="network-points">
-          <li><span>01</span> 360° orbit, damped zoom and country selection.</li>
-          <li><span>02</span> Day / night lighting, clouds, elevation and city lights.</li>
-          <li><span>03</span> Connection arcs are decorative — not live telemetry.</li>
-        </ul>
 
         <div className="network-actions">
           <button type="button" className="btn btn-primary btn-lg" onClick={onExplore}>
@@ -94,17 +82,6 @@ export function NetworkSection({
             The capability stack
           </a>
         </div>
-
-        <div className="network-stats" aria-label="Earth view facts">
-          <div><strong>177</strong><span>territories in the 1:110m dataset</span></div>
-          <div><strong>8</strong><span>capability layers in one controller</span></div>
-          <div><strong>0</strong><span>paid map APIs or tokens</span></div>
-        </div>
-
-        <p className="network-disclaimer">
-          Earth imagery: NASA Blue Marble / Black Marble. Boundaries: Natural Earth.
-          <span> Illustrative network visualisation.</span>
-        </p>
       </div>
     </section>
   );

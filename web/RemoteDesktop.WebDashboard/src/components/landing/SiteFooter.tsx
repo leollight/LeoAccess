@@ -24,12 +24,6 @@ export function SiteFooter() {
           <div>
             <span className="footer-heading">RESOURCES</span>
             <a href={DOWNLOAD_URL}>Controller package</a>
-            <a href="https://visibleearth.nasa.gov/collection/1484/blue-marble" target="_blank" rel="noreferrer">
-              NASA Blue Marble
-            </a>
-            <a href="https://www.naturalearthdata.com/" target="_blank" rel="noreferrer">
-              Natural Earth
-            </a>
             <a href="/earth/README.md" target="_blank" rel="noreferrer">
               Asset attribution
             </a>
@@ -39,11 +33,6 @@ export function SiteFooter() {
 
       <div className="footer-bottom">
         <span>© 2026 DAVINCII. All rights reserved.</span>
-        <span className="footer-legal-links">
-          <span>NASA imagery · Natural Earth boundaries</span>
-          <span className="footer-dot" />
-          <span>Illustrative network arcs are not live telemetry</span>
-        </span>
       </div>
     </footer>
   );

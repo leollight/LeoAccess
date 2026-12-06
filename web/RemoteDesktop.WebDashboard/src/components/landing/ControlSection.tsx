@@ -11,20 +11,13 @@ export function ControlSection() {
         </span>
         <h2 id="control-title">Every control. One signature design.</h2>
         <p>
-          Permissions are first-class: screen, input, audio, clipboard, files, camera,
-          keylogging, unlock, launch and Wake-on-LAN. Grant exactly what the host consents to,
-          then operate from a single device panel.
+          Controls are first-class: screen, input, audio, clipboard, files, camera,
+          keylogging, unlock, launch and Wake-on-LAN. Operate from a single device panel.
         </p>
         <ul className="control-list">
-          <li>Full Access invitations by default — every capability visible and toggleable.</li>
-          <li>Dedicated camera and keylog panels, not hidden buttons.</li>
-          <li>Server-enforced permissions, host consent ceiling, step-up confirmation.</li>
+          <li>Full Access with every capability by Default</li>
+          <li>Dedicated Camera, Audio and Keylog Panels</li>
         </ul>
-        <div className="control-signature" aria-hidden="true">
-          <span>01</span>
-          <span className="signature-line" />
-          <span>PERMISSION-FIRST CONTROL</span>
-        </div>
       </div>
 
       <div className="mock-panel glass" aria-hidden="true" data-reveal>

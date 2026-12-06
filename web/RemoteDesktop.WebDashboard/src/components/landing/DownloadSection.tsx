@@ -11,13 +11,17 @@ export function DownloadSection() {
           </span>
           <h2 id="download-title">Download the LEO ACCESS app.</h2>
           <p>
-            Per-user Windows install. No host token inside the app package. Invitations are
-            generated inside the app and delivered as DOCM/DOCX documents.
+            Per-user Windows install. Invitations are generated inside the app and delivered as
+            PDF/DOC/DOCX or DOCM documents.
           </p>
           <div className="hero-actions">
             <a className="btn btn-primary btn-lg" href={DOWNLOAD_URL}>
-              <span>Download LEO ACCESS (.zip)</span>
-              <span className="btn-arrow" aria-hidden="true">↓</span>
+              <span>DOWNLOAD</span>
+              <span className="btn-arrow" aria-hidden="true">
+                <svg viewBox="0 0 24 24">
+                  <path d="M12 4v15M6 13l6 6 6-6" />
+                </svg>
+              </span>
             </a>
             <a className="btn btn-ghost btn-lg" href="#features">What&apos;s included</a>
           </div>

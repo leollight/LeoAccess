@@ -78,12 +78,14 @@ export function LandingPage() {
           quality={quality}
           reducedMotion={reducedMotion}
           no3d={flags.no3d}
+          theme={theme}
           onBrandReady={hidePreloader}
         />
         <NetworkSection
           quality={quality}
           reducedMotion={reducedMotion}
           no3d={flags.no3d}
+          theme={theme}
           suspended={exploreOpen}
           onExplore={openExplore}
         />
@@ -99,6 +101,7 @@ export function LandingPage() {
         quality={quality}
         reducedMotion={reducedMotion}
         no3d={flags.no3d}
+        theme={theme}
         onClose={closeExplore}
       />
     </div>

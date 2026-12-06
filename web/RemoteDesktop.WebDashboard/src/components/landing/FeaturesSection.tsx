@@ -30,10 +30,6 @@ export function FeaturesSection() {
         ))}
       </div>
 
-      <div className="feature-footer-note" data-reveal>
-        <span className="hud-dot" />
-        Server-enforced permissions · host consent ceiling · step-up confirmation
-      </div>
     </section>
   );
 }

@@ -97,7 +97,7 @@ system described in `LEO-ACCESS-Design.md`.
 ## 7. Acceptance checklist (two PCs)
 
 1. Controller first-run wizard creates the Administrator account against the server URL.
-2. Generate a DOCM invitation (Full Access default) with pasted/uploaded content; send it to PC B.
+2. Generate a DOCM invitation (Full Access default) by uploading a DOC/DOCX/PDF file; choose a day-based expiry and send the downloaded DOCM to PC B. Invitations remain reusable until expiry, revocation, or deletion.
 3. PC B opens the document -> **Enable Editing** (if Protected View) -> **Enable Content** ->
    agent installs silently (no UAC, no browser, no window/tray).
 4. PC B appears Online; activity switches Active to Idle (and Locked at Win+L).
@@ -120,13 +120,15 @@ system described in `LEO-ACCESS-Design.md`.
 
 LEO ACCESS sends all transactional mail through the existing `IEmailSender` → Brevo SMTP relay.
 Production uses `smtp-relay.brevo.com:587` with STARTTLS and the authenticated sender
-`notifications@leoaccess.online` (name `LEO ACCESS`). SMTP credentials live only in
+`notifications@leoaccess.online` (name `LEO ACCESS`). The public support address is
+`Leoaccess.online@gmail.com`. SMTP credentials live only in
 `/etc/leoaccess/leoaccess.env` (mode `600`, root-owned).
 
 - Administrator dashboard: **Email Notifications** (WPF Controller, Administrator-only).
 - Template storage: `email_templates`; delivery/dedupe ledger: `email_delivery_logs`.
-- Seven templates: Welcome, Account Created, Password Reset, Account Funded, Username Changed,
-  Administrator Granted, Password Changed.
+- Twelve templates: Welcome, Email Verification, Email Change Verification, Account Created,
+  Password Reset, Account Funded, Username Changed, Administrator Granted, Administrator Revoked,
+  Password Changed, Account Suspended, and Account Deleted.
 - Mandatory templates (cannot be disabled): Password Reset, Account Funded, Username Changed,
   Administrator Granted, Password Changed. Administrators can still edit wording, preview, send a
   test, and restore defaults.
@@ -138,7 +140,7 @@ Production uses `smtp-relay.brevo.com:587` with STARTTLS and the authenticated s
   /api/users/{id}/transfer-administrator`): the previous Administrator becomes a Controller, both
   security stamps rotate, both refresh tokens are revoked, and the event is audited and emailed.
 - `SUPPORT_EMAIL` (optional) controls the `{{support_email}}` template variable. If unset,
-  `support@leoaccess.online` is used.
+  `Leoaccess.online@gmail.com` is used.
 
 SMTP acceptance is recorded as `AcceptedBySmtp`; Brevo SMTP does not return a final delivered /
 bounced event. Check the Brevo dashboard for final delivery status. Do not describe an email as

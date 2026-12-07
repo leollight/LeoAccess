@@ -357,7 +357,7 @@ public sealed class Stage2G12AcceptanceTests
         var pendingDev = (await enrolRes.Content.ReadFromJsonAsync<DeviceDto>(WebJson))!;
         Assert.Equal(DeviceStatus.PendingApproval, pendingDev.Status);
 
-        // Single-use enforcement: replay against consumed token fails cleanly
+        // Invitations are reusable until expiry/revoke/delete, so a second enrolment succeeds.
         var dupKey = identity.CreateDeviceKeyPair();
         var replayRes = await anon.PostAsJsonAsync("/api/devices/enrol", new DeviceRegistrationDto(
             "DUP-PC",
@@ -367,7 +367,7 @@ public sealed class Stage2G12AcceptanceTests
             invReject.RawToken,
             new DeviceCapabilitiesDto(1, true, true, "VP8", false, true),
             "HW-DUP-2G12"), WebJson);
-        Assert.Equal(HttpStatusCode.Forbidden, replayRes.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, replayRes.StatusCode);
 
         // Pending rejection marks device Revoked and invitation Failed
         var rejectAction = await admin.PostAsync($"/api/devices/{pendingDev.Id}/reject", null);
@@ -379,7 +379,7 @@ public sealed class Stage2G12AcceptanceTests
         var invAfterReject = Assert.Single((await admin.GetFromJsonAsync<IReadOnlyList<InvitationSummaryDto>>("/api/invitations", WebJson))!, x => x.Id == invReject.Invitation.Id);
         Assert.Equal(InvitationLifecycleState.Failed, invAfterReject.LifecycleState);
 
-        // 2. Concurrent enrolment protection on ONE invitation -> exactly 1 Created, rest 403 -> Approve -> Auth -> Online -> Active
+        // 2. A reusable invitation accepts every concurrent Host enrolment -> Approve one -> Auth -> Online -> Active
         var invApprove = (await (await admin.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto(
             TargetDeviceName: "APPROVE-HOST",
             ExpiresInMinutes: 60,
@@ -408,9 +408,9 @@ public sealed class Stage2G12AcceptanceTests
             return r.StatusCode;
         }));
 
-        Assert.Equal(1, raceResponses.Count(s => s == HttpStatusCode.Created));
-        Assert.Equal(5, raceResponses.Count(s => s == HttpStatusCode.Forbidden));
-        var (approvedTarget, privKey) = Assert.Single(winners);
+        Assert.Equal(6, raceResponses.Count(s => s == HttpStatusCode.Created));
+        Assert.Equal(0, raceResponses.Count(s => s == HttpStatusCode.Forbidden));
+        var (approvedTarget, privKey) = winners[0];
 
         // Approve -> ECDSA challenge-response -> mark Online -> Invitation becomes Active
         (await admin.PostAsync($"/api/devices/{approvedTarget.Id}/approve", null)).EnsureSuccessStatusCode();
@@ -428,7 +428,7 @@ public sealed class Stage2G12AcceptanceTests
 
         var finalInv = Assert.Single((await admin.GetFromJsonAsync<IReadOnlyList<InvitationSummaryDto>>("/api/invitations", WebJson))!, x => x.Id == invApprove.Invitation.Id);
         Assert.Equal(InvitationLifecycleState.Active, finalInv.LifecycleState);
-        Assert.Equal(approvedTarget.Id, finalInv.EnrolledDeviceId);
+        Assert.NotNull(finalInv.EnrolledDeviceId);
 
         // 3. Revoked & expired invitations reject direct /api/devices/enrol attempts
         var invRev = (await (await admin.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto("REV-ENROL"), WebJson))

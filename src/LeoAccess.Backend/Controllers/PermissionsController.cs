@@ -48,7 +48,7 @@ public sealed class PermissionsController : ControllerBase
     }
 
     [HttpPut]
-    [Authorize(Policy = "UserAuthenticated")]
+    [Authorize(Policy = "AdminOnly")]
     public async Task<ActionResult<PermissionDto>> UpsertPermission(
         [FromBody] UpsertPermissionDto request,
         CancellationToken cancellationToken)
@@ -58,20 +58,16 @@ public sealed class PermissionsController : ControllerBase
         if (user is null || device is null)
             return NotFound(new { error = "User or target device not found." });
 
-        // Prompt 6: Administrators may configure permissions on any Host; Controllers may configure permissions
-        // on their own Hosts (for themselves) without needing Administrator intervention, while NEVER exceeding
-        // Host-owner restrictions (ConsentedPermissions ceiling).
-        var isAdmin = User.IsInRole(AppRoles.Administrator);
-        if (!isAdmin)
-        {
-            var callerIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
-            if (!Guid.TryParse(callerIdStr, out var callerId)
-                || device.OwnerUserId != callerId
-                || request.UserId != callerId)
-            {
-                return Forbid();
-            }
-        }
+        // Permission changes are Administrator-only and are always bounded by the Host's consent
+        // ceiling. Ordinary users receive a read-only permission view.
+        if (!User.IsInRole(AppRoles.Administrator))
+            return Forbid();
+
+        if (!device.IsApproved || device.IsRevoked)
+            return BadRequest(new { error = "Permissions can only be changed for an approved, active Host." });
+
+        if (user.IsDeleted || user.IsDisabled)
+            return BadRequest(new { error = "Permissions cannot be changed for a deleted or suspended account." });
 
         // Host Consent Ceiling: Administrator may restrict permissions immediately, but must never silently expand beyond Host consent.
         if ((request.Permissions & ~device.ConsentedPermissions) != DevicePermission.None)

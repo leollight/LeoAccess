@@ -59,7 +59,9 @@ public sealed record InvitationViewItem(
     string HostStatusText = "Waiting for Host",
     string ConnectionAvailabilityText = "Not connected",
     string IssuedByDisplayName = "Leo Access Support",
-    string UsageLimitText = "Single-use (0/1)");
+    string UsageLimitText = "Single-use (0/1)",
+    string? DocumentFileName = null,
+    bool HasDocument = false);
 
 public sealed record SessionViewItem(
     Guid Id,
@@ -267,6 +269,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private string _deviceStatusFilter = "All";
     private string _deviceSortBy = "Name";
     private Guid? _permissionHostFilterId;
+    private Guid? _permissionUserFilterId;
+    private string _permissionUserSearchText = string.Empty;
+    private string _permissionDeviceSearchText = string.Empty;
     private string _invitationStatusFilter = "All";
     private string _sessionFilter = "ActiveOnly";
     private string _sessionSearchText = string.Empty;
@@ -334,6 +339,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public ObservableCollection<UserDto> AllUsers { get; } = new();
     public ObservableCollection<DeviceDto> AllDevices { get; } = new();
     public ObservableCollection<PermissionViewItem> PermissionViews { get; } = new();
+    public ObservableCollection<UserDto> PermissionUserChoices { get; } = new();
+    public ObservableCollection<DeviceDto> PermissionDeviceChoices { get; } = new();
     public ObservableCollection<AuditTimelineEntry> FilteredAuditEntries { get; } = new();
     public ObservableCollection<ControllerDeviceDto> ControllerDevices { get; } = new();
     public ObservableCollection<ActivationKeySummaryDto> ActivationKeys { get; } = new();
@@ -605,6 +612,66 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         ApplyPermissionViews();
         OnPropertyChanged(nameof(PermissionHostFilterId));
         OnPropertyChanged(nameof(PermissionHostTitle));
+    }
+
+    public Guid? PermissionUserFilterId => _permissionUserFilterId;
+
+    public string PermissionUserSearchText
+    {
+        get => _permissionUserSearchText;
+        set
+        {
+            if (SetField(ref _permissionUserSearchText, value))
+                ApplyPermissionChoices();
+        }
+    }
+
+    public string PermissionDeviceSearchText
+    {
+        get => _permissionDeviceSearchText;
+        set
+        {
+            if (SetField(ref _permissionDeviceSearchText, value))
+                ApplyPermissionChoices();
+        }
+    }
+
+    public void SetPermissionUserFilter(Guid? userId)
+    {
+        _permissionUserFilterId = userId;
+        ApplyPermissionViews();
+        OnPropertyChanged(nameof(PermissionUserFilterId));
+    }
+
+    public void ApplyPermissionChoices()
+    {
+        var userTerm = PermissionUserSearchText.Trim();
+        var users = _allUsers.AsEnumerable();
+        if (userTerm.Length > 0)
+        {
+            users = users.Where(u =>
+                u.Email.Contains(userTerm, StringComparison.OrdinalIgnoreCase)
+                || (u.Username ?? string.Empty).Contains(userTerm, StringComparison.OrdinalIgnoreCase)
+                || u.Id.ToString().Contains(userTerm, StringComparison.OrdinalIgnoreCase));
+        }
+
+        PermissionUserChoices.Clear();
+        foreach (var u in users.OrderBy(u => u.Email, StringComparer.OrdinalIgnoreCase))
+            PermissionUserChoices.Add(u);
+
+        var deviceTerm = PermissionDeviceSearchText.Trim();
+        var devices = _allDevices.Where(d => d.IsApproved && !d.IsRevoked);
+        if (deviceTerm.Length > 0)
+        {
+            devices = devices.Where(d =>
+                d.DisplayName.Contains(deviceTerm, StringComparison.OrdinalIgnoreCase)
+                || (d.ObservedPublicIp ?? string.Empty).Contains(deviceTerm, StringComparison.OrdinalIgnoreCase)
+                || (d.ReportedPrivateIp ?? string.Empty).Contains(deviceTerm, StringComparison.OrdinalIgnoreCase));
+        }
+
+        PermissionDeviceChoices.Clear();
+        foreach (var d in devices.OrderBy(d => d.DisplayName, StringComparer.OrdinalIgnoreCase))
+            PermissionDeviceChoices.Add(d);
     }
 
     public string InvitationStatusFilter
@@ -1220,6 +1287,33 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         }
     }
 
+    public async Task<InvitationLinkDto> GetInvitationLinkAsync(Guid invitationId, CancellationToken ct = default)
+    {
+        EnsureCanInviteRole();
+        return await _sessionClient.GetInvitationLinkAsync(invitationId, ct);
+    }
+
+    public async Task<(byte[] Bytes, string FileName)> DownloadInvitationDocumentAsync(Guid invitationId, CancellationToken ct = default)
+    {
+        EnsureCanInviteRole();
+        return await _sessionClient.DownloadInvitationDocumentAsync(invitationId, ct);
+    }
+
+    public async Task DeleteInvitationAsync(Guid invitationId, CancellationToken ct = default)
+    {
+        EnsureCanInviteRole();
+        await _sessionClient.DeleteInvitationAsync(invitationId, ct);
+        lock (_collectionSync)
+        {
+            _allTokens.RemoveAll(t => t.Id == invitationId);
+            _allInvitationSummaries.RemoveAll(s => s.Id == invitationId);
+            _dismissedRecentInvitationIds.Remove(invitationId);
+            ApplyInvitationFilters();
+            RaiseDashboardCountProperties();
+        }
+        StatusBannerText = "Invitation permanently deleted.";
+    }
+
     public async Task RevokeInvitationAsync(Guid tokenId, CancellationToken ct = default)
     {
         EnsureCanInviteRole();
@@ -1369,12 +1463,15 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         var result = await _sessionClient.DeleteUserAccountAsync(userId, reason, ct);
         _dispatchUi(() =>
         {
+            _allUsers.RemoveAll(u => u.Id == userId);
             var existing = FilteredUsers.FirstOrDefault(u => u.Id == userId);
             if (existing is not null)
                 FilteredUsers.Remove(existing);
             var all = AllUsers.FirstOrDefault(u => u.Id == userId);
             if (all is not null)
                 AllUsers.Remove(all);
+            ApplyUserFilters();
+            RaiseDashboardCountProperties();
         });
         StatusBannerText = $"Deleted User account {result.Email}.";
         return result;
@@ -1645,7 +1742,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         bool allowUnattended,
         CancellationToken ct = default)
     {
-        EnsureCanInviteRole();
+        EnsureAdminRole();
         var saved = await _sessionClient.UpsertPermissionAsync(new UpsertPermissionDto(userId, deviceId, permissions, allowUnattended), ct);
         UpsertPermission(saved);
         StatusBannerText = $"Updated permissions ({FormatPermissionsShort(saved.Permissions)}, Unattended={saved.AllowUnattendedAccess}).";
@@ -1884,6 +1981,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         ApplyInvitationFilters();
         ApplySessionFilters();
         ApplyUserFilters();
+        ApplyPermissionChoices();
         ApplyPermissionViews();
         ApplyAuditFilters();
         ApplyControllerDeviceViews();
@@ -1904,6 +2002,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
                 AllDevices.Add(d);
             ApplyDeviceFilters();
             ApplySessionFilters();
+            ApplyPermissionChoices();
             ApplyPermissionViews();
             RaiseDashboardCountProperties();
         }
@@ -1932,6 +2031,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             foreach (var u in _allUsers.OrderBy(u => u.Email, StringComparer.OrdinalIgnoreCase))
                 AllUsers.Add(u);
             ApplyUserFilters();
+            ApplyPermissionChoices();
             ApplyPermissionViews();
         }
     }
@@ -2118,10 +2218,12 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
                     : "Leo Access Support");
 
             var usageLimitText = summary is not null
-                ? (summary.LimitMode == InvitationLimitMode.SimultaneousUsers
-                    ? $"Simultaneous ({summary.ActiveSimultaneousSessions}/{Math.Max(1, summary.MaxUses)})"
-                    : (summary.IsReusable ? $"Reusable ({summary.UsedCount}/{Math.Max(1, summary.MaxUses)})" : $"Single-use ({summary.UsedCount}/1)"))
-                : "Single-use";
+                ? (summary.IsReusable && summary.MaxUses >= int.MaxValue - 1
+                    ? "Reusable until expiry"
+                    : summary.IsReusable
+                        ? $"Reusable ({summary.UsedCount} used)"
+                        : $"Single-use ({summary.UsedCount}/1)")
+                : "Reusable until expiry";
 
             return new InvitationViewItem(
                 t.Id,
@@ -2142,7 +2244,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
                 hostStatusText,
                 connectionText,
                 inviterDisplay,
-                usageLimitText);
+                usageLimitText,
+                summary?.DocumentFileName,
+                summary?.HasDocument ?? false);
         });
 
         if (!string.IsNullOrWhiteSpace(InvitationStatusFilter) && !string.Equals(InvitationStatusFilter, "All", StringComparison.OrdinalIgnoreCase))
@@ -2256,7 +2360,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         var devicesById = _allDevices.ToDictionary(d => d.Id, d => d.DisplayName);
 
         PermissionViews.Clear();
-        foreach (var p in _allPermissions.Where(p => _permissionHostFilterId is not Guid hostId || p.DeviceId == hostId))
+        foreach (var p in _allPermissions.Where(p =>
+                     (_permissionHostFilterId is not Guid hostId || p.DeviceId == hostId)
+                     && (_permissionUserFilterId is not Guid userId || p.UserId == userId)))
         {
             PermissionViews.Add(new PermissionViewItem(
                 p.Id,

@@ -120,6 +120,64 @@ public sealed class Stage2GUpdateServiceTests
 
     [Fact]
     [Trait("Category", "Stage2G")]
+    public async Task ReleaseUpdateService_StagesVerifiedPayload_ForExternalUpdater()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"rd-upd-stage-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var zipPath = CreateTestUpdateZip(tempRoot, "stage.zip", "LeoAccess.Controller.exe", "staged-binary");
+            var zipBytes = await File.ReadAllBytesAsync(zipPath);
+            var goodSha = Convert.ToHexString(SHA256.HashData(zipBytes)).ToLowerInvariant();
+
+            using var handler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(zipBytes)
+            });
+            using var http = new HttpClient(handler);
+            var service = new ReleaseUpdateService(
+                http,
+                new FakeAuthenticodeVerifier(new AuthenticodeVerificationResult(false, null, "No signature")));
+
+            var manifest = new ReleaseManifestDto(
+                "LeoAccess.Controller",
+                "1.1.0",
+                "17763",
+                "https://updates.example.com/stage.zip",
+                goodSha,
+                zipBytes.Length,
+                "Staging test",
+                RequireAuthenticodeSignature: false,
+                DateTimeOffset.UtcNow);
+
+            var staged = await service.DownloadAndStageUpdateAsync(
+                manifest,
+                "LeoAccess.Controller.exe",
+                progress: null,
+                CancellationToken.None);
+            try
+            {
+                Assert.True(staged.Success, staged.Message);
+                Assert.NotNull(staged.PayloadDirectory);
+                Assert.NotNull(staged.StagingRoot);
+                Assert.True(File.Exists(Path.Combine(staged.PayloadDirectory!, "LeoAccess.Controller.exe")));
+                Assert.Equal("staged-binary", await File.ReadAllTextAsync(Path.Combine(staged.PayloadDirectory!, "LeoAccess.Controller.exe")));
+            }
+            finally
+            {
+                if (staged.StagingRoot is not null && Directory.Exists(staged.StagingRoot))
+                    Directory.Delete(staged.StagingRoot, recursive: true);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Stage2G")]
     public async Task ReleaseUpdateService_AppliesValidUpdate_PreservesUserConfig_AndRollsBackOnSwapFailure()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"rd-upd-ok-{Guid.NewGuid():N}");

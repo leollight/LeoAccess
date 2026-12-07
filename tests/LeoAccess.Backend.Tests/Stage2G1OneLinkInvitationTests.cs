@@ -284,7 +284,7 @@ public sealed class Stage2G1OneLinkInvitationTests
             using var admin = factory.CreateClient();
             await SetupAdminAsync(admin, "race-admin@leoaccess.local");
 
-            // 1. Concurrent enrolment race against ONE invitation -> exactly 1 Created, rest 403
+            // 1. A reusable invitation accepts every concurrent Host enrolment
             var invRes = await admin.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto(
                 TargetDeviceName: "RACE-PC",
                 AutoApprove: true,
@@ -307,15 +307,20 @@ public sealed class Stage2G1OneLinkInvitationTests
             }).ToArray();
 
             var responses = await Task.WhenAll(raceTasks);
-            Assert.Equal(1, responses.Count(r => r.StatusCode == HttpStatusCode.Created));
-            Assert.Equal(5, responses.Count(r => r.StatusCode == HttpStatusCode.Forbidden));
+            Assert.Equal(6, responses.Count(r => r.StatusCode == HttpStatusCode.Created));
+            Assert.Equal(0, responses.Count(r => r.StatusCode == HttpStatusCode.Forbidden));
 
-            // Consumed invitation cannot open landing page or enrol again
-            var reopenConsumed = await anon.GetAsync($"/invite/{Uri.EscapeDataString(raceInv.RawToken)}");
-            Assert.Equal(HttpStatusCode.Gone, reopenConsumed.StatusCode);
+            // Reusable invitation still opens and accepts another enrolment before expiry.
+            var reopenReusable = await anon.GetAsync($"/invite/{Uri.EscapeDataString(raceInv.RawToken)}");
+            Assert.Equal(HttpStatusCode.OK, reopenReusable.StatusCode);
+            var extraKey = new DeviceIdentityService().CreateDeviceKeyPair();
+            var extraEnrol = await anon.PostAsJsonAsync("/api/devices/enrol", new DeviceRegistrationDto(
+                "RACE-EXTRA", "Windows 11", "1.0.0-stage2g1", extraKey.PublicKeyBase64, raceInv.RawToken,
+                new DeviceCapabilitiesDto(1, true, true, "VP8", false, true), "HW-RACE-EXTRA"), WebJson);
+            Assert.Equal(HttpStatusCode.Created, extraEnrol.StatusCode);
 
             // Permission enforcement check: ViewAndAudio bundle granted (no ControlMouse/ControlKeyboard)
-            var enrolled = (await responses.Single(r => r.StatusCode == HttpStatusCode.Created).Content.ReadFromJsonAsync<DeviceDto>(WebJson))!;
+            var enrolled = (await responses.First(r => r.StatusCode == HttpStatusCode.Created).Content.ReadFromJsonAsync<DeviceDto>(WebJson))!;
             var perms = await admin.GetFromJsonAsync<IReadOnlyList<PermissionDto>>("/api/permissions", WebJson);
             var grant = Assert.Single(perms!, p => p.DeviceId == enrolled.Id);
             Assert.Equal(DevicePermissionBundles.ViewAndAudio, grant.Permissions);

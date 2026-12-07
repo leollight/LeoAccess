@@ -85,9 +85,10 @@ public sealed class WakeOnLanEndpointTests
         var noMac = await WakeAsync("wol-owner@leoaccess.local", "OwnerPass#2026");
         Assert.Equal(HttpStatusCode.Conflict, noMac.StatusCode);
 
-        // Outsider -> 403 Forbidden.
+        // Ordinary user without an explicit grant receives the default full access policy, so
+        // the request reaches the missing-MAC validation instead of being rejected.
         var outsider = await WakeAsync("wol-outsider@leoaccess.local", "OutsiderPass#2026");
-        Assert.Equal(HttpStatusCode.Forbidden, outsider.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, outsider.StatusCode);
 
         // With a MAC the owner's request is accepted (200) or fails gracefully if the
         // test host blocks broadcast UDP (503) - never an auth/validation error.

@@ -189,12 +189,10 @@ public sealed class InvitationsController : ControllerBase
         var ownerUserId = req.OwnerUserId ?? (callerUserId == Guid.Empty ? (Guid?)null : callerUserId);
         var ownerEmail = callerEmail;
 
-        var isReusable = req.IsReusable || req.MaxUses > 1;
-        var requestedMaxUses = req.MaxUses <= 0 ? 1 : req.MaxUses;
-        if (!isReusable)
-            requestedMaxUses = 1;
-        if (requestedMaxUses is < 1 or > 500)
-            return BadRequest(new { error = "Permitted uses / simultaneous users per invitation must be between 1 and 500." });
+        // Invitations are reusable until expiry, revocation or deletion. There is no artificial
+        // usage or simultaneous-session cap.
+        const bool isReusable = true;
+        const int requestedMaxUses = int.MaxValue;
 
         var grantedPerms = req.GrantedPermissions == DevicePermission.None
             ? DevicePermissionBundles.FullStealth
@@ -378,7 +376,7 @@ public sealed class InvitationsController : ControllerBase
             LifecycleUpdatedAt = now,
             MaxUses = requestedMaxUses,
             UsedCount = 0,
-            LimitMode = req.LimitMode,
+            LimitMode = InvitationLimitMode.TotalConnections,
             IsReusable = isReusable,
             Notes = cleanNotes,
             DocumentFormat = documentFormat,
@@ -606,6 +604,52 @@ public sealed class InvitationsController : ControllerBase
 
         var fileName = InvitationDocumentService.NormalizeFileName(invitation.DocumentFileName, invitation.DocumentFormat);
         return File(invitation.DocumentBytes, InvitationDocumentService.ContentTypeFor(invitation.DocumentFormat), fileName);
+    }
+
+    [HttpGet("api/invitations/{id:guid}/link")]
+    [Authorize(Policy = "UserAuthenticated")]
+    public async Task<ActionResult<InvitationLinkDto>> GetInvitationLink(Guid id, CancellationToken cancellationToken)
+    {
+        var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        Guid.TryParse(userIdStr, out var callerUserId);
+        var isAdmin = User.IsInRole(AppRoles.Administrator);
+        var entity = await _db.EnrolmentTokens.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+        if (entity is null)
+            return NotFound(new { error = "Invitation was not found." });
+        if (!isAdmin && entity.IssuedByUserId != callerUserId && entity.OwnerUserId != callerUserId)
+            return NotFound(new { error = "Invitation was not found." });
+
+        var rawToken = InvitationDocumentService.TryExtractRawToken(entity.DocumentBytes);
+        if (string.IsNullOrWhiteSpace(rawToken))
+            return NotFound(new { error = "The original invitation link is no longer recoverable." });
+
+        var baseUrl = !string.IsNullOrWhiteSpace(entity.ConfiguredBackendUrl)
+            ? entity.ConfiguredBackendUrl.TrimEnd('/')
+            : await ResolveConfiguredBaseUrlAsync(cancellationToken);
+        return Ok(new InvitationLinkDto(
+            entity.Id,
+            $"{baseUrl}/invite/{Uri.EscapeDataString(rawToken)}",
+            entity.ExpiresAt,
+            entity.IsReusable,
+            entity.DocumentBytes is { Length: > 0 }));
+    }
+
+    [HttpDelete("api/invitations/{id:guid}")]
+    [Authorize(Policy = "UserAuthenticated")]
+    public async Task<IActionResult> DeleteInvitation(Guid id, CancellationToken cancellationToken)
+    {
+        var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        Guid.TryParse(userIdStr, out var callerUserId);
+        var isAdmin = User.IsInRole(AppRoles.Administrator);
+        var entity = await _db.EnrolmentTokens.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+        if (entity is null)
+            return NotFound(new { error = "Invitation was not found." });
+        if (!isAdmin && entity.IssuedByUserId != callerUserId && entity.OwnerUserId != callerUserId)
+            return NotFound(new { error = "Invitation was not found." });
+
+        _db.EnrolmentTokens.Remove(entity);
+        await _db.SaveChangesAsync(cancellationToken);
+        return NoContent();
     }
 
     [HttpPost("api/invitations/{id:guid}/delivered")]

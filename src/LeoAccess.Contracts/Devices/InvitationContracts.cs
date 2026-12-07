@@ -29,7 +29,11 @@ public static class InvitationLifecycleTransitions
         InvitationLifecycleState.Opened or
         InvitationLifecycleState.Downloaded or
         InvitationLifecycleState.AwaitingHostConsent or
-        InvitationLifecycleState.InstallationStarted;
+        InvitationLifecycleState.InstallationStarted or
+        InvitationLifecycleState.EnrolmentPending or
+        InvitationLifecycleState.Approved or
+        InvitationLifecycleState.Active or
+        InvitationLifecycleState.Consumed;
 
     public static bool CanTransition(InvitationLifecycleState from, InvitationLifecycleState to)
     {
@@ -100,8 +104,13 @@ public static class InvitationLifecycleTransitions
 
             (InvitationLifecycleState.Consumed, InvitationLifecycleState.Approved) => true,
             (InvitationLifecycleState.Consumed, InvitationLifecycleState.Active) => true,
+            (InvitationLifecycleState.Consumed, InvitationLifecycleState.EnrolmentPending) => true,
+            (InvitationLifecycleState.Consumed, InvitationLifecycleState.AwaitingHostConsent) => true,
 
             (InvitationLifecycleState.Approved, InvitationLifecycleState.Active) => true,
+            (InvitationLifecycleState.Approved, InvitationLifecycleState.EnrolmentPending) => true,
+            (InvitationLifecycleState.Active, InvitationLifecycleState.EnrolmentPending) => true,
+            (InvitationLifecycleState.Active, InvitationLifecycleState.AwaitingHostConsent) => true,
 
             _ => false
         };
@@ -147,6 +156,13 @@ public enum InvitationDocumentFormat
     DocmAutoRun = 1,
     DocxManual = 2
 }
+
+public sealed record InvitationLinkDto(
+    Guid InvitationId,
+    string InvitationUrl,
+    DateTimeOffset ExpiresAt,
+    bool IsReusable,
+    bool HasDocument);
 
 public sealed record CreateInvitationRequestDto(
     string? TargetDeviceName = null,

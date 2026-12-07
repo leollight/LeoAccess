@@ -462,6 +462,85 @@ public sealed class ReleaseUpdateService
         }
     }
 
+    public sealed record StagedUpdateResult(
+        bool Success,
+        string Message,
+        string? PayloadDirectory,
+        string? StagingRoot,
+        ReleaseManifestDto? Manifest);
+
+    public async Task<StagedUpdateResult> DownloadAndStageUpdateAsync(
+        ReleaseManifestDto manifest,
+        string expectedExecutableName,
+        IProgress<UpdateProgressInfo>? progress,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        if (string.IsNullOrWhiteSpace(expectedExecutableName))
+            throw new ArgumentException("Expected executable name is required.", nameof(expectedExecutableName));
+
+        if (!TryValidateSecureDownloadUri(manifest.DownloadUrl, out var downloadUri, out var urlError))
+            return new StagedUpdateResult(false, urlError, null, null, manifest);
+
+        if (string.IsNullOrWhiteSpace(manifest.Sha256) || manifest.Sha256.Trim().Length != 64)
+            return new StagedUpdateResult(false, "The update metadata is missing a valid SHA-256 verification checksum.", null, null, manifest);
+
+        var stagingRoot = Path.Combine(Path.GetTempPath(), $"LeoAccess-Update-{Guid.NewGuid():N}");
+        var zipPath = Path.Combine(stagingRoot, "package.zip");
+        var extractDir = Path.Combine(stagingRoot, "extracted");
+        try
+        {
+            Directory.CreateDirectory(stagingRoot);
+            Directory.CreateDirectory(extractDir);
+            progress?.Report(new UpdateProgressInfo("Downloading", 15, $"Downloading LeoAccess {manifest.Version}..."));
+            using (var res = await _http.GetAsync(downloadUri, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
+            {
+                res.EnsureSuccessStatusCode();
+                if (manifest.ExpectedBytes > 0 && res.Content.Headers.ContentLength is long length && length != manifest.ExpectedBytes)
+                    return new StagedUpdateResult(false, "The downloaded update size did not match the release manifest.", null, null, manifest);
+                await using var netStream = await res.Content.ReadAsStreamAsync(cancellationToken);
+                await using var fs = File.Create(zipPath);
+                await netStream.CopyToAsync(fs, cancellationToken);
+            }
+
+            progress?.Report(new UpdateProgressInfo("VerifyingHash", 45, "Checking download integrity (SHA-256)..."));
+            var actualHash = ComputeSha256Hex(zipPath);
+            var expectedHash = manifest.Sha256.Trim().ToLowerInvariant();
+            if (!CryptographicOperations.FixedTimeEquals(
+                    System.Text.Encoding.ASCII.GetBytes(actualHash),
+                    System.Text.Encoding.ASCII.GetBytes(expectedHash)))
+            {
+                return new StagedUpdateResult(false, "The downloaded update failed its integrity check (SHA-256 mismatch) and was discarded safely.", null, null, manifest);
+            }
+
+            progress?.Report(new UpdateProgressInfo("Extracting", 65, "Unpacking update files safely..."));
+            ExtractZipSafely(zipPath, extractDir);
+            var payloadRoot = ResolvePayloadRoot(extractDir, expectedExecutableName);
+            var stagedExe = Path.Combine(payloadRoot, expectedExecutableName);
+            if (!File.Exists(stagedExe))
+                return new StagedUpdateResult(false, $"The update package did not contain {expectedExecutableName}.", null, null, manifest);
+
+            progress?.Report(new UpdateProgressInfo("VerifyingSignature", 75, "Verifying publisher signature..."));
+            var sig = _authenticodeVerifier.VerifyFile(stagedExe);
+            var sigPolicy = new AuthenticodePolicy(
+                RequireSignature: manifest.RequireAuthenticodeSignature,
+                RequireTimestamp: manifest.RequireTimestamp,
+                ExpectedSignerSubject: manifest.ExpectedSignerSubject,
+                ExpectedSignerThumbprint: manifest.ExpectedSignerThumbprint);
+            var (sigAllowed, sigFailure) = AuthenticodePolicyEvaluator.Evaluate(sig, sigPolicy);
+            if (!sigAllowed)
+                return new StagedUpdateResult(false, $"The update could not be verified as signed ({sigFailure}).", null, null, manifest);
+
+            progress?.Report(new UpdateProgressInfo("Staged", 85, "Update staged. Closing the app to install it safely..."));
+            return new StagedUpdateResult(true, $"Version {manifest.Version} is staged and ready to install.", payloadRoot, stagingRoot, manifest);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            try { if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true); } catch { }
+            return new StagedUpdateResult(false, $"The update could not be downloaded or unpacked cleanly ({ex.Message}).", null, null, manifest);
+        }
+    }
+
     public async Task<UpdateApplyResult> DownloadAndApplyUpdateAsync(
         ReleaseManifestDto manifest,
         string targetInstallDir,

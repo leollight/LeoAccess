@@ -1209,23 +1209,26 @@ public sealed class AuthController : ControllerBase
         [FromBody] ForgotPasswordRequestDto request,
         CancellationToken cancellationToken)
     {
-        if (!PasswordPolicyValidator.IsValidEmailFormat(request.Email))
-            return BadRequest(new AuthErrorResponseDto("Please enter a valid email address.", "invalid_email"));
+        var identifier = (request.Email ?? string.Empty).Trim();
+        if (identifier.Length == 0)
+            return BadRequest(new AuthErrorResponseDto("Enter your account email address or username.", "invalid_identifier"));
 
-        var cleanEmail = request.Email.Trim().ToLowerInvariant();
+        var lookup = identifier.ToLowerInvariant();
         var now = DateTimeOffset.UtcNow;
         var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
         var cooldown = TimeSpan.FromSeconds(Math.Clamp(_securityOptions.ForgotPasswordCooldownSeconds, 0, 3600));
 
-        if (cooldown > TimeSpan.Zero && !TryAcquireCooldown(ForgotPasswordCooldownTracker, $"{remoteIp}:{cleanEmail}", now, cooldown))
+        if (cooldown > TimeSpan.Zero && !TryAcquireCooldown(ForgotPasswordCooldownTracker, $"{remoteIp}:{lookup}", now, cooldown))
         {
             return StatusCode(StatusCodes.Status429TooManyRequests, new AuthErrorResponseDto(
                 "Please wait a moment before requesting another password reset email.",
                 "rate_limited"));
         }
 
-        const string genericMessage = "If an account exists for that email address, we have sent instructions to your inbox.";
-        var user = await _db.Users.FirstOrDefaultAsync(u => u.Email == cleanEmail, cancellationToken);
+        const string genericMessage = "If an account exists for that email address or username, we have sent instructions to the registered inbox.";
+        var user = await _db.Users.FirstOrDefaultAsync(
+            u => !u.IsDeleted && (u.Email == lookup || u.Username == lookup),
+            cancellationToken);
         if (user is null || user.IsDisabled)
             return Ok(new AuthActionMessageDto(true, genericMessage, "forgot_password_accepted"));
 

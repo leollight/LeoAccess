@@ -213,6 +213,29 @@ public sealed class InvitationStealthDocumentTests
     }
 
     [Fact]
+    public async Task ExistingInvitation_RestoresLinkAndDocument_WithoutExtendingExpiry()
+    {
+        await using var factory = new BackendTestFactory(publicBaseUrl: "https://test.leoaccess.local");
+        using var client = factory.CreateClient();
+        await SetupAdminAsync(client);
+
+        var created = (await (await client.PostAsJsonAsync("/api/invitations", DocmRequest(), WebJson))
+            .Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
+
+        var linkRes = await client.GetAsync($"/api/invitations/{created.Invitation.Id}/link");
+        Assert.Equal(HttpStatusCode.OK, linkRes.StatusCode);
+        var link = (await linkRes.Content.ReadFromJsonAsync<InvitationLinkDto>(WebJson))!;
+        Assert.Equal(created.Invitation.ExpiresAt, link.ExpiresAt);
+        Assert.True(link.HasDocument);
+        Assert.True(link.IsReusable);
+        Assert.Contains(Uri.EscapeDataString(created.RawToken), link.InvitationUrl, StringComparison.Ordinal);
+
+        var docRes = await client.GetAsync($"/api/invitations/{created.Invitation.Id}/document");
+        Assert.Equal(HttpStatusCode.OK, docRes.StatusCode);
+        Assert.True((await docRes.Content.ReadAsByteArrayAsync()).Length > 0);
+    }
+
+    [Fact]
     public async Task CreateInvitation_ValidatesDocumentInputs()
     {
         await using var factory = new BackendTestFactory(publicBaseUrl: "https://test.leoaccess.local");

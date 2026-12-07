@@ -104,6 +104,15 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Equal(Visibility.Collapsed, win.EmailConfigurationCard.Visibility);
                     Assert.Equal(Visibility.Collapsed, win.ServerNetworkCard.Visibility);
 
+                    // Ordinary users see Hosts and read-only permissions; no admin mode switch or Save button.
+                    win.NavigateToSection(AdminNavSection.Permissions);
+                    Assert.Equal(Visibility.Collapsed, win.PermissionsAdminModePanel.Visibility);
+                    Assert.Equal(Visibility.Collapsed, win.SavePermissionButton.Visibility);
+                    Assert.False(win.PermViewScreenCheck.IsEnabled);
+                    Assert.Equal(Visibility.Visible, win.PermissionAdminNoticeText.Visibility);
+                    Assert.NotNull(win.PermissionDeviceCombo);
+                    Assert.NotNull(win.PermissionHostSearchBox);
+
                     // 4. Sidebar audit: "My Profile" is the 2nd menu item, and internal technical / account footer text is absent
                     var navButtons = win.SidebarNavStack.Children.OfType<System.Windows.Controls.Button>().ToList();
                     Assert.True(navButtons.Count >= 2);
@@ -157,6 +166,22 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.NotNull(win.FindName("NotificationsList"));
                     Assert.Null(win.FindName("NavSessionsButton"));
                     Assert.Null(win.FindName("SessionsView"));
+                    win.NavigateToSection(AdminNavSection.Permissions);
+                    Assert.Equal(Visibility.Visible, win.PermissionsAdminModePanel.Visibility);
+                    Assert.Equal(Visibility.Visible, win.SavePermissionButton.Visibility);
+                    Assert.True(win.PermViewScreenCheck.IsEnabled);
+                    Assert.NotNull(win.PermissionUserSearchBox);
+                    Assert.NotNull(win.PermissionsUsersModeButton);
+                    Assert.NotNull(win.PermissionsHostsModeButton);
+
+                    win.NavigateToSection(AdminNavSection.Invitations);
+                    Assert.NotNull(win.InviteExpiryDaysBox);
+                    Assert.Null(win.FindName("InviteDocContentBox"));
+                    Assert.Null(win.FindName("InviteDocUploadRadio"));
+                    Assert.Null(win.FindName("GeneratedHostDocumentLinkBox"));
+                    Assert.Null(win.FindName("RevokeInvitationButton"));
+                    Assert.Equal("Download DOCM File", win.DownloadInvitationDocumentButton.Content);
+
                     win.NavigateToSection(AdminNavSection.Devices);
                     Assert.Equal(Visibility.Visible, win.DevicesView.Visibility);
                     Assert.NotNull(win.FindName("PendingApprovalsSection"));
@@ -216,7 +241,13 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.True(win.GenerateInvitationButton.IsEnabled);
 
                     win.InviteDocNameBox.Text = "DOCM UI Test";
-                    win.InviteDocContentBox.Text = "# DOCM UI Test\n\nThis document verifies visible build progress.";
+                    var uploadBytes = CreateMinimalDocx("DOCM-UI-TEST-MARKER");
+                    var winType = typeof(MainWindow);
+                    winType.GetField("_inviteDocumentUploadBytes", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                        .SetValue(win, uploadBytes);
+                    winType.GetField("_inviteDocumentUploadName", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                        .SetValue(win, "docm-ui-test.docx");
+                    win.InviteDocUploadPathBox.Text = "C:\\Temp\\docm-ui-test.docx";
                     win.GenerateInvitationButton.RaiseEvent(
                         new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
 
@@ -230,7 +261,7 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Equal(Visibility.Visible, win.DownloadDocmPanel.Visibility);
                     Assert.Equal(Visibility.Visible, win.InviteBuildSuccessText.Visibility);
                     Assert.Contains("Microsoft Word", win.DownloadDocmHostHintText.Text, StringComparison.OrdinalIgnoreCase);
-                    Assert.EndsWith("/document", win.GeneratedHostDocumentLinkBox.Text, StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains("DOCM", win.DownloadDocmMetaText.Text, StringComparison.OrdinalIgnoreCase);
                 }
                 finally
                 {
@@ -285,7 +316,6 @@ public sealed class LeoAccessWpfRedesignTests
                         .SetValue(win, bytes);
                     type.GetField("_inviteDocumentUploadName", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
                         .SetValue(win, "uploaded.docx");
-                    win.InviteDocUploadRadio.IsChecked = true;
                     win.InviteDocUploadPathBox.Text = "C:\\Temp\\uploaded.docx";
                     win.InviteDocUploadStatusText.Text = "Selected uploaded.docx (1 KB). LEO ACCESS will convert it safely.";
 
@@ -346,6 +376,42 @@ public sealed class LeoAccessWpfRedesignTests
         var entry = zip.CreateEntry(name, System.IO.Compression.CompressionLevel.Optimal);
         using var writer = new StreamWriter(entry.Open(), new System.Text.UTF8Encoding(false));
         writer.Write(content);
+    }
+
+    [Fact]
+    [Trait("Category", "MasterSpec")]
+    public void RememberMe_DpapiCredentialVault_AutoPopulates_AndSurvivesSignOut()
+    {
+        var cfgStore = MultiEndpointTestHelpers.CreateIsolatedControllerConfigStore(out var cfgDir);
+        try
+        {
+            const string password = "Remembered#Password#2026!";
+            cfgStore.SaveRememberedCredentials("https://rdp.example.com", "remembered-user@example.com", password);
+
+            var credentialPath = cfgStore.ResolveRememberedCredentialsPath();
+            Assert.True(File.Exists(credentialPath));
+            Assert.DoesNotContain(password, File.ReadAllText(cfgStore.ResolveConfigPath()), StringComparison.Ordinal);
+            Assert.DoesNotContain(password, System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(credentialPath)), StringComparison.Ordinal);
+
+            var loaded = cfgStore.LoadRememberedCredentials();
+            Assert.NotNull(loaded);
+            Assert.Equal("remembered-user@example.com", loaded!.Identifier);
+            Assert.Equal(password, loaded.Password);
+
+            // Signing out revokes the session token but must keep saved credentials while enabled.
+            cfgStore.ClearRememberedSessionToken();
+            Assert.Null(cfgStore.LoadRememberedSession());
+            Assert.NotNull(cfgStore.LoadRememberedCredentials());
+
+            // Explicitly disabling Remember Me clears the vault.
+            cfgStore.ClearRememberedCredentials();
+            Assert.Null(cfgStore.LoadRememberedCredentials());
+            Assert.False(File.Exists(credentialPath));
+        }
+        finally
+        {
+            try { Directory.Delete(cfgDir, recursive: true); } catch { }
+        }
     }
 
     [Fact]

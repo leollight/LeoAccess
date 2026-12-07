@@ -2,10 +2,10 @@
     "selfContained":  true,
     "runtime":  "win-x64",
     "dotnetSdk":  "10.0.404",
-    "version":  "1.0.0",
+    "version":  "1.1.0",
     "buildMode":  "Development",
     "package":  "LeoAccess.Host",
     "isDevelopmentUnsigned":  true,
-    "builtAtUtc":  "2026-12-06T18:24:20.3271036+00:00",
+    "builtAtUtc":  "2026-12-07T07:48:59.0317431+00:00",
     "configuration":  "Release"
 }

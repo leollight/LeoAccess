@@ -195,6 +195,22 @@ public sealed class Stage2DControllerAdminTests
             var viewer = await vm.CreateUserAsync("viewer2d@leoaccess.local", "Standard Controller", AppRoles.Controller, "ViewerPass#2026!");
             await vm.SavePermissionAsync(viewer.Id, pendingDevice.Id, DevicePermissionBundles.ViewAndAudio, allowUnattended: true);
 
+            // Admin permission search and scoping work by email, username, account ID, and Host.
+            vm.PermissionUserSearchText = viewer.Id.ToString();
+            Assert.Contains(vm.PermissionUserChoices, u => u.Id == viewer.Id);
+            vm.PermissionUserSearchText = "viewer2d";
+            Assert.Contains(vm.PermissionUserChoices, u => u.Id == viewer.Id);
+            vm.PermissionDeviceSearchText = "FINANCE";
+            Assert.Contains(vm.PermissionDeviceChoices, d => d.Id == pendingDevice.Id);
+            vm.PermissionUserSearchText = string.Empty;
+            vm.PermissionDeviceSearchText = string.Empty;
+            vm.SetPermissionUserFilter(viewer.Id);
+            Assert.All(vm.PermissionViews, p => Assert.Equal(viewer.Id, p.UserId));
+            vm.SetPermissionHostFilter(pendingDevice.Id);
+            Assert.All(vm.PermissionViews, p => Assert.Equal(pendingDevice.Id, p.DeviceId));
+            vm.SetPermissionUserFilter(null);
+            vm.SetPermissionHostFilter(null);
+
             // 5. Connect session on trusted primary controller, transition Authorised -> RelayConnecting -> Connected, inspect & terminate cleanly
             var (session, _) = await adminClient.ConnectToDeviceAsync(renamed, unattended: true);
             using (var http = new HttpClient { BaseAddress = new Uri(backend.BaseUrl) })
@@ -259,6 +275,8 @@ public sealed class Stage2DControllerAdminTests
                 viewerVm.CreateUserAsync("blocked@leoaccess.local", "Blocked", AppRoles.Controller, "BlockedPass#2026!"));
             await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
                 viewerVm.ApproveDeviceAsync(pendingDevice.Id));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                viewerVm.SavePermissionAsync(viewer.Id, pendingDevice.Id, DevicePermission.ViewScreen, allowUnattended: false));
 
             // 10. Simulate API failure & backend outage -> dashboard surfaces error state cleanly without leaking secrets
             await Assert.ThrowsAsync<InvalidOperationException>(() => vm.RevokeDeviceAsync(Guid.NewGuid()));

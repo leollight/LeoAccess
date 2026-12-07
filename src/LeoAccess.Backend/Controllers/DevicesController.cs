@@ -86,12 +86,10 @@ public sealed class DevicesController : ControllerBase
 
         if (!isAdmin)
         {
-            var permittedDeviceIds = await _db.DevicePermissions
-                .Where(p => p.UserId == callerId && p.Permissions != DevicePermission.None)
-                .Select(p => p.DeviceId)
-                .ToListAsync(cancellationToken);
-
-            query = query.Where(d => d.OwnerUserId == callerId || permittedDeviceIds.Contains(d.Id));
+            // Ordinary accounts can see every approved, non-revoked Host. Access is bounded
+            // by the per-user grant or the default Full Access policy, and finally by the
+            // Host's own consent ceiling.
+            query = query.Where(d => d.IsApproved && !d.IsRevoked);
         }
         else if (ownerUserId.HasValue && ownerUserId.Value != Guid.Empty)
         {
@@ -665,9 +663,11 @@ public sealed class DevicesController : ControllerBase
             var nextUsedCount = expectedUsedCount + 1;
             var maxUses = Math.Max(1, tokenEntity.MaxUses);
             var fullyConsumed = nextUsedCount >= maxUses;
+            // Reusable invitations stay reusable until expiry/revoke/delete, but the summary must
+            // still reflect the most recent enrolment instead of remaining "InstallationStarted".
             var postEnrolState = fullyConsumed
                 ? (tokenEntity.AutoApproveOnEnrol ? InvitationLifecycleState.Consumed : InvitationLifecycleState.EnrolmentPending)
-                : tokenEntity.LifecycleState;
+                : (tokenEntity.AutoApproveOnEnrol ? InvitationLifecycleState.Approved : InvitationLifecycleState.EnrolmentPending);
             DateTimeOffset? nextUsedAt = fullyConsumed ? now : null;
 
             var claimed = await _db.EnrolmentTokens
@@ -732,12 +732,9 @@ public sealed class DevicesController : ControllerBase
                 tokenEntity.UsedByDeviceId = targetDeviceId;
                 tokenEntity.CompletedAt = now;
                 tokenEntity.LifecycleUpdatedAt = now;
-                if (fullyConsumed)
-                {
-                    tokenEntity.LifecycleState = tokenEntity.AutoApproveOnEnrol
-                        ? InvitationLifecycleState.Consumed
-                        : InvitationLifecycleState.EnrolmentPending;
-                }
+                tokenEntity.LifecycleState = fullyConsumed
+                    ? (tokenEntity.AutoApproveOnEnrol ? InvitationLifecycleState.Consumed : InvitationLifecycleState.EnrolmentPending)
+                    : (tokenEntity.AutoApproveOnEnrol ? InvitationLifecycleState.Approved : InvitationLifecycleState.EnrolmentPending);
                 consumedTokenEntity = tokenEntity;
 
                 (device, audits, terminatedSessions, isReEnrol) = await ApplyEnrolmentMutationAsync(
@@ -998,7 +995,14 @@ public sealed class DevicesController : ControllerBase
         var wasApproved = device.IsApproved;
         device.IsApproved = true;
         if (!wasApproved || device.Status is DeviceStatus.PendingApproval or DeviceStatus.Revoked)
-            device.Status = DeviceStatus.Offline;
+        {
+            // A Host that was already heartbeating while awaiting approval should appear Online as
+            // soon as approval completes instead of dropping into the Offline list.
+            var approvedAt = DateTimeOffset.UtcNow;
+            var heartbeatRecent = device.LastSeenAt is DateTimeOffset heartbeat
+                && heartbeat > approvedAt.AddMinutes(-3);
+            device.Status = heartbeatRecent ? DeviceStatus.Online : DeviceStatus.Offline;
+        }
 
         var email = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
         var audit = new AuditEventEntity

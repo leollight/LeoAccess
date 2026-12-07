@@ -35,10 +35,17 @@ public sealed record RememberedSessionRecord(
     string RefreshToken,
     DateTimeOffset SavedAtUtc);
 
+public sealed record RememberedCredentialRecord(
+    string BackendBaseUrl,
+    string Identifier,
+    string Password,
+    DateTimeOffset SavedAtUtc);
+
 public sealed class ControllerConfigStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private static readonly byte[] RememberMeEntropy = Encoding.UTF8.GetBytes("LeoAccess.Controller.RememberMe.v1");
+    private static readonly byte[] RememberedCredentialEntropy = Encoding.UTF8.GetBytes("LeoAccess.Controller.RememberedCredentials.v1");
     private readonly string? _configFilePathOverride;
 
     public ControllerConfigStore()
@@ -65,6 +72,8 @@ public sealed class ControllerConfigStore
     }
 
     public string ResolveRememberedSessionPath() => ResolveConfigPath() + ".session.dat";
+
+    public string ResolveRememberedCredentialsPath() => ResolveConfigPath() + ".credentials.dat";
 
     public static string GetConfigPath()
     {
@@ -127,6 +136,101 @@ public sealed class ControllerConfigStore
             Save(config);
 
         return config;
+    }
+
+    public void SaveRememberedCredentials(string backendBaseUrl, string identifier, string password)
+    {
+        if (string.IsNullOrWhiteSpace(backendBaseUrl)
+            || string.IsNullOrWhiteSpace(identifier)
+            || string.IsNullOrWhiteSpace(password))
+            return;
+
+        var record = new RememberedCredentialRecord(
+            backendBaseUrl.TrimEnd('/'),
+            identifier.Trim(),
+            password,
+            DateTimeOffset.UtcNow);
+        var plainBytes = JsonSerializer.SerializeToUtf8Bytes(record, JsonOptions);
+        try
+        {
+            var protectedBytes = OperatingSystem.IsWindows()
+                ? ProtectedData.Protect(plainBytes, RememberedCredentialEntropy, DataProtectionScope.CurrentUser)
+                : plainBytes;
+            File.WriteAllBytes(ResolveRememberedCredentialsPath(), protectedBytes);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plainBytes);
+        }
+
+        var cfg = Load();
+        cfg.RememberMeEnabled = true;
+        cfg.RememberedEmail = identifier.Trim();
+        Save(cfg);
+    }
+
+    public RememberedCredentialRecord? LoadRememberedCredentials()
+    {
+        var path = ResolveRememberedCredentialsPath();
+        if (!File.Exists(path))
+            return null;
+
+        byte[]? plainBytes = null;
+        try
+        {
+            var storedBytes = File.ReadAllBytes(path);
+            plainBytes = OperatingSystem.IsWindows()
+                ? ProtectedData.Unprotect(storedBytes, RememberedCredentialEntropy, DataProtectionScope.CurrentUser)
+                : storedBytes;
+            var record = JsonSerializer.Deserialize<RememberedCredentialRecord>(plainBytes, JsonOptions);
+            if (record is null || string.IsNullOrWhiteSpace(record.Identifier) || string.IsNullOrWhiteSpace(record.Password))
+                return null;
+            return record;
+        }
+        catch
+        {
+            try { File.Delete(path); } catch { }
+            return null;
+        }
+        finally
+        {
+            if (plainBytes is not null)
+                CryptographicOperations.ZeroMemory(plainBytes);
+        }
+    }
+
+    public void ClearRememberedCredentials()
+    {
+        try
+        {
+            var path = ResolveRememberedCredentialsPath();
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch { }
+
+        try
+        {
+            var cfg = Load();
+            if (cfg.RememberMeEnabled)
+            {
+                cfg.RememberMeEnabled = false;
+                cfg.RememberedEmail = string.Empty;
+                Save(cfg);
+            }
+        }
+        catch { }
+    }
+
+    public void ClearRememberedSessionToken()
+    {
+        try
+        {
+            var path = ResolveRememberedSessionPath();
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch { }
     }
 
     /// <summary>
@@ -194,30 +298,8 @@ public sealed class ControllerConfigStore
 
     public void ClearRememberedSession()
     {
-        try
-        {
-            var path = ResolveRememberedSessionPath();
-            if (File.Exists(path))
-                File.Delete(path);
-        }
-        catch
-        {
-            // Ignore cleanup failure.
-        }
-
-        try
-        {
-            var cfg = Load();
-            if (cfg.RememberMeEnabled)
-            {
-                cfg.RememberMeEnabled = false;
-                Save(cfg);
-            }
-        }
-        catch
-        {
-            // Ignore config cleanup failure.
-        }
+        ClearRememberedSessionToken();
+        ClearRememberedCredentials();
     }
 
     private static bool EnsureControllerIdentityInitialized(string configFilePath, ControllerConfiguration config)

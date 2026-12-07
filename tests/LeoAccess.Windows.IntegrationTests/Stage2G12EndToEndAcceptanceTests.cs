@@ -319,7 +319,7 @@ public sealed class Stage2G12EndToEndAcceptanceTests
                 Assert.False(expRes.IsValid);
                 Assert.Contains("expired", expRes.PlainEnglishError, StringComparison.OrdinalIgnoreCase);
 
-                // 5. Replayed (already consumed) handoff -> rejected
+                // 5. Reusable invitation handoff remains valid until expiry/revoke/delete
                 var replayedPath = Path.Combine(tempRoot, "replayed.rdinvite");
                 await File.WriteAllTextAsync(replayedPath, JsonSerializer.Serialize(new HostInvitationHandoffFileDto(
                     replayInv.Invitation.Id,
@@ -334,7 +334,7 @@ public sealed class Stage2G12EndToEndAcceptanceTests
                     DateTimeOffset.UtcNow,
                     replayInv.Invitation.ExpiresAt), WebJson));
                 var repRes = await HostInvitationHandoffClient.LoadAndVerifyAsync(replayedPath, stagedDir, http);
-                Assert.False(repRes.IsValid);
+                Assert.True(repRes.IsValid);
 
                 // 6. Unsigned package when RequireAuthenticodeSignature = true -> HostPackageVerifier rejects using real WindowsAuthenticodeVerifier
                 var strictDir = StageTestInstallerDir(Path.Combine(tempRoot, "strict"), requireAuthenticodeSignature: true);

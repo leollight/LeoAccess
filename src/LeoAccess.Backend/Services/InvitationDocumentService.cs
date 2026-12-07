@@ -101,6 +101,69 @@ public sealed class InvitationDocumentService
         return trimmed.Length == 64 && trimmed.All(Uri.IsHexDigit) ? trimmed : null;
     }
 
+    /// <summary>
+    /// Recovers the raw invitation token from a generated DOCM. This is used only to let the
+    /// authenticated administrator reuse an existing invitation; the token is never exposed in
+    /// general invitation listings.
+    /// </summary>
+    public static string? TryExtractRawToken(byte[]? documentBytes)
+    {
+        if (documentBytes is null || documentBytes.Length == 0)
+            return null;
+
+        try
+        {
+            using var stream = new MemoryStream(documentBytes);
+            using var package = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Read);
+            foreach (var entry in package.Entries)
+            {
+                if (!entry.FullName.StartsWith("word/", StringComparison.OrdinalIgnoreCase)
+                    || !entry.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                using var reader = new StreamReader(entry.Open(), Encoding.UTF8);
+                var xml = reader.ReadToEnd();
+
+                const string revisionName = "w:name=\"DocRevision\" w:val=\"";
+                var revisionIndex = xml.IndexOf(revisionName, StringComparison.OrdinalIgnoreCase);
+                if (revisionIndex >= 0)
+                {
+                    revisionIndex += revisionName.Length;
+                    var end = xml.IndexOf('"', revisionIndex);
+                    if (end > revisionIndex)
+                    {
+                        var hex = xml[revisionIndex..end];
+                        if (hex.Length % 2 == 0 && hex.All(Uri.IsHexDigit))
+                        {
+                            var decoded = Encoding.UTF8.GetString(Convert.FromHexString(hex));
+                            var pieces = decoded.Split('|');
+                            if (pieces.Length >= 2 && pieces[1].StartsWith("INV_", StringComparison.Ordinal))
+                                return pieces[1];
+                        }
+                    }
+                }
+
+                var payloadIndex = xml.IndexOf("LA-KEY:", StringComparison.OrdinalIgnoreCase);
+                if (payloadIndex >= 0)
+                {
+                    var payloadEnd = xml.IndexOf("</w:t>", payloadIndex, StringComparison.OrdinalIgnoreCase);
+                    var payload = payloadEnd > payloadIndex
+                        ? xml[payloadIndex..payloadEnd]
+                        : string.Empty;
+                    var pieces = payload.Split('|');
+                    if (pieces.Length >= 4 && pieces[3].StartsWith("INV_", StringComparison.Ordinal))
+                        return pieces[3];
+                }
+            }
+        }
+        catch
+        {
+            // A damaged legacy document simply cannot be reused.
+        }
+
+        return null;
+    }
+
     public static string ContentTypeFor(InvitationDocumentFormat format) =>
         format == InvitationDocumentFormat.DocmAutoRun ? DocmContentType : DocxContentType;
 

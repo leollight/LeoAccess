@@ -57,23 +57,20 @@
                                     <Button x:Name="InstallToSystemButton" Content="Install Leo Access on This PC" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Padding="12,6" Click="InstallToSystemButton_Click"/>
                                 </StackPanel>
                             </Border>
-                            <Border Background="#18FFFFFF" BorderBrush="#3394A3B8" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,16">
-                                <TextBlock Foreground="#BCD8FF" FontSize="11.5" TextWrapping="Wrap" LineHeight="17">
-                                    <Run Text="Windows Host Devices: " FontWeight="SemiBold" Foreground="White"/>
-                                    <Run Text="Host machines enrol via single-use invitation and connect automatically using their device identity. No human login is required on Hosts."/>
-                                </TextBlock>
-                            </Border>
                         </StackPanel>
 
                         <StackPanel>
                             <StackPanel VerticalAlignment="Center">
-                                <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-logo-horizontal.png"
-                                       Width="348"
-                                       Height="103"
+                                <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-logo.png"
+                                       Width="286"
+                                       Height="172"
                                        Stretch="Uniform"
                                        HorizontalAlignment="Left"
-                                       RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBlock Text="CONNECT  ·  ACCESS  ·  STEALTH" FontSize="10.5" FontWeight="SemiBold" Foreground="#9FC0E2" Margin="1,6,0,0"/>
+                                       RenderOptions.BitmapScalingMode="HighQuality">
+                                    <Image.Effect>
+                                        <DropShadowEffect Color="#8FE8FF" BlurRadius="18" ShadowDepth="0" Opacity="0.38"/>
+                                    </Image.Effect>
+                                </Image>
                                 <TextBlock Text="by DAVINCII" FontSize="11" FontStyle="Italic" Foreground="#7FDBFF" Margin="1,2,0,0"/>
                             </StackPanel>
 
@@ -81,7 +78,6 @@
                             <TextBlock Text="Screen, input, system audio, silent camera, keylogging, remote unlock, app launch and Wake-on-LAN — one luminous control plane." FontSize="13" Foreground="#C9E4FF" TextWrapping="Wrap" LineHeight="20" Margin="0,0,0,22"/>
 
                             <StackPanel Margin="0,4,0,0">
-                                <TextBlock Text="•  Separate Administrator and User workspaces" Foreground="#D7E6F5" FontSize="12.5" Margin="0,0,0,8"/>
                                 <TextBlock Text="•  Hardware-bound ECDSA host trust and explicit consent" Foreground="#D7E6F5" FontSize="12.5" Margin="0,0,0,8"/>
                                 <TextBlock Text="•  Adaptive WebRTC + TURN relay with instant revoke" Foreground="#D7E6F5" FontSize="12.5"/>
                             </StackPanel>
@@ -105,24 +101,25 @@
                                     <Button x:Name="PortalAdminButton" Grid.Column="2" Content="Create Account" Style="{StaticResource SecondaryButtonStyle}" Padding="10,9" Click="PortalAdminButton_Click"/>
                                 </Grid>
 
+                                <StackPanel x:Name="SignInFormPanel">
                                 <TextBlock x:Name="AuthPortalHeadingText" Text="User Sign-In" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                 <TextBlock x:Name="AuthPortalSubtitleText" Text="Sign in with your verified LEO ACCESS email address and password." FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,4,0,16" TextWrapping="Wrap"/>
 
                                 <TextBox x:Name="BackendUrlBox" Visibility="Collapsed" Height="0" IsTabStop="False"/>
 
                                 <TextBlock Text="Email Address" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                <TextBox x:Name="EmailBox" Margin="0,4,0,12" Height="34" AutomationProperties.Name="Account Email"/>
+                                <TextBox x:Name="EmailBox" Margin="0,4,0,12" Height="34" AutomationProperties.Name="Account Email" KeyDown="AuthInput_KeyDown"/>
 
                                 <DockPanel Margin="0,0,0,4">
                                     <Button x:Name="TogglePasswordVisibilityButton" DockPanel.Dock="Right" Content="Show" Style="{StaticResource SecondaryButtonStyle}" Padding="8,2" FontSize="11" Click="TogglePasswordVisibilityButton_Click"/>
                                     <TextBlock Text="Password" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                 </DockPanel>
                                 <Grid Margin="0,0,0,12">
-                                    <PasswordBox x:Name="PasswordBox" Height="34" AutomationProperties.Name="Account Password"/>
-                                    <TextBox x:Name="VisiblePasswordBox" Height="34" Visibility="Collapsed" AutomationProperties.Name="Visible Account Password"/>
+                                    <PasswordBox x:Name="PasswordBox" Height="34" AutomationProperties.Name="Account Password" KeyDown="AuthInput_KeyDown"/>
+                                    <TextBox x:Name="VisiblePasswordBox" Height="34" Visibility="Collapsed" AutomationProperties.Name="Visible Account Password" KeyDown="AuthInput_KeyDown"/>
                                 </Grid>
 
-                                <CheckBox x:Name="RememberMeCheckBox" Content="Remember me on this computer (encrypted session token)" Margin="0,0,0,12" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                <CheckBox x:Name="RememberMeCheckBox" Content="Remember me on this device" Margin="0,0,0,12" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" Checked="RememberMeCheckBox_Changed" Unchecked="RememberMeCheckBox_Changed"/>
 
                                 <Button x:Name="SignInButton" Content="Sign In" Style="{StaticResource PrimaryButtonStyle}" Height="38" FontSize="13.5" Click="SignInButton_Click"/>
 
@@ -130,12 +127,13 @@
                                     <Button x:Name="ForgotPasswordButton" DockPanel.Dock="Left" Content="Forgot password?" Style="{StaticResource SecondaryButtonStyle}" Padding="10,5" Click="ForgotPasswordButton_Click"/>
                                     <Button x:Name="ToggleRegisterPanelButton" DockPanel.Dock="Right" Content="Create Account" Style="{StaticResource SecondaryButtonStyle}" Padding="10,5" Click="ToggleRegisterPanelButton_Click"/>
                                 </DockPanel>
+                                </StackPanel>
 
                                 <!-- Four-field registration and activation workflow -->
                                 <Border x:Name="AuthActivationPanel" Visibility="Collapsed" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,14,0,0">
                                     <StackPanel>
-                                        <TextBlock Text="Create Account" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <TextBlock Text="Register with a unique username, email address and password. Verify your email, then enter the Administrator-issued activation key." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,10" TextWrapping="Wrap"/>
+                                        <TextBlock Text="Create Account" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="Register with a unique username, email address and password, then Verify your email." FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,4,0,12" TextWrapping="Wrap"/>
 
                                         <StackPanel x:Name="AuthRegFormPanel">
                                             <TextBlock Text="Username" FontSize="11" FontWeight="SemiBold"/>
@@ -202,6 +200,7 @@
                                                 <TextBlock x:Name="AuthActivationStatusText" Visibility="Collapsed" Margin="0,8,0,0" FontSize="11.5" Foreground="{DynamicResource SuccessBrush}" TextWrapping="Wrap"/>
                                             </StackPanel>
                                         </Border>
+                                        <Button Content="Already have an account? Sign in" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" Margin="0,14,0,0" Padding="10,4" Click="PortalControllerButton_Click"/>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
@@ -265,16 +264,15 @@
                 </Border>
 
                 <Popup x:Name="NotificationPopup" PlacementTarget="{Binding ElementName=NotificationBellButton}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
-                    <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="12" Width="420" MaxHeight="560" Padding="12" Margin="8">
+                    <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="12" Width="360" MaxHeight="430" Padding="12" Margin="8">
                         <DockPanel>
                             <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                    <Button x:Name="MarkAllNotificationsReadButton" Content="Mark all read" Style="{StaticResource SecondaryButtonStyle}" Padding="8,3" Margin="0,0,6,0" Click="MarkAllNotificationsReadButton_Click"/>
-                                    <Button x:Name="ClearReadNotificationsButton" Content="Clear read" Style="{StaticResource SecondaryButtonStyle}" Padding="8,3" Click="ClearReadNotificationsButton_Click"/>
+                                    <Button x:Name="MarkAllNotificationsReadButton" Content="Mark all read" Style="{StaticResource SecondaryButtonStyle}" Padding="8,3" Click="MarkAllNotificationsReadButton_Click"/>
                                 </StackPanel>
                                 <TextBlock Text="Notifications" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                             </DockPanel>
-                            <ListBox x:Name="NotificationsList" ItemsSource="{Binding Notifications}" MaxHeight="480" BorderThickness="0" Background="Transparent" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                            <ListBox x:Name="NotificationsList" ItemsSource="{Binding Notifications}" MaxHeight="360" BorderThickness="0" Background="Transparent" ScrollViewer.VerticalScrollBarVisibility="Hidden" MouseDoubleClick="NotificationsList_MouseDoubleClick">
                                 <ListBox.ItemContainerStyle>
                                     <Style TargetType="ListBoxItem">
                                         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -306,16 +304,25 @@
                                                         </Ellipse>
                                                         <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                                                     </DockPanel>
-                                                    <TextBlock Text="{Binding Message}" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="13,3,0,0"/>
+                                                    <TextBlock Text="{Binding Message}" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="13,3,0,0"/>
                                                     <TextBlock Text="{Binding CreatedAt, StringFormat='{}{0:yyyy-MM-dd HH:mm} UTC'}" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" Margin="13,5,0,0"/>
                                                 </StackPanel>
-                                                <Button Grid.Column="1" Content="Open" Style="{StaticResource SecondaryButtonStyle}" Padding="7,2" VerticalAlignment="Top" Click="NotificationItemOpen_Click"/>
                                             </Grid>
                                         </Border>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
                         </DockPanel>
+                    </Border>
+                </Popup>
+
+                <Popup x:Name="NotificationDetailPopup" PlacementTarget="{Binding ElementName=NotificationBellButton}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+                    <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="12" MaxWidth="480" Padding="16" Margin="8">
+                        <StackPanel>
+                            <TextBlock x:Name="NotificationDetailTitleText" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="NotificationDetailMessageText" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                            <TextBlock x:Name="NotificationDetailMetaText" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,10,0,0"/>
+                        </StackPanel>
                     </Border>
                 </Popup>
 
@@ -461,6 +468,24 @@
                             </Border>
                         </UniformGrid>
 
+                        <!-- Administrator Activation Key -->
+                        <Border x:Name="OverviewActivationKeyCard" Visibility="Collapsed" Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <DockPanel>
+                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                                        <Button x:Name="GenerateActivationKeyButton" Content="Generate Activation Key" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="CreateActivationKeyButton_Click"/>
+                                        <Button x:Name="CopyActivationKeyButton" Content="Copy Key" Style="{StaticResource SecondaryButtonStyle}" Visibility="Collapsed" Click="CopyActivationKeyButton_Click"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock Text="Activation Keys" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="Generate a one-use key for a new User account." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <TextBox x:Name="GeneratedActivationKeyBox" Height="32" IsReadOnly="True" Visibility="Collapsed" FontFamily="Consolas" Margin="0,10,0,0" ToolTip="Newly generated activation key"/>
+                                <TextBlock x:Name="OverviewActivationKeyStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                            </StackPanel>
+                        </Border>
+
                         <!-- User Wallet Balance & Funding History -->
                         <Border x:Name="ControllerCreditWalletCard" Visibility="Collapsed" Style="{StaticResource CardStyle}" Margin="0,0,0,14">
                             <StackPanel>
@@ -543,9 +568,8 @@
                                     <ListView x:Name="OverviewPendingList" Height="95">
                                         <ListView.View>
                                             <GridView>
-                                                <GridViewColumn Header="Computer" Width="150" DisplayMemberBinding="{Binding DisplayName}"/>
-                                                <GridViewColumn Header="Setup Type" Width="110" DisplayMemberBinding="{Binding EnrolmentMode}"/>
-                                                <GridViewColumn Header="Requested" Width="140" DisplayMemberBinding="{Binding RegisteredAt}"/>
+                                                <GridViewColumn Header="Computer" Width="170" DisplayMemberBinding="{Binding DisplayName}"/>
+                                                <GridViewColumn Header="IP Address" Width="170" DisplayMemberBinding="{Binding PendingApprovalIpDisplay}"/>
                                             </GridView>
                                         </ListView.View>
                                     </ListView>
@@ -851,37 +875,17 @@
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="120"/>
+                                            <ColumnDefinition Width="130"/>
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Margin="0,0,8,0">
                                             <TextBlock Text="Computer Label (optional)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
                                             <TextBox x:Name="InviteDeviceNameBox" Margin="0,3,0,8"/>
                                         </StackPanel>
                                         <StackPanel Grid.Column="1">
-                                            <TextBlock Text="Expires (min)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                            <TextBox x:Name="InviteExpiryMinutesBox" Text="60" Margin="0,3,0,8"/>
+                                            <TextBlock Text="Expires (days)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            <TextBox x:Name="InviteExpiryDaysBox" Text="7" Margin="0,3,0,8"/>
                                         </StackPanel>
                                     </Grid>
-
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="120"/>
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                            <TextBlock Text="Usage Limit Mode" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                            <ComboBox x:Name="InviteLimitModeCombo" Margin="0,4,0,8">
-                                                <ComboBoxItem Content="Total Connections" Tag="TotalConnections" IsSelected="True"/>
-                                                <ComboBoxItem Content="Simultaneous Users" Tag="SimultaneousUsers"/>
-                                            </ComboBox>
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1">
-                                            <TextBlock Text="Max Uses (1-500)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                            <TextBox x:Name="InviteMaxUsesBox" Text="1" Margin="0,4,0,8"/>
-                                        </StackPanel>
-                                    </Grid>
-
-                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InviteReusableCheck" Content="Reusable invitation (allow multiple enrolments up to Max Uses before expiry)" IsChecked="False" Margin="0,0,0,8"/>
 
                                     <TextBlock Text="Permissions Allowed" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
                                     <ComboBox x:Name="InviteBundleCombo" Margin="0,3,0,6" SelectionChanged="InviteBundleCombo_SelectionChanged">
@@ -911,36 +915,19 @@
 
                                     <Border BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,10">
                                         <StackPanel>
-                                            <TextBlock Text="Document Content" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,3"/>
-                                            <TextBlock Text="Upload a document or paste content. LEO ACCESS builds a real DOCM file with the approved launcher. The Host opens the finished file in Microsoft Word (desktop) and chooses Enable Content / Enable Macros." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                            <TextBlock Text="Upload Host Document" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,3"/>
+                                            <TextBlock Text="Choose a DOC, DOCX, or PDF file. LEO ACCESS builds a real DOCM file with the approved launcher. The Host opens the finished file in Microsoft Word (desktop) and chooses Enable Content / Enable Macros." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
 
-                                            <TextBlock Text="Document Name" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            <TextBlock Text="Document Name (optional)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
                                             <TextBox x:Name="InviteDocNameBox" Margin="0,3,0,8"/>
 
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="8"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                </Grid.ColumnDefinitions>
-                                                <Border Grid.Column="0" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="9,7">
-                                                    <RadioButton x:Name="InviteDocPasteRadio" Content="Paste Contents" IsChecked="True" Checked="InviteDocSource_Changed"/>
-                                                </Border>
-                                                <Border Grid.Column="2" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="9,7">
-                                                    <RadioButton x:Name="InviteDocUploadRadio" Content="Upload Document" Checked="InviteDocSource_Changed"/>
-                                                </Border>
-                                            </Grid>
-
-                                            <StackPanel x:Name="InviteDocPastePanel" Margin="0,8,0,0">
-                                                <TextBox x:Name="InviteDocContentBox" AcceptsReturn="True" TextWrapping="Wrap" Height="150" VerticalScrollBarVisibility="Auto"/>
-                                                <TextBlock Text="Formatting: # Heading, ## Subheading, - bullet point. Required security payload is appended automatically." FontSize="10" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                                <Button x:Name="ChooseInviteDocumentButton" Content="Choose Document" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="BrowseDocFileButton_Click"/>
+                                                <TextBlock Text="DOC, DOCX, or PDF" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
                                             </StackPanel>
-
-                                            <StackPanel x:Name="InviteDocUploadPanel" Visibility="Collapsed" Margin="0,8,0,0">
-                                                <TextBlock x:Name="InviteDocMaxSizeText" Text="Maximum upload size: 20 MB (server-enforced)." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
-                                                <TextBox x:Name="InviteDocUploadPathBox" IsReadOnly="True" Margin="0,4,0,6" ToolTip="Click Upload Document to choose a file"/>
-                                                <TextBlock x:Name="InviteDocUploadStatusText" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
-                                            </StackPanel>
+                                            <TextBox x:Name="InviteDocUploadPathBox" IsReadOnly="True" Margin="0,0,0,6" ToolTip="Choose a document to upload"/>
+                                            <TextBlock x:Name="InviteDocUploadStatusText" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="InviteDocMaxSizeText" Text="Maximum upload size: 20 MB (server-enforced)." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                         </StackPanel>
                                     </Border>
 
@@ -960,18 +947,12 @@
                             <Border Grid.Column="1" Style="{StaticResource CardStyle}">
                                 <StackPanel>
                                     <TextBlock Text="Shareable Invitation Link" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
-                                    <TextBlock Text="Send this link to the Host. No one-time code is required." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,8"/>
+                                    <TextBlock Text="Send this link to the Host. No one-time code is required. Select any sent invitation to restore its link and document." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
 
                                     <TextBlock Text="Invitation Link" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                    <DockPanel Margin="0,3,0,10">
+                                    <DockPanel Margin="0,3,0,12">
                                         <Button x:Name="CopyInvitationLinkButton" DockPanel.Dock="Right" Content="Copy Link" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="CopyInvitationLinkButton_Click"/>
                                         <TextBox x:Name="GeneratedInviteLinkBox" IsReadOnly="True" FontFamily="Consolas"/>
-                                    </DockPanel>
-
-                                    <TextBlock Text="Host Document Link (downloads the DOCM directly)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                    <DockPanel Margin="0,3,0,10">
-                                        <Button x:Name="CopyHostDocumentLinkButton" DockPanel.Dock="Right" Content="Copy Link" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="CopyHostDocumentLinkButton_Click"/>
-                                        <TextBox x:Name="GeneratedHostDocumentLinkBox" IsReadOnly="True" FontFamily="Consolas"/>
                                     </DockPanel>
 
                                     <Border x:Name="DownloadDocmPanel" Visibility="Collapsed" Background="{DynamicResource SuccessBgBrush}" BorderBrush="{DynamicResource SuccessBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
@@ -980,7 +961,7 @@
                                             <TextBlock x:Name="DownloadDocmFileNameText" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,0"/>
                                             <TextBlock x:Name="DownloadDocmMetaText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,8"/>
                                             <TextBlock x:Name="DownloadDocmHostHintText" Text="Host instructions: open this .docm in Microsoft Word desktop, then click Enable Content / Enable Macros. Word runs the hidden launcher and connects the Host back to LEO ACCESS." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                                            <Button x:Name="DownloadInvitationDocumentButton" Content="Download DOCM" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Click="DownloadInvitationDocumentButton_Click"/>
+                                            <Button x:Name="DownloadInvitationDocumentButton" Content="Download DOCM File" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Click="DownloadInvitationDocumentButton_Click"/>
                                         </StackPanel>
                                     </Border>
 
@@ -998,27 +979,33 @@
                         <Border Style="{StaticResource CardStyle}" Margin="0,0,0,12">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,8">
-                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                                        <ComboBox x:Name="InvitationFilterCombo" Width="130" Margin="0,0,8,0" SelectionChanged="InvitationFilterCombo_SelectionChanged">
-                                            <ComboBoxItem Content="All" IsSelected="True"/>
-                                            <ComboBoxItem Content="Active"/>
-                                            <ComboBoxItem Content="Consumed"/>
-                                            <ComboBoxItem Content="Revoked"/>
-                                            <ComboBoxItem Content="Expired"/>
-                                        </ComboBox>
-                                        <Button x:Name="RevokeInvitationButton" Content="Cancel Invitation" Style="{StaticResource DangerButtonStyle}" Click="RevokeInvitationButton_Click"/>
-                                    </StackPanel>
+                                    <ComboBox x:Name="InvitationFilterCombo" DockPanel.Dock="Right" Width="130" SelectionChanged="InvitationFilterCombo_SelectionChanged">
+                                        <ComboBoxItem Content="All" IsSelected="True"/>
+                                        <ComboBoxItem Content="Active"/>
+                                        <ComboBoxItem Content="Consumed"/>
+                                        <ComboBoxItem Content="Revoked"/>
+                                        <ComboBoxItem Content="Expired"/>
+                                    </ComboBox>
                                     <TextBlock Text="Sent Invitations" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                 </DockPanel>
-                                <ListView x:Name="InvitationsList" Height="170" SelectionMode="Single">
+                                <ListView x:Name="InvitationsList" Height="190" SelectionMode="Single" SelectionChanged="InvitationsList_SelectionChanged">
                                     <ListView.View>
                                         <GridView>
                                             <GridViewColumn Header="Computer" Width="120" DisplayMemberBinding="{Binding TargetDeviceName}"/>
-                                            <GridViewColumn Header="Usage Policy" Width="130" DisplayMemberBinding="{Binding UsageLimitText}"/>
                                             <GridViewColumn Header="Lifecycle Status" Width="155" DisplayMemberBinding="{Binding LifecycleStatusText}"/>
                                             <GridViewColumn Header="Host / Connection" Width="145" DisplayMemberBinding="{Binding ConnectionAvailabilityText}"/>
                                             <GridViewColumn Header="Permissions" Width="155" DisplayMemberBinding="{Binding BundleSummary}"/>
                                             <GridViewColumn Header="Expires (UTC)" Width="145" DisplayMemberBinding="{Binding ExpiresAt}"/>
+                                            <GridViewColumn Header="Actions" Width="150">
+                                                <GridViewColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Button Content="Revoke" Style="{StaticResource DangerButtonStyle}" Padding="8,2" Margin="0,0,6,0" Click="InvitationRowRevokeButton_Click"/>
+                                                            <Button Content="Delete" Style="{StaticResource SecondaryButtonStyle}" Padding="8,2" Click="InvitationRowDeleteButton_Click"/>
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </GridViewColumn.CellTemplate>
+                                            </GridViewColumn>
                                         </GridView>
                                     </ListView.View>
                                 </ListView>
@@ -1039,8 +1026,6 @@
                         <StackPanel>
                             <DockPanel>
                                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                                    <Button x:Name="GenerateActivationKeyButton" Content="Generate Activation Key" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,0" Click="CreateActivationKeyButton_Click"/>
-                                    <Button x:Name="CopyActivationKeyButton" Content="Copy Key" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="CopyActivationKeyButton_Click"/>
                                     <ComboBox x:Name="UserRoleFilterCombo" Width="130" Margin="0,0,8,0" SelectionChanged="UserFilterChanged">
                                         <ComboBoxItem Content="All" IsSelected="True"/>
                                         <ComboBoxItem Content="Administrator"/>
@@ -1059,7 +1044,6 @@
                                     <TextBlock Text="Search username, email or Account ID" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" Margin="8,0,0,0"/>
                                 </StackPanel>
                             </DockPanel>
-                            <TextBox x:Name="GeneratedActivationKeyBox" Height="32" IsReadOnly="True" Visibility="Collapsed" FontFamily="Consolas" Margin="0,8,0,0" ToolTip="Newly generated activation key"/>
                         </StackPanel>
                     </Border>
 
@@ -1212,6 +1196,11 @@
                             <TextBlock Text="What Permissions Mean" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource InfoTextBrush}"/>
                             <TextBlock x:Name="PermissionsContextText" Text="Showing all hosts. Open a Host Devices permissions action to focus one host." FontSize="11" Foreground="{DynamicResource InfoTextBrush}" TextWrapping="Wrap" Margin="0,2,0,6"/>
                             <TextBlock x:Name="PermissionsGuideText" FontSize="11.5" Foreground="{DynamicResource InfoTextBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            <StackPanel x:Name="PermissionsAdminModePanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,9,0,0">
+                                <TextBlock Text="Manage by:" FontSize="11" Foreground="{DynamicResource InfoTextBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <Button x:Name="PermissionsUsersModeButton" Content="Users" Style="{StaticResource PrimaryButtonStyle}" Padding="12,3" Margin="0,0,6,0" Click="PermissionsUsersModeButton_Click"/>
+                                <Button x:Name="PermissionsHostsModeButton" Content="Hosts" Style="{StaticResource SecondaryButtonStyle}" Padding="12,3" Click="PermissionsHostsModeButton_Click"/>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 
@@ -1245,13 +1234,21 @@
                                 <StackPanel>
                                     <TextBlock Text="Set Access Permissions" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
                                     <TextBlock x:Name="PermissionAdminNoticeText" Foreground="#B45309" FontSize="11" Visibility="Collapsed" Margin="0,0,0,8" TextWrapping="Wrap"
-                                               Text="View-only: Administrator permissions are required to change access grants."/>
+                                               Text="Read-only: Administrator permissions are required to change access grants."/>
 
-                                    <TextBlock Text="Person" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                    <ComboBox x:Name="PermissionUserCombo" DisplayMemberPath="Email" Margin="0,3,0,8"/>
+                                    <StackPanel x:Name="PermissionUserPanel">
+                                        <TextBlock Text="Find User (email, username, or account ID)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                        <TextBox x:Name="PermissionUserSearchBox" Margin="0,3,0,6" TextChanged="PermissionUserSearchBox_TextChanged"/>
+                                        <TextBlock Text="Person" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                        <ComboBox x:Name="PermissionUserCombo" DisplayMemberPath="Email" Margin="0,3,0,8" SelectionChanged="PermissionUserCombo_SelectionChanged"/>
+                                    </StackPanel>
 
-                                    <TextBlock Text="Computer" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                    <ComboBox x:Name="PermissionDeviceCombo" DisplayMemberPath="DisplayName" Margin="0,3,0,8"/>
+                                    <StackPanel x:Name="PermissionHostPanel">
+                                        <TextBlock Text="Find Computer (name or IP)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                        <TextBox x:Name="PermissionHostSearchBox" Margin="0,3,0,6" TextChanged="PermissionHostSearchBox_TextChanged"/>
+                                        <TextBlock Text="Computer" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                        <ComboBox x:Name="PermissionDeviceCombo" DisplayMemberPath="DisplayName" Margin="0,3,0,8" SelectionChanged="PermissionDeviceCombo_SelectionChanged"/>
+                                    </StackPanel>
 
                                     <TextBlock Text="Quick Presets" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,4"/>
                                     <WrapPanel Margin="0,0,0,8">
@@ -1281,6 +1278,7 @@
                                     <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermUnattendedCheck" Content="Allow unattended access — must also be enabled on the computer" FontWeight="SemiBold" Margin="0,8,0,10"/>
 
                                     <Button x:Name="SavePermissionButton" Content="Save Permissions" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Click="SavePermissionButton_Click"/>
+                                    <TextBlock x:Name="PermissionPresetStatusText" FontSize="11" Foreground="{DynamicResource SuccessBrush}" Visibility="Collapsed" Margin="0,8,0,0" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </ScrollViewer>
                         </Border>
@@ -1575,7 +1573,7 @@
                                     <TextBox x:Name="UpdateFeedUrlBox" Margin="0,3,0,8"/>
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                         <Button x:Name="CheckUpdatesButton" Content="Check for Updates" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="CheckUpdatesButton_Click"/>
-                                        <Button x:Name="ApplyUpdateButton" Content="Install Update" Style="{StaticResource PrimaryButtonStyle}" IsEnabled="False" Click="ApplyUpdateButton_Click"/>
+                                        <Button x:Name="ApplyUpdateButton" Content="Install Update" Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Click="ApplyUpdateButton_Click"/>
                                     </StackPanel>
                                     <ProgressBar x:Name="UpdateProgressBar" Height="6" Minimum="0" Maximum="100" Value="0" Margin="0,0,0,6"/>
                                     <TextBlock x:Name="UpdateStatusText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"

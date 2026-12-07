@@ -372,8 +372,8 @@ public sealed class MasterSpecVerificationTests
         Assert.Equal(HttpStatusCode.Created, reusableRes.StatusCode);
         var reusable = (await reusableRes.Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
         Assert.True(reusable.Invitation.IsReusable);
-        Assert.Equal(InvitationLimitMode.SimultaneousUsers, reusable.Invitation.LimitMode);
-        Assert.Equal(2, reusable.Invitation.MaxUses);
+        Assert.Equal(InvitationLimitMode.TotalConnections, reusable.Invitation.LimitMode);
+        Assert.True(reusable.Invitation.MaxUses > 2);
 
         // Enrol 1st Host -> succeeds and remains active for 2nd use
         var host1 = await EnrolHostWithInvitationAsync(anon, reusable.RawToken, "LAB-PC-1", "HW-LAB-1");
@@ -475,14 +475,19 @@ public sealed class MasterSpecVerificationTests
         Assert.Equal(HttpStatusCode.OK, (await c1.PostAsJsonAsync($"/api/devices/{host1.Id}/suspend", new { reason = "Maintenance" }, WebJson)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await c1.PostAsync($"/api/devices/{host1.Id}/unsuspend", null)).StatusCode);
 
-        // Controller 1 updates permissions WITHIN consent ceiling (ClipboardAccess) -> OK; attempting FileTransfer BEYOND Host consent -> 403!
-        var permOk = await c1.PutAsJsonAsync("/api/permissions", new UpsertPermissionDto(
+        // Permission edits are Administrator-only; ordinary users get a read-only permission view.
+        var permForbidden = await c1.PutAsJsonAsync("/api/permissions", new UpsertPermissionDto(
             c1Login.UserId, host1.Id, DevicePermissionBundles.StandardRemoteControl | DevicePermission.ClipboardAccess, true), WebJson);
-        Assert.Equal(HttpStatusCode.OK, permOk.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, permForbidden.StatusCode);
 
         var permBlocked = await c1.PutAsJsonAsync("/api/permissions", new UpsertPermissionDto(
             c1Login.UserId, host1.Id, DevicePermissionBundles.StandardRemoteControl | DevicePermission.FileTransfer, true), WebJson);
         Assert.Equal(HttpStatusCode.Forbidden, permBlocked.StatusCode);
+
+        // Administrator can still narrow the grant within the Host's consent ceiling.
+        var adminPerm = await admin.PutAsJsonAsync("/api/permissions", new UpsertPermissionDto(
+            c1Login.UserId, host1.Id, DevicePermissionBundles.StandardRemoteControl | DevicePermission.ClipboardAccess, true), WebJson);
+        Assert.Equal(HttpStatusCode.OK, adminPerm.StatusCode);
 
         // Controller 2 CANNOT touch Controller 1's Host -> 403 Forbidden
         Assert.Equal(HttpStatusCode.Forbidden, (await c2.PostAsync($"/api/devices/{host1.Id}/approve", null)).StatusCode);

@@ -291,7 +291,9 @@ public static class EmailTemplateCatalog
             ["confirm_link"] = $"{baseUrl}/verify-email-change?token=EMC_SAMPLE_TOKEN_ONLY",
             ["expires_at"] = now.AddHours(24).ToString("yyyy-MM-dd HH:mm") + " UTC",
             ["login_link"] = $"{baseUrl}/open/account?target=account",
-            ["support_email"] = string.IsNullOrWhiteSpace(supportEmail) ? "support@leoaccess.online" : supportEmail.Trim()
+            ["support_email"] = string.IsNullOrWhiteSpace(supportEmail) ? "Leoaccess.online@gmail.com" : supportEmail.Trim(),
+            ["EmailLogoUrl"] = EmailLogoUrl,
+            ["EmailEmblemUrl"] = EmailEmblemUrl
         };
     }
 
@@ -318,7 +320,9 @@ public static class EmailTemplateCatalog
             ["date"] = now.UtcDateTime.ToString("yyyy-MM-dd"),
             ["time"] = now.UtcDateTime.ToString("HH:mm") + " UTC",
             ["login_link"] = string.IsNullOrWhiteSpace(baseUrl) ? string.Empty : $"{baseUrl}/open/account?target=account",
-            ["support_email"] = string.IsNullOrWhiteSpace(supportEmail) ? "support@leoaccess.online" : supportEmail.Trim()
+            ["support_email"] = string.IsNullOrWhiteSpace(supportEmail) ? "Leoaccess.online@gmail.com" : supportEmail.Trim(),
+            ["EmailLogoUrl"] = EmailLogoUrl,
+            ["EmailEmblemUrl"] = EmailEmblemUrl
         };
     }
 
@@ -410,7 +414,7 @@ public static class EmailTemplateCatalog
 <tr><td style="background:#123BCE;background-image:linear-gradient(120deg,#123BCE 0%,#1769FF 58%,#00AFFF 100%);padding:26px 32px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
 <td><img src="{{EmailLogoUrl}}" width="250" alt="LEO ACCESS" style="display:block;width:250px;max-width:78%;height:auto;border:0;"/></td>
-<td align="right" style="font-size:10px;font-weight:700;letter-spacing:1.8px;color:#DDF6FF;text-transform:uppercase;">Secure control plane</td>
+<td align="right" style="font-size:10px;font-weight:700;letter-spacing:1.8px;color:#DDF6FF;text-transform:uppercase;">CONNECT • ACCESS • STEALTH</td>
 </tr></table>
 </td></tr>
 <tr><td style="height:4px;background:#20C997;font-size:0;line-height:0;">&nbsp;</td></tr>
@@ -674,11 +678,18 @@ public static class EmailTemplateCatalog
 
     public static string RenderHtml(string template, IReadOnlyDictionary<string, string> variables)
     {
-        return PlaceholderPattern.Replace(template, match =>
+        var rendered = PlaceholderPattern.Replace(template, match =>
         {
             var name = match.Groups[1].Value;
             return WebUtility.HtmlEncode(variables.TryGetValue(name, out var value) ? value : string.Empty);
         });
+
+        // Keep existing administrator-edited templates aligned with the approved brand.
+        rendered = Regex.Replace(rendered, @"SECURE\s+CONTROL\s+PLANE", "CONNECT \u2022 ACCESS \u2022 STEALTH", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        rendered = Regex.Replace(rendered, @"Need help\?\s+Contact\s*(?!:)", "Need help? Contact: ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        rendered = Regex.Replace(rendered, @"Controller(?:'s)?\s+Account", "account", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        rendered = Regex.Replace(rendered, @"Controller\s+account", "account", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return rendered;
     }
 
     public static string RenderPlain(string template, IReadOnlyDictionary<string, string> variables)

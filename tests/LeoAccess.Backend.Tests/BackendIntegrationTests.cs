@@ -1040,7 +1040,7 @@ public sealed class BackendIntegrationTests
         var reApproveRes = await adminClient.PostAsync($"/api/devices/{dev1.Id}/approve", null);
         Assert.Equal(HttpStatusCode.OK, reApproveRes.StatusCode);
         var reApproved = await reApproveRes.Content.ReadFromJsonAsync<DeviceDto>(JsonOptions);
-        Assert.Equal(DeviceStatus.Offline, reApproved!.Status);
+        Assert.True(reApproved!.Status is DeviceStatus.Offline or DeviceStatus.Online);
 
         var staleSign = idSvc.SignChallenge(privK1, Convert.FromBase64String(staleChallenge!.NonceBase64));
         var staleAuthRes = await anonClient.PostAsJsonAsync("/api/devices/authenticate",

@@ -85,9 +85,19 @@ public sealed class AuditController : ControllerBase
         var isAdmin = User.IsInRole(AppRoles.Administrator);
 
         var rawUsers = isAdmin
-            ? await _db.Users.AsNoTracking().OrderBy(u => u.CreatedAt).ToListAsync(cancellationToken)
-            : await _db.Users.AsNoTracking().Where(u => u.Id == callerId).ToListAsync(cancellationToken);
+            ? await _db.Users.AsNoTracking()
+                .Where(u => !u.IsDeleted && (u.ActivatedAt != null || u.Role == AppRoles.Administrator))
+                .OrderBy(u => u.CreatedAt)
+                .ToListAsync(cancellationToken)
+            : await _db.Users.AsNoTracking()
+                .Where(u => u.Id == callerId && !u.IsDeleted)
+                .ToListAsync(cancellationToken);
 
+        var primaryBootstrap = await _db.SystemBootstraps.AsNoTracking()
+            .FirstOrDefaultAsync(b => b.Key == "PRIMARY_ADMIN", cancellationToken);
+        var configuredPrimaryEmail = (_configuration["Security:PrimaryAdministratorEmail"]
+            ?? "Leoaccess.online@gmail.com").Trim();
+        var primaryUserId = primaryBootstrap?.ClaimedByUserId;
         var users = rawUsers.Select(u => new UserDto(
             u.Id,
             u.Email,
@@ -102,7 +112,12 @@ public sealed class AuditController : ControllerBase
             string.IsNullOrWhiteSpace(u.Username) ? (u.Email.Contains('@') ? u.Email[..u.Email.IndexOf('@')] : u.Email) : u.Username,
             u.ActivatedAt ?? u.CreatedAt,
             u.HostCreditBalance,
-            u.EmailTwoFactorEnabled)).ToList();
+            EmailTwoFactorEnabled: u.EmailTwoFactorEnabled,
+            IsDeleted: u.IsDeleted,
+            DeletedAt: u.DeletedAt,
+            IsPrimaryAdministrator: (primaryUserId is Guid pid && u.Id == pid)
+                || string.Equals(u.Email, configuredPrimaryEmail, StringComparison.OrdinalIgnoreCase),
+            LastKnownIp: u.LastKnownIp)).ToList();
 
         var permissionsQuery = _db.DevicePermissions.AsNoTracking();
         if (!isAdmin)

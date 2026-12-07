@@ -198,6 +198,12 @@ public sealed class SessionClient : IAsyncDisposable
     public string? SignedInUsername => _auth?.Username;
     public DateTimeOffset? SignedInActivatedAt => _auth?.ActivatedAt;
     public string BackendBaseUrl => _backendBaseUrl;
+
+    public void SetBackendBaseUrl(string backendBaseUrl)
+    {
+        if (!string.IsNullOrWhiteSpace(backendBaseUrl))
+            _backendBaseUrl = backendBaseUrl.TrimEnd('/');
+    }
     public Guid ControllerDeviceId => _controllerDeviceId;
     public string ControllerDeviceName => _controllerDeviceName;
     public string ControllerKeyFingerprint => _controllerKeyFingerprint;
@@ -342,13 +348,16 @@ public sealed class SessionClient : IAsyncDisposable
         _auth = await res.Content.ReadFromJsonAsync<LoginResponseDto>(JsonOptions, ct)
             ?? throw new InvalidOperationException("Empty login response.");
 
-        if (rememberMe && !string.IsNullOrWhiteSpace(_auth.RefreshToken))
+        if (rememberMe)
         {
-            _configStore.SaveRememberedSession(_backendBaseUrl, _auth.Email, _auth.RefreshToken);
+            _configStore.SaveRememberedCredentials(_backendBaseUrl, email, password);
+            if (!string.IsNullOrWhiteSpace(_auth.RefreshToken))
+                _configStore.SaveRememberedSession(_backendBaseUrl, _auth.Email, _auth.RefreshToken);
         }
-        else if (!rememberMe)
+        else
         {
-            _configStore.ClearRememberedSession();
+            _configStore.ClearRememberedCredentials();
+            _configStore.ClearRememberedSessionToken();
         }
 
         // Resolve per-user workstation ControllerDeviceId (preserving legacy ID for its original owner)
@@ -1012,7 +1021,8 @@ public sealed class SessionClient : IAsyncDisposable
         }
 
         _intentionalDisconnectInProgress = true;
-        _configStore.ClearRememberedSession();
+        // Signing out revokes the session token but keeps securely saved Remember Me credentials.
+        _configStore.ClearRememberedSessionToken();
         _auth = null;
         _activeSessionId = null;
         _activeHostDeviceId = null;
@@ -1239,6 +1249,28 @@ public sealed class SessionClient : IAsyncDisposable
             $"/api/invitations/{invitationId}/delivered",
             payload: null,
             ct);
+
+    public Task<InvitationLinkDto> GetInvitationLinkAsync(Guid invitationId, CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<InvitationLinkDto>(
+            HttpMethod.Get,
+            $"/api/invitations/{invitationId}/link",
+            payload: null,
+            ct);
+
+    public async Task DeleteInvitationAsync(Guid invitationId, CancellationToken ct = default)
+    {
+        using var res = await SendAuthorizedAsync(
+            HttpMethod.Delete,
+            $"{_backendBaseUrl}/api/invitations/{invitationId}",
+            ct);
+        if (!res.IsSuccessStatusCode)
+        {
+            var body = await res.Content.ReadAsStringAsync(ct);
+            var structured = TryExtractErrorMessage(body);
+            throw new InvalidOperationException(
+                $"DELETE /api/invitations/{invitationId} failed ({(int)res.StatusCode}): {(string.IsNullOrWhiteSpace(structured) ? body : structured)}");
+        }
+    }
 
     public Task<InvitationSummaryDto> RevokeOneLinkInvitationAsync(Guid invitationId, CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<InvitationSummaryDto>(

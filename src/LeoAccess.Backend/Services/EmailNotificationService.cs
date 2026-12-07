@@ -31,7 +31,7 @@ public sealed class EmailTemplateService
     public string SupportEmail =>
         _configuration["Branding:SupportEmail"]
         ?? Environment.GetEnvironmentVariable("SUPPORT_EMAIL")
-        ?? "support@leoaccess.online";
+        ?? "Leoaccess.online@gmail.com";
 
     public async Task<string?> ResolveBaseUrlAsync(HttpRequest? request, CancellationToken ct = default) =>
         await AccountEmailComposer.ResolveTrustedPublicBaseUrlAsync(

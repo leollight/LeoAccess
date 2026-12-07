@@ -48,6 +48,13 @@ public sealed record DeviceDto(
         _ => "Unknown"
     };
 
+    /// <summary>Public IP shown in pending-approval queues, with a private-IP fallback.</summary>
+    [JsonIgnore]
+    public string PendingApprovalIpDisplay =>
+        !string.IsNullOrWhiteSpace(ObservedPublicIp)
+            ? ObservedPublicIp!
+            : (!string.IsNullOrWhiteSpace(ReportedPrivateIp) ? ReportedPrivateIp! : "Unknown");
+
     [JsonIgnore]
     public string PermissionsDisplay => EffectivePermissions == DevicePermissionBundles.FullStealth
         ? "Full Access"

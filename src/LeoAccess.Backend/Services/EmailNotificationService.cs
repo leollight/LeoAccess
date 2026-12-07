@@ -327,6 +327,15 @@ public sealed class EmailNotificationService
         if (template is null)
             return new EmailNotificationDispatchResult(false, "TemplateMissing", "Email template was not found.");
 
+        // Account suspension is the final account-related email. Skip any later security,
+        // funding, username or profile notifications for suspended/deleted accounts.
+        if (!string.Equals(template.Key, EmailTemplateKeys.AccountSuspended, StringComparison.Ordinal)
+            && notification.UserId is Guid accountId
+            && await _db.Users.AsNoTracking().AnyAsync(u => u.Id == accountId && (u.IsDisabled || u.IsDeleted), ct))
+        {
+            return new EmailNotificationDispatchResult(false, "AccountSuspended", "Account-related email suppressed after suspension.");
+        }
+
         EmailDeliveryLogEntity? log = null;
         var isDuplicate = false;
 

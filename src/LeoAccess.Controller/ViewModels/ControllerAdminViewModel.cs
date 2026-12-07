@@ -63,6 +63,19 @@ public sealed record InvitationViewItem(
     string? DocumentFileName = null,
     bool HasDocument = false);
 
+public sealed record PermissionUserRow(
+    Guid UserId,
+    string Username,
+    string Email,
+    string PermissionSummary);
+
+public sealed record PermissionHostRow(
+    Guid DeviceId,
+    string Computer,
+    string Ip,
+    string PermissionSummary,
+    Guid? OwnerUserId);
+
 public sealed record SessionViewItem(
     Guid Id,
     Guid HostDeviceId,
@@ -339,6 +352,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public ObservableCollection<UserDto> AllUsers { get; } = new();
     public ObservableCollection<DeviceDto> AllDevices { get; } = new();
     public ObservableCollection<PermissionViewItem> PermissionViews { get; } = new();
+    public ObservableCollection<PermissionUserRow> PermissionUserRows { get; } = new();
+    public ObservableCollection<PermissionHostRow> PermissionHostRows { get; } = new();
     public ObservableCollection<UserDto> PermissionUserChoices { get; } = new();
     public ObservableCollection<DeviceDto> PermissionDeviceChoices { get; } = new();
     public ObservableCollection<AuditTimelineEntry> FilteredAuditEntries { get; } = new();
@@ -622,7 +637,10 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         set
         {
             if (SetField(ref _permissionUserSearchText, value))
+            {
                 ApplyPermissionChoices();
+                ApplyPermissionViews();
+            }
         }
     }
 
@@ -632,7 +650,10 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         set
         {
             if (SetField(ref _permissionDeviceSearchText, value))
+            {
                 ApplyPermissionChoices();
+                ApplyPermissionViews();
+            }
         }
     }
 
@@ -1010,7 +1031,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
                 RaiseDashboardCountProperties();
             }
 
-            StatusBannerText = $"Invitation created ({inv.MaskedPreview}) for {inv.TargetDeviceName ?? "new computer"} — expires {inv.ExpiresAt.LocalDateTime:g}. Copy and send the link!";
+            StatusBannerText = $"Invitation created ({inv.MaskedPreview}) for {inv.TargetDeviceName ?? "new computer"} — expires {DisplayTime.Format(inv.ExpiresAt)}. Copy and send the link!";
             return created;
         }
         catch (Exception ex)
@@ -1118,7 +1139,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             startedAt,
             timeout ?? TimeSpan.FromSeconds(25),
             ct);
-        StatusBannerText = $"Camera snapshot captured at {capturedAt:u}.";
+        StatusBannerText = $"Camera snapshot captured at {DisplayTime.Format(capturedAt)}.";
         return capturedAt;
     }
 
@@ -1137,7 +1158,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             startedAt,
             TimeSpan.FromSeconds(seconds + 45),
             ct);
-        StatusBannerText = $"Camera clip uploaded at {recordedAt:u}.";
+        StatusBannerText = $"Camera clip uploaded at {DisplayTime.Format(recordedAt)}.";
         return recordedAt;
     }
 
@@ -1731,7 +1752,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         EnsureAdminRole();
         var result = await _sessionClient.PurgeAdminNetworkHistoryAsync(retentionDays, ct);
         await RefreshNetworkDiagnosticsAsync(ct);
-        StatusBannerText = $"Purged {result.PurgedRecords} expired IP observation(s) older than {result.CutoffUtc:u}.";
+        StatusBannerText = $"Purged {result.PurgedRecords} expired IP observation(s) older than {DisplayTime.Format(result.CutoffUtc)}.";
         return result;
     }
 
@@ -1902,7 +1923,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         if (!res.Verified)
             throw new UnauthorizedAccessException("Step-up reauthentication failed.");
 
-        StatusBannerText = $"Step-up identity verified until {res.ValidUntilUtc:T} UTC.";
+        StatusBannerText = $"Step-up identity verified until {DisplayTime.Format(res.ValidUntilUtc)}.";
         return true;
     }
 
@@ -2236,7 +2257,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
                 t.AutoApprove,
                 t.ExpiresAt,
                 status,
-                CanRevoke: status == "Active",
+                CanRevoke: !isRevoked && !isExpired && (!isUsed || (summary?.IsReusable ?? false)),
                 lifecycle,
                 InvitationLifecycleTransitions.FormatFriendlyState(lifecycle),
                 downloadCount,
@@ -2354,14 +2375,27 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             FilteredUsers.Add(u);
     }
 
+    private IEnumerable<DeviceDto> PermissionHostScope()
+    {
+        var callerId = _sessionClient.SignedInUserId;
+        return _allDevices.Where(d =>
+            d.IsApproved && !d.IsRevoked &&
+            (IsAdmin
+                ? d.OwnerUserId is null || d.OwnerUserId == callerId
+                : d.OwnerUserId == callerId));
+    }
+
     private void ApplyPermissionViews()
     {
         var usersById = _allUsers.ToDictionary(u => u.Id, u => u.Email);
         var devicesById = _allDevices.ToDictionary(d => d.Id, d => d.DisplayName);
+        var visibleHosts = PermissionHostScope().ToList();
+        var visibleHostIds = visibleHosts.Select(d => d.Id).ToHashSet();
 
         PermissionViews.Clear();
         foreach (var p in _allPermissions.Where(p =>
-                     (_permissionHostFilterId is not Guid hostId || p.DeviceId == hostId)
+                     visibleHostIds.Contains(p.DeviceId)
+                     && (_permissionHostFilterId is not Guid hostId || p.DeviceId == hostId)
                      && (_permissionUserFilterId is not Guid userId || p.UserId == userId)))
         {
             PermissionViews.Add(new PermissionViewItem(
@@ -2374,6 +2408,65 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
                 FormatPermissionsShort(p.Permissions),
                 p.AllowUnattendedAccess,
                 p.GrantedAt));
+        }
+
+        var hostTerm = PermissionDeviceSearchText.Trim();
+        var hostRows = visibleHosts.AsEnumerable();
+        if (hostTerm.Length > 0)
+        {
+            hostRows = hostRows.Where(d =>
+                d.DisplayName.Contains(hostTerm, StringComparison.OrdinalIgnoreCase)
+                || (d.ObservedPublicIp ?? string.Empty).Contains(hostTerm, StringComparison.OrdinalIgnoreCase)
+                || (d.ReportedPrivateIp ?? string.Empty).Contains(hostTerm, StringComparison.OrdinalIgnoreCase));
+        }
+
+        PermissionHostRows.Clear();
+        foreach (var device in hostRows.OrderBy(d => d.DisplayName, StringComparer.OrdinalIgnoreCase))
+        {
+            var summary = _permissionUserFilterId is Guid filterUser
+                ? FormatPermissionsShort(_allPermissions.FirstOrDefault(p => p.UserId == filterUser && p.DeviceId == device.Id)?.Permissions
+                    ?? DevicePermission.None)
+                : (_allPermissions.Where(p => p.DeviceId == device.Id)
+                    .Select(p => FormatPermissionsShort(p.Permissions))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+                    .ToList() is { Count: > 0 } grants
+                        ? string.Join(", ", grants)
+                        : "No explicit grants");
+            PermissionHostRows.Add(new PermissionHostRow(
+                device.Id,
+                device.DisplayName,
+                string.IsNullOrWhiteSpace(device.ObservedPublicIp)
+                    ? (string.IsNullOrWhiteSpace(device.ReportedPrivateIp) ? "-" : device.ReportedPrivateIp!)
+                    : device.ObservedPublicIp!,
+                summary,
+                device.OwnerUserId));
+        }
+
+        var userTerm = PermissionUserSearchText.Trim();
+        var userRows = _allUsers.AsEnumerable();
+        if (userTerm.Length > 0)
+        {
+            userRows = userRows.Where(u =>
+                (u.Username ?? string.Empty).Contains(userTerm, StringComparison.OrdinalIgnoreCase)
+                || u.Email.Contains(userTerm, StringComparison.OrdinalIgnoreCase)
+                || u.Id.ToString().Contains(userTerm, StringComparison.OrdinalIgnoreCase));
+        }
+
+        PermissionUserRows.Clear();
+        foreach (var user in userRows.OrderBy(u => u.Username ?? u.Email, StringComparer.OrdinalIgnoreCase))
+        {
+            var grants = _allPermissions
+                .Where(p => p.UserId == user.Id && visibleHostIds.Contains(p.DeviceId))
+                .Select(p => FormatPermissionsShort(p.Permissions))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            PermissionUserRows.Add(new PermissionUserRow(
+                user.Id,
+                AccountIdentity.DisplayUsername(user.Username ?? user.Email),
+                user.Email,
+                grants.Count > 0 ? string.Join(", ", grants) : "No explicit grants"));
         }
     }
 
@@ -2502,7 +2595,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     {
         var sb = new System.Text.StringBuilder();
         sb.AppendLine("=== Leo Access — LeoAccess Diagnostics Report ===");
-        sb.AppendLine($"Generated UTC        : {DateTimeOffset.UtcNow:u}");
+        sb.AppendLine($"Generated UTC        : {DisplayTime.Format(DateTimeOffset.UtcNow)}");
         sb.AppendLine($"Application Version  : {appVersion}");
         sb.AppendLine($"OS Version           : {Environment.OSVersion.VersionString} (Build {Environment.OSVersion.Version.Build})");
         sb.AppendLine($"Workstation Name     : {_sessionClient.ControllerDeviceName}");

@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Threading;
 using LeoAccess.Contracts.Authentication;
 using LeoAccess.Controller;
+using LeoAccess.Controller.Dialogs;
 using LeoAccess.Controller.Services;
 using LeoAccess.Controller.ViewModels;
 using Xunit;
@@ -23,7 +24,8 @@ public sealed class LeoAccessWpfRedesignTests
 
     private sealed class NoopClipboard : IClipboardService
     {
-        public void SetText(string text) { }
+        public List<string> History { get; } = new();
+        public void SetText(string text) => History.Add(text);
     }
 
     private sealed class AlwaysConfirm : IConfirmationService
@@ -79,6 +81,8 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Equal("Leo Access", win.Title);
                     Assert.Equal(Visibility.Visible, win.AuthShellGrid.Visibility);
                     Assert.Equal(Visibility.Collapsed, win.AuthenticatedShellGrid.Visibility);
+                    Assert.Equal(Visibility.Visible, win.AuthBrandWhitePanel.Visibility);
+                    Assert.Equal(132, win.AuthLogoEmblemImage.Width);
                     Assert.Equal(Visibility.Collapsed, win.ActivityFooterBorder.Visibility);
                     Assert.DoesNotContain("Ready. Configure backend URL", win.ActivityStatusText.Text, StringComparison.OrdinalIgnoreCase);
                     Assert.Equal(Visibility.Collapsed, win.BackendUrlBox.Visibility);
@@ -112,6 +116,9 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Equal(Visibility.Visible, win.PermissionAdminNoticeText.Visibility);
                     Assert.NotNull(win.PermissionDeviceCombo);
                     Assert.NotNull(win.PermissionHostSearchBox);
+                    Assert.Equal(Visibility.Visible, win.PermissionsList.Visibility);
+                    Assert.Equal(Visibility.Collapsed, win.PermissionUsersList.Visibility);
+                    Assert.Equal(Visibility.Collapsed, win.AdminServerCheckCard.Visibility);
 
                     // 4. Sidebar audit: "My Profile" is the 2nd menu item, and internal technical / account footer text is absent
                     var navButtons = win.SidebarNavStack.Children.OfType<System.Windows.Controls.Button>().ToList();
@@ -125,10 +132,10 @@ public sealed class LeoAccessWpfRedesignTests
                     // 5. User Profile is reached through Settings and displays account details
                     win.NavigateToSection(AdminNavSection.Profile);
                     Assert.Equal(Visibility.Visible, win.ProfileView.Visibility);
-                    Assert.Equal("User Profile", win.ProfilePageHeadingText.Text);
+                    Assert.Equal("Account & Security", win.ProfilePageHeadingText.Text);
                     Assert.Equal(AccountIdentity.DisplayEmail(ctrlEmail), win.ProfileSummaryEmailText.Text);
-                    var updated = await client.UpdateProfileAsync("Updated Controller Name", "updated.controller");
-                    Assert.Equal("updated.controller", updated.Username);
+                    var updated = await client.UpdateProfileAsync("Updated Controller Name", "updated-controller");
+                    Assert.Equal("updated-controller", updated.Username);
 
                     // 6. Universal Host architecture: Host Identity Designer removed; Email 2FA & Host Credits available in Profile
                     Assert.Null(win.FindName("HostDesignerView"));
@@ -173,6 +180,17 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.NotNull(win.PermissionUserSearchBox);
                     Assert.NotNull(win.PermissionsUsersModeButton);
                     Assert.NotNull(win.PermissionsHostsModeButton);
+                    Assert.Equal(Visibility.Visible, win.AdminServerCheckCard.Visibility);
+                    Assert.Equal(Visibility.Visible, win.PermissionUsersList.Visibility);
+                    Assert.Equal(Visibility.Collapsed, win.PermissionsList.Visibility);
+                    win.PermissionsHostsModeButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    Assert.Equal(Visibility.Visible, win.PermissionsList.Visibility);
+                    Assert.Equal(Visibility.Collapsed, win.PermissionUsersList.Visibility);
+                    win.PermissionsUsersModeButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    win.BundleFullStealthButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    Assert.Same(win.FindResource("PrimaryButtonStyle"), win.BundleFullStealthButton.Style);
+                    await Task.Delay(2500);
+                    Assert.Same(win.FindResource("PrimaryButtonStyle"), win.BundleFullStealthButton.Style);
 
                     win.NavigateToSection(AdminNavSection.Invitations);
                     Assert.NotNull(win.InviteExpiryDaysBox);
@@ -412,6 +430,32 @@ public sealed class LeoAccessWpfRedesignTests
         {
             try { Directory.Delete(cfgDir, recursive: true); } catch { }
         }
+    }
+
+    [Fact]
+    [Trait("Category", "LeoAccess")]
+    public void DisplayTime_UsesFixedUtcPlusOneAndDayMonthYear()
+    {
+        var utc = new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
+        Assert.Equal("07/12/2026 13:00", DisplayTime.Format(utc));
+        Assert.Equal("07/12/2026", DisplayTime.FormatDate(utc));
+        Assert.Equal(TimeSpan.FromHours(1), DisplayTime.FixedOffset);
+    }
+
+    [Fact]
+    [Trait("Category", "LeoAccess")]
+    public async Task TopUpDialog_UsesActualUsernameAndCopiesAdminEmail()
+    {
+        await RunOnStaAsync(() =>
+        {
+            var clipboard = new NoopClipboard();
+            var dialog = new TopUpDialog("actual-user", clipboard);
+            Assert.Equal("actual-user Requesting Top Up", dialog.TopUpSubjectText.Text);
+            dialog.CopyAdminEmailButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            Assert.Contains("Leoaccess.online@gmail.com", clipboard.History);
+            dialog.Close();
+            return Task.CompletedTask;
+        }).WaitAsync(TimeSpan.FromSeconds(10));
     }
 
     [Fact]

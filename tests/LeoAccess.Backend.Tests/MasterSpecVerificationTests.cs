@@ -136,10 +136,10 @@ public sealed class MasterSpecVerificationTests
             "Alice Morgan",
             "AliceStrong#2026!",
             AppRoles.Controller,
-            Username: "alice.morgan"), WebJson);
+            Username: "alice-morgan"), WebJson);
         Assert.Equal(HttpStatusCode.Created, actRes.StatusCode);
         var aliceLogin = (await actRes.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
-        Assert.Equal("alice.morgan", aliceLogin.Username);
+        Assert.Equal("alice-morgan", aliceLogin.Username);
         Assert.NotNull(aliceLogin.ActivatedAt);
         Assert.Equal(1, aliceLogin.HostCreditBalance);
 
@@ -184,7 +184,7 @@ public sealed class MasterSpecVerificationTests
         // 6. Admin selects Alice in People & Accounts -> GET /api/users/{id}/details shows Alice's account, Host, and credit ledger
         var aliceDetail = (await admin.GetFromJsonAsync<ControllerAccountDetailDto>($"/api/users/{aliceLogin.UserId}/details", WebJson))!;
         Assert.Equal("alice.ctrl@example.com", aliceDetail.Account.Email);
-        Assert.Equal("alice.morgan", aliceDetail.Account.Username);
+        Assert.Equal("alice-morgan", aliceDetail.Account.Username);
         Assert.Equal(1, aliceDetail.HostCreditBalance);
         Assert.Contains(aliceDetail.Hosts, h => h.Id == aliceHost.Id);
         Assert.DoesNotContain(aliceDetail.Hosts, h => h.Id == adminHost.Id);
@@ -241,7 +241,7 @@ public sealed class MasterSpecVerificationTests
         var keyCreated = (await keyRes.Content.ReadFromJsonAsync<ActivationKeyCreatedDto>(WebJson))!;
 
         var actRes = await anon.PostAsJsonAsync("/api/auth/activate-controller", new ActivateControllerAccountRequestDto(
-            keyCreated.RawActivationKey, "credits@example.com", "Credits User", "CreditsPass#2026!", Username: "credits.user"), WebJson);
+            keyCreated.RawActivationKey, "credits@example.com", "Credits User", "CreditsPass#2026!", Username: "credits-user"), WebJson);
         var ctrlLogin = (await actRes.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
         Assert.Equal(1, ctrlLogin.HostCreditBalance);
 

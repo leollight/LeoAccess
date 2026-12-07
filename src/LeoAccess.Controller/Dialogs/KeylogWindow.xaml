@@ -57,7 +57,7 @@
                       EnableRowVirtualization="True"
                       EnableColumnVirtualization="True">
                 <DataGrid.Columns>
-                    <DataGridTextColumn Header="Time" Binding="{Binding At, StringFormat={}{0:yyyy-MM-dd HH:mm:ss}}" Width="150"/>
+                    <DataGridTextColumn Header="Time" Binding="{Binding At, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="150"/>
                     <DataGridTextColumn Header="Window" Binding="{Binding WindowTitle}" Width="260"/>
                     <DataGridTextColumn Header="Captured text" Binding="{Binding Text}" Width="*">
                         <DataGridTextColumn.ElementStyle>

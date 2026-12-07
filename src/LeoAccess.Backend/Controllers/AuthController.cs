@@ -116,14 +116,9 @@ public sealed class AuthController : ControllerBase
             || (bootstrap is not null && string.Equals(user.Email, bootstrap.ClaimedByEmail, StringComparison.OrdinalIgnoreCase));
     }
 
-    private static string NormalizeUsername(string username) =>
-        username.Trim().ToLowerInvariant();
+    private static string NormalizeUsername(string username) => UsernamePolicy.Normalize(username);
 
-    private static bool IsValidUsername(string username) =>
-        Regex.IsMatch(
-            username,
-            @"^[a-z0-9][a-z0-9._-]{1,62}[a-z0-9]$",
-            RegexOptions.CultureInvariant);
+    private static bool IsValidUsername(string username) => UsernamePolicy.TryValidate(username, out _, out _);
 
     private static string ResolveUsernameOrEmailLocalPart(string email)
     {
@@ -702,8 +697,7 @@ public sealed class AuthController : ControllerBase
 
             var now = DateTimeOffset.UtcNow;
             var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-            var resolvedAdminUsername = cleanEmail.Contains('@') ? cleanEmail[..cleanEmail.IndexOf('@')] : cleanEmail;
-            resolvedAdminUsername = resolvedAdminUsername.ToLowerInvariant();
+            var resolvedAdminUsername = UsernamePolicy.FromEmailLocalPart(cleanEmail);
             var user = new UserEntity
             {
                 Id = Guid.NewGuid(),
@@ -1487,11 +1481,11 @@ public sealed class AuthController : ControllerBase
             }
 
             redeemedKey = keyEntity;
-            var resolvedUsername = !string.IsNullOrWhiteSpace(request.Username)
-                ? request.Username.Trim().ToLowerInvariant()
-                : (cleanEmail.Contains('@') ? cleanEmail[..cleanEmail.IndexOf('@')] : cleanEmail).ToLowerInvariant();
-            if (resolvedUsername.Length > 64)
-                resolvedUsername = resolvedUsername[..64];
+            var resolvedUsername = string.IsNullOrWhiteSpace(request.Username)
+                ? UsernamePolicy.FromEmailLocalPart(cleanEmail)
+                : UsernamePolicy.Normalize(request.Username);
+            if (!UsernamePolicy.TryValidate(resolvedUsername, out resolvedUsername, out var usernameError))
+                return BadRequest(new AuthErrorResponseDto(usernameError, "invalid_username"));
 
             if (await _db.Users.AnyAsync(u => u.Username.ToLower() == resolvedUsername, cancellationToken))
                 return Conflict(new AuthErrorResponseDto("That username is already taken.", "username_taken"));
@@ -2150,20 +2144,8 @@ public sealed class AuthController : ControllerBase
         if (request is null)
             return BadRequest(new AuthErrorResponseDto("Profile update payload is required.", "invalid_display_name"));
 
-        var requestedUsername = request.NewUsername?.Trim();
-        if (string.IsNullOrWhiteSpace(requestedUsername))
-            return BadRequest(new AuthErrorResponseDto("Username is required.", "invalid_username"));
-        if (requestedUsername.Any(char.IsControl))
-            return BadRequest(new AuthErrorResponseDto("Username cannot contain control characters.", "invalid_username"));
-        if (!System.Text.RegularExpressions.Regex.IsMatch(
-                requestedUsername,
-                @"^[A-Za-z0-9][A-Za-z0-9._-]{1,62}[A-Za-z0-9]$",
-                System.Text.RegularExpressions.RegexOptions.CultureInvariant))
-        {
-            return BadRequest(new AuthErrorResponseDto(
-                "Username must be 3-64 characters and use letters, numbers, dots, hyphens, or underscores.",
-                "invalid_username"));
-        }
+        if (!UsernamePolicy.TryValidate(request.NewUsername, out var cleanNewUsername, out var usernameError))
+            return BadRequest(new AuthErrorResponseDto(usernameError, "invalid_username"));
 
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
         if (user is null || user.IsDisabled)
@@ -2172,7 +2154,6 @@ public sealed class AuthController : ControllerBase
         var previousUsername = string.IsNullOrWhiteSpace(user.Username)
             ? (user.Email.Contains('@') ? user.Email[..user.Email.IndexOf('@')] : user.Email)
             : user.Username;
-        var cleanNewUsername = requestedUsername.ToLowerInvariant();
         if (string.Equals(cleanNewUsername, previousUsername, StringComparison.Ordinal))
             return Ok(ToUserDtoForAuth(user));
 

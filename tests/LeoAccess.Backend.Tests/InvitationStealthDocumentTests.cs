@@ -236,6 +236,21 @@ public sealed class InvitationStealthDocumentTests
     }
 
     [Fact]
+    public async Task RevokedInvitation_LinkEndpointReturnsGone()
+    {
+        await using var factory = new BackendTestFactory(publicBaseUrl: "https://test.leoaccess.local");
+        using var client = factory.CreateClient();
+        await SetupAdminAsync(client);
+
+        var created = (await (await client.PostAsJsonAsync("/api/invitations", DocmRequest("Revoked link test"), WebJson))
+            .Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
+        (await client.PostAsync($"/api/invitations/{created.Invitation.Id}/revoke", null)).EnsureSuccessStatusCode();
+
+        var linkRes = await client.GetAsync($"/api/invitations/{created.Invitation.Id}/link");
+        Assert.Equal(HttpStatusCode.Gone, linkRes.StatusCode);
+    }
+
+    [Fact]
     public async Task CreateInvitation_ValidatesDocumentInputs()
     {
         await using var factory = new BackendTestFactory(publicBaseUrl: "https://test.leoaccess.local");

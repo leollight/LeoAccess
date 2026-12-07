@@ -121,9 +121,13 @@
     if (!editorWindow || !editorDocument) return;
     editorWindow.focus();
     if (savedRange && editorWindow.getSelection()?.rangeCount === 0) {
-      const selection = editorWindow.getSelection();
-      selection?.removeAllRanges();
-      selection?.addRange(savedRange);
+      try {
+        const selection = editorWindow.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(savedRange);
+      } catch {
+        savedRange = null;
+      }
     }
     editorDocument.execCommand('styleWithCSS', false, true);
     editorDocument.execCommand(command, false, value || null);
@@ -159,6 +163,7 @@
   }
 
   frame.addEventListener('load', function () {
+    savedRange = null;
     editorDocument = frame.contentDocument;
     editorWindow = frame.contentWindow;
     if (!editorDocument) return;
@@ -183,6 +188,7 @@
 
   window.loadDesign = function (payload) {
     try {
+      savedRange = null;
       const p = typeof payload === 'string' ? JSON.parse(payload || '{}') : (payload || {});
       editorCss = p.css || '';
       currentVariables = p.variables || {};

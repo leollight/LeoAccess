@@ -1,3 +1,5 @@
+using System.IO;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -53,7 +55,20 @@ public sealed class EmailPreviewWindow : Window
         {
             Margin = new Thickness(12)
         };
-        browser.NavigateToString(htmlBody);
+        var previewPath = Path.Combine(Path.GetTempPath(), $"LeoAccess-EmailPreview-{Guid.NewGuid():N}.html");
+        try
+        {
+            File.WriteAllText(previewPath, htmlBody, new UTF8Encoding(false));
+            browser.Navigate(new Uri(previewPath));
+            Closed += (_, _) =>
+            {
+                try { File.Delete(previewPath); } catch { }
+            };
+        }
+        catch
+        {
+            browser.NavigateToString(htmlBody);
+        }
 
         var dock = new DockPanel();
         DockPanel.SetDock(header, Dock.Top);

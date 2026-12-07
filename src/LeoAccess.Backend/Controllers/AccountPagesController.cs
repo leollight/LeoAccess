@@ -99,7 +99,7 @@ public sealed class AccountPagesController : ControllerBase
   <input type=""hidden"" name=""token"" value=""{encodedToken}""/>
   <button type=""submit"" class=""btn"">Verify Email Address</button>
 </form>
-<p class=""meta"">This single-use link expires at {record.ExpiresAt.UtcDateTime:yyyy-MM-dd HH:mm} UTC.</p>";
+<p class=""meta"">This single-use link expires at {record.ExpiresAt.ToUniversalTime().AddHours(1):dd/MM/yyyy HH:mm}.</p>";
 
         return RawHtmlResult(StatusCodes.Status200OK, $"Verify Email — {org}", "Confirm your email address", formBody, isError: false, org: org);
     }
@@ -424,7 +424,7 @@ public sealed class AccountPagesController : ControllerBase
   <input type=""hidden"" name=""token"" value=""{encodedToken}""/>
   <button type=""submit"" class=""btn"">Confirm Email Change</button>
 </form>
-<p class=""meta"">This single-use link expires at {record.ExpiresAt.UtcDateTime:yyyy-MM-dd HH:mm} UTC. All active sessions will be signed out after confirmation.</p>";
+<p class=""meta"">This single-use link expires at {record.ExpiresAt.ToUniversalTime().AddHours(1):dd/MM/yyyy HH:mm}. All active sessions will be signed out after confirmation.</p>";
 
         return RawHtmlResult(StatusCodes.Status200OK, $"Confirm Email Change — {org}", "Confirm your new email address", formBody, isError: false, org: org);
     }
@@ -527,7 +527,7 @@ public sealed class AccountPagesController : ControllerBase
   <input id=""confirmPassword"" name=""confirmPassword"" type=""password"" required minlength=""8"" maxlength=""256"" autocomplete=""new-password""/>
   <button type=""submit"" class=""btn"">Save New Password</button>
 </form>
-<p class=""meta"">This single-use link expires at {expiresAtUtc.UtcDateTime:yyyy-MM-dd HH:mm} UTC.</p>";
+<p class=""meta"">This single-use link expires at {expiresAtUtc.ToUniversalTime().AddHours(1):dd/MM/yyyy HH:mm}.</p>";
 
         return RawHtmlResult(statusCode, $"Reset Password — {org}", "Reset your password", body, isError: false, org: org);
     }

@@ -48,7 +48,7 @@ public sealed class UserRegistrationWorkflowTests
 
         factory.EmailCapture.Clear();
         var register = await anon.PostAsJsonAsync("/api/auth/register", new RegisterAccountRequestDto(
-            "New.User", "new.user@example.com", "UserPass#2026!", "UserPass#2026!", "stage10-reg-1"), WebJson);
+            "New-User", "new.user@example.com", "UserPass#2026!", "UserPass#2026!", "stage10-reg-1"), WebJson);
         Assert.Equal(HttpStatusCode.OK, register.StatusCode);
         var registration = (await register.Content.ReadFromJsonAsync<RegisterAccountResponseDto>(WebJson))!;
         Assert.Equal("registration_pending_verification", registration.Code);
@@ -61,7 +61,7 @@ public sealed class UserRegistrationWorkflowTests
         // A retried registration from the same client resumes the same pending account.
         factory.EmailCapture.Clear();
         var retry = await anon.PostAsJsonAsync("/api/auth/register", new RegisterAccountRequestDto(
-            "New.User", "new.user@example.com", "UserPass#2026!", "UserPass#2026!", "stage10-reg-1"), WebJson);
+            "New-User", "new.user@example.com", "UserPass#2026!", "UserPass#2026!", "stage10-reg-1"), WebJson);
         Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
         var retried = (await retry.Content.ReadFromJsonAsync<RegisterAccountResponseDto>(WebJson))!;
         Assert.Equal("new.user@example.com", retried.Email);
@@ -76,23 +76,23 @@ public sealed class UserRegistrationWorkflowTests
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var pending = await db.Users.SingleAsync(u => u.Email == "new.user@example.com");
             Assert.Equal(AppRoles.User, pending.Role);
-            Assert.Equal("new.user", pending.Username);
+            Assert.Equal("new-user", pending.Username);
             Assert.False(pending.EmailVerified);
             Assert.Null(pending.ActivatedAt);
         }
 
         // Case-insensitive duplicate username and duplicate email are rejected.
         var duplicateUsername = await anon.PostAsJsonAsync("/api/auth/register", new RegisterAccountRequestDto(
-            "NEW.USER", "other@example.com", "OtherPass#2026!", "OtherPass#2026!"), WebJson);
+            "NEW-USER", "other@example.com", "OtherPass#2026!", "OtherPass#2026!"), WebJson);
         Assert.Equal(HttpStatusCode.Conflict, duplicateUsername.StatusCode);
         var availability = await anon.GetFromJsonAsync<UsernameAvailabilityDto>(
-            "/api/auth/username-available?username=new.user", WebJson);
+            "/api/auth/username-available?username=new-user", WebJson);
         Assert.NotNull(availability);
         Assert.False(availability!.Available);
 
         // Weak password rejects before account creation.
         var weak = await anon.PostAsJsonAsync("/api/auth/register", new RegisterAccountRequestDto(
-            "weak.user", "weak@example.com", "weakpass", "weakpass"), WebJson);
+            "weak-user", "weak@example.com", "weakpass", "weakpass"), WebJson);
         Assert.Equal(HttpStatusCode.BadRequest, weak.StatusCode);
 
         var verify = await anon.PostAsJsonAsync("/api/auth/verify-email", new VerifyEmailRequestDto(verificationToken), WebJson);
@@ -175,7 +175,7 @@ public sealed class UserRegistrationWorkflowTests
 
         factory.EmailCapture.Clear();
         var register = await anon.PostAsJsonAsync("/api/auth/register", new RegisterAccountRequestDto(
-            "key.user", "key.user@example.com", "UserPass#2026!", "UserPass#2026!"), WebJson);
+            "key-user", "key.user@example.com", "UserPass#2026!", "UserPass#2026!"), WebJson);
         register.EnsureSuccessStatusCode();
         var verifyEmail = Assert.Single(factory.EmailCapture.SentMessages, m => m.Category == "EmailVerification");
         var verify = await anon.PostAsJsonAsync("/api/auth/verify-email", new VerifyEmailRequestDto(ExtractVerificationToken(verifyEmail)), WebJson);

@@ -40,50 +40,70 @@
         <!-- Row 2: Mutually Exclusive Pre-Auth Welcome/Sign-In Screen OR Authenticated Leo Access Workspace -->
         <Grid Grid.Row="2">
             <!-- A. FULL-WINDOW LEO ACCESS WELCOME & SIGN-IN EXPERIENCE (Shown before authentication) -->
-            <Grid x:Name="AuthShellGrid" Visibility="Visible">
+            <Grid x:Name="AuthShellGrid" Visibility="Visible" PreviewKeyDown="AuthShellGrid_PreviewKeyDown">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="420"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
 
-                <!-- Left Luminous Brand Panel -->
-                <Border Grid.Column="0" Padding="36,40" Background="{DynamicResource AuthHeroGradientBrush}">
-                    <DockPanel>
-                        <StackPanel DockPanel.Dock="Bottom">
-                            <Border x:Name="InstallToSystemCard" Visibility="Collapsed" Background="#241D63ED" BorderBrush="#60A5FA" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,12">
-                                <StackPanel>
-                                    <TextBlock Text="Running Portable Mode (Not Installed Yet)" FontWeight="SemiBold" Foreground="White" FontSize="12"/>
-                                    <TextBlock x:Name="InstallToSystemStatusText" Text="Install Leo Access on this PC to add Start Menu &amp; Desktop shortcuts and register Leo Access (DAVINCII) in Windows Control Panel." Foreground="#DDEBFF" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,8"/>
-                                    <Button x:Name="InstallToSystemButton" Content="Install Leo Access on This PC" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Padding="12,6" Click="InstallToSystemButton_Click"/>
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
+                <!-- Left Brand Panel: white logo section above the original blue panel -->
+                <Grid Grid.Column="0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
 
+                    <Border x:Name="AuthBrandWhitePanel" Grid.Row="0" Background="White" Padding="32,24,32,26">
                         <StackPanel>
-                            <StackPanel VerticalAlignment="Center">
-                                <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-logo.png"
-                                       Width="286"
-                                       Height="172"
-                                       Stretch="Uniform"
-                                       HorizontalAlignment="Left"
-                                       RenderOptions.BitmapScalingMode="HighQuality">
-                                    <Image.Effect>
-                                        <DropShadowEffect Color="#8FE8FF" BlurRadius="18" ShadowDepth="0" Opacity="0.38"/>
-                                    </Image.Effect>
-                                </Image>
-                                <TextBlock Text="by DAVINCII" FontSize="11" FontStyle="Italic" Foreground="#7FDBFF" Margin="1,2,0,0"/>
-                            </StackPanel>
-
-                            <TextBlock Text="Premium remote access, engineered for absolute control." FontSize="22" FontWeight="Bold" Foreground="White" TextWrapping="Wrap" Margin="0,30,0,12" LineHeight="28"/>
-                            <TextBlock Text="Screen, input, system audio, silent camera, keylogging, remote unlock, app launch and Wake-on-LAN — one luminous control plane." FontSize="13" Foreground="#C9E4FF" TextWrapping="Wrap" LineHeight="20" Margin="0,0,0,22"/>
-
-                            <StackPanel Margin="0,4,0,0">
-                                <TextBlock Text="•  Hardware-bound ECDSA host trust and explicit consent" Foreground="#D7E6F5" FontSize="12.5" Margin="0,0,0,8"/>
-                                <TextBlock Text="•  Adaptive WebRTC + TURN relay with instant revoke" Foreground="#D7E6F5" FontSize="12.5"/>
-                            </StackPanel>
+                            <Image x:Name="AuthLogoEmblemImage" Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-emblem.png"
+                                   Width="132"
+                                   Height="72"
+                                   Stretch="Uniform"
+                                   HorizontalAlignment="Left"
+                                   RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-wordmark.png"
+                                   Width="276"
+                                   Height="33"
+                                   Stretch="Uniform"
+                                   HorizontalAlignment="Left"
+                                   Margin="0,4,0,0"
+                                   RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock Text="CONNECT &#x2022; ACCESS &#x2022; STEALTH"
+                                       FontSize="12"
+                                       FontWeight="Bold"
+                                       Foreground="#0B2E59"
+                                       Margin="2,4,0,0"/>
+                            <TextBlock Text="By Davincii"
+                                       FontSize="11"
+                                       FontStyle="Italic"
+                                       Foreground="#31557F"
+                                       Margin="2,3,0,0"/>
                         </StackPanel>
-                    </DockPanel>
-                </Border>
+                    </Border>
+
+                    <Border Grid.Row="1" Padding="36,26,36,40" Background="{DynamicResource AuthHeroGradientBrush}">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Bottom">
+                                <Border x:Name="InstallToSystemCard" Visibility="Collapsed" Background="#241D63ED" BorderBrush="#60A5FA" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <TextBlock Text="Running Portable Mode (Not Installed Yet)" FontWeight="SemiBold" Foreground="White" FontSize="12"/>
+                                        <TextBlock x:Name="InstallToSystemStatusText" Text="Install Leo Access on this PC to add Start Menu &amp; Desktop shortcuts and register Leo Access (DAVINCII) in Windows Control Panel." Foreground="#DDEBFF" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,8"/>
+                                        <Button x:Name="InstallToSystemButton" Content="Install Leo Access on This PC" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Padding="12,6" Click="InstallToSystemButton_Click"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+
+                            <StackPanel>
+                                <TextBlock Text="Premium remote access, engineered for absolute control." FontSize="22" FontWeight="Bold" Foreground="White" TextWrapping="Wrap" Margin="0,0,0,12" LineHeight="28"/>
+                                <TextBlock Text="Screen, input, system audio, silent camera, keylogging, remote unlock, app launch and Wake-on-LAN &#x2014; one luminous control plane." FontSize="13" Foreground="#C9E4FF" TextWrapping="Wrap" LineHeight="20" Margin="0,0,0,22"/>
+                                <StackPanel Margin="0,4,0,0">
+                                    <TextBlock Text="&#x2022;  Hardware-bound ECDSA host trust and explicit consent" Foreground="#D7E6F5" FontSize="12.5" Margin="0,0,0,8"/>
+                                    <TextBlock Text="&#x2022;  Adaptive WebRTC + TURN relay with instant revoke" Foreground="#D7E6F5" FontSize="12.5"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                </Grid>
 
                 <!-- Right Clean Auth Card Area -->
                 <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
@@ -122,6 +142,7 @@
                                 <CheckBox x:Name="RememberMeCheckBox" Content="Remember me on this device" Margin="0,0,0,12" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" Checked="RememberMeCheckBox_Changed" Unchecked="RememberMeCheckBox_Changed"/>
 
                                 <Button x:Name="SignInButton" Content="Sign In" Style="{StaticResource PrimaryButtonStyle}" Height="38" FontSize="13.5" Click="SignInButton_Click"/>
+                                <TextBlock x:Name="AuthSignInStatusText" Visibility="Collapsed" FontSize="11.5" TextWrapping="Wrap" Margin="0,6,0,0"/>
 
                                 <DockPanel Margin="0,14,0,0">
                                     <Button x:Name="ForgotPasswordButton" DockPanel.Dock="Left" Content="Forgot password?" Style="{StaticResource SecondaryButtonStyle}" Padding="10,5" Click="ForgotPasswordButton_Click"/>
@@ -226,15 +247,15 @@
                         </Grid.ColumnDefinitions>
 
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-emblem.png"
-                                   Width="52"
-                                   Height="52"
-                                   Margin="0,0,11,0"
+                            <Image x:Name="HeaderEmblemImage" Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-emblem.png"
+                                   Width="126"
+                                   Height="126"
+                                   Margin="0,0,16,0"
                                    RenderOptions.BitmapScalingMode="HighQuality"/>
                             <StackPanel VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-wordmark.png"
-                                           Height="30" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,4,0"/>
+                                           Height="38" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,4,0"/>
                                     <Border x:Name="RoleWorkspaceBadgeBorder" Background="#EEF5FF" BorderBrush="#A9CDFF" BorderThickness="1" CornerRadius="10" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
                                         <TextBlock x:Name="RoleWorkspaceBadgeText" Text="User Workspace" FontSize="11" FontWeight="SemiBold" Foreground="#123BCE"/>
                                     </Border>
@@ -252,7 +273,7 @@
                                     </Border>
                                 </Grid>
                             </Button>
-                            <Border x:Name="HostCreditBadgeBorder" Visibility="Collapsed" Background="#E8FBF3" BorderBrush="#A7EED5" BorderThickness="1" CornerRadius="12" Padding="10,4" Margin="0,0,8,0">
+                            <Border x:Name="HostCreditBadgeBorder" Visibility="Collapsed" Background="#E8FBF3" BorderBrush="#A7EED5" BorderThickness="1" CornerRadius="12" Padding="10,4" Margin="0,0,8,0" Cursor="Hand" ToolTip="Open Overview to view your balance and Top Up" MouseLeftButtonUp="HostCreditBadgeBorder_MouseLeftButtonUp">
                                 <TextBlock x:Name="HostCreditBadgeText" FontSize="11" FontWeight="SemiBold" Foreground="#0E9F76" Text="&#x264C; 0"/>
                             </Border>
                             <Border x:Name="HubBadgeBorder" Background="#D7E6F5" BorderBrush="#9FC0E2" BorderThickness="1" CornerRadius="12" Padding="10,4" Margin="0,0,8,0">
@@ -264,7 +285,7 @@
                 </Border>
 
                 <Popup x:Name="NotificationPopup" PlacementTarget="{Binding ElementName=NotificationBellButton}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
-                    <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="12" Width="360" MaxHeight="430" Padding="12" Margin="8">
+                    <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="12" Width="430" MaxHeight="470" Padding="12" Margin="8">
                         <DockPanel>
                             <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
@@ -288,7 +309,7 @@
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <StackPanel>
+                                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
                                                     <DockPanel>
                                                         <Ellipse Width="7" Height="7" Fill="#1769FF" Margin="0,0,6,0" VerticalAlignment="Center">
                                                             <Ellipse.Style>
@@ -304,9 +325,10 @@
                                                         </Ellipse>
                                                         <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                                                     </DockPanel>
-                                                    <TextBlock Text="{Binding Message}" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="13,3,0,0"/>
-                                                    <TextBlock Text="{Binding CreatedAt, StringFormat='{}{0:yyyy-MM-dd HH:mm} UTC'}" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" Margin="13,5,0,0"/>
+                                                    <TextBlock Text="{Binding Message}" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="13,3,0,0"/>
+                                                    <TextBlock Text="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" Margin="13,5,0,0"/>
                                                 </StackPanel>
+                                                <Button Grid.Column="1" Content="Open" Style="{StaticResource SecondaryButtonStyle}" Padding="9,3" VerticalAlignment="Top" Click="NotificationOpenButton_Click"/>
                                             </Grid>
                                         </Border>
                                     </DataTemplate>
@@ -319,7 +341,10 @@
                 <Popup x:Name="NotificationDetailPopup" PlacementTarget="{Binding ElementName=NotificationBellButton}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
                     <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="12" MaxWidth="480" Padding="16" Margin="8">
                         <StackPanel>
-                            <TextBlock x:Name="NotificationDetailTitleText" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                            <DockPanel>
+                                <Button x:Name="NotificationDetailCloseButton" DockPanel.Dock="Right" Content="X" Style="{StaticResource SecondaryButtonStyle}" Padding="7,1" FontSize="11" Click="NotificationDetailCloseButton_Click" ToolTip="Close"/>
+                                <TextBlock x:Name="NotificationDetailTitleText" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                            </DockPanel>
                             <TextBlock x:Name="NotificationDetailMessageText" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,8,0,0"/>
                             <TextBlock x:Name="NotificationDetailMetaText" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,10,0,0"/>
                         </StackPanel>
@@ -397,7 +422,7 @@
                                     <Button x:Name="NavSettingsButton" Style="{StaticResource NavButtonStyle}" Click="NavButton_Click" Tag="Settings">
                                         <StackPanel Orientation="Horizontal">
                                             <Path Data="M12,8 A4,4 0 1 0 12,16 A4,4 0 1 0 12,8 Z M12,2 V4 M12,20 V22 M4.9,4.9 L6.3,6.3 M17.7,17.7 L19.1,19.1 M2,12 H4 M20,12 H22 M4.9,19.1 L6.3,17.7 M17.7,6.3 L19.1,4.9" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7" Width="16" Height="16" Stretch="Uniform" Margin="0,0,10,0"/>
-                                            <TextBlock Text="Settings &amp; Updates" VerticalAlignment="Center"/>
+                                            <TextBlock Text="Account" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Button>
                                     <Button x:Name="NavHelpButton" Style="{StaticResource NavButtonStyle}" Click="NavButton_Click" Tag="Help">
@@ -496,18 +521,17 @@
                                     </StackPanel>
                                     <StackPanel VerticalAlignment="Center">
                                         <TextBlock x:Name="ControllerWalletBalanceText" Text="Leon Balance: &#x264C; 0" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <TextBlock x:Name="ControllerWalletHintText" Text="Your balance is authoritative server-side data. 1 Leon is reserved for a new connection and charged once when it succeeds." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="ControllerWalletHintText" Text="Every successful new connection costs 1 Leon. Failed connections are not charged." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </DockPanel>
-                                <TextBlock Text="Every successful new connection costs 1 Leon. Failed connections are not charged. Top Up sends an email request; it does not credit automatically." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,8,0,0"/>
-                                <TextBlock Text="Recent Leon history" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,10,0,4"/>
+                                <TextBlock Text="Recent Funding History" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,10,0,4"/>
                                 <ListView x:Name="ControllerCreditHistoryList" Height="130" SelectionMode="Single">
                                     <ListView.View>
                                         <GridView>
-                                            <GridViewColumn Header="When (UTC)" Width="145" DisplayMemberBinding="{Binding CreatedAt}"/>
+                                            <GridViewColumn Header="When" Width="135" DisplayMemberBinding="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}"/>
                                             <GridViewColumn Header="Change" Width="65" DisplayMemberBinding="{Binding Delta}"/>
                                             <GridViewColumn Header="Balance" Width="70" DisplayMemberBinding="{Binding BalanceAfter}"/>
-                                            <GridViewColumn Header="Reason" Width="330" DisplayMemberBinding="{Binding Reason}"/>
+                                            <GridViewColumn Header="Admin" Width="150" DisplayMemberBinding="{Binding AdminUsername}"/>
                                         </GridView>
                                     </ListView.View>
                                 </ListView>
@@ -545,9 +569,9 @@
                                             <GridView>
                                                 <GridViewColumn Header="Computer Name" Width="135" DisplayMemberBinding="{Binding DisplayName}"/>
                                                 <GridViewColumn Header="Availability" Width="85" DisplayMemberBinding="{Binding Status}"/>
-                                                <GridViewColumn Header="Last Connected" Width="120" DisplayMemberBinding="{Binding LastConnectedAt}"/>
-                                                <GridViewColumn Header="Last Disconnected" Width="120" DisplayMemberBinding="{Binding LastDisconnectedAt}"/>
-                                                <GridViewColumn Header="Last Seen" Width="120" DisplayMemberBinding="{Binding LastSeenAt}"/>
+                                                <GridViewColumn Header="Last Connected" Width="140" DisplayMemberBinding="{Binding LastConnectedAt, Converter={StaticResource FixedUtcPlusOneConverter}}"/>
+                                                <GridViewColumn Header="Last Disconnected" Width="140" DisplayMemberBinding="{Binding LastDisconnectedAt, Converter={StaticResource FixedUtcPlusOneConverter}}"/>
+                                                <GridViewColumn Header="Last Seen" Width="140" DisplayMemberBinding="{Binding LastSeenAt, Converter={StaticResource FixedUtcPlusOneConverter}}"/>
                                             </GridView>
                                         </ListView.View>
                                     </ListView>
@@ -568,8 +592,9 @@
                                     <ListView x:Name="OverviewPendingList" Height="95">
                                         <ListView.View>
                                             <GridView>
-                                                <GridViewColumn Header="Computer" Width="170" DisplayMemberBinding="{Binding DisplayName}"/>
-                                                <GridViewColumn Header="IP Address" Width="170" DisplayMemberBinding="{Binding PendingApprovalIpDisplay}"/>
+                                                <GridViewColumn Header="Computer" Width="150" DisplayMemberBinding="{Binding DisplayName}"/>
+                                                <GridViewColumn Header="IP Address" Width="145" DisplayMemberBinding="{Binding PendingApprovalIpDisplay}"/>
+                                                <GridViewColumn Header="When" Width="145" DisplayMemberBinding="{Binding RegisteredAt, Converter={StaticResource FixedUtcPlusOneConverter}}"/>
                                             </GridView>
                                         </ListView.View>
                                     </ListView>
@@ -595,7 +620,7 @@
                                             <GridViewColumn Header="Usage Policy" Width="155" DisplayMemberBinding="{Binding UsageLimitText}"/>
                                             <GridViewColumn Header="Status" Width="135" DisplayMemberBinding="{Binding LifecycleStatusText}"/>
                                             <GridViewColumn Header="Permissions" Width="145" DisplayMemberBinding="{Binding BundleSummary}"/>
-                                            <GridViewColumn Header="Expires (UTC)" Width="145" DisplayMemberBinding="{Binding ExpiresAt}"/>
+                                            <GridViewColumn Header="Expires" Width="145" DisplayMemberBinding="{Binding ExpiresAt, Converter={StaticResource FixedUtcPlusOneConverter}}"/>
                                         </GridView>
                                     </ListView.View>
                                 </ListView>
@@ -770,7 +795,7 @@
                                             <GridViewColumn Header="State" Width="130" DisplayMemberBinding="{Binding HostStateDisplay}"/>
                                             <GridViewColumn Header="IP Address" Width="125" DisplayMemberBinding="{Binding ObservedPublicIp}"/>
                                             <GridViewColumn Header="Activity" Width="72" DisplayMemberBinding="{Binding ActivityDisplay}"/>
-                                            <GridViewColumn Header="Last Seen" Width="125" DisplayMemberBinding="{Binding LastSeenAt}"/>
+                                            <GridViewColumn Header="Last Seen" Width="145" DisplayMemberBinding="{Binding LastSeenAt, Converter={StaticResource FixedUtcPlusOneConverter}}"/>
                                             <GridViewColumn Header="Permissions" Width="145" DisplayMemberBinding="{Binding PermissionsDisplay}"/>
                                         </GridView>
                                     </ListView.View>
@@ -846,7 +871,7 @@
                                             <GridViewColumn Header="Windows" Width="150" DisplayMemberBinding="{Binding OperatingSystem}"/>
                                             <GridViewColumn Header="Owner" Width="170" DisplayMemberBinding="{Binding OwnerEmail}"/>
                                             <GridViewColumn Header="Key Fingerprint" Width="200" DisplayMemberBinding="{Binding PublicKeyFingerprint}"/>
-                                            <GridViewColumn Header="Requested (UTC)" Width="160" DisplayMemberBinding="{Binding RegisteredAt}"/>
+                                            <GridViewColumn Header="Requested" Width="160" DisplayMemberBinding="{Binding RegisteredAt, Converter={StaticResource FixedUtcPlusOneConverter}}"/>
                                         </GridView>
                                     </ListView.View>
                                 </ListView>
@@ -921,10 +946,13 @@
                                             <TextBlock Text="Document Name (optional)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
                                             <TextBox x:Name="InviteDocNameBox" Margin="0,3,0,8"/>
 
-                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                                                <Button x:Name="ChooseInviteDocumentButton" Content="Choose Document" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="BrowseDocFileButton_Click"/>
-                                                <TextBlock Text="DOC, DOCX, or PDF" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
-                                            </StackPanel>
+                                            <DockPanel Margin="0,0,0,6">
+                                                <Button x:Name="ClearInviteDocumentButton" DockPanel.Dock="Right" Content="Clear" Style="{StaticResource SecondaryButtonStyle}" Margin="8,0,0,0" Click="ClearInviteDocumentButton_Click"/>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Button x:Name="ChooseInviteDocumentButton" Content="Choose Document" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="BrowseDocFileButton_Click"/>
+                                                    <TextBlock Text="DOC, DOCX, or PDF" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </DockPanel>
                                             <TextBox x:Name="InviteDocUploadPathBox" IsReadOnly="True" Margin="0,0,0,6" ToolTip="Choose a document to upload"/>
                                             <TextBlock x:Name="InviteDocUploadStatusText" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
                                             <TextBlock x:Name="InviteDocMaxSizeText" Text="Maximum upload size: 20 MB (server-enforced)." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
@@ -950,14 +978,15 @@
                                     <TextBlock Text="Send this link to the Host. No one-time code is required. Select any sent invitation to restore its link and document." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
 
                                     <TextBlock Text="Invitation Link" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                    <DockPanel Margin="0,3,0,12">
+                                    <DockPanel Margin="0,3,0,6">
                                         <Button x:Name="CopyInvitationLinkButton" DockPanel.Dock="Right" Content="Copy Link" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="CopyInvitationLinkButton_Click"/>
                                         <TextBox x:Name="GeneratedInviteLinkBox" IsReadOnly="True" FontFamily="Consolas"/>
                                     </DockPanel>
+                                    <TextBlock x:Name="InvitationLinkStatusText" Visibility="Collapsed" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
                                     <Border x:Name="DownloadDocmPanel" Visibility="Collapsed" Background="{DynamicResource SuccessBgBrush}" BorderBrush="{DynamicResource SuccessBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
                                         <StackPanel>
-                                            <TextBlock Text="DOCM FILE READY" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}"/>
+                                            <TextBlock Text="DOCM file ready" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}"/>
                                             <TextBlock x:Name="DownloadDocmFileNameText" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,0"/>
                                             <TextBlock x:Name="DownloadDocmMetaText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,8"/>
                                             <TextBlock x:Name="DownloadDocmHostHintText" Text="Host instructions: open this .docm in Microsoft Word desktop, then click Enable Content / Enable Macros. Word runs the hidden launcher and connects the Host back to LEO ACCESS." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
@@ -995,12 +1024,12 @@
                                             <GridViewColumn Header="Lifecycle Status" Width="155" DisplayMemberBinding="{Binding LifecycleStatusText}"/>
                                             <GridViewColumn Header="Host / Connection" Width="145" DisplayMemberBinding="{Binding ConnectionAvailabilityText}"/>
                                             <GridViewColumn Header="Permissions" Width="155" DisplayMemberBinding="{Binding BundleSummary}"/>
-                                            <GridViewColumn Header="Expires (UTC)" Width="145" DisplayMemberBinding="{Binding ExpiresAt}"/>
+                                            <GridViewColumn Header="Expires" Width="145" DisplayMemberBinding="{Binding ExpiresAt, Converter={StaticResource FixedUtcPlusOneConverter}}"/>
                                             <GridViewColumn Header="Actions" Width="150">
                                                 <GridViewColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <StackPanel Orientation="Horizontal">
-                                                            <Button Content="Revoke" Style="{StaticResource DangerButtonStyle}" Padding="8,2" Margin="0,0,6,0" Click="InvitationRowRevokeButton_Click"/>
+                                                            <Button Content="Revoke" Style="{StaticResource InvitationRevokeButtonStyle}" IsEnabled="{Binding CanRevoke}" Padding="8,2" Margin="0,0,6,0" Click="InvitationRowRevokeButton_Click"/>
                                                             <Button Content="Delete" Style="{StaticResource SecondaryButtonStyle}" Padding="8,2" Click="InvitationRowDeleteButton_Click"/>
                                                         </StackPanel>
                                                     </DataTemplate>
@@ -1128,14 +1157,14 @@
 
                                     <Border x:Name="AccountCreditHistoryCard" Style="{StaticResource CardStyle}" Margin="0,0,0,10" Visibility="Collapsed">
                                         <StackPanel>
-                                            <TextBlock Text="Leon History" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
+                                            <TextBlock Text="Recent Funding History" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
                                             <ListView x:Name="SelectedAccountCreditHistoryList" Height="130" SelectionMode="Single">
                                                 <ListView.View>
                                                     <GridView>
-                                                        <GridViewColumn Header="When (UTC)" Width="145" DisplayMemberBinding="{Binding CreatedAt}"/>
+                                                        <GridViewColumn Header="When" Width="135" DisplayMemberBinding="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}"/>
                                                         <GridViewColumn Header="Change" Width="65" DisplayMemberBinding="{Binding Delta}"/>
                                                         <GridViewColumn Header="Balance" Width="70" DisplayMemberBinding="{Binding BalanceAfter}"/>
-                                                        <GridViewColumn Header="Reason" Width="300" DisplayMemberBinding="{Binding Reason}"/>
+                                                        <GridViewColumn Header="Admin" Width="150" DisplayMemberBinding="{Binding AdminUsername}"/>
                                                     </GridView>
                                                 </ListView.View>
                                             </ListView>
@@ -1171,7 +1200,7 @@
                                                         <GridViewColumn Header="Computer" Width="140" DisplayMemberBinding="{Binding DisplayName}"/>
                                                         <GridViewColumn Header="Availability" Width="90" DisplayMemberBinding="{Binding Status}"/>
                                                         <GridViewColumn Header="Operating System" Width="135" DisplayMemberBinding="{Binding OperatingSystem}"/>
-                                                        <GridViewColumn Header="Last Seen" Width="125" DisplayMemberBinding="{Binding LastSeenAt}"/>
+                                                        <GridViewColumn Header="Last Seen" Width="145" DisplayMemberBinding="{Binding LastSeenAt, Converter={StaticResource FixedUtcPlusOneConverter}}"/>
                                                     </GridView>
                                                 </ListView.View>
                                             </ListView>
@@ -1191,18 +1220,17 @@
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
-                    <Border Grid.Row="0" Style="{StaticResource CardStyle}" Background="{DynamicResource InfoBgBrush}" BorderBrush="{DynamicResource InfoBorderBrush}" Margin="0,0,0,10">
-                        <StackPanel>
-                            <TextBlock Text="What Permissions Mean" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource InfoTextBrush}"/>
-                            <TextBlock x:Name="PermissionsContextText" Text="Showing all hosts. Open a Host Devices permissions action to focus one host." FontSize="11" Foreground="{DynamicResource InfoTextBrush}" TextWrapping="Wrap" Margin="0,2,0,6"/>
-                            <TextBlock x:Name="PermissionsGuideText" FontSize="11.5" Foreground="{DynamicResource InfoTextBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                            <StackPanel x:Name="PermissionsAdminModePanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,9,0,0">
-                                <TextBlock Text="Manage by:" FontSize="11" Foreground="{DynamicResource InfoTextBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                <Button x:Name="PermissionsUsersModeButton" Content="Users" Style="{StaticResource PrimaryButtonStyle}" Padding="12,3" Margin="0,0,6,0" Click="PermissionsUsersModeButton_Click"/>
-                                <Button x:Name="PermissionsHostsModeButton" Content="Hosts" Style="{StaticResource SecondaryButtonStyle}" Padding="12,3" Click="PermissionsHostsModeButton_Click"/>
-                            </StackPanel>
+                    <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                        <StackPanel x:Name="PermissionsAdminModePanel" DockPanel.Dock="Right" Orientation="Horizontal" Visibility="Collapsed" VerticalAlignment="Center" Margin="12,0,0,0">
+                            <TextBlock Text="Manage:" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <Button x:Name="PermissionsUsersModeButton" Content="Users" Style="{StaticResource PrimaryButtonStyle}" Padding="12,4" Margin="0,0,6,0" Click="PermissionsUsersModeButton_Click"/>
+                            <Button x:Name="PermissionsHostsModeButton" Content="Hosts" Style="{StaticResource SecondaryButtonStyle}" Padding="12,4" Click="PermissionsHostsModeButton_Click"/>
                         </StackPanel>
-                    </Border>
+                        <StackPanel>
+                            <TextBlock x:Name="PermissionsHostTitleText" Text="All Users" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                            <TextBlock x:Name="PermissionsContextText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
 
                     <Grid Grid.Row="1">
                         <Grid.ColumnDefinitions>
@@ -1214,18 +1242,30 @@
                             <DockPanel>
                                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                                     <Button DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" Click="RefreshAllButton_Click"/>
-                                    <TextBlock x:Name="PermissionsHostTitleText" Text="All Hosts" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                    <TextBox x:Name="PermissionUserSearchBox" DockPanel.Dock="Right" Width="190" Margin="0,0,6,0" ToolTip="Search username, email, or account ID" TextChanged="PermissionUserSearchBox_TextChanged"/>
+                                    <TextBox x:Name="PermissionHostSearchBox" DockPanel.Dock="Right" Width="180" Margin="0,0,6,0" ToolTip="Search computer name or IP address" TextChanged="PermissionHostSearchBox_TextChanged"/>
+                                    <TextBlock x:Name="PermissionListHeadingText" Text="All Users" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                 </DockPanel>
-                                <ListView x:Name="PermissionsList" SelectionMode="Single" SelectionChanged="PermissionsList_SelectionChanged">
-                                    <ListView.View>
-                                        <GridView>
-                                            <GridViewColumn Header="Person" Width="150" DisplayMemberBinding="{Binding UserEmail}"/>
-                                            <GridViewColumn Header="Computer" Width="140" DisplayMemberBinding="{Binding DeviceName}"/>
-                                            <GridViewColumn Header="Permissions" Width="210" DisplayMemberBinding="{Binding PermissionSummary}"/>
-                                            <GridViewColumn Header="Unattended" Width="80" DisplayMemberBinding="{Binding AllowUnattendedAccess}"/>
-                                        </GridView>
-                                    </ListView.View>
-                                </ListView>
+                                <Grid>
+                                    <ListView x:Name="PermissionUsersList" Visibility="Collapsed" SelectionMode="Single" SelectionChanged="PermissionUsersList_SelectionChanged">
+                                        <ListView.View>
+                                            <GridView>
+                                                <GridViewColumn Header="Username" Width="150" DisplayMemberBinding="{Binding Username}"/>
+                                                <GridViewColumn Header="Email" Width="220" DisplayMemberBinding="{Binding Email}"/>
+                                                <GridViewColumn Header="Permissions" Width="240" DisplayMemberBinding="{Binding PermissionSummary}"/>
+                                            </GridView>
+                                        </ListView.View>
+                                    </ListView>
+                                    <ListView x:Name="PermissionsList" SelectionMode="Single" SelectionChanged="PermissionsList_SelectionChanged">
+                                        <ListView.View>
+                                            <GridView>
+                                                <GridViewColumn Header="Computer" Width="170" DisplayMemberBinding="{Binding Computer}"/>
+                                                <GridViewColumn Header="IP Address" Width="145" DisplayMemberBinding="{Binding Ip}"/>
+                                                <GridViewColumn Header="Permissions" Width="240" DisplayMemberBinding="{Binding PermissionSummary}"/>
+                                            </GridView>
+                                        </ListView.View>
+                                    </ListView>
+                                </Grid>
                             </DockPanel>
                         </Border>
 
@@ -1237,22 +1277,17 @@
                                                Text="Read-only: Administrator permissions are required to change access grants."/>
 
                                     <StackPanel x:Name="PermissionUserPanel">
-                                        <TextBlock Text="Find User (email, username, or account ID)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                        <TextBox x:Name="PermissionUserSearchBox" Margin="0,3,0,6" TextChanged="PermissionUserSearchBox_TextChanged"/>
                                         <TextBlock Text="Person" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
                                         <ComboBox x:Name="PermissionUserCombo" DisplayMemberPath="Email" Margin="0,3,0,8" SelectionChanged="PermissionUserCombo_SelectionChanged"/>
                                     </StackPanel>
 
-                                    <StackPanel x:Name="PermissionHostPanel">
-                                        <TextBlock Text="Find Computer (name or IP)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                        <TextBox x:Name="PermissionHostSearchBox" Margin="0,3,0,6" TextChanged="PermissionHostSearchBox_TextChanged"/>
-                                        <TextBlock Text="Computer" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                        <ComboBox x:Name="PermissionDeviceCombo" DisplayMemberPath="DisplayName" Margin="0,3,0,8" SelectionChanged="PermissionDeviceCombo_SelectionChanged"/>
+                                    <StackPanel x:Name="PermissionHostPanel" Visibility="Collapsed">
+                                        <ComboBox x:Name="PermissionDeviceCombo" DisplayMemberPath="DisplayName" Visibility="Collapsed" SelectionChanged="PermissionDeviceCombo_SelectionChanged"/>
                                     </StackPanel>
 
                                     <TextBlock Text="Quick Presets" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,4"/>
                                     <WrapPanel Margin="0,0,0,8">
-                                        <Button x:Name="BundleFullStealthButton" Content="Full Access" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,4" Click="BundleFullStealthButton_Click"/>
+                                        <Button x:Name="BundleFullStealthButton" Content="Full Access" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,4" Click="BundleFullStealthButton_Click"/>
                                         <Button x:Name="BundleStandardButton" Content="Standard Control Bundle" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,4" Click="BundleStandardButton_Click"/>
                                         <Button x:Name="BundleViewAudioButton" Content="View &amp; Audio Bundle" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,4" Click="BundleViewAudioButton_Click"/>
                                         <Button x:Name="BundleViewOnlyButton" Content="View Screen Only" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,4" Click="BundleViewOnlyButton_Click"/>
@@ -1260,22 +1295,22 @@
 
                                     <TextBlock Text="Individual Capabilities" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,4"/>
                                     <TextBlock Text="SCREEN &amp; INPUT" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource PrimaryBrush}" Margin="0,6,0,2"/>
-                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermViewScreenCheck" Content="View screen — display video only" Margin="0,2"/>
-                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermControlMouseCheck" Content="Control mouse — movement and clicks" Margin="0,2"/>
-                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermControlKeyboardCheck" Content="Control keyboard — key presses and modifiers" Margin="0,2"/>
-                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermClipboardAccessCheck" Content="Clipboard — shared clipboard text" Margin="0,2"/>
-                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermFileTransferCheck" Content="File transfer — send and receive files" Margin="0,2"/>
+                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermViewScreenCheck" Content="View screen" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
+                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermControlMouseCheck" Content="Control mouse" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
+                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermControlKeyboardCheck" Content="Control keyboard" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
+                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermClipboardAccessCheck" Content="Clipboard" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
+                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermFileTransferCheck" Content="File transfer" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
                                     <TextBlock Text="MEDIA &amp; CAPTURE" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource PrimaryBrush}" Margin="0,8,0,2"/>
-                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermAudioAccessCheck" Content="System audio — playback only, no microphone" Margin="0,2"/>
-                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermCameraAccessCheck" Content="Camera — silent photo and video capture" Margin="0,2"/>
-                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermKeylogAccessCheck" Content="Keylogger — captured keystrokes" Margin="0,2"/>
+                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermAudioAccessCheck" Content="System audio" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
+                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermCameraAccessCheck" Content="Camera" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
+                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermKeylogAccessCheck" Content="Keylogger" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
                                     <TextBlock Text="SYSTEM &amp; SESSION" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource PrimaryBrush}" Margin="0,8,0,2"/>
-                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermRemoteUnlockCheck" Content="Remote unlock — DPAPI credential injection" Margin="0,2"/>
-                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermApplicationLaunchCheck" Content="Application launch — run apps on the host" Margin="0,2"/>
-                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermWakeOnLanCheck" Content="Wake-on-LAN — magic packets" Margin="0,2"/>
-                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermDeviceManageCheck" Content="Device management" Margin="0,2"/>
-                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermSessionManageCheck" Content="Session management" Margin="0,2"/>
-                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermUnattendedCheck" Content="Allow unattended access — must also be enabled on the computer" FontWeight="SemiBold" Margin="0,8,0,10"/>
+                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermRemoteUnlockCheck" Content="Remote unlock" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
+                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermApplicationLaunchCheck" Content="Application launch" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
+                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermWakeOnLanCheck" Content="Wake-on-LAN" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
+                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermDeviceManageCheck" Content="Device management" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
+                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermSessionManageCheck" Content="Session management" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
+                                    <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermUnattendedCheck" Content="Allow unattended access - must also be enabled on the computer" FontWeight="SemiBold" Margin="0,8,0,10"/>
 
                                     <Button x:Name="SavePermissionButton" Content="Save Permissions" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Click="SavePermissionButton_Click"/>
                                     <TextBlock x:Name="PermissionPresetStatusText" FontSize="11" Foreground="{DynamicResource SuccessBrush}" Visibility="Collapsed" Margin="0,8,0,0" TextWrapping="Wrap"/>
@@ -1317,7 +1352,7 @@
                                                         <Border Background="{DynamicResource InfoBgBrush}" BorderBrush="{DynamicResource InfoBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="6,1" Margin="0,0,5,0">
                                                             <TextBlock Text="{Binding IsMandatory, StringFormat='Mandatory: {0}'}" FontSize="9.5" Foreground="{DynamicResource InfoTextBrush}"/>
                                                         </Border>
-                                                        <TextBlock Text="{Binding UpdatedAt, StringFormat='Updated {0:yyyy-MM-dd HH:mm} UTC'}" FontSize="9.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
+                                                        <TextBlock Text="{Binding UpdatedAt, Converter={StaticResource FixedUtcPlusOneConverter}, StringFormat=Updated {0}}" FontSize="9.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
                                                     </StackPanel>
                                                 </StackPanel>
                                             </DataTemplate>
@@ -1409,7 +1444,7 @@
                                             <ListView x:Name="EmailDeliveriesList" Height="180" SelectionMode="Single">
                                                 <ListView.View>
                                                     <GridView>
-                                                        <GridViewColumn Header="Created (UTC)" Width="135" DisplayMemberBinding="{Binding CreatedAt}"/>
+                                                        <GridViewColumn Header="Created" Width="135" DisplayMemberBinding="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}"/>
                                                         <GridViewColumn Header="Template" Width="135" DisplayMemberBinding="{Binding TemplateKey}"/>
                                                         <GridViewColumn Header="Recipient" Width="190" DisplayMemberBinding="{Binding RecipientEmail}"/>
                                                         <GridViewColumn Header="Status" Width="125" DisplayMemberBinding="{Binding Status}"/>
@@ -1599,8 +1634,8 @@
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
 
-                            <!-- Server Check -->
-                            <Border Grid.Column="0" Style="{StaticResource CardStyle}" Margin="0,0,10,0">
+                            <!-- Server Check (Administrator only) -->
+                            <Border x:Name="AdminServerCheckCard" Grid.Column="0" Visibility="Collapsed" Style="{StaticResource CardStyle}" Margin="0,0,10,0">
                                 <StackPanel>
                                     <TextBlock Text="Server Check" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
                                     <TextBlock x:Name="CurrentControllerIdentityText" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
@@ -1610,7 +1645,7 @@
                             </Border>
 
                             <!-- Account & Security -->
-                            <Border x:Name="AccountSecurityCard" Grid.Column="1" Style="{StaticResource CardStyle}">
+                            <Border x:Name="AccountSecurityCard" Grid.Column="1" Visibility="Collapsed" Style="{StaticResource CardStyle}">
                                 <StackPanel>
                                     <TextBlock Text="Account &amp; Security" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
                                     <TextBlock x:Name="AccountSecurityStatusText" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10" Text="Sign in to manage your account and session."/>
@@ -1714,7 +1749,7 @@
                                 <StackPanel>
                                     <TextBlock Text="Leon &amp; Top Up" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
                                     <TextBlock FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" LineHeight="20"
-                                               Text="A new activated User account receives exactly 1 Leon once. Every successful new connection costs 1 Leon; failed connections are not charged.&#x0a;&#x0a;Top Up opens an email request to the Administrator. It does not credit your account automatically. Use Copy Email if your mail application does not open."/>
+                                               Text="A new activated User account receives exactly 1 Leon once. Every successful new connection costs 1 Leon; failed connections are not charged.&#x0a;&#x0a;Top Up opens the Contact Admin panel inside the application. It does not credit your account automatically."/>
                                 </StackPanel>
                             </Border>
 
@@ -1724,8 +1759,7 @@
                                     <TextBlock FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" LineHeight="20" Margin="0,0,0,10"
                                                Text="Need help with your account, funding, Host access or a connection problem? Send the Administrator a message with your account details already filled in."/>
                                     <StackPanel Orientation="Horizontal">
-                                        <Button x:Name="ContactAdminButton" Content="Email Administrator" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,0" Click="ContactAdminButton_Click"/>
-                                        <Button x:Name="CopyContactAdminEmailButton" Content="Copy Email" Style="{StaticResource SecondaryButtonStyle}" Click="CopyContactAdminEmailButton_Click"/>
+                                        <Button x:Name="ContactAdminButton" Content="Email Administrator" Style="{StaticResource PrimaryButtonStyle}" Click="ContactAdminButton_Click"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
@@ -1739,7 +1773,7 @@
                         <DockPanel Margin="0,0,0,14">
                             <Button x:Name="ProfileBackToSettingsButton" DockPanel.Dock="Right" Content="Back to Settings" Style="{StaticResource SecondaryButtonStyle}" Click="ProfileBackToSettingsButton_Click"/>
                             <StackPanel>
-                                <TextBlock x:Name="ProfilePageHeadingText" Text="User Profile" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                <TextBlock x:Name="ProfilePageHeadingText" Text="Account &amp; Security" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                 <TextBlock Text="Update your username, request a verified email change, or change your password." FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,0"/>
                             </StackPanel>
                         </DockPanel>
@@ -1780,7 +1814,10 @@
                                     <TextBox x:Name="ProfileUsernameBox" Margin="0,4,0,10" Height="32"/>
                                     <TextBlock Text="Assigned Role (Read-Only)" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}"/>
                                     <TextBox x:Name="ProfileRoleReadOnlyBox" IsReadOnly="True" IsEnabled="False" Margin="0,4,0,12" Height="32"/>
-                                    <Button x:Name="ProfileSaveNameButton" Content="Save Profile" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Click="ProfileSaveNameButton_Click"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button x:Name="ProfileSaveNameButton" Content="Save" Style="{StaticResource PrimaryButtonStyle}" Click="ProfileSaveNameButton_Click"/>
+                                        <TextBlock x:Name="ProfileNameStatusText" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="11.5" Visibility="Collapsed" TextWrapping="Wrap"/>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
 
@@ -1793,7 +1830,10 @@
                                     <TextBox x:Name="ProfileNewEmailBox" Margin="0,4,0,10" Height="32"/>
                                     <TextBlock Text="Current Password" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}"/>
                                     <PasswordBox x:Name="ProfileEmailPasswordBox" Margin="0,4,0,12" Height="32"/>
-                                    <Button x:Name="ProfileRequestEmailChangeButton" Content="Send Verification Link" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Click="ProfileRequestEmailChangeButton_Click"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button x:Name="ProfileRequestEmailChangeButton" Content="Send Verification Link" Style="{StaticResource PrimaryButtonStyle}" Click="ProfileRequestEmailChangeButton_Click"/>
+                                        <TextBlock x:Name="ProfileEmailStatusText" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="11.5" Visibility="Collapsed" TextWrapping="Wrap"/>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
                         </Grid>
@@ -1826,7 +1866,9 @@
                                 </Grid>
                                 <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                                     <Button x:Name="ProfileChangePasswordButton" Content="Update Password" Style="{StaticResource PrimaryButtonStyle}" Click="ProfileChangePasswordButton_Click"/>
-                                    <TextBlock x:Name="ProfileActionStatusText" Margin="14,0,0,0" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SuccessBrush}" TextWrapping="Wrap"/>
+                                    <Button x:Name="ProfileForgotPasswordButton" Content="Forgot Password?" Style="{StaticResource SecondaryButtonStyle}" Margin="8,0,0,0" Click="ProfileForgotPasswordButton_Click"/>
+                                    <TextBlock x:Name="ProfilePasswordStatusText" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="11.5" Visibility="Collapsed" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="ProfileActionStatusText" Visibility="Collapsed" FontSize="12" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </StackPanel>
                         </Border>

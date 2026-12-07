@@ -242,6 +242,37 @@ public sealed class SessionClient : IAsyncDisposable
     public static bool EvaluateEndpointTlsWarning(Uri uri) =>
         !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) && !uri.IsLoopback;
 
+    public async Task<BackendConnectivityDiagnostics> CheckAdminServerHealthAsync(CancellationToken ct = default)
+    {
+        if (!IsSignedIn)
+            return new BackendConnectivityDiagnostics(false, true, false, null, "NotSignedIn", "Sign in as an Administrator first.");
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(8));
+        try
+        {
+            using var res = await SendAuthorizedAsync(
+                HttpMethod.Get,
+                $"{_backendBaseUrl}/api/health/admin-check",
+                timeoutCts.Token);
+            var body = await res.Content.ReadAsStringAsync(timeoutCts.Token);
+            var ready = body.Contains("\"ready\":true", StringComparison.OrdinalIgnoreCase)
+                || body.Contains("\"ready\": true", StringComparison.OrdinalIgnoreCase);
+            return new BackendConnectivityDiagnostics(
+                res.IsSuccessStatusCode && ready,
+                _backendBaseUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase),
+                false,
+                (int)res.StatusCode,
+                res.IsSuccessStatusCode ? "Healthy" : "BackendUnavailable",
+                res.IsSuccessStatusCode
+                    ? (ready ? "Administrator server check succeeded." : "Server responded but is not ready.")
+                    : $"Backend returned HTTP {(int)res.StatusCode}.");
+        }
+        catch (Exception ex)
+        {
+            return new BackendConnectivityDiagnostics(false, true, false, null, "Unreachable", ex.Message);
+        }
+    }
+
     public async Task<BackendConnectivityDiagnostics> CheckBackendConnectivityAsync(string backendBaseUrl, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(backendBaseUrl)
@@ -554,6 +585,12 @@ public sealed class SessionClient : IAsyncDisposable
                 string.IsNullOrWhiteSpace(mfaCode) ? null : mfaCode.Trim()),
             ct);
         _auth = updated;
+        if (_configStore.Load().RememberMeEnabled)
+        {
+            _configStore.SaveRememberedCredentials(_backendBaseUrl, updated.Email, newPassword);
+            if (!string.IsNullOrWhiteSpace(updated.RefreshToken))
+                _configStore.SaveRememberedSession(_backendBaseUrl, updated.Email, updated.RefreshToken);
+        }
         return updated;
     }
 

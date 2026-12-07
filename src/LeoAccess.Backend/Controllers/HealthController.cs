@@ -104,6 +104,11 @@ public sealed class HealthController : ControllerBase
         }
     }
 
+    [HttpGet("admin-check")]
+    [Authorize(Policy = "AdminOnly")]
+    public Task<IActionResult> AdminCheck(CancellationToken cancellationToken)
+        => GetHealth(cancellationToken);
+
     /// <summary>
     /// Authenticated real-time liveness and controller trust status probe.
     /// Never cached; verifies database connectivity, user status, and controller device trust on every call.

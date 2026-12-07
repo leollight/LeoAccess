@@ -74,9 +74,10 @@ public sealed class EmailNotificationSystemTests
                 userName,
                 password,
                 AppRoles.Controller,
-                Username: userName.ToLowerInvariant().Replace(' ', '.')),
+                Username: userName.ToLowerInvariant().Replace(' ', '-')),
             WebJson);
-        response.EnsureSuccessStatusCode();
+        if (!response.IsSuccessStatusCode)
+            throw new InvalidOperationException($"Activation failed: {(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}");
         return (await response.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
     }
 
@@ -122,8 +123,8 @@ public sealed class EmailNotificationSystemTests
         var created = Assert.Single(messages, m => m.Category == "AccountCreated" && m.ToAddress == login.Email);
         var funded = Assert.Single(messages, m => m.Category == "AccountFunded" && m.ToAddress == login.Email);
 
-        Assert.Contains("NEW.CONTROLLER", welcome.PlainTextBody, StringComparison.Ordinal);
-        Assert.Contains("new.controller", created.PlainTextBody, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("NEW-CONTROLLER", welcome.PlainTextBody, StringComparison.Ordinal);
+        Assert.Contains("new-controller", created.PlainTextBody, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("1", funded.PlainTextBody, StringComparison.Ordinal);
         Assert.Contains("Leon", funded.PlainTextBody, StringComparison.Ordinal);
         Assert.DoesNotContain("[[", welcome.HtmlBody, StringComparison.Ordinal);
@@ -156,8 +157,18 @@ public sealed class EmailNotificationSystemTests
         var list = await admin.GetFromJsonAsync<IReadOnlyList<EmailTemplateSummaryDto>>(
             "/api/email-notifications/templates", WebJson);
         Assert.NotNull(list);
-        Assert.Equal(12, list!.Count);
+        Assert.Equal(11, list!.Count);
         Assert.Contains(list, t => t.Key == EmailTemplateKeys.PasswordReset && t.IsMandatory);
+        Assert.DoesNotContain(list, t => t.Key == EmailTemplateKeys.AccountDeleted);
+        foreach (var summary in list)
+        {
+            var template = await admin.GetFromJsonAsync<EmailTemplateDto>(
+                $"/api/email-notifications/templates/{summary.Key}", WebJson);
+            Assert.NotNull(template);
+            Assert.Contains("Need help? Contact admin:", template!.HtmlBody, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("CONNECT", template.HtmlBody, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("STEALTH", template.HtmlBody, StringComparison.OrdinalIgnoreCase);
+        }
 
         var reset = await admin.GetFromJsonAsync<EmailTemplateDto>(
             "/api/email-notifications/templates/PasswordReset", WebJson);
@@ -297,21 +308,21 @@ public sealed class EmailNotificationSystemTests
 
         var patch = await ctrl.PatchAsJsonAsync(
             "/api/auth/profile",
-            new UpdateProfileRequestDto("Renamed Person", "renamed.person"),
+            new UpdateProfileRequestDto("Renamed Person", "renamed-person"),
             WebJson);
         patch.EnsureSuccessStatusCode();
         var updated = (await patch.Content.ReadFromJsonAsync<UserDto>(WebJson))!;
-        Assert.Equal("renamed.person", updated.Username);
+        Assert.Equal("renamed-person", updated.Username);
 
         var email = Assert.Single(factory.EmailCapture.SentMessages, m => m.Category == "UsernameChanged");
-        Assert.Contains("renamed.person", email.PlainTextBody, StringComparison.Ordinal);
+        Assert.Contains("renamed-person", email.PlainTextBody, StringComparison.Ordinal);
         Assert.Contains("rename.me", email.PlainTextBody, StringComparison.OrdinalIgnoreCase);
 
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         Assert.Contains(
             await db.AuditEvents.ToListAsync(),
-            a => a.EventType == "UsernameChanged" && a.Summary.Contains("renamed.person", StringComparison.Ordinal));
+            a => a.EventType == "UsernameChanged" && a.Summary.Contains("renamed-person", StringComparison.Ordinal));
     }
 
     [Fact]

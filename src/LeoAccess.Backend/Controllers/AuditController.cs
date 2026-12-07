@@ -134,7 +134,7 @@ public sealed class AuditController : ControllerBase
         // User-owned Hosts are managed inside People & Accounts -> Select Controller -> Hosts.
         var devicesQuery = _db.Devices.Include(d => d.Keys).AsNoTracking();
         if (!isAdmin)
-            devicesQuery = devicesQuery.Where(d => d.OwnerUserId == callerId || permittedDeviceIds.Contains(d.Id));
+            devicesQuery = devicesQuery.Where(d => d.OwnerUserId == callerId && d.IsApproved && !d.IsRevoked);
         else if (!includeAllHosts)
             devicesQuery = devicesQuery.Where(d => d.OwnerUserId == null || d.OwnerUserId == callerId);
 

@@ -48,8 +48,8 @@ public static class EmailTemplateCatalog
             ["reason"] = "Administrator-supplied credit reason.",
             ["new_username"] = "Newly assigned username.",
             ["previous_username"] = "Previous username.",
-            ["date"] = "Event date (UTC).",
-            ["time"] = "Event time (UTC).",
+            ["date"] = "Event date (UTC+1).",
+            ["time"] = "Event time (UTC+1).",
             ["reset_link"] = "Single-use, expiring password reset URL.",
             ["verify_link"] = "Single-use email verification URL.",
             ["confirm_link"] = "Single-use email-change confirmation URL.",
@@ -218,19 +218,11 @@ public static class EmailTemplateCatalog
         new(
             EmailTemplateKeys.AccountSuspended,
             "Account Suspended",
-            "Sent when an account is suspended or restored.",
+            "Sent when an account is suspended; this is the final account-related email.",
             IsMandatory: true,
             DefaultSubject: "Your LEO ACCESS account has been suspended",
             DefaultHtmlBody: BuildAccountSuspendedBody(),
             Variables: AccountSuspendedVariables),
-        new(
-            EmailTemplateKeys.AccountDeleted,
-            "Account Deleted",
-            "Final notification after a User account is permanently removed.",
-            IsMandatory: true,
-            DefaultSubject: "Your LEO ACCESS account has been deleted",
-            DefaultHtmlBody: BuildAccountDeletedBody(),
-            Variables: AccountDeletedVariables)
     ];
 
     private static EmailTemplateVariableDefinition Var(string name, bool required = false) =>
@@ -284,12 +276,12 @@ public static class EmailTemplateCatalog
             ["reason"] = "Administrator allocation",
             ["new_username"] = "ALEX.MORGAN",
             ["previous_username"] = "ALEX",
-            ["date"] = now.ToString("yyyy-MM-dd"),
-            ["time"] = now.ToString("HH:mm") + " UTC",
+            ["date"] = ToDisplayFixed(now).ToString("dd/MM/yyyy"),
+            ["time"] = ToDisplayFixed(now).ToString("HH:mm"),
             ["reset_link"] = $"{baseUrl}/reset-password?token=RST_SAMPLE_TOKEN_ONLY",
             ["verify_link"] = $"{baseUrl}/verify-email?token=VER_SAMPLE_TOKEN_ONLY",
             ["confirm_link"] = $"{baseUrl}/verify-email-change?token=EMC_SAMPLE_TOKEN_ONLY",
-            ["expires_at"] = now.AddHours(24).ToString("yyyy-MM-dd HH:mm") + " UTC",
+            ["expires_at"] = ToDisplayFixed(now.AddHours(24)).ToString("dd/MM/yyyy HH:mm"),
             ["login_link"] = $"{baseUrl}/open/account?target=account",
             ["support_email"] = string.IsNullOrWhiteSpace(supportEmail) ? "Leoaccess.online@gmail.com" : supportEmail.Trim(),
             ["EmailLogoUrl"] = EmailLogoUrl,
@@ -317,14 +309,17 @@ public static class EmailTemplateCatalog
             ["username"] = AccountIdentity.DisplayUsername(canonicalUsername),
             ["email"] = AccountIdentity.DisplayEmail(email),
             ["account_id"] = accountId.ToString(),
-            ["date"] = now.UtcDateTime.ToString("yyyy-MM-dd"),
-            ["time"] = now.UtcDateTime.ToString("HH:mm") + " UTC",
+            ["date"] = ToDisplayFixed(now).ToString("dd/MM/yyyy"),
+            ["time"] = ToDisplayFixed(now).ToString("HH:mm"),
             ["login_link"] = string.IsNullOrWhiteSpace(baseUrl) ? string.Empty : $"{baseUrl}/open/account?target=account",
             ["support_email"] = string.IsNullOrWhiteSpace(supportEmail) ? "Leoaccess.online@gmail.com" : supportEmail.Trim(),
             ["EmailLogoUrl"] = EmailLogoUrl,
             ["EmailEmblemUrl"] = EmailEmblemUrl
         };
     }
+
+    private static DateTimeOffset ToDisplayFixed(DateTimeOffset value)
+        => value.ToUniversalTime().ToOffset(TimeSpan.FromHours(1));
 
     public static string ResolveUsername(string email)
     {
@@ -394,10 +389,8 @@ public static class EmailTemplateCatalog
         string contentHtml,
         string footerNote)
     {
-        // The legacy accent arguments remain for source compatibility, but every template uses the
-        // same approved blue-to-cyan header and emerald accent line.
-        _ = accentA;
-        _ = accentB;
+        // Every template shares the approved logo/navigation structure while using its own
+        // professional accent treatment for the header band.
         var html = $$"""
 <!DOCTYPE html>
 <html lang="en">
@@ -411,10 +404,10 @@ public static class EmailTemplateCatalog
 <tr><td align="center">
 <table role="presentation" width="640" cellpadding="0" cellspacing="0" border="0" style="max-width:640px;width:100%;background:#ffffff;border-radius:20px;overflow:hidden;border:1px solid #cfdff2;box-shadow:0 22px 65px rgba(6,27,73,0.16);">
 <tr><td style="height:5px;background:#20C997;font-size:0;line-height:0;">&nbsp;</td></tr>
-<tr><td style="background:#123BCE;background-image:linear-gradient(120deg,#123BCE 0%,#1769FF 58%,#00AFFF 100%);padding:26px 32px;">
+<tr><td style="background:{{accentA}};background-image:linear-gradient(120deg,{{accentA}} 0%,{{accentB}} 100%);padding:26px 32px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
 <td><img src="{{EmailLogoUrl}}" width="250" alt="LEO ACCESS" style="display:block;width:250px;max-width:78%;height:auto;border:0;"/></td>
-<td align="right" style="font-size:10px;font-weight:700;letter-spacing:1.8px;color:#DDF6FF;text-transform:uppercase;">CONNECT • ACCESS • STEALTH</td>
+<td align="right" style="font-size:10px;font-weight:700;letter-spacing:1.8px;color:#FFFFFF;text-transform:uppercase;">CONNECT • ACCESS • STEALTH</td>
 </tr></table>
 </td></tr>
 <tr><td style="height:4px;background:#20C997;font-size:0;line-height:0;">&nbsp;</td></tr>
@@ -430,6 +423,7 @@ public static class EmailTemplateCatalog
 <td style="padding-left:10px;vertical-align:middle;"><div style="font-weight:800;color:#123BCE;letter-spacing:1.4px;">LEO ACCESS</div><div style="font-size:11px;color:#6b7f98;">by DAVINCII</div></td>
 </tr></table>
 <div style="margin-top:12px;">{{footerNote}}</div>
+@@STANDARD_HELP@@
 </div>
 </td></tr>
 </table>
@@ -440,6 +434,10 @@ public static class EmailTemplateCatalog
 </html>
 """;
 
+        html = html.Replace("{{accentA}}", accentA).Replace("{{accentB}}", accentB);
+        html = html.Replace(
+            "@@STANDARD_HELP@@",
+            "<div style=\"margin-top:10px;\">Need help? Contact admin: <a href=\"mailto:[[support_email]]\" style=\"color:#1769ff;text-decoration:none;font-weight:700;\">[[support_email]]</a></div>");
         return html.Replace("[[", "{{").Replace("]]", "}}");
     }
 
@@ -613,7 +611,7 @@ public static class EmailTemplateCatalog
 <p style="margin:0 0 18px;font-size:14px;line-height:1.75;color:#334155;">Access to your LEO ACCESS account has been suspended by an Administrator. Your account records, Leon history, and audit trail are preserved.</p>
 <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:12px 14px;font-size:12px;line-height:1.7;color:#92400e;">
 <strong>Reason:</strong> [[reason]]<br/>
-<strong>Suspended:</strong> [[date]] at [[time]] UTC
+<strong>Suspended:</strong> [[date]] at [[time]]
 </div>
 <p style="margin:16px 0 0;font-size:12px;line-height:1.7;color:#64748b;">Contact <a href="mailto:[[support_email]]" style="color:#b45309;text-decoration:none;font-weight:700;">[[support_email]]</a> if you need assistance restoring access.</p>
 """,
@@ -626,7 +624,7 @@ public static class EmailTemplateCatalog
 <p style="margin:0 0 18px;font-size:14px;line-height:1.75;color:#334155;">Your LEO ACCESS account has been permanently removed and can no longer sign in. Required financial and audit records have been retained securely.</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#fef2f2;border:1px solid #fecaca;border-radius:12px;padding:8px 16px;margin:0 0 18px;">
 <tr><td style="padding:9px 0;border-bottom:1px solid #fee2e2;font-size:12.5px;color:#991b1b;width:42%;">Account</td><td style="padding:9px 0;border-bottom:1px solid #fee2e2;font-size:13px;font-weight:700;color:#7f1d1d;">[[email]]</td></tr>
-<tr><td style="padding:9px 0;font-size:12.5px;color:#991b1b;">Deleted</td><td style="padding:9px 0;font-size:13px;font-weight:700;color:#7f1d1d;">[[date]] at [[time]] UTC</td></tr>
+<tr><td style="padding:9px 0;font-size:12.5px;color:#991b1b;">Deleted</td><td style="padding:9px 0;font-size:13px;font-weight:700;color:#7f1d1d;">[[date]] at [[time]]</td></tr>
 </table>
 <p style="margin:0;font-size:12px;line-height:1.7;color:#64748b;">Questions? Contact <a href="mailto:[[support_email]]" style="color:#991b1b;text-decoration:none;font-weight:700;">[[support_email]]</a>.</p>
 """,
@@ -686,7 +684,9 @@ public static class EmailTemplateCatalog
 
         // Keep existing administrator-edited templates aligned with the approved brand.
         rendered = Regex.Replace(rendered, @"SECURE\s+CONTROL\s+PLANE", "CONNECT \u2022 ACCESS \u2022 STEALTH", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        rendered = Regex.Replace(rendered, @"Need help\?\s+Contact\s*(?!:)", "Need help? Contact: ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        rendered = Regex.Replace(rendered, @"Need help\?\s+Contact\s+admin\s*:?\s*", "Need help? Contact admin: ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        rendered = Regex.Replace(rendered, @"Need help\?\s+Contact\s*(?!:)", "Need help? Contact admin: ", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        rendered = rendered.Replace("Need help? Contact admin: admin:", "Need help? Contact admin:", StringComparison.OrdinalIgnoreCase);
         rendered = Regex.Replace(rendered, @"Controller(?:'s)?\s+Account", "account", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         rendered = Regex.Replace(rendered, @"Controller\s+account", "account", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         return rendered;

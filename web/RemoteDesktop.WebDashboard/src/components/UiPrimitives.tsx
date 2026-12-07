@@ -255,11 +255,23 @@ export function LoadingBlock({ message = 'Loading data...' }: { message?: string
   );
 }
 
+const FIXED_UTC_PLUS_ONE_MS = 60 * 60 * 1000;
+const padTwo = (value: number) => String(value).padStart(2, '0');
+
 export function formatDateTime(iso?: string | null): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleString();
+  if (!iso) return '?';
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return '?';
+  const fixed = new Date(parsed.getTime() + FIXED_UTC_PLUS_ONE_MS);
+  return `${padTwo(fixed.getUTCDate())}/${padTwo(fixed.getUTCMonth() + 1)}/${fixed.getUTCFullYear()} ${padTwo(fixed.getUTCHours())}:${padTwo(fixed.getUTCMinutes())}`;
+}
+
+export function formatDate(iso?: string | null): string {
+  if (!iso) return '?';
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return '?';
+  const fixed = new Date(parsed.getTime() + FIXED_UTC_PLUS_ONE_MS);
+  return `${padTwo(fixed.getUTCDate())}/${padTwo(fixed.getUTCMonth() + 1)}/${fixed.getUTCFullYear()}`;
 }
 
 export function formatPermissionSummary(mask: number): string {

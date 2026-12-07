@@ -1,11 +1,13 @@
 <Application x:Class="LeoAccess.Controller.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:converters="clr-namespace:LeoAccess.Controller.Converters">
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="Styles/AdminTheme.xaml"/>
             </ResourceDictionary.MergedDictionaries>
+            <converters:FixedUtcPlusOneConverter x:Key="FixedUtcPlusOneConverter"/>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

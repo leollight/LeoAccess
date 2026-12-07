@@ -34,7 +34,7 @@ public sealed class HostCreditService
         _userNotifications = userNotifications;
     }
 
-    public static HostCreditTransactionDto ToDto(HostCreditTransactionEntity t) =>
+    public static HostCreditTransactionDto ToDto(HostCreditTransactionEntity t, string? actorUsername = null) =>
         new(
             t.Id,
             t.UserId,
@@ -46,7 +46,8 @@ public sealed class HostCreditService
             t.SessionId,
             t.HostDeviceId,
             t.CreditCodeId,
-            t.CreatedAt);
+            t.CreatedAt,
+            string.IsNullOrWhiteSpace(actorUsername) ? null : actorUsername);
 
     public static CreditCodeSummaryDto ToCodeSummaryDto(CreditRedemptionCodeEntity c, DateTimeOffset now) =>
         new(
@@ -74,7 +75,21 @@ public sealed class HostCreditService
             .Take(100)
             .ToListAsync(ct);
 
-        return new HostCreditWalletDto(userId, balance, transactions.Select(ToDto).ToList());
+        var actorEmails = transactions
+            .Select(t => t.ActorEmail)
+            .Where(e => !string.IsNullOrWhiteSpace(e))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var actorNames = actorEmails.Count == 0
+            ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            : await _db.Users.AsNoTracking()
+                .Where(u => actorEmails.Contains(u.Email))
+                .ToDictionaryAsync(u => u.Email, u => u.Username, StringComparer.OrdinalIgnoreCase, ct);
+
+        return new HostCreditWalletDto(
+            userId,
+            balance,
+            transactions.Select(t => ToDto(t, actorNames.GetValueOrDefault(t.ActorEmail) ?? t.ActorEmail)).ToList());
     }
 
     public async Task<IReadOnlyList<CreditCodeSummaryDto>> ListCodesAsync(CancellationToken ct = default)

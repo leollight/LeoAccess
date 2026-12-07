@@ -86,10 +86,10 @@ public sealed class DevicesController : ControllerBase
 
         if (!isAdmin)
         {
-            // Ordinary accounts can see every approved, non-revoked Host. Access is bounded
-            // by the per-user grant or the default Full Access policy, and finally by the
-            // Host's own consent ceiling.
-            query = query.Where(d => d.IsApproved && !d.IsRevoked);
+            // Ordinary accounts see only approved Hosts they invited (ownership is assigned
+            // from their invitation) and that have not been revoked.
+            query = query.Where(d =>
+                d.OwnerUserId == callerId && d.IsApproved && !d.IsRevoked);
         }
         else if (ownerUserId.HasValue && ownerUserId.Value != Guid.Empty)
         {

@@ -54,6 +54,11 @@ public sealed class UserAccountManagementTests
             (await admin.PostAsJsonAsync($"/api/users/{user.Id}/credits", new IssueHostCreditsRequestDto(31, "too many"), WebJson)).StatusCode);
         var funded = await admin.PostAsJsonAsync($"/api/users/{user.Id}/credits", new IssueHostCreditsRequestDto(30, "maximum funding"), WebJson);
         Assert.Equal(HttpStatusCode.OK, funded.StatusCode);
+        var accountDetail = await admin.GetFromJsonAsync<ControllerAccountDetailDto>($"/api/users/{user.Id}/details", WebJson);
+        Assert.NotNull(accountDetail);
+        Assert.Contains(accountDetail!.CreditHistory, t =>
+            t.TransactionType == HostCreditTransactionType.AdminIssuance
+            && string.Equals(t.AdminUsername, adminAuth.Username, StringComparison.OrdinalIgnoreCase));
         var issued = (await funded.Content.ReadFromJsonAsync<IssueHostCreditsResponseDto>(WebJson))!;
         Assert.Equal(30, issued.CreditsIssued);
         Assert.Equal(33, issued.NewBalance);
@@ -73,8 +78,12 @@ public sealed class UserAccountManagementTests
             "managed.user@example.com", "ManagedPass#2026!"), WebJson);
         Assert.Equal(HttpStatusCode.OK, restoredLogin.StatusCode);
 
-        // Permanent deletion is soft/anonymized and preserves financial records.
+        // Permanent deletion is allowed only after suspension, and suspension is the final account email.
         factory.EmailCapture.Clear();
+        var suspendBeforeDelete = await admin.PatchAsJsonAsync($"/api/users/{user.Id}/status", new UpdateUserStatusDto(true), WebJson);
+        Assert.Equal(HttpStatusCode.OK, suspendBeforeDelete.StatusCode);
+        Assert.Contains(factory.EmailCapture.SentMessages, m => m.Category == "AccountSuspended");
+
         var delete = await admin.SendAsync(new HttpRequestMessage(HttpMethod.Delete, $"/api/users/{user.Id}")
         {
             Content = JsonContent.Create(new DeleteUserAccountRequestDto("Retention test"), options: WebJson)
@@ -82,7 +91,7 @@ public sealed class UserAccountManagementTests
         Assert.Equal(HttpStatusCode.OK, delete.StatusCode);
         var deleted = (await delete.Content.ReadFromJsonAsync<DeleteUserAccountResponseDto>(WebJson))!;
         Assert.True(deleted.Deleted);
-        Assert.Contains(factory.EmailCapture.SentMessages, m => m.Category == "AccountDeleted");
+        Assert.DoesNotContain(factory.EmailCapture.SentMessages, m => m.Category == "AccountDeleted");
 
         using (var scope = factory.Services.CreateScope())
         {
@@ -92,7 +101,7 @@ public sealed class UserAccountManagementTests
             Assert.True(row.IsDisabled);
             // The hidden tombstone keeps the original credentials so both stay permanently reserved.
             Assert.Equal("managed.user@example.com", row.Email);
-            Assert.Equal("managed.user", row.Username);
+            Assert.Equal("managed-user", row.Username);
             Assert.Equal(2, await db.HostCreditTransactions.CountAsync(t => t.UserId == user.Id));
             Assert.Contains(await db.AuditEvents.ToListAsync(), a => a.EventType == "UserDeleted");
         }

@@ -174,10 +174,10 @@ public sealed class LeoAccessAuthAndProfileTests
         Assert.Equal(AppRoles.Controller, me.Role);
 
         // 2. PATCH /api/auth/profile updates the canonical username only (cannot escalate role)
-        var patchRes = await ctrlHttp.PatchAsJsonAsync("/api/auth/profile", new UpdateProfileRequestDto("Alex Leo", "alex.leo"), WebJson);
+        var patchRes = await ctrlHttp.PatchAsJsonAsync("/api/auth/profile", new UpdateProfileRequestDto("Alex Leo", "alex-leo"), WebJson);
         patchRes.EnsureSuccessStatusCode();
         var updatedProfile = (await patchRes.Content.ReadFromJsonAsync<UserDto>(WebJson))!;
-        Assert.Equal("alex.leo", updatedProfile.Username);
+        Assert.Equal("alex-leo", updatedProfile.Username);
         Assert.Equal(AppRoles.Controller, updatedProfile.Role);
 
         // 3. POST /api/auth/change-password rejects wrong current password

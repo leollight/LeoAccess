@@ -130,7 +130,10 @@ export function evaluateLiveConnectionStatus(input: LiveConnectionEvaluationInpu
 
   if (input.lastProbeSucceeded && input.lastProbeDatabaseConnected && input.signalRState === 'Connected') {
     const verifiedAt = input.lastVerifiedHeartbeatMs
-      ? new Date(input.lastVerifiedHeartbeatMs).toLocaleTimeString()
+      ? (() => {
+          const fixed = new Date(input.lastVerifiedHeartbeatMs + 60 * 60 * 1000);
+          return `${String(fixed.getUTCHours()).padStart(2, '0')}:${String(fixed.getUTCMinutes()).padStart(2, '0')}:${String(fixed.getUTCSeconds()).padStart(2, '0')}`;
+        })()
       : null;
     return {
       state: 'Connected',

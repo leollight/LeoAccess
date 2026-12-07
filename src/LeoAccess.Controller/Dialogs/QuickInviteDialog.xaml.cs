@@ -65,7 +65,7 @@ public partial class QuickInviteDialog : Window
                 isReusable: isReusable);
 
             QuickInviteLinkBox.Text = _adminVm.LatestInvitationLink;
-            QuickInviteStatusText.Text = $"Expires at {created.Invitation.ExpiresAt.LocalDateTime:g}. Copy and share this link — recipients use the standard universal Leo Access Host app.";
+            QuickInviteStatusText.Text = $"Expires at {DisplayTime.Format(created.Invitation.ExpiresAt)}. Copy and share this link — recipients use the standard universal Leo Access Host app.";
             QuickInviteResultCard.Visibility = Visibility.Visible;
         }
         catch (Exception ex)

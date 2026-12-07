@@ -68,12 +68,11 @@ public sealed class UsersController : ControllerBase
     {
         if (!string.IsNullOrWhiteSpace(requested))
         {
-            var trimmed = requested.Trim().ToLowerInvariant();
-            return trimmed.Length <= 64 ? trimmed : trimmed[..64];
+            if (!UsernamePolicy.TryValidate(requested, out var normalized, out var error))
+                throw new ArgumentException(error);
+            return normalized;
         }
-        var at = email.IndexOf('@');
-        var local = (at > 0 ? email[..at] : email).ToLowerInvariant();
-        return local.Length <= 64 ? local : local[..64];
+        return UsernamePolicy.FromEmailLocalPart(email);
     }
 
     private sealed record PrimaryAdministratorIdentity(Guid? UserId, string Email);
@@ -165,7 +164,19 @@ public sealed class UsersController : ControllerBase
         var role = AppRoles.Controller;
         var now = DateTimeOffset.UtcNow;
         var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        var username = ResolveUsername(request.Username, cleanEmail);
+        string username;
+        try
+        {
+            username = ResolveUsername(request.Username, cleanEmail);
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+
+        if (await _db.Users.AnyAsync(u => u.Username.ToLower() == username, cancellationToken))
+            return Conflict(new { error = "That username is already in use.", errorCode = "username_taken" });
+
         var user = new UserEntity
         {
             Id = Guid.NewGuid(),
@@ -218,7 +229,14 @@ public sealed class UsersController : ControllerBase
         };
 
         _db.AuditEvents.Add(audit);
-        await _db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            return Conflict(new { error = "That username or email is already in use.", errorCode = "username_taken" });
+        }
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
 
         var baseUrl = await AccountEmailComposer.ResolveTrustedPublicBaseUrlAsync(_db, _relayOptions, Request, _env.IsDevelopment(), cancellationToken);
@@ -652,6 +670,9 @@ public sealed class UsersController : ControllerBase
                 return Conflict(new { error = "At least one active Administrator account must remain." });
         }
 
+        if (!user.IsDisabled)
+            return Conflict(new { error = "Suspend the account before permanently deleting it.", errorCode = "suspension_required" });
+
         var now = DateTimeOffset.UtcNow;
         var actorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
         var originalEmail = user.Email;
@@ -739,25 +760,6 @@ public sealed class UsersController : ControllerBase
                 cancellationToken);
         }
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
-
-        var baseUrl = await _emailTemplates.ResolveBaseUrlAsync(Request, cancellationToken);
-        var variables = EmailTemplateCatalog.BuildUserVariables(
-            originalDisplayName,
-            originalUsername,
-            originalEmail,
-            originalId,
-            baseUrl,
-            _emailTemplates.SupportEmail,
-            now);
-        variables["reason"] = reason;
-        await _emailNotifications.SendAsync(
-            new EmailNotificationEvent(
-                EmailTemplateKeys.AccountDeleted,
-                $"account-deleted:{originalId:N}:{audit.Id:N}",
-                originalEmail,
-                originalId,
-                variables),
-            cancellationToken);
 
         return Ok(new DeleteUserAccountResponseDto(true, originalId, originalEmail));
     }

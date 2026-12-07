@@ -26,7 +26,8 @@ public sealed record HostCreditTransactionDto(
     Guid? SessionId,
     Guid? HostDeviceId,
     Guid? CreditCodeId,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    string? AdminUsername = null);
 
 public sealed record HostCreditWalletDto(
     Guid UserId,

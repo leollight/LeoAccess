@@ -184,11 +184,11 @@ export function buildBrandModel(
   };
   const emblemProjection = {
     width: 511,
-    height: 350.0533,
-    sourceX: 41,
-    sourceY: 200.1716,
+    height: 277,
+    sourceX: 47,
+    sourceY: 260,
     sourceWidth: 930,
-    sourceHeight: 636.0838,
+    sourceHeight: 505,
     imageWidth: 1024,
     imageHeight: 1024
   };
@@ -279,13 +279,13 @@ export function buildBrandModel(
 
     applyProjectedUvs(geometry, {
       width: 1481,
-      height: 158,
+      height: 176,
       sourceX: 0,
       sourceY: 0,
       sourceWidth: 1481,
-      sourceHeight: 158,
+      sourceHeight: 176,
       imageWidth: 1481,
-      imageHeight: 158
+      imageHeight: 176
     });
     geometries.add(geometry);
 

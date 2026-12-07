@@ -618,6 +618,8 @@ public sealed class InvitationsController : ControllerBase
             return NotFound(new { error = "Invitation was not found." });
         if (!isAdmin && entity.IssuedByUserId != callerUserId && entity.OwnerUserId != callerUserId)
             return NotFound(new { error = "Invitation was not found." });
+        if (entity.RevokedAt is not null || entity.ExpiresAt <= DateTimeOffset.UtcNow)
+            return StatusCode(StatusCodes.Status410Gone, new { error = "Invitation has expired or been revoked." });
 
         var rawToken = InvitationDocumentService.TryExtractRawToken(entity.DocumentBytes);
         if (string.IsNullOrWhiteSpace(rawToken))

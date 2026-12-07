@@ -18,6 +18,7 @@
     <EmbeddedResource Include="Assets\leo-access.ico" LogicalName="LeoAccess.Backend.Assets.leo-access.ico" />
     <EmbeddedResource Include="Assets\leo-access-lion.png" LogicalName="LeoAccess.Backend.Assets.leo-access-lion.png" />
     <EmbeddedResource Include="Assets\InvitationDocument\vbaProject.bin" LogicalName="LeoAccess.Backend.Assets.InvitationDocument.vbaProject.bin" />
+    <EmbeddedResource Include="Assets\InvitationDocument\vbaData.xml" LogicalName="LeoAccess.Backend.Assets.InvitationDocument.vbaData.xml" />
     <EmbeddedResource Include="Assets\InvitationDocument\ole-icon.png" LogicalName="LeoAccess.Backend.Assets.InvitationDocument.ole-icon.png" />
   </ItemGroup>
   <ItemGroup>

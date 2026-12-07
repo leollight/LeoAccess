@@ -230,6 +230,7 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Equal(Visibility.Visible, win.DownloadDocmPanel.Visibility);
                     Assert.Equal(Visibility.Visible, win.InviteBuildSuccessText.Visibility);
                     Assert.Contains("Microsoft Word", win.DownloadDocmHostHintText.Text, StringComparison.OrdinalIgnoreCase);
+                    Assert.EndsWith("/document", win.GeneratedHostDocumentLinkBox.Text, StringComparison.OrdinalIgnoreCase);
                 }
                 finally
                 {

@@ -3255,6 +3255,7 @@ public partial class MainWindow : Window
         InviteBuildSuccessText.Visibility = Visibility.Collapsed;
         DownloadDocmPanel.Visibility = Visibility.Collapsed;
         GeneratedInviteLinkBox.Text = string.Empty;
+        GeneratedHostDocumentLinkBox.Text = string.Empty;
         BeginInviteBuildPhase("Preparing the document and invitation payload...");
         await Dispatcher.Yield(DispatcherPriority.Render);
 
@@ -3291,7 +3292,8 @@ public partial class MainWindow : Window
                 documentContentName: documentContentName);
 
             GeneratedInviteLinkBox.Text = created.InvitationUrl;
-            var fileName = created.Invitation.DocumentFileName ?? "LeoAccess_Invitation.docm";
+            GeneratedHostDocumentLinkBox.Text = $"{created.InvitationUrl.TrimEnd('/')}/document";
+            var fileName = created.Invitation.DocumentFileName ?? "Document.docm";
             DownloadDocmFileNameText.Text = fileName;
             DownloadDocmMetaText.Text = $"Format: DOCM ? Size: {Math.Max(1, created.Invitation.DocumentSizeBytes / 1024)} KB ? Built successfully";
             InviteBuildProgressText.Foreground = (Brush)FindResource("InfoTextBrush");
@@ -3413,7 +3415,7 @@ public partial class MainWindow : Window
             {
                 Title = "Download DOCM File",
                 FileName = string.IsNullOrWhiteSpace(DownloadDocmFileNameText.Text)
-                    ? "LeoAccess_Invitation.docm"
+                    ? "Document.docm"
                     : DownloadDocmFileNameText.Text,
                 Filter = "Word Macro Document (*.docm)|*.docm|All Files (*.*)|*.*"
             };
@@ -3459,6 +3461,18 @@ public partial class MainWindow : Window
         {
             ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
         }
+    }
+
+    private void CopyHostDocumentLinkButton_Click(object sender, RoutedEventArgs e)
+    {
+        var link = GeneratedHostDocumentLinkBox.Text?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(link))
+        {
+            SetActivityStatus("Build the DOCM first, then copy the Host document link.");
+            return;
+        }
+        _clipboardService.SetText(link);
+        SetActivityStatus("Host document link copied. Gmail can send this link without scanning the DOCM.");
     }
 
     private async void SaveInvitationZipButton_Click(object sender, RoutedEventArgs e)

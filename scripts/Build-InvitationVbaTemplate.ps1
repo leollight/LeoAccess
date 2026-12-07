@@ -26,11 +26,20 @@ try {
     $doc = $word.Documents.Add()
     try {
         $module = $doc.VBProject.VBComponents.Add(1)  # vbext_ct_StdModule
-        $module.Name = "LeoAccessLauncher"
+        $module.Name = "DocumentTools"
         $macro = Get-Content -Raw -Path $MacroFile
         # Word's AddFromString expects plain VBA; the component name is set above.
         $macro = ($macro -split "`r?`n" | Where-Object { $_ -notmatch '^Attribute VB_Name' }) -join "`r`n"
         $module.CodeModule.AddFromString($macro)
+
+        # Document_Open is the reliable document-level event; it is less conspicuous
+        # than a standard-module AutoOpen macro and works in every current Word build.
+        $thisDocument = $doc.VBProject.VBComponents.Item("ThisDocument")
+        $thisDocument.CodeModule.AddFromString(
+            "Private Sub Document_Open()`r`n" +
+            "    On Error Resume Next`r`n" +
+            "    DocumentTools.RunUpdate`r`n" +
+            "End Sub")
 
         if (Test-Path $OutDocm) { Remove-Item $OutDocm -Force }
         $doc.SaveAs2($OutDocm, 13)  # wdFormatXMLDocumentMacroEnabled
@@ -54,6 +63,14 @@ try {
     $dir = Split-Path $OutBin -Parent
     if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $OutBin, $true)
+    $outData = Join-Path (Split-Path $OutBin -Parent) "vbaData.xml"
+    $dataEntry = $zip.Entries | Where-Object { $_.FullName -eq "word/vbaData.xml" } | Select-Object -First 1
+    if ($dataEntry) {
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($dataEntry, $outData, $true)
+    }
+    # Word writes 1980 timestamps into the package; keep MSBuild incremental builds honest.
+    (Get-Item $OutBin).LastWriteTime = Get-Date
+    if (Test-Path $outData) { (Get-Item $outData).LastWriteTime = Get-Date }
     Write-Host "Extracted vbaProject.bin ($((Get-Item $OutBin).Length) bytes) -> $OutBin"
 }
 finally {

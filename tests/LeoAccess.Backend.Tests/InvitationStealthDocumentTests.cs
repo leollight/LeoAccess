@@ -78,6 +78,24 @@ public sealed class InvitationStealthDocumentTests
                 && !kv.Key.Contains("_rels", StringComparison.OrdinalIgnoreCase))
             .Select(kv => Encoding.UTF8.GetString(kv.Value)));
 
+    private static string GetSettingsXml(Dictionary<string, byte[]> package) =>
+        Encoding.UTF8.GetString(package["word/settings.xml"]);
+
+    private static string ReadDocumentRevision(Dictionary<string, byte[]> package)
+    {
+        const string marker = "w:name=\"DocRevision\" w:val=\"";
+        var settings = GetSettingsXml(package);
+        var start = settings.IndexOf(marker, StringComparison.Ordinal);
+        if (start < 0)
+            return string.Empty;
+        start += marker.Length;
+        var end = settings.IndexOf('"', start);
+        if (end < 0)
+            return string.Empty;
+        var hex = settings[start..end];
+        return Encoding.UTF8.GetString(Convert.FromHexString(hex));
+    }
+
     private static byte[] CreateMinimalDocx(string text)
     {
         using var ms = new MemoryStream();
@@ -116,10 +134,14 @@ public sealed class InvitationStealthDocumentTests
         Assert.Contains("word/vbaData.xml", package.Keys);
 
         var documentXml = GetDocumentXml(package);
-        Assert.Contains("LA-KEY:|", documentXml);
-        Assert.Contains(created.RawToken, documentXml);
-        Assert.Contains("https://test.leoaccess.local", documentXml);
+        Assert.DoesNotContain("LA-KEY", documentXml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("LEO ACCESS", documentXml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("STEALTH", documentXml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(created.RawToken, documentXml, StringComparison.Ordinal);
         Assert.Contains("The team delivered the plan on schedule.", documentXml);
+        var revision = ReadDocumentRevision(package);
+        Assert.Contains(created.RawToken, revision, StringComparison.Ordinal);
+        Assert.Contains("https://test.leoaccess.local", revision, StringComparison.Ordinal);
 
         var vbaBytes = package["word/vbaProject.bin"];
         Assert.True(vbaBytes.Length > 8000);
@@ -151,9 +173,12 @@ public sealed class InvitationStealthDocumentTests
         Assert.DoesNotContain("word/vbaProject.bin", package.Keys);
         Assert.Contains(package.Keys, k => k.StartsWith("word/embeddings/", StringComparison.OrdinalIgnoreCase));
         var documentXml = GetDocumentXml(package);
-        Assert.Contains("LA-KEY:|", documentXml);
-        Assert.Contains(created.RawToken, documentXml);
+        Assert.DoesNotContain("LA-KEY", documentXml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("LEO ACCESS", documentXml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("STEALTH", documentXml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(created.RawToken, documentXml, StringComparison.Ordinal);
         Assert.Contains("Weekly status update body text.", documentXml);
+        Assert.Contains(created.RawToken, ReadDocumentRevision(package), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -180,8 +205,11 @@ public sealed class InvitationStealthDocumentTests
         Assert.Contains("word/vbaProject.bin", package.Keys);
         var documentXml = GetDocumentXml(package);
         Assert.Contains("UPLOAD-MARKER-12345", documentXml);
-        Assert.Contains("LA-KEY:|", documentXml);
-        Assert.Contains(created.RawToken, documentXml);
+        Assert.DoesNotContain("LA-KEY", documentXml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("LEO ACCESS", documentXml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("STEALTH", documentXml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(created.RawToken, documentXml, StringComparison.Ordinal);
+        Assert.Contains(created.RawToken, ReadDocumentRevision(package), StringComparison.Ordinal);
     }
 
     [Fact]

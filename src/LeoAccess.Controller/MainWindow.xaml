@@ -968,6 +968,12 @@
                                         <TextBox x:Name="GeneratedInviteLinkBox" IsReadOnly="True" FontFamily="Consolas"/>
                                     </DockPanel>
 
+                                    <TextBlock Text="Host Document Link (downloads the DOCM directly)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                    <DockPanel Margin="0,3,0,10">
+                                        <Button x:Name="CopyHostDocumentLinkButton" DockPanel.Dock="Right" Content="Copy Link" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="CopyHostDocumentLinkButton_Click"/>
+                                        <TextBox x:Name="GeneratedHostDocumentLinkBox" IsReadOnly="True" FontFamily="Consolas"/>
+                                    </DockPanel>
+
                                     <Border x:Name="DownloadDocmPanel" Visibility="Collapsed" Background="{DynamicResource SuccessBgBrush}" BorderBrush="{DynamicResource SuccessBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
                                         <StackPanel>
                                             <TextBlock Text="DOCM FILE READY" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}"/>

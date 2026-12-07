@@ -381,10 +381,7 @@ public partial class MainWindow : Window
 
         if (section != AdminNavSection.Overview)
             ClearActivationKeyDisplay();
-        _permissionPresetHighlightTimer?.Stop();
-        _permissionPresetHighlightTimer = null;
-        PermissionPresetStatusText.Visibility = Visibility.Collapsed;
-        PermissionPresetStatusText.Text = string.Empty;
+        ResetPermissionPresetHighlight();
         if (section != AdminNavSection.Permissions)
         {
             _permissionAdminMode = "Users";
@@ -2628,6 +2625,7 @@ public partial class MainWindow : Window
 
     private async void RefreshAllButton_Click(object sender, RoutedEventArgs e)
     {
+        ClearActivationKeyDisplay();
         await _adminVm.RefreshAllAsync();
     }
 
@@ -4077,6 +4075,9 @@ public partial class MainWindow : Window
             ClearActivationKeyDisplay();
         }
 
+        if (_permissionPresetHighlightTimer is not null && !PermissionEditorCard.IsMouseOver)
+            ResetPermissionPresetHighlight();
+
         if (!ServerNetworkCard.IsMouseOver && _serverSettingsStatusTimer is not null)
         {
             _serverSettingsStatusTimer.Stop();
@@ -4113,6 +4114,7 @@ public partial class MainWindow : Window
                 ?? _adminVm.AllDevices.FirstOrDefault(d => d.Id == p.DeviceId);
             ApplyPermissionCheckboxes(p.Permissions);
             PermUnattendedCheck.IsChecked = p.AllowUnattendedAccess;
+            ResetPermissionPresetHighlight();
         }
         finally
         {
@@ -4244,6 +4246,16 @@ public partial class MainWindow : Window
 
     private void BundleViewOnlyButton_Click(object sender, RoutedEventArgs e) =>
         ApplyPermissionPreset(BundleViewOnlyButton, DevicePermission.ViewScreen, "View Screen Only");
+
+    private void ResetPermissionPresetHighlight()
+    {
+        _permissionPresetHighlightTimer?.Stop();
+        _permissionPresetHighlightTimer = null;
+        foreach (var button in new[] { BundleFullStealthButton, BundleStandardButton, BundleViewAudioButton, BundleViewOnlyButton })
+            button.Style = (Style)FindResource("SecondaryButtonStyle");
+        PermissionPresetStatusText.Visibility = Visibility.Collapsed;
+        PermissionPresetStatusText.Text = string.Empty;
+    }
 
     private void ApplyPermissionPreset(Button source, DevicePermission permissions, string label)
     {

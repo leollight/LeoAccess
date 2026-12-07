@@ -30,13 +30,13 @@ export function HeroSection({ quality, reducedMotion, no3d, theme, onBrandReady 
             <span className="hero-title-gradient">From anywhere.</span>
           </h1>
 
-          <div className="tagline" aria-label="Connect, access, control" data-hero-reveal>
+          <div className="tagline" aria-label="Connect, access, stealth" data-hero-reveal>
             <span className="tagline-rule" />
             <span>CONNECT</span>
             <span className="tagline-dot" />
             <span>ACCESS</span>
             <span className="tagline-dot" />
-            <span>CONTROL</span>
+            <span>STEALTH</span>
             <span className="tagline-rule" />
           </div>
 

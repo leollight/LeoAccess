@@ -9,7 +9,7 @@ export function SiteFooter() {
             <img src="/brand/leo-access-icon-64.png" width="34" height="34" alt="" />
             <img className="brand-wordmark" src="/brand/leo-access-wordmark.png" alt="LEO ACCESS" />
           </div>
-          <p>Connect. Access. Control. A single luminous Windows controller for every remote capability.</p>
+          <p>Connect. Access. Stealth. A single luminous Windows controller for every remote capability.</p>
           <div className="footer-tagline">CONNECT <span>·</span> ACCESS <span>·</span> STEALTH</div>
         </div>
 

@@ -379,6 +379,13 @@ public sealed class Stage2G12AcceptanceTests
         var invAfterReject = Assert.Single((await admin.GetFromJsonAsync<IReadOnlyList<InvitationSummaryDto>>("/api/invitations", WebJson))!, x => x.Id == invReject.Invitation.Id);
         Assert.Equal(InvitationLifecycleState.Failed, invAfterReject.LifecycleState);
 
+        // The reusable invitation survives the rejected Host and accepts another enrolment.
+        var retryKey = identity.CreateDeviceKeyPair();
+        var retryEnrol = await anon.PostAsJsonAsync("/api/devices/enrol", new DeviceRegistrationDto(
+            "RETRY-AFTER-REJECT", "Windows 11 x64", "1.0.0-stage2g1.2", retryKey.PublicKeyBase64,
+            invReject.RawToken, new DeviceCapabilitiesDto(1, true, true, "VP8", false, true), "HW-RETRY-2G12"), WebJson);
+        Assert.Equal(HttpStatusCode.Created, retryEnrol.StatusCode);
+
         // 2. A reusable invitation accepts every concurrent Host enrolment -> Approve one -> Auth -> Online -> Active
         var invApprove = (await (await admin.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto(
             TargetDeviceName: "APPROVE-HOST",

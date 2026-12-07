@@ -33,7 +33,8 @@ public static class InvitationLifecycleTransitions
         InvitationLifecycleState.EnrolmentPending or
         InvitationLifecycleState.Approved or
         InvitationLifecycleState.Active or
-        InvitationLifecycleState.Consumed;
+        InvitationLifecycleState.Consumed or
+        InvitationLifecycleState.Failed;
 
     public static bool CanTransition(InvitationLifecycleState from, InvitationLifecycleState to)
     {
@@ -111,6 +112,11 @@ public static class InvitationLifecycleTransitions
             (InvitationLifecycleState.Approved, InvitationLifecycleState.EnrolmentPending) => true,
             (InvitationLifecycleState.Active, InvitationLifecycleState.EnrolmentPending) => true,
             (InvitationLifecycleState.Active, InvitationLifecycleState.AwaitingHostConsent) => true,
+
+            // A reusable invitation survives a rejected/declined Host and accepts another enrolment
+            // until it expires, is revoked, or is deleted.
+            (InvitationLifecycleState.Failed, InvitationLifecycleState.EnrolmentPending) => true,
+            (InvitationLifecycleState.Failed, InvitationLifecycleState.Approved) => true,
 
             _ => false
         };

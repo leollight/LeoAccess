@@ -18,6 +18,7 @@ using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Diagnostics;
 using LeoAccess.Contracts.EmailNotifications;
 using LeoAccess.Contracts.Input;
+using LeoAccess.Contracts.Notifications;
 using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Sessions;
 using LeoAccess.Contracts.Signalling;
@@ -58,6 +59,7 @@ public partial class MainWindow : Window
     private AppThemeMode _currentTheme = AppThemeMode.Light;
     private bool _themeToggleUpdating;
     private ReleaseManifestDto? _pendingUpdateManifest;
+    private bool _startupUpdateCheckDone;
     private long _lastMouseMoveSentTicks;
     private RemoteInputDiagnosticsDto? _lastInputDiag;
     private bool _isClosing;
@@ -203,15 +205,15 @@ public partial class MainWindow : Window
         OverviewPendingList.ItemsSource = _adminVm.PendingApprovalDevices;
         InvitationsList.ItemsSource = _adminVm.FilteredInvitations;
         PendingDevicesQueueList.ItemsSource = _adminVm.PendingApprovalDevices;
-        SessionsList.ItemsSource = _adminVm.FilteredSessions;
         UsersList.ItemsSource = _adminVm.FilteredUsers;
         PermissionsList.ItemsSource = _adminVm.PermissionViews;
         PermissionUserCombo.ItemsSource = _adminVm.AllUsers;
         PermissionDeviceCombo.ItemsSource = _adminVm.AllDevices;
-        OverviewInvitationsList.ItemsSource = _adminVm.FilteredInvitations;
+        OverviewInvitationsList.ItemsSource = _adminVm.OverviewRecentInvitations;
         SelectedUserHostsList.ItemsSource = _adminVm.SelectedAccountHosts;
         ControllerCreditHistoryList.ItemsSource = _adminVm.CreditTransactions;
         SelectedAccountCreditHistoryList.ItemsSource = _adminVm.SelectedAccountCreditHistory;
+        NotificationsList.ItemsSource = _adminVm.Notifications;
 
         EvaluatePortableInstallPrompt();
 
@@ -223,6 +225,10 @@ public partial class MainWindow : Window
     private void WireSessionClientEvents()
     {
         _sessionClient.StatusMessage += msg => BeginUi(() => SetActivityStatus(AuditSecretRedactor.Sanitize(msg)));
+        _sessionClient.NotificationCreated += notification => BeginUi(() =>
+        {
+            SetActivityStatus($"Notification: {notification.Title}");
+        });
         _sessionClient.DeviceUpdated += dev => BeginUi(() =>
         {
             if (_activeRemoteHost is not null && dev.Id == _activeRemoteHost.Id)
@@ -372,7 +378,6 @@ public partial class MainWindow : Window
         LeoAccessView.Visibility = section == AdminNavSection.LeoAccess ? Visibility.Visible : Visibility.Collapsed;
         DevicesView.Visibility = section == AdminNavSection.Devices ? Visibility.Visible : Visibility.Collapsed;
         InvitationsView.Visibility = section == AdminNavSection.Invitations ? Visibility.Visible : Visibility.Collapsed;
-        SessionsView.Visibility = section == AdminNavSection.Sessions ? Visibility.Visible : Visibility.Collapsed;
         UsersView.Visibility = section == AdminNavSection.Users ? Visibility.Visible : Visibility.Collapsed;
         PermissionsView.Visibility = section == AdminNavSection.Permissions ? Visibility.Visible : Visibility.Collapsed;
         EmailNotificationsView.Visibility = section == AdminNavSection.EmailNotifications ? Visibility.Visible : Visibility.Collapsed;
@@ -385,7 +390,6 @@ public partial class MainWindow : Window
         HighlightNavButton(NavLeoAccessButton, section == AdminNavSection.LeoAccess);
         HighlightNavButton(NavDevicesButton, section == AdminNavSection.Devices);
         HighlightNavButton(NavInvitationsButton, section == AdminNavSection.Invitations);
-        HighlightNavButton(NavSessionsButton, section == AdminNavSection.Sessions);
         HighlightNavButton(NavUsersButton, section == AdminNavSection.Users);
         HighlightNavButton(NavPermissionsButton, section == AdminNavSection.Permissions);
         HighlightNavButton(NavSettingsButton, section is AdminNavSection.Settings or AdminNavSection.Profile or AdminNavSection.EmailConfiguration);
@@ -399,6 +403,12 @@ public partial class MainWindow : Window
             _ = LoadEmailConfigurationAsync();
         else if (section == AdminNavSection.Profile)
             SyncProfileFields();
+        else if (section == AdminNavSection.Permissions && _adminVm.PermissionHostFilterId is null)
+        {
+            PermissionsHostTitleText.Text = "All Hosts";
+            PermissionsContextText.Text = "Showing all hosts. Open a Host Devices permissions action to focus one host.";
+            PermissionDeviceCombo.SelectedItem = null;
+        }
     }
 
     private static void HighlightNavButton(Button button, bool active)
@@ -529,7 +539,9 @@ public partial class MainWindow : Window
             ? "-"
             : AccountIdentity.DisplayUsername(username);
         ProfileSummaryEmailText.Text = string.IsNullOrWhiteSpace(email) ? "-" : AccountIdentity.DisplayEmail(email);
-        ProfileSummaryRoleText.Text = string.IsNullOrWhiteSpace(role) ? "Signed Out" : $"Role: {role}";
+        ProfileSummaryRoleText.Text = _sessionClient.SignedInIsPrimaryAdministrator
+            ? "PRIMARY ADMINISTRATOR"
+            : (string.IsNullOrWhiteSpace(role) ? "Signed Out" : $"Role: {role}");
         ProfileRoleReadOnlyBox.Text = role;
         if (ProfileUsernameBox is not null
             && (string.IsNullOrWhiteSpace(ProfileUsernameBox.Text)
@@ -549,12 +561,19 @@ public partial class MainWindow : Window
         AuthenticatedShellGrid.Visibility = isSignedIn ? Visibility.Visible : Visibility.Collapsed;
         if (isSignedIn && _pendingDeepLinkTarget is not null)
             Dispatcher.BeginInvoke(ApplyPendingDeepLinkTarget, System.Windows.Threading.DispatcherPriority.Background);
+        if (isSignedIn && !_startupUpdateCheckDone)
+        {
+            _startupUpdateCheckDone = true;
+            _ = CheckForUpdatesOnStartupAsync();
+        }
 
         Title = isSignedIn
             ? (isAdmin ? "Leo Access — Administrator Console" : "Leo Access — User Workspace")
             : "Leo Access";
 
-        RoleWorkspaceBadgeText.Text = isAdmin ? "Administrator Console" : "User Workspace";
+        RoleWorkspaceBadgeText.Text = _sessionClient.SignedInIsPrimaryAdministrator
+            ? "PRIMARY ADMINISTRATOR"
+            : (isAdmin ? "Administrator Console" : "User Workspace");
         RoleWorkspaceBadgeBorder.Background = isAdmin
             ? new SolidColorBrush((Color)ColorConverter.ConvertFromString("#123BCE"))
             : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#EEF5FF"));
@@ -601,6 +620,9 @@ public partial class MainWindow : Window
         ControllerWalletHintText.Text = _adminVm.HasExhaustedHostCredits
             ? "Your Leon balance is zero. Use Top Up to request more from your Administrator."
             : "Your balance is authoritative server-side data. 1 Leon is deducted only after a qualifying remote connection is established.";
+        var unread = _adminVm.UnreadNotificationCount;
+        NotificationBadgeBorder.Visibility = unread > 0 ? Visibility.Visible : Visibility.Collapsed;
+        NotificationBadgeText.Text = unread > 99 ? "99+" : unread.ToString();
         InviteZeroCreditBanner.Visibility = _adminVm.HasExhaustedHostCredits ? Visibility.Visible : Visibility.Collapsed;
         GenerateInvitationButton.IsEnabled = canInvite && !_adminVm.HasExhaustedHostCredits;
         if (InviteAutoApproveCheck is not null)
@@ -653,7 +675,6 @@ public partial class MainWindow : Window
         BannerRejectPendingButton.IsEnabled = canInvite && hasPending;
 
         DevicesEmptyText.Text = _adminVm.DevicesEmptyMessage;
-        SessionsEmptyText.Text = _adminVm.SessionsEmptyMessage;
 
 
         HubBadgeText.Text = liveStatus.Label;
@@ -724,6 +745,8 @@ public partial class MainWindow : Window
     {
         if (sender is FrameworkElement fe && fe.Tag is string tag && Enum.TryParse<AdminNavSection>(tag, out var section))
         {
+            if (section == AdminNavSection.Permissions)
+                _adminVm.SetPermissionHostFilter(null);
             NavigateToSection(section);
         }
     }
@@ -1478,6 +1501,28 @@ public partial class MainWindow : Window
     private void HomeHelpButton_Click(object sender, RoutedEventArgs e) =>
         NavigateToSection(_adminVm.IsAdmin ? AdminNavSection.Settings : AdminNavSection.Help);
 
+    private void ManagePendingApprovalsButton_Click(object sender, RoutedEventArgs e)
+    {
+        NavigateToSection(AdminNavSection.Devices);
+        Dispatcher.BeginInvoke(() => PendingApprovalsSection.BringIntoView(), System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    private void OverviewRemoveInvitationButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (OverviewInvitationsList.SelectedItem is not InvitationViewItem invitation)
+        {
+            SetActivityStatus("Select a recent invitation first.");
+            return;
+        }
+        if (!_confirmationService.Confirm(
+                "Remove Invitation from Overview",
+                $"Remove invitation {invitation.TargetDeviceName} from the Recent Invitations display?\n\nThis does not revoke or delete the invitation itself.",
+                isDestructive: false))
+            return;
+        _adminVm.RemoveRecentInvitation(invitation.Id);
+        SetActivityStatus("Invitation removed from the Overview display.");
+    }
+
     private async void BannerApprovePendingButton_Click(object sender, RoutedEventArgs e)
     {
         if (_adminVm.FirstPendingDevice is not { } pending)
@@ -1641,6 +1686,30 @@ public partial class MainWindow : Window
         SetActivityStatus("Redacted diagnostics report copied to your clipboard.");
     }
 
+    private async Task CheckForUpdatesOnStartupAsync()
+    {
+        if (!_adminVm.IsSignedIn)
+            return;
+        var cfg = _configStore.Load();
+        if (string.IsNullOrWhiteSpace(cfg.UpdateManifestUrl))
+            return;
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            var service = new ReleaseUpdateService(http);
+            var check = await service.CheckForUpdateAsync(cfg.UpdateManifestUrl, GetCurrentAppVersion(), CancellationToken.None);
+            if (check.UpdateAvailable && !string.IsNullOrWhiteSpace(check.LatestVersion))
+            {
+                await _adminVm.CreateSoftwareUpdateNotificationAsync(check.LatestVersion, check.Manifest?.ReleaseNotes);
+                SetActivityStatus($"New LEO ACCESS version {check.LatestVersion} is available. Open Settings ? Software Updates.");
+            }
+        }
+        catch
+        {
+            // Startup checks are best-effort; the Settings check reports precise errors.
+        }
+    }
+
     private async void CheckUpdatesButton_Click(object sender, RoutedEventArgs e)
     {
         var url = UpdateFeedUrlBox.Text.Trim();
@@ -1661,11 +1730,26 @@ public partial class MainWindow : Window
             ApplyUpdateButton.IsEnabled = _pendingUpdateManifest is not null;
             UpdateProgressBar.Value = _pendingUpdateManifest is not null ? 100 : 0;
             UpdateStatusText.Text = check.UserMessage;
+            UpdateReleaseNotesText.Text = check.Manifest?.ReleaseNotes ?? string.Empty;
+            if (check.UpdateAvailable && !string.IsNullOrWhiteSpace(check.LatestVersion))
+            {
+                try
+                {
+                    await _adminVm.CreateSoftwareUpdateNotificationAsync(
+                        check.LatestVersion,
+                        check.Manifest?.ReleaseNotes);
+                }
+                catch
+                {
+                    // The update check result remains valid even if the notification could not be recorded.
+                }
+            }
         }
         catch (Exception ex)
         {
             UpdateProgressBar.Value = 0;
             UpdateStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            UpdateReleaseNotesText.Text = string.Empty;
         }
         finally
         {
@@ -1843,11 +1927,15 @@ public partial class MainWindow : Window
             }
         }
 
+        var variables = template.Variables
+            .GroupBy(v => v.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().SampleValue, StringComparer.OrdinalIgnoreCase);
         var payload = JsonSerializer.Serialize(new
         {
             html,
             css,
-            projectData
+            projectData,
+            variables
         });
         EmailDesignerLoadingOverlay.Visibility = Visibility.Visible;
         await EmailDesignerWebView.ExecuteScriptAsync($"loadDesign({payload});");
@@ -2429,8 +2517,6 @@ public partial class MainWindow : Window
             return;
         if (DeviceStatusFilterCombo?.SelectedItem is ComboBoxItem st && st.Content is string stText)
             _adminVm.DeviceStatusFilter = stText;
-        if (DeviceSortCombo?.SelectedItem is ComboBoxItem sort && sort.Content is string sortText)
-            _adminVm.DeviceSortBy = sortText;
     }
 
     private void DevicesList_SelectionChanged(object sender, SelectionChangedEventArgs e) => RefreshSelectedDeviceDetails();
@@ -2501,6 +2587,102 @@ public partial class MainWindow : Window
         return names.Count == 0 ? "None" : string.Join(", ", names);
     }
 
+    private async void OpenScreenViewPanelButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DevicesList.SelectedItem is not DeviceDto device)
+        {
+            SetActivityStatus("Select a computer first.");
+            return;
+        }
+        await StartRemoteSessionAsync(device);
+    }
+
+    private async void RenameHostPanelButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DevicesList.SelectedItem is not DeviceDto device)
+        {
+            SetActivityStatus("Select a computer first.");
+            return;
+        }
+        var prompt = new TextPromptDialog(
+            "Rename Host",
+            "Choose a clear name for this Windows computer.",
+            "Computer name",
+            defaultValue: device.DisplayName)
+        {
+            Owner = this
+        };
+        if (prompt.ShowDialog() != true)
+            return;
+        try
+        {
+            await _adminVm.RenameDeviceAsync(device.Id, prompt.Value);
+            await _adminVm.RefreshAllAsync();
+        }
+        catch (Exception ex)
+        {
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
+    }
+
+    private async void DisconnectHostPanelButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DevicesList.SelectedItem is not DeviceDto device)
+        {
+            SetActivityStatus("Select a computer first.");
+            return;
+        }
+        if (!_confirmationService.Confirm(
+                "Disconnect Host",
+                $"Disconnect {device.DisplayName} from LEO ACCESS?\n\nThis ends its active connection but keeps the host registration and associated records.",
+                isDestructive: false))
+            return;
+        try
+        {
+            await _adminVm.DisconnectDeviceAsync(device.Id);
+            await _adminVm.RefreshAllAsync();
+        }
+        catch (Exception ex)
+        {
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
+    }
+
+    private async void DeleteHostPanelButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DevicesList.SelectedItem is not DeviceDto device)
+        {
+            SetActivityStatus("Select a computer first.");
+            return;
+        }
+        if (!_confirmationService.Confirm(
+                "Delete Host",
+                $"Delete {device.DisplayName}?\n\nThis permanently removes the host and its associated records from LEO ACCESS. This action cannot be undone.",
+                isDestructive: true))
+            return;
+        try
+        {
+            await _adminVm.DeleteDeviceAsync(device.Id);
+            SetActivityStatus($"Host '{device.DisplayName}' permanently deleted.");
+        }
+        catch (Exception ex)
+        {
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
+    }
+
+    private void ManageHostPermissionsPanelButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DevicesList.SelectedItem is DeviceDto device)
+            OpenPermissionsForDevice(device.Id);
+    }
+
+    private void DevicesList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (DevicesList.SelectedItem is DeviceDto device)
+            OpenPermissionsForDevice(device.Id);
+    }
+
     private async void DeviceActionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (DeviceActionCombo.SelectedItem is not ComboBoxItem item || item.Content is not string action)
@@ -2540,9 +2722,8 @@ public partial class MainWindow : Window
                             $"Delete {device.DisplayName}?\n\nThis permanently removes the host from LEO ACCESS and ends any active connection. The host computer and its files will not be deleted. This action cannot be undone.",
                             isDestructive: true))
                         return;
-                    await _adminVm.RevokeDeviceAsync(device.Id, confirm: false);
-                    await _adminVm.RefreshAllAsync();
-                    SetActivityStatus($"Host '{device.DisplayName}' deleted.");
+                    await _adminVm.DeleteDeviceAsync(device.Id);
+                    SetActivityStatus($"Host '{device.DisplayName}' permanently deleted.");
                     break;
             }
         }
@@ -3353,67 +3534,6 @@ public partial class MainWindow : Window
         {
             ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
         }
-    }
-
-    private void SessionFilterChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_adminVm is not null && SessionFilterCombo?.SelectedItem is ComboBoxItem item && item.Content is string text)
-            _adminVm.SessionFilter = text;
-    }
-
-    private void SessionSearchBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_adminVm is not null)
-            _adminVm.SessionSearchText = SessionSearchBox.Text;
-    }
-
-    private void SessionsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (SessionsList.SelectedItem is not SessionViewItem s)
-        {
-            SelectedSessionDetailsText.Text = "Select a session to inspect endpoints, permissions, media state, or terminate it.";
-            return;
-        }
-
-        SelectedSessionDetailsText.Text =
-            $"Session ID       : {s.Id}\n" +
-            $"State            : {s.State} (Active={s.IsActive})\n" +
-            $"Host Device      : {s.HostDeviceName} ({s.HostDeviceId})\n" +
-            $"User  : {s.ControllerUserEmail} ({s.ControllerUserId})\n" +
-            $"User Workstation   : {s.ControllerDeviceName} ({s.ControllerDeviceId})\n" +
-            $"Media / Policy   : {s.MediaPathSummary}\n" +
-            $"Permissions      : {s.GrantedPermissionsSummary}\n" +
-            $"Unattended Req   : {s.RequestUnattended}\n" +
-            $"Created UTC      : {s.CreatedAt:u}\n" +
-            $"Connected UTC    : {(s.ConnectedAt?.ToString("u") ?? "—")}\n" +
-            $"Ended UTC        : {(s.EndedAt?.ToString("u") ?? "—")}\n" +
-            $"End Reason       : {s.EndReason ?? "—"}";
-    }
-
-    private async void TerminateSelectedSessionButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (SessionsList.SelectedItem is not SessionViewItem s)
-            return;
-
-        try
-        {
-            if (_activeSessionId == s.Id)
-                await StopRemoteControlAsync(sendReleaseAll: true, "Session terminated from Sessions console");
-            await _adminVm.TerminateSessionAsync(s, "Terminated from LEO ACCESS Administration Console");
-        }
-        catch (OperationCanceledException)
-        {
-            ActivityStatusText.Text = "Session termination cancelled.";
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
-        }
-    }
-
-    private void OpenActiveViewportButton_Click(object sender, RoutedEventArgs e)
-    {
-        NavigateToSection(AdminNavSection.LeoAccess);
     }
 
     private void UserSearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -4853,6 +4973,96 @@ public partial class MainWindow : Window
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) mods |= RemoteInputModifiers.Alt;
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Windows)) mods |= RemoteInputModifiers.Meta;
         return mods;
+    }
+
+    private void ManageRemotePermissionsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeRemoteHost is DeviceDto device)
+            OpenPermissionsForDevice(device.Id);
+        else
+            SetActivityStatus("Select a Host first.");
+    }
+
+    private void OpenPermissionsForDevice(Guid deviceId)
+    {
+        _adminVm.SetPermissionHostFilter(deviceId);
+        NavigateToSection(AdminNavSection.Permissions);
+        var device = _adminVm.AllDevices.FirstOrDefault(d => d.Id == deviceId);
+        PermissionsHostTitleText.Text = device?.DisplayName ?? "Selected Host";
+        PermissionsContextText.Text = device is null
+            ? "Showing permissions for the selected host."
+            : $"Showing permissions for {device.DisplayName} ({device.ObservedPublicIp ?? "no IP reported"}).";
+        PermissionDeviceCombo.SelectedItem = device;
+    }
+
+    private void NotificationBellButton_Click(object sender, RoutedEventArgs e)
+    {
+        NotificationPopup.IsOpen = !NotificationPopup.IsOpen;
+    }
+
+    private async void MarkAllNotificationsReadButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await _adminVm.MarkAllNotificationsReadAsync();
+            SyncChromeFromViewModel();
+        }
+        catch (Exception ex)
+        {
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
+    }
+
+    private async void ClearReadNotificationsButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await _adminVm.ClearReadNotificationsAsync();
+            SyncChromeFromViewModel();
+        }
+        catch (Exception ex)
+        {
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
+    }
+
+    private async void NotificationItemOpen_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not UserNotificationDto notification)
+            return;
+
+        try
+        {
+            if (!notification.IsRead)
+                await _adminVm.MarkNotificationReadAsync(notification.Id);
+        }
+        catch
+        {
+            // Opening a notification is still useful if the read marker fails.
+        }
+
+        NotificationPopup.IsOpen = false;
+        switch (notification.ActionKey)
+        {
+            case "updates":
+                NavigateToSection(AdminNavSection.Settings);
+                UpdateFeedUrlBox.BringIntoView();
+                UpdateFeedUrlBox.Focus();
+                break;
+            case "wallet":
+                NavigateToSection(AdminNavSection.Overview);
+                break;
+            case "connections":
+                NavigateToSection(AdminNavSection.Devices);
+                break;
+            case "profile":
+                NavigateToSection(AdminNavSection.Profile);
+                break;
+            default:
+                NavigateToSection(AdminNavSection.Overview);
+                break;
+        }
+        SyncChromeFromViewModel();
     }
 
     internal async Task<string> TestEmailDesignerAsync()

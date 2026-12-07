@@ -11,6 +11,7 @@ using LeoAccess.Backend.Configuration;
 using LeoAccess.Backend.Services;
 using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.EmailNotifications;
+using LeoAccess.Contracts.Notifications;
 using LeoAccess.Infrastructure.Persistence;
 using LeoAccess.Security;
 
@@ -44,6 +45,7 @@ public sealed class AuthController : ControllerBase
     private readonly LoadedSigningKey _signingKey;
     private readonly HostCreditService _creditService;
     private readonly StepUpGrantService _stepUpGrantService;
+    private readonly UserNotificationService _userNotifications;
 
     public AuthController(
         ApplicationDbContext db,
@@ -60,7 +62,8 @@ public sealed class AuthController : ControllerBase
         ControlPlaneNotifier notifier,
         LoadedSigningKey signingKey,
         HostCreditService creditService,
-        StepUpGrantService stepUpGrantService)
+        StepUpGrantService stepUpGrantService,
+        UserNotificationService userNotifications)
     {
         _db = db;
         _passwordHasher = passwordHasher;
@@ -77,6 +80,7 @@ public sealed class AuthController : ControllerBase
         _signingKey = signingKey;
         _creditService = creditService;
         _stepUpGrantService = stepUpGrantService;
+        _userNotifications = userNotifications;
     }
 
     private bool IsEmailVerificationEnforced => !_env.IsDevelopment() || _securityOptions.RequireEmailVerification;
@@ -132,6 +136,26 @@ public sealed class AuthController : ControllerBase
         HostCreditTransactionEntity? initialCreditTransaction,
         CancellationToken ct)
     {
+        await _userNotifications.CreateAsync(
+            user.Id,
+            NotificationEventTypes.AccountActivated,
+            "Welcome to LEO ACCESS",
+            "Your account has been activated. You can now sign in and connect to your Hosts.",
+            $"activation:{user.Id:N}",
+            "profile",
+            ct);
+        if (initialCreditTransaction is { Delta: > 0 })
+        {
+            await _userNotifications.CreateAsync(
+                user.Id,
+                NotificationEventTypes.LeonCredit,
+                "Leon credited",
+                $"{initialCreditTransaction.Delta} Leon was credited to your account. New balance: {initialCreditTransaction.BalanceAfter} Leon. {initialCreditTransaction.Reason}",
+                $"leon:{initialCreditTransaction.Id:N}",
+                "wallet",
+                ct);
+        }
+
         var baseUrl = await _emailTemplates.ResolveBaseUrlAsync(Request, ct);
         var now = DateTimeOffset.UtcNow;
         var variables = EmailTemplateCatalog.BuildUserVariables(
@@ -212,6 +236,14 @@ public sealed class AuthController : ControllerBase
     {
         var baseUrl = await _emailTemplates.ResolveBaseUrlAsync(Request, ct);
         var now = DateTimeOffset.UtcNow;
+        await _userNotifications.CreateAsync(
+            user.Id,
+            NotificationEventTypes.PasswordChanged,
+            "Password changed",
+            $"Your LEO ACCESS password was changed at {now:yyyy-MM-dd HH:mm} UTC.",
+            $"password-changed:{user.Id:N}:{dedupeSuffix}",
+            "profile",
+            ct);
         var variables = EmailTemplateCatalog.BuildUserVariables(
             user.DisplayName, user.Username, user.Email, user.Id, baseUrl, GetSupportEmail(), now);
 
@@ -238,6 +270,15 @@ public sealed class AuthController : ControllerBase
             user.DisplayName, newUsername, user.Email, user.Id, baseUrl, GetSupportEmail(), now);
         variables["previous_username"] = previousUsername;
         variables["new_username"] = newUsername;
+
+        await _userNotifications.CreateAsync(
+            user.Id,
+            NotificationEventTypes.UsernameChanged,
+            "Username changed",
+            $"Your LEO ACCESS username changed from {previousUsername} to {newUsername} at {now:yyyy-MM-dd HH:mm} UTC.",
+            $"username-changed:{user.Id:N}:{auditId:N}",
+            "profile",
+            ct);
 
         await _emailNotifications.SendAsync(
             new EmailNotificationEvent(
@@ -2801,7 +2842,7 @@ public sealed class AuthController : ControllerBase
             ExpiresAt = refreshExpiresAt,
             CreatedByIp = remoteIp
         });
-        _db.AuthenticationEvents.Add(new AuthenticationEventEntity
+        var authEvent = new AuthenticationEventEntity
         {
             Id = Guid.NewGuid(),
             SubjectType = "User",
@@ -2810,7 +2851,8 @@ public sealed class AuthController : ControllerBase
             FailureReason = string.Empty,
             RemoteIp = remoteIp,
             OccurredAt = now
-        });
+        };
+        _db.AuthenticationEvents.Add(authEvent);
         _db.AuditEvents.Add(new AuditEventEntity
         {
             Id = Guid.NewGuid(),
@@ -2823,6 +2865,14 @@ public sealed class AuthController : ControllerBase
             OccurredAt = now
         });
         await _db.SaveChangesAsync(cancellationToken);
+        await _userNotifications.CreateAsync(
+            user.Id,
+            NotificationEventTypes.Login,
+            "Successful sign-in",
+            $"Your LEO ACCESS account was signed in at {now:yyyy-MM-dd HH:mm} UTC.",
+            $"login:{authEvent.Id:N}",
+            "profile",
+            cancellationToken);
 
         var (token, expiresAt, _) = _tokenService.IssueUserToken(user.Id, user.Email, user.Role, user.SecurityStamp);
         var loginUsername = string.IsNullOrWhiteSpace(user.Username)

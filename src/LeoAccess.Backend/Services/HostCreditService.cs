@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Credits;
 using LeoAccess.Contracts.EmailNotifications;
+using LeoAccess.Contracts.Notifications;
 using LeoAccess.Infrastructure.Persistence;
 using LeoAccess.Security;
 
@@ -17,17 +18,20 @@ public sealed class HostCreditService
     private readonly EmailTemplateService _emailTemplates;
     private readonly EmailNotificationService _emailNotifications;
     private readonly ControlPlaneNotifier _notifier;
+    private readonly UserNotificationService _userNotifications;
 
     public HostCreditService(
         ApplicationDbContext db,
         EmailTemplateService emailTemplates,
         EmailNotificationService emailNotifications,
-        ControlPlaneNotifier notifier)
+        ControlPlaneNotifier notifier,
+        UserNotificationService userNotifications)
     {
         _db = db;
         _emailTemplates = emailTemplates;
         _emailNotifications = emailNotifications;
         _notifier = notifier;
+        _userNotifications = userNotifications;
     }
 
     public static HostCreditTransactionDto ToDto(HostCreditTransactionEntity t) =>
@@ -230,6 +234,14 @@ public sealed class HostCreditService
     {
         var baseUrl = await _emailTemplates.ResolveBaseUrlAsync(null, ct);
         var now = DateTimeOffset.UtcNow;
+        await _userNotifications.CreateAsync(
+            user.Id,
+            NotificationEventTypes.LeonCredit,
+            "Leon credited",
+            $"{credits} Leon was credited to your account. New balance: {newBalance} Leon. {reason}",
+            $"leon:{transactionId:N}",
+            "wallet",
+            ct);
         var variables = EmailTemplateCatalog.BuildUserVariables(
             user.DisplayName,
             user.Username,
@@ -300,6 +312,14 @@ public sealed class HostCreditService
             };
             _db.HostCreditTransactions.Add(tx);
             await _db.SaveChangesAsync(ct);
+            await _userNotifications.CreateAsync(
+                user.Id,
+                NotificationEventTypes.LeonDebit,
+                "Leon reserved",
+                $"1 Leon was reserved for a new connection. Remaining balance: {user.HostCreditBalance} Leon.",
+                $"leon:{tx.Id:N}",
+                "connections",
+                ct);
             return (true, user.HostCreditBalance);
         }
         finally
@@ -350,6 +370,14 @@ public sealed class HostCreditService
             };
             _db.HostCreditTransactions.Add(tx);
             await _db.SaveChangesAsync(ct);
+            await _userNotifications.CreateAsync(
+                user.Id,
+                NotificationEventTypes.LeonCredit,
+                "Leon returned",
+                $"1 Leon was returned because the connection did not complete. New balance: {user.HostCreditBalance} Leon. {tx.Reason}",
+                $"leon:{tx.Id:N}",
+                "wallet",
+                ct);
             refunded = true;
         }
         finally

@@ -139,7 +139,7 @@ public sealed class LeoAccessWpfRedesignTests
                     // 8. Administrator signs into Administrator portal -> Administrator Console shown (incl. People & Accounts + Server Migration)
                     await win.SignInProgrammaticallyAsync(backend.BaseUrl, adminEmail, adminPass, expectedRole: AppRoles.Administrator);
                     Assert.True(client.IsSignedIn);
-                    Assert.Contains("Administrator Console", win.RoleWorkspaceBadgeText.Text, StringComparison.Ordinal);
+                    Assert.Equal("PRIMARY ADMINISTRATOR", win.RoleWorkspaceBadgeText.Text);
                     Assert.Equal(Visibility.Visible, win.NavUsersButton.Visibility);
                     Assert.Null(win.FindName("NavAuditButton"));
                     Assert.Null(win.FindName("NavNetworkButton"));
@@ -150,6 +150,22 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Equal(Visibility.Collapsed, win.SettingsView.Visibility);
                     win.NavigateToSection(AdminNavSection.Settings);
                     Assert.Equal(Visibility.Visible, win.ServerMigrationCard.Visibility);
+
+                    // Stage 12: notification centre, single-filter Host Devices with visible actions,
+                    // pending approvals under Host Devices, and no Connections page.
+                    Assert.NotNull(win.FindName("NotificationBellButton"));
+                    Assert.NotNull(win.FindName("NotificationsList"));
+                    Assert.Null(win.FindName("NavSessionsButton"));
+                    Assert.Null(win.FindName("SessionsView"));
+                    win.NavigateToSection(AdminNavSection.Devices);
+                    Assert.Equal(Visibility.Visible, win.DevicesView.Visibility);
+                    Assert.NotNull(win.FindName("PendingApprovalsSection"));
+                    Assert.NotNull(win.FindName("OpenScreenViewPanelButton"));
+                    Assert.NotNull(win.FindName("RenameHostPanelButton"));
+                    Assert.NotNull(win.FindName("DisconnectHostPanelButton"));
+                    Assert.NotNull(win.FindName("DeleteHostPanelButton"));
+                    Assert.NotNull(win.FindName("DeviceStatusFilterCombo"));
+                    Assert.Null(win.FindName("DeviceSortCombo"));
                 }
                 finally
                 {

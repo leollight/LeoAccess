@@ -245,6 +245,14 @@
                         </StackPanel>
 
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="NotificationBellButton" Style="{StaticResource SecondaryButtonStyle}" Width="42" Height="34" Padding="0" Margin="0,0,8,0" ToolTip="Notifications" Click="NotificationBellButton_Click">
+                                <Grid>
+                                    <TextBlock Text="&#x1F514;" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <Border x:Name="NotificationBadgeBorder" Visibility="Collapsed" Background="#DC2626" CornerRadius="9" MinWidth="18" Height="18" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-5,-5,0" Padding="4,1">
+                                        <TextBlock x:Name="NotificationBadgeText" Text="0" Foreground="White" FontSize="9.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                </Grid>
+                            </Button>
                             <Border x:Name="HostCreditBadgeBorder" Visibility="Collapsed" Background="#E8FBF3" BorderBrush="#A7EED5" BorderThickness="1" CornerRadius="12" Padding="10,4" Margin="0,0,8,0">
                                 <TextBlock x:Name="HostCreditBadgeText" FontSize="11" FontWeight="SemiBold" Foreground="#0E9F76" Text="&#x264C; 0"/>
                             </Border>
@@ -255,6 +263,61 @@
                         </StackPanel>
                     </Grid>
                 </Border>
+
+                <Popup x:Name="NotificationPopup" PlacementTarget="{Binding ElementName=NotificationBellButton}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+                    <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="12" Width="420" MaxHeight="560" Padding="12" Margin="8">
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <Button x:Name="MarkAllNotificationsReadButton" Content="Mark all read" Style="{StaticResource SecondaryButtonStyle}" Padding="8,3" Margin="0,0,6,0" Click="MarkAllNotificationsReadButton_Click"/>
+                                    <Button x:Name="ClearReadNotificationsButton" Content="Clear read" Style="{StaticResource SecondaryButtonStyle}" Padding="8,3" Click="ClearReadNotificationsButton_Click"/>
+                                </StackPanel>
+                                <TextBlock Text="Notifications" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <ListBox x:Name="NotificationsList" ItemsSource="{Binding Notifications}" MaxHeight="480" BorderThickness="0" Background="Transparent" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                        <Setter Property="Padding" Value="0"/>
+                                        <Setter Property="Margin" Value="0,0,0,6"/>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10" Background="{DynamicResource SubtleSurfaceBrush}">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel>
+                                                    <DockPanel>
+                                                        <Ellipse Width="7" Height="7" Fill="#1769FF" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                            <Ellipse.Style>
+                                                                <Style TargetType="Ellipse">
+                                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsRead}" Value="True">
+                                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Ellipse.Style>
+                                                        </Ellipse>
+                                                        <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                                    </DockPanel>
+                                                    <TextBlock Text="{Binding Message}" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="13,3,0,0"/>
+                                                    <TextBlock Text="{Binding CreatedAt, StringFormat='{}{0:yyyy-MM-dd HH:mm} UTC'}" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" Margin="13,5,0,0"/>
+                                                </StackPanel>
+                                                <Button Grid.Column="1" Content="Open" Style="{StaticResource SecondaryButtonStyle}" Padding="7,2" VerticalAlignment="Top" Click="NotificationItemOpen_Click"/>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </DockPanel>
+                    </Border>
+                </Popup>
 
                 <!-- Pending Computer Approval Notification Banner -->
                 <Border x:Name="PendingApprovalBanner" Grid.Row="1" Visibility="Collapsed" Background="{DynamicResource WarningBgBrush}" BorderBrush="{DynamicResource WarningBorderBrush}" BorderThickness="0,0,0,1" Padding="16,9">
@@ -307,15 +370,10 @@
                                     <Button x:Name="NavInvitationsButton" Style="{StaticResource NavButtonStyle}" Click="NavButton_Click" Tag="Invitations">
                                         <StackPanel Orientation="Horizontal">
                                             <Path Data="M3,5 H21 V19 H3 Z M3,7 L12,13 L21,7" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7" Width="16" Height="16" Stretch="Uniform" Margin="0,0,10,0"/>
-                                            <TextBlock Text="Invitations &amp; Approvals" VerticalAlignment="Center"/>
+                                            <TextBlock Text="Invitations" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Button>
-                                    <Button x:Name="NavSessionsButton" Style="{StaticResource NavButtonStyle}" Click="NavButton_Click" Tag="Sessions">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Path Data="M9,15 L15,9 M7,11 L5,13 A4,4 0 0 0 11,19 L13,17 M17,13 L19,11 A4,4 0 0 0 13,5 L11,7" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7" Width="16" Height="16" Stretch="Uniform" Margin="0,0,10,0"/>
-                                            <TextBlock Text="Connections" VerticalAlignment="Center"/>
-                                        </StackPanel>
-                                    </Button>
+
                                     <TextBlock Text="MANAGEMENT" Foreground="#64748B" FontSize="10" FontWeight="Bold" Margin="10,12,0,6"/>
                                     <Button x:Name="NavUsersButton" Style="{StaticResource NavButtonStyle}" Click="NavButton_Click" Tag="Users">
                                         <StackPanel Orientation="Horizontal">
@@ -478,7 +536,7 @@
                             <Border Grid.Column="1" Style="{StaticResource CardStyle}">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,10">
-                                        <Button DockPanel.Dock="Right" Content="Manage Approvals" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Tag="Invitations" Click="NavButton_Click"/>
+                                        <Button x:Name="ManagePendingApprovalsButton" DockPanel.Dock="Right" Content="Manage Approvals" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Click="ManagePendingApprovalsButton_Click"/>
                                         <TextBlock Text="Waiting for Approval" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                     </DockPanel>
                                     <TextBlock Text="Pending Computer Approvals" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,4"/>
@@ -501,6 +559,7 @@
                                 <DockPanel Margin="0,0,0,8">
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                                         <Button Content="Manage Invitations" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Margin="0,0,6,0" Tag="Invitations" Click="NavButton_Click"/>
+                                        <Button x:Name="OverviewRemoveInvitationButton" Content="Remove from Overview" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="OverviewRemoveInvitationButton_Click"/>
                                         <Button x:Name="OverviewRevokeInviteButton" Content="Revoke Selected" Style="{StaticResource DangerButtonStyle}" Padding="10,4" Click="OverviewRevokeInviteButton_Click"/>
                                     </StackPanel>
                                     <TextBlock Text="Recent Invitations" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
@@ -537,6 +596,7 @@
                                 <Button x:Name="ConnectUnattendedButton" Content="Connect" Style="{StaticResource PrimaryButtonStyle}" IsEnabled="False" Click="ConnectUnattendedButton_Click"/>
                                 <Button x:Name="ToggleControlButton" Content="Start Input" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleControlButton_Click"/>
                                 <Button x:Name="ToggleAudioButton" Content="Audio: On" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleAudioButton_Click"/>
+                                <Button x:Name="ManageRemotePermissionsButton" Content="Permissions" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="ManageRemotePermissionsButton_Click"/>
                                 <Button x:Name="ToggleCameraButton" Content="Camera: Closed" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleCameraButton_Click"/>
                                 <Button x:Name="WakeRemoteHostButton" Content="Wake" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="WakeRemoteHostButton_Click"/>
                                 <Button x:Name="UnlockRemoteHostButton" Content="Unlock" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="UnlockRemoteHostButton_Click"/>
@@ -639,37 +699,31 @@
                     </Border>
                 </Grid>
 
-                <!-- 3. ALL COMPUTERS VIEW -->
+                <!-- 3. HOST DEVICES VIEW -->
                 <Grid x:Name="DevicesView" Visibility="Collapsed">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
                     <Border Grid.Row="0" Style="{StaticResource CardStyle}" Margin="0,0,0,10">
                         <DockPanel>
                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                                <ComboBox x:Name="DeviceStatusFilterCombo" Width="140" Margin="0,0,8,0" SelectionChanged="DeviceFilterChanged">
+                                <ComboBox x:Name="DeviceStatusFilterCombo" Width="160" Margin="0,0,8,0" SelectionChanged="DeviceFilterChanged">
                                     <ComboBoxItem Content="All" IsSelected="True"/>
                                     <ComboBoxItem Content="Online"/>
-                                    <ComboBoxItem Content="InSession"/>
-                                    <ComboBoxItem Content="Sleeping"/>
-                                    <ComboBoxItem Content="Unreachable"/>
+                                    <ComboBoxItem Content="Hibernated"/>
                                     <ComboBoxItem Content="Reconnecting"/>
                                     <ComboBoxItem Content="Offline"/>
-                                    <ComboBoxItem Content="PendingApproval"/>
+                                    <ComboBoxItem Content="Switched Off"/>
+                                    <ComboBoxItem Content="Pending Approval"/>
                                     <ComboBoxItem Content="Revoked"/>
-                                </ComboBox>
-                                <ComboBox x:Name="DeviceSortCombo" Width="130" Margin="0,0,8,0" SelectionChanged="DeviceFilterChanged">
-                                    <ComboBoxItem Content="Name" IsSelected="True"/>
-                                    <ComboBoxItem Content="Status"/>
-                                    <ComboBoxItem Content="LastSeen"/>
-                                    <ComboBoxItem Content="Registered"/>
                                 </ComboBox>
                                 <Button Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" Click="RefreshAllButton_Click"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="All Computers" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                                <TextBlock Text="Host Devices" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0"/>
                                 <TextBox x:Name="DeviceSearchBox" Width="260" ToolTip="Search by computer name, OS, owner, or ID"
                                          TextChanged="DeviceSearchBox_TextChanged"/>
                             </StackPanel>
@@ -685,7 +739,7 @@
                         <Border Grid.Column="0" Style="{StaticResource CardStyle}" Margin="0,0,10,0">
                             <DockPanel>
                                 <TextBlock x:Name="DevicesEmptyText" DockPanel.Dock="Bottom" Foreground="{DynamicResource MutedTextBrush}" FontSize="11.5" Margin="0,6,0,0"/>
-                                <ListView x:Name="DevicesList" SelectionMode="Single" SelectionChanged="DevicesList_SelectionChanged">
+                                <ListView x:Name="DevicesList" SelectionMode="Single" SelectionChanged="DevicesList_SelectionChanged" MouseDoubleClick="DevicesList_MouseDoubleClick">
                                     <ListView.View>
                                         <GridView>
                                             <GridViewColumn Header="Computer" Width="145" DisplayMemberBinding="{Binding DisplayName}"/>
@@ -693,6 +747,7 @@
                                             <GridViewColumn Header="IP Address" Width="125" DisplayMemberBinding="{Binding ObservedPublicIp}"/>
                                             <GridViewColumn Header="Activity" Width="72" DisplayMemberBinding="{Binding ActivityDisplay}"/>
                                             <GridViewColumn Header="Last Seen" Width="125" DisplayMemberBinding="{Binding LastSeenAt}"/>
+                                            <GridViewColumn Header="Permissions" Width="145" DisplayMemberBinding="{Binding PermissionsDisplay}"/>
                                         </GridView>
                                     </ListView.View>
                                 </ListView>
@@ -703,15 +758,20 @@
                             <Border Style="{StaticResource CardStyle}">
                                 <StackPanel>
                                     <DockPanel>
-                                        <ComboBox x:Name="DeviceActionCombo" DockPanel.Dock="Right" Width="190" Height="32"
-                                                  ToolTip="Host actions"
-                                                  SelectionChanged="DeviceActionCombo_SelectionChanged">
-                                            <ComboBoxItem Content="Connect"/>
-                                            <ComboBoxItem Content="Rename"/>
-                                            <ComboBoxItem Content="Delete Host"/>
-                                        </ComboBox>
                                         <TextBlock Text="Computer Details" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
                                     </DockPanel>
+                                    <WrapPanel Margin="0,8,0,8">
+                                        <Button x:Name="OpenScreenViewPanelButton" Content="Open Screen View" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,6" Click="OpenScreenViewPanelButton_Click"/>
+                                        <Button x:Name="RenameHostPanelButton" Content="Rename" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="RenameHostPanelButton_Click"/>
+                                        <Button x:Name="DisconnectHostPanelButton" Content="Disconnect" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="DisconnectHostPanelButton_Click"/>
+                                        <Button x:Name="DeleteHostPanelButton" Content="Delete Host" Style="{StaticResource DangerButtonStyle}" Margin="0,0,6,6" Click="DeleteHostPanelButton_Click"/>
+                                        <Button x:Name="ManageHostPermissionsPanelButton" Content="Permissions" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="ManageHostPermissionsPanelButton_Click"/>
+                                    </WrapPanel>
+                                    <ComboBox x:Name="DeviceActionCombo" Width="190" Height="32" Visibility="Collapsed" SelectionChanged="DeviceActionCombo_SelectionChanged">
+                                        <ComboBoxItem Content="Connect"/>
+                                        <ComboBoxItem Content="Rename"/>
+                                        <ComboBoxItem Content="Delete Host"/>
+                                    </ComboBox>
                                     <TextBlock x:Name="SelectedDeviceDetailsText" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"
                                                Text="Select a computer to inspect its details, status, and actions."/>
 
@@ -744,12 +804,36 @@
                             </Border>
                         </ScrollViewer>
                     </Grid>
+                        <!-- Pending Approval Queue -->
+                        <Border x:Name="PendingApprovalsSection" Grid.Row="2" Style="{StaticResource CardStyle}" Margin="0,10,0,0">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,8">
+                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                        <Button Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="RefreshAllButton_Click"/>
+                                        <Button x:Name="ApprovePendingQueueButton" Content="Approve Computer" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,0" Click="ApprovePendingQueueButton_Click"/>
+                                        <Button x:Name="RejectPendingQueueButton" Content="Reject" Style="{StaticResource DangerButtonStyle}" Click="RejectPendingQueueButton_Click"/>
+                                    </StackPanel>
+                                    <TextBlock Text="Computers Waiting for Approval" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <ListView x:Name="PendingDevicesQueueList" Height="140" SelectionMode="Single">
+                                    <ListView.View>
+                                        <GridView>
+                                            <GridViewColumn Header="Computer" Width="170" DisplayMemberBinding="{Binding DisplayName}"/>
+                                            <GridViewColumn Header="Windows" Width="150" DisplayMemberBinding="{Binding OperatingSystem}"/>
+                                            <GridViewColumn Header="Owner" Width="170" DisplayMemberBinding="{Binding OwnerEmail}"/>
+                                            <GridViewColumn Header="Key Fingerprint" Width="200" DisplayMemberBinding="{Binding PublicKeyFingerprint}"/>
+                                            <GridViewColumn Header="Requested (UTC)" Width="160" DisplayMemberBinding="{Binding RegisteredAt}"/>
+                                        </GridView>
+                                    </ListView.View>
+                                </ListView>
+                            </StackPanel>
+                        </Border>
                 </Grid>
 
-                <!-- 4. INVITATIONS & PENDING APPROVALS -->
+                <!-- 4. INVITATIONS -->
                 <ScrollViewer x:Name="InvitationsView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <TextBlock Text="Invitations &amp; Computer Approvals" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10"/>
+                        <TextBlock Text="Invitations" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10"/>
 
                         <Grid Margin="0,0,0,12">
                             <Grid.ColumnDefinitions>
@@ -933,91 +1017,8 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- Pending Approval Queue -->
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel>
-                                <DockPanel Margin="0,0,0,8">
-                                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                                        <Button Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="RefreshAllButton_Click"/>
-                                        <Button x:Name="ApprovePendingQueueButton" Content="Approve Computer" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,0" Click="ApprovePendingQueueButton_Click"/>
-                                        <Button x:Name="RejectPendingQueueButton" Content="Reject" Style="{StaticResource DangerButtonStyle}" Click="RejectPendingQueueButton_Click"/>
-                                    </StackPanel>
-                                    <TextBlock Text="Computers Waiting for Approval" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
-                                </DockPanel>
-                                <ListView x:Name="PendingDevicesQueueList" Height="140" SelectionMode="Single">
-                                    <ListView.View>
-                                        <GridView>
-                                            <GridViewColumn Header="Computer" Width="170" DisplayMemberBinding="{Binding DisplayName}"/>
-                                            <GridViewColumn Header="Windows" Width="150" DisplayMemberBinding="{Binding OperatingSystem}"/>
-                                            <GridViewColumn Header="Owner" Width="170" DisplayMemberBinding="{Binding OwnerEmail}"/>
-                                            <GridViewColumn Header="Key Fingerprint" Width="200" DisplayMemberBinding="{Binding PublicKeyFingerprint}"/>
-                                            <GridViewColumn Header="Requested (UTC)" Width="160" DisplayMemberBinding="{Binding RegisteredAt}"/>
-                                        </GridView>
-                                    </ListView.View>
-                                </ListView>
-                            </StackPanel>
-                        </Border>
                     </StackPanel>
                 </ScrollViewer>
-
-                <!-- 5. CONNECTIONS / SESSIONS VIEW -->
-                <Grid x:Name="SessionsView" Visibility="Collapsed">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                    </Grid.RowDefinitions>
-
-                    <Border Grid.Row="0" Style="{StaticResource CardStyle}" Margin="0,0,0,10">
-                        <DockPanel>
-                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                                <ComboBox x:Name="SessionFilterCombo" Width="130" Margin="0,0,8,0" SelectionChanged="SessionFilterChanged">
-                                    <ComboBoxItem Content="ActiveOnly" IsSelected="True"/>
-                                    <ComboBoxItem Content="All"/>
-                                </ComboBox>
-                                <Button Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" Click="RefreshAllButton_Click"/>
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="Connections" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                                <TextBox x:Name="SessionSearchBox" Width="250" TextChanged="SessionSearchBox_TextChanged"/>
-                            </StackPanel>
-                        </DockPanel>
-                    </Border>
-
-                    <Grid Grid.Row="1">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="1.45*"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-
-                        <Border Grid.Column="0" Style="{StaticResource CardStyle}" Margin="0,0,10,0">
-                            <DockPanel>
-                                <TextBlock x:Name="SessionsEmptyText" DockPanel.Dock="Bottom" Foreground="{DynamicResource MutedTextBrush}" FontSize="11.5" Margin="0,6,0,0"/>
-                                <ListView x:Name="SessionsList" SelectionMode="Single" SelectionChanged="SessionsList_SelectionChanged">
-                                    <ListView.View>
-                                        <GridView>
-                                            <GridViewColumn Header="Computer" Width="150" DisplayMemberBinding="{Binding HostDeviceName}"/>
-                                            <GridViewColumn Header="State" Width="145" DisplayMemberBinding="{Binding StateDisplay}"/>
-                                            <GridViewColumn Header="IP Address" Width="135" DisplayMemberBinding="{Binding HostIpDisplay}"/>
-                                            <GridViewColumn Header="Permissions" Width="210" DisplayMemberBinding="{Binding GrantedPermissionsSummary}"/>
-                                        </GridView>
-                                    </ListView.View>
-                                </ListView>
-                            </DockPanel>
-                        </Border>
-
-                        <Border Grid.Column="1" Style="{StaticResource CardStyle}">
-                            <StackPanel>
-                                <TextBlock Text="Connection Details" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
-                                <TextBlock x:Name="SelectedSessionDetailsText" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"
-                                           Text="Select a connection to inspect details or disconnect it."/>
-                                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                                    <Button x:Name="TerminateSelectedSessionButton" Content="Disconnect Session" Style="{StaticResource DangerButtonStyle}" Click="TerminateSelectedSessionButton_Click"/>
-                                    <Button x:Name="OpenActiveViewportButton" Content="Open Screen View" Style="{StaticResource SecondaryButtonStyle}" Margin="8,0,0,0" Click="OpenActiveViewportButton_Click"/>
-                                </StackPanel>
-                            </StackPanel>
-                        </Border>
-                    </Grid>
-                </Grid>
 
                 <!-- 6. PEOPLE & ACCOUNTS VIEW -->
                 <Grid x:Name="UsersView" Visibility="Collapsed">
@@ -1201,6 +1202,7 @@
                     <Border Grid.Row="0" Style="{StaticResource CardStyle}" Background="{DynamicResource InfoBgBrush}" BorderBrush="{DynamicResource InfoBorderBrush}" Margin="0,0,0,10">
                         <StackPanel>
                             <TextBlock Text="What Permissions Mean" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource InfoTextBrush}"/>
+                            <TextBlock x:Name="PermissionsContextText" Text="Showing all hosts. Open a Host Devices permissions action to focus one host." FontSize="11" Foreground="{DynamicResource InfoTextBrush}" TextWrapping="Wrap" Margin="0,2,0,6"/>
                             <TextBlock x:Name="PermissionsGuideText" FontSize="11.5" Foreground="{DynamicResource InfoTextBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                         </StackPanel>
                     </Border>
@@ -1215,7 +1217,7 @@
                             <DockPanel>
                                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
                                     <Button DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" Click="RefreshAllButton_Click"/>
-                                    <TextBlock Text="Computer Access Permissions" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="PermissionsHostTitleText" Text="All Hosts" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                 </DockPanel>
                                 <ListView x:Name="PermissionsList" SelectionMode="Single" SelectionChanged="PermissionsList_SelectionChanged">
                                     <ListView.View>
@@ -1570,6 +1572,7 @@
                                     <ProgressBar x:Name="UpdateProgressBar" Height="6" Minimum="0" Maximum="100" Value="0" Margin="0,0,0,6"/>
                                     <TextBlock x:Name="UpdateStatusText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"
                                                Text="Automatic updates verify SHA-256 checksums and digital signatures, and roll back automatically if anything fails."/>
+                                    <TextBlock x:Name="UpdateReleaseNotesText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,6,0,0" MaxHeight="110"/>
                                 </StackPanel>
                             </Border>
                         </Grid>

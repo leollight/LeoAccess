@@ -12,7 +12,10 @@ public sealed record ReleaseManifestDto(
     DateTimeOffset PublishedAtUtc,
     string? ExpectedSignerSubject = null,
     string? ExpectedSignerThumbprint = null,
-    bool RequireTimestamp = false);
+    bool RequireTimestamp = false,
+    string? InstallerDownloadUrl = null,
+    string? InstallerSha256 = null,
+    long InstallerExpectedBytes = 0);
 
 public sealed record UpdateProgressInfo(
     string Stage,

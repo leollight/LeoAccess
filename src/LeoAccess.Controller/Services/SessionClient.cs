@@ -21,6 +21,7 @@ using LeoAccess.Contracts.Diagnostics;
 using LeoAccess.Contracts.EmailNotifications;
 using LeoAccess.Contracts.Input;
 using LeoAccess.Contracts.Network;
+using LeoAccess.Contracts.Notifications;
 using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Sessions;
 using LeoAccess.Contracts.Signalling;
@@ -166,6 +167,7 @@ public sealed class SessionClient : IAsyncDisposable
     public event Action<AuditEventDto>? AuditCreated;
     public event Action<ControllerDeviceDto>? ControllerDeviceUpdated;
     public event Action<InvitationSummaryDto>? InvitationUpdated;
+    public event Action<UserNotificationDto>? NotificationCreated;
     public event Action<HubConnectionState>? HubStateChanged;
     public event Action<CaptureFramePreviewDto>? CapturedFrameReceived;
     public event Action<CaptureDiagnosticsDto>? CaptureDiagnosticsReceived;
@@ -895,6 +897,9 @@ public sealed class SessionClient : IAsyncDisposable
         {
             using var request = new HttpRequestMessage(method, url);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+            var stepUp = ValidStepUpToken;
+            if (!string.IsNullOrWhiteSpace(stepUp))
+                request.Headers.TryAddWithoutValidation("X-Step-Up-Token", stepUp);
             return await (client ?? _httpClient)
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
                 .ConfigureAwait(false);
@@ -1152,6 +1157,32 @@ public sealed class SessionClient : IAsyncDisposable
         return result;
     }
 
+    public Task<UserNotificationListDto> GetNotificationsAsync(CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<UserNotificationListDto>(
+            HttpMethod.Get, "/api/notifications", payload: null, ct);
+
+    public Task<MarkNotificationsReadResponseDto> MarkNotificationReadAsync(Guid notificationId, CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<MarkNotificationsReadResponseDto>(
+            HttpMethod.Post, $"/api/notifications/{notificationId:D}/read", payload: null, ct);
+
+    public Task<MarkNotificationsReadResponseDto> MarkAllNotificationsReadAsync(CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<MarkNotificationsReadResponseDto>(
+            HttpMethod.Post, "/api/notifications/read-all", payload: null, ct);
+
+    public Task<MarkNotificationsReadResponseDto> ClearReadNotificationsAsync(CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<MarkNotificationsReadResponseDto>(
+            HttpMethod.Delete, "/api/notifications/read", payload: null, ct);
+
+    public Task<UserNotificationDto> CreateSoftwareUpdateNotificationAsync(
+        string version,
+        string? releaseNotes = null,
+        CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<UserNotificationDto>(
+            HttpMethod.Post,
+            "/api/notifications/software-update",
+            new CreateSoftwareUpdateNotificationRequestDto(version, releaseNotes),
+            ct);
+
     public Task<IReadOnlyList<CreditCodeSummaryDto>> ListCreditCodesAsync(CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<IReadOnlyList<CreditCodeSummaryDto>>(HttpMethod.Get, "/api/credits/codes", payload: null, ct);
 
@@ -1260,6 +1291,24 @@ public sealed class SessionClient : IAsyncDisposable
 
     public Task<DeviceDto> RevokeDeviceAsync(Guid deviceId, CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<DeviceDto>(HttpMethod.Post, $"/api/devices/{deviceId}/revoke", payload: null, ct);
+
+    public Task<DeviceDto> DisconnectDeviceAsync(Guid deviceId, CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<DeviceDto>(HttpMethod.Post, $"/api/devices/{deviceId:D}/disconnect", payload: null, ct);
+
+    public async Task DeleteDeviceAsync(Guid deviceId, CancellationToken ct = default)
+    {
+        using var res = await SendAuthorizedAsync(
+            HttpMethod.Delete,
+            $"{_backendBaseUrl}/api/devices/{deviceId:D}",
+            ct);
+        if (!res.IsSuccessStatusCode)
+        {
+            var body = await res.Content.ReadAsStringAsync(ct);
+            var structured = TryExtractErrorMessage(body);
+            throw new InvalidOperationException(
+                $"DELETE /api/devices/{deviceId:D} failed ({(int)res.StatusCode}): {(string.IsNullOrWhiteSpace(structured) ? body : structured)}");
+        }
+    }
 
     public Task<DeviceDto> RenameDeviceAsync(Guid deviceId, string displayName, CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<DeviceDto>(HttpMethod.Patch, $"/api/devices/{deviceId}/rename", new RenameDeviceRequestDto(displayName), ct);
@@ -2692,6 +2741,7 @@ public sealed class SessionClient : IAsyncDisposable
         });
         _hubConnection.On<AuditEventDto>("AuditCreated", audit => AuditCreated?.Invoke(audit));
         _hubConnection.On<InvitationSummaryDto>("InvitationUpdated", inv => InvitationUpdated?.Invoke(inv));
+        _hubConnection.On<UserNotificationDto>("NotificationCreated", notification => NotificationCreated?.Invoke(notification));
         _hubConnection.On<ControllerDeviceDto>("ControllerDeviceUpdated", ctrl =>
         {
             if (ctrl.Id == _controllerDeviceId)

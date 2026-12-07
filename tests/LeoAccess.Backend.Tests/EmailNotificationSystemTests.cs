@@ -379,31 +379,61 @@ public sealed class EmailNotificationSystemTests
             requireEmailVerification: false,
             cooldownSeconds: 0,
             publicBaseUrl: "https://rdp.email.example");
-        var (admin, adminLogin) = await SetupAdminAsync(factory);
-        var create = await admin.PostAsJsonAsync(
+        var (primary, primaryLogin) = await SetupAdminAsync(factory);
+
+        // A secondary Administrator is created through the primary Administrator's role action.
+        var createSecondary = await primary.PostAsJsonAsync(
+            "/api/users",
+            new CreateUserRequestDto("secondary.admin@example.com", "Secondary Admin", AppRoles.Controller, "SecondaryAdmin#2026!", InitialHostCredits: 0),
+            WebJson);
+        createSecondary.EnsureSuccessStatusCode();
+        var secondary = (await createSecondary.Content.ReadFromJsonAsync<UserDto>(WebJson))!;
+        await SetEmailVerifiedAsync(factory, "secondary.admin@example.com");
+        var promote = await primary.PatchAsJsonAsync(
+            $"/api/users/{secondary.Id}/role",
+            new UpdateUserRoleDto(AppRoles.Administrator),
+            WebJson);
+        promote.EnsureSuccessStatusCode();
+
+        using var secondaryClient = factory.CreateClient();
+        var secondaryLogin = await secondaryClient.PostAsJsonAsync(
+            "/api/auth/login",
+            new LoginRequestDto("secondary.admin@example.com", "SecondaryAdmin#2026!", ExpectedRole: AppRoles.Administrator),
+            WebJson);
+        secondaryLogin.EnsureSuccessStatusCode();
+        var secondaryLoginDto = (await secondaryLogin.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
+        secondaryClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secondaryLoginDto.AccessToken);
+
+        var create = await primary.PostAsJsonAsync(
             "/api/users",
             new CreateUserRequestDto("next.admin@example.com", "Next Admin", AppRoles.Controller, "NextAdmin#2026!", InitialHostCredits: 0),
             WebJson);
         create.EnsureSuccessStatusCode();
         var target = (await create.Content.ReadFromJsonAsync<UserDto>(WebJson))!;
         await SetEmailVerifiedAsync(factory, "next.admin@example.com");
-        await SetEmailVerifiedAsync(factory, "email-admin@example.com");
         factory.EmailCapture.Clear();
 
-        var transfer = await admin.PostAsync($"/api/users/{target.Id}/transfer-administrator", content: null);
+        // The protected PRIMARY ADMINISTRATOR cannot transfer the designation away.
+        var primaryTransfer = await primary.PostAsync($"/api/users/{target.Id}/transfer-administrator", content: null);
+        Assert.Equal(HttpStatusCode.Conflict, primaryTransfer.StatusCode);
+
+        // A secondary Administrator may still transfer Administrator access to a verified Controller.
+        var transfer = await secondaryClient.PostAsync($"/api/users/{target.Id}/transfer-administrator", content: null);
         transfer.EnsureSuccessStatusCode();
         var result = (await transfer.Content.ReadFromJsonAsync<TransferAdministratorResponseDto>(WebJson))!;
         Assert.Equal(target.Id, result.PromotedUserId);
+        Assert.Equal(secondary.Id, result.PreviousAdministratorUserId);
 
         using (var scope = factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var admins = await db.Users.Where(u => u.Role == AppRoles.Administrator).ToListAsync();
-            var soleAdmin = Assert.Single(admins);
-            Assert.Equal(target.Id, soleAdmin.Id);
+            Assert.Equal(2, admins.Count);
+            Assert.Contains(admins, a => a.Id == primaryLogin.UserId);
+            Assert.Contains(admins, a => a.Id == target.Id);
             Assert.Equal(
                 AppRoles.Controller,
-                (await db.Users.SingleAsync(u => u.Id == adminLogin.UserId)).Role);
+                (await db.Users.SingleAsync(u => u.Id == secondary.Id)).Role);
             var audits = await db.AuditEvents.ToListAsync();
             Assert.Contains(audits, a => a.EventType == "AdministratorPrivilegesGranted");
             Assert.Contains(audits, a => a.EventType == "AdministratorPrivilegesTransferred");
@@ -414,7 +444,7 @@ public sealed class EmailNotificationSystemTests
 
         using (var stale = factory.CreateClient())
         {
-            stale.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminLogin.AccessToken);
+            stale.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secondaryLoginDto.AccessToken);
             Assert.Equal(HttpStatusCode.Unauthorized, (await stale.GetAsync("/api/auth/me")).StatusCode);
         }
 
@@ -428,15 +458,16 @@ public sealed class EmailNotificationSystemTests
         Assert.Equal(AppRoles.Administrator, newLoginDto.Role);
 
         newAdmin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", newLoginDto.AccessToken);
-        var transferBack = await newAdmin.PostAsync($"/api/users/{adminLogin.UserId}/transfer-administrator", content: null);
+        var transferBack = await newAdmin.PostAsync($"/api/users/{secondary.Id}/transfer-administrator", content: null);
         transferBack.EnsureSuccessStatusCode();
 
         using (var scope = factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-            Assert.Equal(
-                adminLogin.UserId,
-                (await db.Users.SingleAsync(u => u.Role == AppRoles.Administrator)).Id);
+            var admins = await db.Users.Where(u => u.Role == AppRoles.Administrator).ToListAsync();
+            Assert.Equal(2, admins.Count);
+            Assert.Contains(admins, a => a.Id == primaryLogin.UserId);
+            Assert.Contains(admins, a => a.Id == secondary.Id);
         }
     }
 

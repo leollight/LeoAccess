@@ -90,8 +90,9 @@ public sealed class UserAccountManagementTests
             var row = await db.Users.SingleAsync(u => u.Id == user.Id);
             Assert.True(row.IsDeleted);
             Assert.True(row.IsDisabled);
-            Assert.StartsWith("deleted+", row.Email);
-            Assert.StartsWith("deleted_", row.Username);
+            // The hidden tombstone keeps the original credentials so both stay permanently reserved.
+            Assert.Equal("managed.user@example.com", row.Email);
+            Assert.Equal("managed.user", row.Username);
             Assert.Equal(2, await db.HostCreditTransactions.CountAsync(t => t.UserId == user.Id));
             Assert.Contains(await db.AuditEvents.ToListAsync(), a => a.EventType == "UserDeleted");
         }
@@ -99,5 +100,15 @@ public sealed class UserAccountManagementTests
         var deletedLogin = await anon.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
             "managed.user@example.com", "ManagedPass#2026!"), WebJson);
         Assert.Equal(HttpStatusCode.Unauthorized, deletedLogin.StatusCode);
+
+        // Deleted accounts vanish from lists and details, and their original email cannot be reused.
+        var listed = await admin.GetFromJsonAsync<List<UserDto>>("/api/users", WebJson);
+        Assert.DoesNotContain(listed!, u => u.Id == user.Id);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await admin.GetAsync($"/api/users/{user.Id}/details")).StatusCode);
+        var reuse = await anon.PostAsJsonAsync("/api/auth/register", new RegisterAccountRequestDto(
+            "managed.user", "managed.user@example.com", "ReusePass#2026!"), WebJson);
+        Assert.True(reuse.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.BadRequest,
+            $"Expected reused deleted email to be rejected, got {(int)reuse.StatusCode}.");
     }
 }

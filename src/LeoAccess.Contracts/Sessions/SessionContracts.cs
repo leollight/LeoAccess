@@ -75,6 +75,9 @@ public sealed record SessionDto(
         HostState.ScreenLocked => "SCREEN LOCKED",
         HostState.SwitchedOff => "SWITCHED OFF",
         HostState.Available => "AVAILABLE",
+        HostState.Offline => "OFFLINE",
+        HostState.Revoked => "REVOKED",
+        HostState.PendingApproval => "PENDING APPROVAL",
         _ => "UNKNOWN / UNAVAILABLE"
     };
 

@@ -21,6 +21,15 @@
     <EmbeddedResource Include="Assets\InvitationDocument\ole-icon.png" LogicalName="LeoAccess.Backend.Assets.InvitationDocument.ole-icon.png" />
   </ItemGroup>
   <ItemGroup>
+    <Content Update="App_Data\Releases\**\*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="CopyReleasePayload" AfterTargets="Publish">
+    <ItemGroup>
+      <ReleasePayload Include="App_Data\Releases\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ReleasePayload)" DestinationFolder="$(PublishDir)App_Data\Releases\%(RecursiveDir)" />
+  </Target>
+  <ItemGroup>
     <ProjectReference Include="..\LeoAccess.Contracts\LeoAccess.Contracts.csproj" />
     <ProjectReference Include="..\LeoAccess.Security\LeoAccess.Security.csproj" />
     <ProjectReference Include="..\LeoAccess.Media\LeoAccess.Media.csproj" />

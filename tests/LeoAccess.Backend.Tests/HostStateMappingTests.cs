@@ -63,10 +63,15 @@ public sealed class HostStateMappingTests
     }
 
     [Fact]
-    public void OfflineHost_ReportsSwitchedOffAndOnlineReportsAvailable()
+    public void OfflineHost_DistinguishesSwitchedOffFromUnreachableAndOnlineReportsAvailable()
     {
-        Assert.Equal(HostState.SwitchedOff,
+        Assert.Equal(HostState.Offline,
             EntityMappers.ResolveHostState(Device(DeviceStatus.Offline), hasActiveConnection: false));
+        Assert.Equal(HostState.SwitchedOff,
+            EntityMappers.ResolveHostState(
+                Device(DeviceStatus.Offline),
+                Presence(DeviceStatus.Offline, power: "Shutdown"),
+                hasActiveConnection: false));
         Assert.Equal(HostState.Available,
             EntityMappers.ResolveHostState(Device(DeviceStatus.Online), Presence(DeviceStatus.Online)));
     }

@@ -1,6 +1,25 @@
+import { useEffect, useState } from 'react';
 import { DOWNLOAD_URL } from './content';
 
+interface ReleaseInfo {
+  version?: string;
+  releaseNotes?: string;
+}
+
 export function DownloadSection() {
+  const [release, setRelease] = useState<ReleaseInfo | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/updates/latest', { cache: 'no-cache' })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => { if (active) setRelease(data); })
+      .catch(() => { if (active) setRelease(null); });
+    return () => { active = false; };
+  }, []);
+
+  const version = release?.version ?? 'Latest';
+  const releaseNotes = release?.releaseNotes?.trim();
   return (
     <section id="download" className="section download-section" aria-labelledby="download-title">
       <div className="download-card glass" data-reveal>
@@ -38,8 +57,8 @@ export function DownloadSection() {
             <img src="/brand/leo-access-icon-256.png" width="128" height="128" alt="" />
           </div>
           <div className="download-facts">
-            <span><strong>1.0.0</strong> · Windows x64</span>
-            <span>Signed-update pipeline ready</span>
+            <span><strong>{version}</strong> · Windows x64</span>
+            <span title={releaseNotes ?? undefined}>Verified update feed</span>
             <span>No browser automation · no UAC</span>
           </div>
           <span className="download-side-label">LEO ACCESS / CONTROLLER</span>

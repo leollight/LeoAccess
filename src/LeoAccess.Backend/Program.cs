@@ -109,6 +109,7 @@ builder.Services.AddScoped<ControlPlaneNotifier>();
 builder.Services.AddScoped<NetworkObservationService>();
 builder.Services.AddHttpClient();
 builder.Services.AddScoped<HostCreditService>();
+builder.Services.AddScoped<UserNotificationService>();
 builder.Services.AddScoped<StepUpGrantService>();
 
 var dataProtection = builder.Services.AddDataProtection().SetApplicationName("LeoAccess");

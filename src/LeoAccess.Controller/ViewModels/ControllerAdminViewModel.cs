@@ -13,6 +13,7 @@ using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Diagnostics;
 using LeoAccess.Contracts.EmailNotifications;
 using LeoAccess.Contracts.Network;
+using LeoAccess.Contracts.Notifications;
 using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Sessions;
 using LeoAccess.Controller.Services;
@@ -173,6 +174,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private readonly List<DeviceDto> _allDevices = new();
     private readonly List<EnrolmentTokenDto> _allTokens = new();
     private readonly List<InvitationSummaryDto> _allInvitationSummaries = new();
+    private readonly HashSet<Guid> _dismissedRecentInvitationIds = new();
     private readonly List<SessionDto> _allSessions = new();
     private readonly List<UserDto> _allUsers = new();
     private readonly List<PermissionDto> _allPermissions = new();
@@ -184,6 +186,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private readonly List<NetworkHistoryEntryDto> _allNetworkHistory = new();
     private readonly List<HostCreditTransactionDto> _creditTransactions = new();
     private readonly List<CreditCodeSummaryDto> _creditCodes = new();
+    private int _unreadNotificationCount;
 
     private int _hostCreditBalance;
     private ControllerAccountDetailDto? _selectedAccountDetail;
@@ -191,9 +194,22 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private string _latestCreditCode = string.Empty;
 
     public ObservableCollection<HostCreditTransactionDto> CreditTransactions { get; } = new();
+    public ObservableCollection<UserNotificationDto> Notifications { get; } = new();
     public ObservableCollection<CreditCodeSummaryDto> CreditCodes { get; } = new();
     public ObservableCollection<DeviceDto> SelectedAccountHosts { get; } = new();
     public ObservableCollection<HostCreditTransactionDto> SelectedAccountCreditHistory { get; } = new();
+
+    public int UnreadNotificationCount
+    {
+        get => _unreadNotificationCount;
+        private set
+        {
+            if (SetField(ref _unreadNotificationCount, value))
+                OnPropertyChanged(nameof(HasUnreadNotifications));
+        }
+    }
+
+    public bool HasUnreadNotifications => UnreadNotificationCount > 0;
 
     public int HostCreditBalance
     {
@@ -250,6 +266,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private string _deviceSearchText = string.Empty;
     private string _deviceStatusFilter = "All";
     private string _deviceSortBy = "Name";
+    private Guid? _permissionHostFilterId;
     private string _invitationStatusFilter = "All";
     private string _sessionFilter = "ActiveOnly";
     private string _sessionSearchText = string.Empty;
@@ -288,6 +305,14 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         _sessionClient.AuditCreated += a => _dispatchUi(() => PrependAudit(a));
         _sessionClient.ControllerDeviceUpdated += c => _dispatchUi(() => UpsertControllerDevice(c));
         _sessionClient.InvitationUpdated += inv => _dispatchUi(() => UpsertInvitationSummary(inv));
+    _sessionClient.NotificationCreated += notification => _dispatchUi(() =>
+    {
+        var existing = Notifications.FirstOrDefault(n => n.Id == notification.Id);
+        if (existing is not null)
+            Notifications.Remove(existing);
+        Notifications.Insert(0, notification);
+        UnreadNotificationCount = Notifications.Count(n => !n.IsRead);
+    });
         _sessionClient.HubStateChanged += st => _dispatchUi(() =>
         {
             HubStatusText = st.ToString();
@@ -303,6 +328,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public ObservableCollection<DeviceDto> PendingApprovalDevices { get; } = new();
     public ObservableCollection<DeviceDto> OnlineDevices { get; } = new();
     public ObservableCollection<InvitationViewItem> FilteredInvitations { get; } = new();
+    public ObservableCollection<InvitationViewItem> OverviewRecentInvitations { get; } = new();
     public ObservableCollection<SessionViewItem> FilteredSessions { get; } = new();
     public ObservableCollection<UserDto> FilteredUsers { get; } = new();
     public ObservableCollection<UserDto> AllUsers { get; } = new();
@@ -567,6 +593,20 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         set { if (SetField(ref _deviceSortBy, value)) ApplyDeviceFilters(); }
     }
 
+    public Guid? PermissionHostFilterId => _permissionHostFilterId;
+
+    public string PermissionHostTitle => _permissionHostFilterId is Guid id
+        ? (_allDevices.FirstOrDefault(d => d.Id == id)?.DisplayName ?? "Selected Host")
+        : "All Hosts";
+
+    public void SetPermissionHostFilter(Guid? deviceId)
+    {
+        _permissionHostFilterId = deviceId;
+        ApplyPermissionViews();
+        OnPropertyChanged(nameof(PermissionHostFilterId));
+        OnPropertyChanged(nameof(PermissionHostTitle));
+    }
+
     public string InvitationStatusFilter
     {
         get => _invitationStatusFilter;
@@ -666,6 +706,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         _allUsers.Clear();
         _allPermissions.Clear();
         _allAuditEvents.Clear();
+        Notifications.Clear();
+        UnreadNotificationCount = 0;
         _allAuthEvents.Clear();
         _allControllerDevices.Clear();
         _allActivationKeys.Clear();
@@ -799,6 +841,12 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
                     foreach (var tx in wallet.Transactions)
                         CreditTransactions.Add(tx);
                 });
+            }
+            catch { }
+
+            try
+            {
+                await RefreshNotificationsAsync(ct);
             }
             catch { }
 
@@ -1239,6 +1287,38 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         return updated;
     }
 
+    public async Task<DeviceDto> DisconnectDeviceAsync(Guid deviceId, CancellationToken ct = default)
+    {
+        EnsureCanInviteRole();
+        if (!await EnsureStepUpVerifiedAsync(
+                "Disconnect Host",
+                "Confirm your identity to end this Host's active connection.",
+                ct))
+            throw new OperationCanceledException("Host disconnection cancelled.");
+        var updated = await _sessionClient.DisconnectDeviceAsync(deviceId, ct);
+        UpsertDevice(updated);
+        StatusBannerText = $"Disconnected Host '{updated.DisplayName}'.";
+        return updated;
+    }
+
+    public async Task DeleteDeviceAsync(Guid deviceId, CancellationToken ct = default)
+    {
+        EnsureCanInviteRole();
+        if (!await EnsureStepUpVerifiedAsync(
+                "Delete Host",
+                "Confirm your identity to permanently delete this Host and its associated records.",
+                ct))
+            throw new OperationCanceledException("Host deletion cancelled.");
+        await _sessionClient.DeleteDeviceAsync(deviceId, ct);
+        lock (_collectionSync)
+        {
+            _allDevices.RemoveAll(d => d.Id == deviceId);
+            ApplyDeviceFilters();
+            RaiseDashboardCountProperties();
+        }
+        StatusBannerText = "Host permanently deleted.";
+    }
+
     public async Task<DeviceDto> RevokeDeviceAsync(
         Guid deviceId,
         bool confirm = true,
@@ -1638,6 +1718,74 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         });
     }
 
+    public async Task RefreshNotificationsAsync(CancellationToken ct = default)
+    {
+        if (!_sessionClient.IsSignedIn)
+            return;
+        var list = await _sessionClient.GetNotificationsAsync(ct);
+        _dispatchUi(() =>
+        {
+            Notifications.Clear();
+            foreach (var notification in list.Notifications)
+                Notifications.Add(notification);
+            UnreadNotificationCount = list.UnreadCount;
+        });
+    }
+
+    public async Task MarkNotificationReadAsync(Guid notificationId, CancellationToken ct = default)
+    {
+        var result = await _sessionClient.MarkNotificationReadAsync(notificationId, ct);
+        _dispatchUi(() =>
+        {
+            var index = Notifications.ToList().FindIndex(n => n.Id == notificationId);
+            if (index >= 0)
+            {
+                var current = Notifications[index];
+                Notifications[index] = current with { ReadAt = DateTimeOffset.UtcNow };
+            }
+            UnreadNotificationCount = result.UnreadCount;
+        });
+    }
+
+    public async Task MarkAllNotificationsReadAsync(CancellationToken ct = default)
+    {
+        var result = await _sessionClient.MarkAllNotificationsReadAsync(ct);
+        _dispatchUi(() =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            for (var i = 0; i < Notifications.Count; i++)
+            {
+                if (!Notifications[i].IsRead)
+                    Notifications[i] = Notifications[i] with { ReadAt = now };
+            }
+            UnreadNotificationCount = result.UnreadCount;
+        });
+    }
+
+    public async Task ClearReadNotificationsAsync(CancellationToken ct = default)
+    {
+        await _sessionClient.ClearReadNotificationsAsync(ct);
+        _dispatchUi(() =>
+        {
+            for (var i = Notifications.Count - 1; i >= 0; i--)
+            {
+                if (Notifications[i].IsRead)
+                    Notifications.RemoveAt(i);
+            }
+            UnreadNotificationCount = Notifications.Count(n => !n.IsRead);
+        });
+    }
+
+    public async Task CreateSoftwareUpdateNotificationAsync(
+        string version,
+        string? releaseNotes = null,
+        CancellationToken ct = default)
+    {
+        if (!_sessionClient.IsSignedIn)
+            return;
+        await _sessionClient.CreateSoftwareUpdateNotificationAsync(version, releaseNotes, ct);
+    }
+
     public async Task<bool> EnsureStepUpVerifiedAsync(string actionTitle, string actionDetail, CancellationToken ct = default)
     {
         if (_sessionClient.StepUpValidUntilUtc is DateTimeOffset validUntil
@@ -1862,13 +2010,12 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         {
             query = DeviceStatusFilter switch
             {
-                "Online" => query.Where(d => d.Status == DeviceStatus.Online),
-                "Sleeping" => query.Where(d => d.Status == DeviceStatus.Sleeping),
-                "Unreachable" => query.Where(d => d.Status == DeviceStatus.Unreachable),
+                "Online" => query.Where(d => d.Status is DeviceStatus.Online or DeviceStatus.InSession),
+                "Hibernated" => query.Where(d => d.HostState is HostState.Hibernating),
                 "Reconnecting" => query.Where(d => d.Status == DeviceStatus.Reconnecting),
-                "Offline" => query.Where(d => d.Status == DeviceStatus.Offline),
-                "PendingApproval" => query.Where(d => d.Status == DeviceStatus.PendingApproval),
-                "InSession" => query.Where(d => d.Status == DeviceStatus.InSession),
+                "Offline" => query.Where(d => d.Status == DeviceStatus.Offline && d.HostState != HostState.SwitchedOff),
+                "Switched Off" => query.Where(d => d.HostState == HostState.SwitchedOff),
+                "Pending Approval" => query.Where(d => d.Status == DeviceStatus.PendingApproval),
                 "Revoked" => query.Where(d => d.Status == DeviceStatus.Revoked || d.IsRevoked),
                 _ => query
             };
@@ -2005,7 +2152,17 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         foreach (var item in mapped)
             FilteredInvitations.Add(item);
 
+        OverviewRecentInvitations.Clear();
+        foreach (var item in mapped.Where(i => !_dismissedRecentInvitationIds.Contains(i.Id)).Take(10))
+            OverviewRecentInvitations.Add(item);
+
         OnPropertyChanged(nameof(InvitationsEmptyMessage));
+    }
+
+    public void RemoveRecentInvitation(Guid invitationId)
+    {
+        _dismissedRecentInvitationIds.Add(invitationId);
+        ApplyInvitationFilters();
     }
 
     private void ApplySessionFilters()
@@ -2099,7 +2256,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         var devicesById = _allDevices.ToDictionary(d => d.Id, d => d.DisplayName);
 
         PermissionViews.Clear();
-        foreach (var p in _allPermissions)
+        foreach (var p in _allPermissions.Where(p => _permissionHostFilterId is not Guid hostId || p.DeviceId == hostId))
         {
             PermissionViews.Add(new PermissionViewItem(
                 p.Id,

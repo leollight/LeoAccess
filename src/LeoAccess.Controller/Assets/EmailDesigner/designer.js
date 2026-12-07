@@ -1,143 +1,15 @@
-/* LEO ACCESS visual email designer. Runs locally inside WebView2; no CDN or network access. */
+/* LEO ACCESS direct-edit email designer. Runs locally inside WebView2. */
 (function () {
   'use strict';
 
-  const brandLogo = 'https://connect.leoaccess.online/brand/leo-access-logo-white.png';
-  const emblem = 'https://connect.leoaccess.online/brand/leo-access-emblem.png';
-
-  const editor = grapesjs.init({
-    container: '#gjs',
-    height: '100%',
-    width: 'auto',
-    fromElement: false,
-    storageManager: false,
-    noticeOnUnload: false,
-    showOffsets: true,
-    richTextEditor: {
-      actions: ['bold', 'italic']
-    },
-    canvas: {
-      styles: [
-        'https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap'
-      ]
-    },
-    blockManager: {
-      appendTo: '#gjs',
-      blocks: [
-        {
-          id: 'section',
-          label: 'Section',
-          category: 'Layout',
-          content: '<section style="padding:24px 32px;background:#ffffff;"><p style="margin:0;color:#334155;font-size:14px;line-height:1.7;">New section</p></section>'
-        },
-        {
-          id: 'text',
-          label: 'Text',
-          category: 'Basic',
-          content: '<p style="margin:0 0 16px;color:#334155;font-size:14px;line-height:1.75;">Write your text here. Use <strong>{{username}}</strong> to insert the account username.</p>'
-        },
-        {
-          id: 'heading',
-          label: 'Heading',
-          category: 'Basic',
-          content: '<h2 style="margin:0 0 12px;color:#061b49;font-size:24px;line-height:1.3;font-weight:800;">Heading</h2>'
-        },
-        {
-          id: 'button',
-          label: 'Button',
-          category: 'Basic',
-          content: '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0;"><tr><td style="border-radius:10px;background:#1769ff;"><a href="{{login_link}}" style="display:inline-block;padding:14px 26px;color:#ffffff;text-decoration:none;font-size:14px;font-weight:800;">BUTTON</a></td></tr></table>'
-        },
-        {
-          id: 'image',
-          label: 'Image',
-          category: 'Media',
-          content: '<img src="' + emblem + '" alt="LEO ACCESS" style="display:block;max-width:100%;height:auto;margin:0 auto;" />'
-        },
-        {
-          id: 'divider',
-          label: 'Divider',
-          category: 'Layout',
-          content: '<hr style="border:0;border-top:1px solid #dbe6f5;margin:20px 0;" />'
-        },
-        {
-          id: 'spacer',
-          label: 'Spacer',
-          category: 'Layout',
-          content: '<div style="height:24px;line-height:24px;font-size:0;">&nbsp;</div>'
-        },
-        {
-          id: 'columns',
-          label: 'Two columns',
-          category: 'Layout',
-          content: '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td width="50%" style="padding:8px;vertical-align:top;"><p style="margin:0;color:#334155;font-size:13px;line-height:1.7;">Left column</p></td><td width="50%" style="padding:8px;vertical-align:top;"><p style="margin:0;color:#334155;font-size:13px;line-height:1.7;">Right column</p></td></tr></table>'
-        }
-      ]
-    },
-    styleManager: {
-      sectors: [
-        {
-          name: 'Typography',
-          open: true,
-          properties: [
-            { property: 'font-family', name: 'Font', type: 'select', options: [
-              { id: 'Segoe UI, Arial, sans-serif', name: 'Segoe UI' },
-              { id: 'Inter, Arial, sans-serif', name: 'Inter' },
-              { id: 'Georgia, serif', name: 'Georgia' },
-              { id: 'Consolas, monospace', name: 'Monospace' }
-            ] },
-            { property: 'font-size', name: 'Size', type: 'integer', units: ['px', 'pt', 'em'], default: '14px' },
-            { property: 'font-weight', name: 'Weight', type: 'select', options: [
-              { id: '400', name: 'Regular' }, { id: '600', name: 'Semi-bold' }, { id: '700', name: 'Bold' }, { id: '800', name: 'Extra-bold' }
-            ] },
-            { property: 'color', name: 'Text colour', type: 'color' },
-            { property: 'line-height', name: 'Line height', type: 'integer', units: ['px', ''], default: '1.7' },
-            { property: 'letter-spacing', name: 'Letter spacing', type: 'integer', units: ['px'], default: '0' },
-            { property: 'text-align', name: 'Alignment', type: 'radio', options: [
-              { id: 'left', label: '<svg viewBox="0 0 24 24"><path d="M3 5h18M3 10h12M3 15h18M3 20h10"/></svg>' },
-              { id: 'center', label: '<svg viewBox="0 0 24 24"><path d="M3 5h18M6 10h12M3 15h18M7 20h10"/></svg>' },
-              { id: 'right', label: '<svg viewBox="0 0 24 24"><path d="M3 5h18M9 10h12M3 15h18M11 20h10"/></svg>' }
-            ] }
-          ]
-        },
-        {
-          name: 'Dimensions',
-          open: false,
-          properties: [
-            { property: 'width', name: 'Width', type: 'integer', units: ['px', '%'], default: 'auto' },
-            { property: 'height', name: 'Height', type: 'integer', units: ['px', '%'], default: 'auto' },
-            { property: 'padding', name: 'Padding', type: 'composite', properties: [
-              { property: 'padding-top', name: 'Top', type: 'integer', units: ['px'] },
-              { property: 'padding-right', name: 'Right', type: 'integer', units: ['px'] },
-              { property: 'padding-bottom', name: 'Bottom', type: 'integer', units: ['px'] },
-              { property: 'padding-left', name: 'Left', type: 'integer', units: ['px'] }
-            ] },
-            { property: 'margin', name: 'Margin', type: 'composite', properties: [
-              { property: 'margin-top', name: 'Top', type: 'integer', units: ['px'] },
-              { property: 'margin-right', name: 'Right', type: 'integer', units: ['px'] },
-              { property: 'margin-bottom', name: 'Bottom', type: 'integer', units: ['px'] },
-              { property: 'margin-left', name: 'Left', type: 'integer', units: ['px'] }
-            ] }
-          ]
-        },
-        {
-          name: 'Background & border',
-          open: false,
-          properties: [
-            { property: 'background-color', name: 'Background', type: 'color' },
-            { property: 'border-radius', name: 'Radius', type: 'integer', units: ['px', '%'], default: '0' },
-            { property: 'border', name: 'Border', type: 'composite', properties: [
-              { property: 'border-width', name: 'Width', type: 'integer', units: ['px'], default: '0' },
-              { property: 'border-style', name: 'Style', type: 'select', options: [
-                { id: 'solid', name: 'Solid' }, { id: 'dashed', name: 'Dashed' }, { id: 'dotted', name: 'Dotted' }, { id: 'none', name: 'None' }
-              ] },
-              { property: 'border-color', name: 'Colour', type: 'color' }
-            ] }
-          ]
-        }
-      ]
-    }
-  });
+  const frame = document.getElementById('email-frame');
+  const placeholderPattern = /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g;
+  let editorDocument = null;
+  let editorWindow = null;
+  let editorCss = '';
+  let readyAnnounced = false;
+  let currentVariables = {};
+  let savedRange = null;
 
   function post(message) {
     if (window.chrome && window.chrome.webview) {
@@ -145,38 +17,195 @@
     }
   }
 
-  window.loadDesign = function (payload) {
-    const p = typeof payload === 'string' ? JSON.parse(payload || '{}') : (payload || {});
-    try {
-      if (p.projectData) {
-        editor.loadProjectData(p.projectData);
-      } else {
-        editor.setComponents(p.html || '');
-        editor.setStyle(p.css || '');
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function sampleFor(name) {
+    const value = currentVariables[name] ?? currentVariables[name.toLowerCase()];
+    return value === undefined || value === null || value === '' ? '{{' + name + '}}' : String(value);
+  }
+
+  function replaceTextTokens(root) {
+    if (!root) return;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    while (walker.nextNode()) textNodes.push(walker.currentNode);
+
+    for (const node of textNodes) {
+      const parent = node.parentElement;
+      if (!parent || /^(SCRIPT|STYLE|TEXTAREA|OPTION)$/i.test(parent.tagName)) continue;
+      const text = node.nodeValue || '';
+      if (!placeholderPattern.test(text)) {
+        placeholderPattern.lastIndex = 0;
+        continue;
       }
-      editor.UndoManager.clear();
-      post({ type: 'designLoaded' });
+      placeholderPattern.lastIndex = 0;
+      const fragment = document.createDocumentFragment();
+      let cursor = 0;
+      let match;
+      while ((match = placeholderPattern.exec(text)) !== null) {
+        if (match.index > cursor)
+          fragment.appendChild(document.createTextNode(text.slice(cursor, match.index)));
+        const token = '{{' + match[1] + '}}';
+        const span = document.createElement('span');
+        span.className = 'leo-token';
+        span.setAttribute('data-token', token);
+        span.setAttribute('contenteditable', 'false');
+        span.textContent = sampleFor(match[1]);
+        fragment.appendChild(span);
+        cursor = match.index + match[0].length;
+      }
+      if (cursor < text.length)
+        fragment.appendChild(document.createTextNode(text.slice(cursor)));
+      node.parentNode.replaceChild(fragment, node);
+    }
+  }
+
+  function restoreTokens(root) {
+    if (!root) return '';
+    const clone = root.cloneNode(true);
+    clone.querySelectorAll('span.leo-token[data-token]').forEach(span => {
+      span.replaceWith(document.createTextNode(span.getAttribute('data-token') || ''));
+    });
+    return clone.innerHTML;
+  }
+
+  function documentHtml() {
+    const meta = '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">';
+    const base = '<base target="_blank">';
+    const editorStyles = `
+      html, body { margin: 0; padding: 0; }
+      body { background: #eaf1fb; color: #0b1b33; min-height: 100vh; }
+      body[contenteditable="true"] { outline: none; }
+      .leo-token { display: inline-block; padding: 0 3px; border-radius: 3px; background: #e8f0ff; color: #123bce; font-weight: 600; cursor: default; }
+      a { cursor: pointer; }
+    `;
+    return '<!DOCTYPE html><html><head>' + meta + base +
+      '<style>' + editorCss + '</style><style>' + editorStyles + '</style></head><body contenteditable="true">' +
+      (window.__leoDesignerBody || '') + '</body></html>';
+  }
+
+  function selectedRange() {
+    if (!editorWindow) return null;
+    const selection = editorWindow.getSelection();
+    return selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+  }
+
+  function applyInlineStyle(property, value) {
+    const liveRange = selectedRange();
+    const range = liveRange && !liveRange.collapsed ? liveRange : savedRange;
+    if (!range || range.collapsed || !editorDocument) return;
+    const span = editorDocument.createElement('span');
+    span.style[property] = value;
+    try {
+      const fragment = range.extractContents();
+      span.appendChild(fragment);
+      range.insertNode(span);
+      const selection = editorWindow.getSelection();
+      selection.removeAllRanges();
+      const next = editorDocument.createRange();
+      next.selectNodeContents(span);
+      selection.addRange(next);
+    } catch {
+      // Selection may cross table boundaries; the native command below remains available for bold/italic.
+    }
+  }
+
+  function runCommand(command, value) {
+    if (!editorWindow || !editorDocument) return;
+    editorWindow.focus();
+    if (savedRange && editorWindow.getSelection()?.rangeCount === 0) {
+      const selection = editorWindow.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(savedRange);
+    }
+    editorDocument.execCommand('styleWithCSS', false, true);
+    editorDocument.execCommand(command, false, value || null);
+  }
+
+  function bindToolbar() {
+    const bind = (id, handler) => {
+      const element = document.getElementById(id);
+      if (!element) return;
+      if (element.tagName === 'BUTTON') {
+        element.addEventListener('mousedown', event => event.preventDefault());
+      }
+      element.addEventListener('click', handler);
+      element.addEventListener('change', handler);
+    };
+
+    bind('btn-bold', () => runCommand('bold'));
+    bind('btn-italic', () => runCommand('italic'));
+    bind('btn-underline', () => runCommand('underline'));
+    bind('btn-left', () => runCommand('justifyLeft'));
+    bind('btn-center', () => runCommand('justifyCenter'));
+    bind('btn-right', () => runCommand('justifyRight'));
+    bind('font-family', event => applyInlineStyle('fontFamily', event.target.value));
+    bind('font-size', event => applyInlineStyle('fontSize', event.target.value));
+    bind('text-color', event => applyInlineStyle('color', event.target.value));
+    bind('paragraph-format', event => runCommand('formatBlock', '<' + event.target.value + '>'));
+  }
+
+  function announceReady() {
+    if (readyAnnounced) return;
+    readyAnnounced = true;
+    post({ type: 'ready' });
+  }
+
+  frame.addEventListener('load', function () {
+    editorDocument = frame.contentDocument;
+    editorWindow = frame.contentWindow;
+    if (!editorDocument) return;
+    const body = editorDocument.body;
+    replaceTextTokens(body);
+    body.addEventListener('input', () => {
+      // Keep the parent from treating the iframe as unloaded while the user types.
+    });
+    editorDocument.addEventListener('selectionchange', () => {
+      const range = selectedRange();
+      if (range && !range.collapsed) {
+        try { savedRange = range.cloneRange(); } catch { savedRange = null; }
+      }
+      const active = Boolean(range && !range.collapsed);
+      document.getElementById('btn-bold')?.classList.toggle('active', active && editorDocument.queryCommandState('bold'));
+      document.getElementById('btn-italic')?.classList.toggle('active', active && editorDocument.queryCommandState('italic'));
+      document.getElementById('btn-underline')?.classList.toggle('active', active && editorDocument.queryCommandState('underline'));
+    });
+    post({ type: 'designLoaded' });
+    announceReady();
+  });
+
+  window.loadDesign = function (payload) {
+    try {
+      const p = typeof payload === 'string' ? JSON.parse(payload || '{}') : (payload || {});
+      editorCss = p.css || '';
+      currentVariables = p.variables || {};
+      const html = p.html || '';
+      window.__leoDesignerBody = html;
+      // Reset the token regex state before the iframe walks the document.
+      placeholderPattern.lastIndex = 0;
+      readyAnnounced = false;
+      frame.srcdoc = documentHtml();
     } catch (error) {
       post({ type: 'designError', message: String(error && error.message ? error.message : error) });
     }
   };
 
   window.getDesignPayload = function () {
+    const html = restoreTokens(editorDocument?.body);
     return JSON.stringify({
-      html: editor.getHtml(),
-      css: editor.getCss(),
-      projectData: editor.getProjectData()
+      html,
+      css: editorCss,
+      projectData: null
     });
   };
 
-  function announceReady() {
-    if (window.__leoDesignerLoaded) return;
-    window.__leoDesignerLoaded = true;
-    post({ type: 'ready' });
-  }
-
-  editor.on('load', announceReady);
-  // Some GrapesJS builds complete the initial canvas load synchronously during init.
-  // Announce readiness immediately as well; all editing APIs are available at this point.
-  setTimeout(announceReady, 0);
+  bindToolbar();
+  announceReady();
 })();

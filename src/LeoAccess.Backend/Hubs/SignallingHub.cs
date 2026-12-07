@@ -53,6 +53,7 @@ public sealed class SignallingHub : Hub
 
     public static string SessionGroupName(Guid sessionId) => $"session-{sessionId:N}";
     public static string DeviceGroupName(Guid deviceId) => $"device-{deviceId:N}";
+    public static string UserGroupName(Guid userId) => $"user-{userId:N}";
 
     public override async Task OnConnectedAsync()
     {
@@ -101,6 +102,13 @@ public sealed class SignallingHub : Hub
                     // Best-effort live presence update on hub connect.
                 }
             }
+        }
+        else if (string.Equals(participantType, "user", StringComparison.OrdinalIgnoreCase))
+        {
+            var userIdStr = Context.User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                ?? Context.User?.FindFirst("sub")?.Value;
+            if (Guid.TryParse(userIdStr, out var userId) && userId != Guid.Empty)
+                await Groups.AddToGroupAsync(Context.ConnectionId, UserGroupName(userId));
         }
 
         await base.OnConnectedAsync();

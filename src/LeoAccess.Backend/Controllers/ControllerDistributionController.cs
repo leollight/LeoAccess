@@ -147,6 +147,11 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
     {
         ApplyPublicDownloadHeaders(Response);
 
+        // Website downloads and the release manifest share this exact staged ZIP when available.
+        var sharedSetup = Path.Combine(_environment.ContentRootPath, "App_Data", "Releases", "ControllerSetup.zip");
+        if (System.IO.File.Exists(sharedSetup))
+            return PhysicalFile(sharedSetup, "application/zip", "LeoAccess-Controller-Setup.zip", enableRangeProcessing: true);
+
         var controllerDir = ResolveControllerPackageDirectory();
         if (!ValidateStagedControllerManifest(controllerDir, out var manifest, out var manifestError))
         {

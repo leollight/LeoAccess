@@ -11,6 +11,7 @@ using LeoAccess.Contracts.Common;
 using LeoAccess.Contracts.Configuration;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Ipc;
+using LeoAccess.Contracts.Notifications;
 using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Sessions;
 using LeoAccess.Infrastructure.Persistence;
@@ -674,6 +675,10 @@ public sealed class ControlPlaneNotifier
     public Task NotifyInvitationUpdatedAsync(InvitationSummaryDto invitation, CancellationToken ct) =>
         _hubContext.Clients.Group(SignallingHub.ControlPlaneGroup).SendAsync("InvitationUpdated", invitation, ct);
 
+    public Task NotifyUserNotificationAsync(Guid userId, UserNotificationDto notification, CancellationToken ct) =>
+        _hubContext.Clients.Group(SignallingHub.UserGroupName(userId))
+            .SendAsync("NotificationCreated", notification, ct);
+
     public Task NotifySessionAuthorisedToDeviceAsync(Guid deviceId, SessionGrantPayload grant, CancellationToken ct) =>
         _hubContext.Clients.Group(SignallingHub.DeviceGroupName(deviceId))
             .SendAsync("SessionAuthorised", grant, ct);
@@ -771,7 +776,8 @@ public static class EntityMappers
         SignallingConnectionTracker.HostPresenceSnapshot? presence = null,
         bool includePublicIpOnly = false,
         bool? hasActiveConnection = null,
-        TimeSpan? heartbeatTimeout = null)
+        TimeSpan? heartbeatTimeout = null,
+        DevicePermission effectivePermissions = DevicePermission.None)
     {
         var fp = activeFingerprint
             ?? device.Keys.OrderByDescending(k => k.CreatedAt).FirstOrDefault(k => k.RevokedAt == null)?.Fingerprint
@@ -837,7 +843,8 @@ public static class EntityMappers
             ActivityUpdatedAt: device.ActivityUpdatedAt,
             LastCameraSnapshotAt: device.LastCameraSnapshotAt,
             LastCameraVideoAt: device.LastCameraVideoAt,
-            HostState: ResolveHostState(device, presence, hasActiveConnection));
+            HostState: ResolveHostState(device, presence, hasActiveConnection),
+            EffectivePermissions: effectivePermissions);
     }
 
     public static HostState ResolveHostState(
@@ -871,8 +878,20 @@ public static class EntityMappers
         if (string.Equals(device.ActivityState?.Trim(), "Idle", StringComparison.OrdinalIgnoreCase))
             return HostState.Idle;
 
-        if (effectiveStatus is DeviceStatus.Offline or DeviceStatus.Revoked)
-            return HostState.SwitchedOff;
+        if (effectiveStatus == DeviceStatus.Revoked)
+            return HostState.Revoked;
+
+        if (effectiveStatus == DeviceStatus.PendingApproval)
+            return HostState.PendingApproval;
+
+        if (effectiveStatus == DeviceStatus.Offline)
+        {
+            return string.Equals(powerState, "Shutdown", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(powerState, "PoweredOff", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(powerState, "Off", StringComparison.OrdinalIgnoreCase)
+                ? HostState.SwitchedOff
+                : HostState.Offline;
+        }
 
         if (effectiveStatus == DeviceStatus.Online)
             return HostState.Available;

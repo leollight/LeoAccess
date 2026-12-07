@@ -2061,6 +2061,55 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.ToTable("user_mfa_recovery_codes", (string)null);
                 });
 
+            modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.UserNotificationEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ActionKey")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DedupeKey")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(48)
+                        .HasColumnType("character varying(48)");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTimeOffset?>("ReadAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "CreatedAt");
+
+                    b.HasIndex("UserId", "DedupeKey")
+                        .IsUnique();
+
+                    b.ToTable("user_notifications", (string)null);
+                });
+
             modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.ControllerDeviceEntity", b =>
                 {
                     b.HasOne("LeoAccess.Infrastructure.Persistence.UserEntity", "User")
@@ -2283,6 +2332,17 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.UserNotificationEntity", b =>
+                {
+                    b.HasOne("LeoAccess.Infrastructure.Persistence.UserEntity", "User")
+                        .WithMany("Notifications")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.DeviceEntity", b =>
                 {
                     b.Navigation("CameraMedia");
@@ -2315,6 +2375,8 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Navigation("EmailVerificationTokens");
 
                     b.Navigation("Mfa");
+
+                    b.Navigation("Notifications");
 
                     b.Navigation("PasswordResetTokens");
 

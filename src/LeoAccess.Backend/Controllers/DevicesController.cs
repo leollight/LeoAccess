@@ -41,6 +41,7 @@ public sealed class DevicesController : ControllerBase
     private readonly NetworkObservationService _networkService;
     private readonly AtRestProtector _atRest;
     private readonly ISessionAuthorisationService _sessionAuth;
+    private readonly HostCreditService _creditService;
 
     public DevicesController(
         ApplicationDbContext db,
@@ -52,7 +53,8 @@ public sealed class DevicesController : ControllerBase
         IHostEnvironment environment,
         NetworkObservationService networkService,
         AtRestProtector atRest,
-        ISessionAuthorisationService sessionAuth)
+        ISessionAuthorisationService sessionAuth,
+        HostCreditService creditService)
     {
         _db = db;
         _identityService = identityService;
@@ -64,6 +66,7 @@ public sealed class DevicesController : ControllerBase
         _networkService = networkService;
         _atRest = atRest;
         _sessionAuth = sessionAuth;
+        _creditService = creditService;
     }
 
     [HttpGet]
@@ -110,12 +113,35 @@ public sealed class DevicesController : ControllerBase
             .OrderByDescending(d => d.RegisteredAt)
             .ToListAsync(cancellationToken);
 
-        return Ok(devices.Select(d => EntityMappers.ToDto(
-            d,
-            includeNetworkAddresses: isAdmin,
-            presence: _tracker.GetDevicePresence(d.Id),
-            includePublicIpOnly: !isAdmin,
-            hasActiveConnection: _tracker.HasActiveDeviceConnection(d.Id))).ToList());
+        var caller = callerId == Guid.Empty
+            ? null
+            : await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == callerId, cancellationToken);
+        var grants = caller is null
+            ? new List<DevicePermissionEntity>()
+            : await _db.DevicePermissions.AsNoTracking()
+                .Where(p => p.UserId == caller.Id && devices.Select(d => d.Id).Contains(p.DeviceId))
+                .ToListAsync(cancellationToken);
+        var grantsByDevice = grants.ToDictionary(g => g.DeviceId);
+
+        return Ok(devices.Select(d =>
+        {
+            var grant = grantsByDevice.TryGetValue(d.Id, out var found) ? found : null;
+            var effective = isAdmin
+                ? d.ConsentedPermissions
+                : _sessionAuth.ResolveEffectivePermissions(
+                    caller?.Role ?? AppRoles.User,
+                    grant?.Permissions ?? DevicePermission.None,
+                    d.OwnerUserId == callerId,
+                    hasExplicitGrantRecord: grant is not null,
+                    hostConsentedCeiling: d.ConsentedPermissions);
+            return EntityMappers.ToDto(
+                d,
+                includeNetworkAddresses: isAdmin,
+                presence: _tracker.GetDevicePresence(d.Id),
+                includePublicIpOnly: !isAdmin,
+                hasActiveConnection: _tracker.HasActiveDeviceConnection(d.Id),
+                effectivePermissions: effective);
+        }).ToList());
     }
 
     [HttpGet("enrolment-tokens")]
@@ -1177,6 +1203,104 @@ public sealed class DevicesController : ControllerBase
             reason,
             now,
             cancellationToken);
+    }
+
+    [HttpPost("{id:guid}/disconnect")]
+    [Authorize(Policy = "UserAuthenticated")]
+    [RequireStepUp]
+    public async Task<ActionResult<DeviceDto>> DisconnectDevice(Guid id, CancellationToken cancellationToken)
+    {
+        var device = await _db.Devices.Include(d => d.Keys).FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
+        if (device is null)
+            return NotFound(new { error = "Device not found." });
+        if (!CallerCanManageDevice(device))
+            return Forbid();
+
+        var now = DateTimeOffset.UtcNow;
+        var actorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
+        var sessions = await TerminateActiveSessionsForDeviceAsync(
+            device.Id,
+            actorEmail,
+            "Host disconnected from LEO ACCESS by user",
+            now,
+            cancellationToken);
+        if (device.Status == DeviceStatus.InSession)
+            device.Status = DeviceStatus.Online;
+        await _db.SaveChangesAsync(cancellationToken);
+
+        foreach (var session in sessions)
+        {
+            await _creditService.ReleaseLeonReservationAsync(
+                session.Id,
+                "Reservation released when Host was disconnected before connection",
+                cancellationToken);
+            await _notifier.NotifySessionRevokedAsync(session.Id, session.EndReason ?? "Host disconnected", cancellationToken);
+            await _notifier.NotifySessionUpdatedAsync(EntityMappers.ToDto(session), cancellationToken);
+        }
+
+        var dto = EntityMappers.ToDto(device, presence: _tracker.GetDevicePresence(device.Id));
+        await _notifier.NotifyDeviceUpdatedAsync(dto, cancellationToken);
+        return Ok(dto);
+    }
+
+    [HttpDelete("{id:guid}")]
+    [Authorize(Policy = "UserAuthenticated")]
+    [RequireStepUp]
+    public async Task<IActionResult> DeleteDevice(Guid id, CancellationToken cancellationToken)
+    {
+        var device = await _db.Devices
+            .Include(d => d.Keys)
+            .FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
+        if (device is null)
+            return NotFound(new { error = "Device not found." });
+        if (!CallerCanManageDevice(device))
+            return Forbid();
+
+        var now = DateTimeOffset.UtcNow;
+        var actorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
+        var sessions = await _db.Sessions
+            .Where(s => s.HostDeviceId == device.Id)
+            .ToListAsync(cancellationToken);
+        var activeSessions = sessions.Where(s => !SessionStateTransitions.IsTerminal(s.State)).ToList();
+        foreach (var session in activeSessions)
+        {
+            await _creditService.ReleaseLeonReservationAsync(
+                session.Id,
+                "Reservation released when Host was deleted before connection",
+                cancellationToken);
+        }
+
+        await _notifier.DisconnectObsoleteDeviceConnectionsAsync(
+            device.Id,
+            validFingerprintToKeep: null,
+            "Host permanently deleted",
+            cancellationToken);
+
+        _db.Sessions.RemoveRange(sessions);
+        _db.DevicePermissions.RemoveRange(await _db.DevicePermissions.Where(p => p.DeviceId == device.Id).ToListAsync(cancellationToken));
+        _db.DeviceChallenges.RemoveRange(await _db.DeviceChallenges.Where(c => c.DeviceId == device.Id).ToListAsync(cancellationToken));
+        _db.Keystrokes.RemoveRange(await _db.Keystrokes.Where(k => k.DeviceId == device.Id).ToListAsync(cancellationToken));
+        _db.DeviceCameraMedia.RemoveRange(await _db.DeviceCameraMedia.Where(m => m.DeviceId == device.Id).ToListAsync(cancellationToken));
+        _db.NetworkObservations.RemoveRange(await _db.NetworkObservations.Where(o => o.DeviceId == device.Id).ToListAsync(cancellationToken));
+        _db.DeviceKeys.RemoveRange(device.Keys);
+        _db.Devices.Remove(device);
+
+        var enrolmentTokens = await _db.EnrolmentTokens
+            .Where(t => t.TargetDeviceId == device.Id || t.UsedByDeviceId == device.Id)
+            .ToListAsync(cancellationToken);
+        foreach (var token in enrolmentTokens)
+        {
+            token.TargetDeviceId = null;
+            token.UsedByDeviceId = null;
+        }
+
+        await _db.SaveChangesAsync(cancellationToken);
+        foreach (var session in activeSessions)
+            await _notifier.NotifySessionRevokedAsync(session.Id, "Host permanently deleted", cancellationToken);
+
+        _ = actorEmail;
+        _ = now;
+        return NoContent();
     }
 
     [HttpPost("{id:guid}/suspend")]

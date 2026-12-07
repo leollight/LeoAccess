@@ -119,7 +119,7 @@ public sealed class UsersController : ControllerBase
     {
         var entities = await _db.Users
             .AsNoTracking()
-            .Where(u => !u.IsDeleted)
+            .Where(u => !u.IsDeleted && (u.ActivatedAt != null || u.Role == AppRoles.Administrator))
             .OrderBy(u => u.CreatedAt)
             .ToListAsync(cancellationToken);
         var primary = await GetPrimaryAdministratorAsync(cancellationToken);
@@ -371,6 +371,10 @@ public sealed class UsersController : ControllerBase
             cancellationToken);
         if (currentAdmin is null)
             return StatusCode(StatusCodes.Status403Forbidden, new { error = "Only the current Administrator may transfer Administrator access." });
+
+        var primaryIdentity = await GetPrimaryAdministratorAsync(cancellationToken);
+        if (IsPrimaryAdministrator(currentAdmin, primaryIdentity))
+            return Conflict(new { error = "The protected PRIMARY ADMINISTRATOR designation cannot be transferred." });
 
         if (target.Id == currentAdmin.Id)
             return Conflict(new { error = "This account is already the Administrator." });
@@ -662,11 +666,12 @@ public sealed class UsersController : ControllerBase
         user.IsDisabled = true;
         user.DeletedAt = now;
         user.SecurityStamp = Guid.NewGuid().ToString("N");
-        user.Email = $"deleted+{user.Id:N}@invalid.leoaccess";
-        user.Username = $"deleted_{user.Id:N}";
+        // Keep the original email and username on the hidden tombstone so the unique indexes
+        // permanently reserve both credentials for this deleted account.
         user.PasswordHash = _passwordHasher.HashPassword(Guid.NewGuid().ToString("N"));
         user.EmailVerified = false;
         user.EmailVerifiedAt = null;
+        user.MaxHostQuota = 0;
 
         var tokens = await _db.RefreshTokens
             .Where(t => t.UserId == user.Id && t.RevokedAt == null)
@@ -760,7 +765,7 @@ public sealed class UsersController : ControllerBase
     [HttpPost("{id:guid}/unlock")]
     public async Task<ActionResult<UserDto>> UnlockUser(Guid id, CancellationToken cancellationToken)
     {
-        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == id && !u.IsDeleted, cancellationToken);
         if (user is null)
             return NotFound(new { error = "User not found." });
 
@@ -788,7 +793,9 @@ public sealed class UsersController : ControllerBase
         Guid id,
         CancellationToken cancellationToken)
     {
-        var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
+        var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(
+            u => u.Id == id && !u.IsDeleted && (u.ActivatedAt != null || u.Role == AppRoles.Administrator),
+            cancellationToken);
         if (user is null)
             return NotFound(new { error = "Account not found." });
 

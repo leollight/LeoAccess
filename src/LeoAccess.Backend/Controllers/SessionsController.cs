@@ -7,6 +7,7 @@ using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Ipc;
 using LeoAccess.Contracts.Network;
+using LeoAccess.Contracts.Notifications;
 using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Sessions;
 using LeoAccess.Contracts.Signalling;
@@ -29,6 +30,7 @@ public sealed class SessionsController : ControllerBase
     private readonly HostCreditService _creditService;
     private readonly SignallingConnectionTracker _tracker;
     private readonly Microsoft.Extensions.Logging.ILogger<SessionsController> _logger;
+    private readonly UserNotificationService _userNotifications;
 
     public SessionsController(
         ApplicationDbContext db,
@@ -39,7 +41,8 @@ public sealed class SessionsController : ControllerBase
         NetworkObservationService networkService,
         HostCreditService creditService,
         SignallingConnectionTracker tracker,
-        Microsoft.Extensions.Logging.ILogger<SessionsController> logger)
+        Microsoft.Extensions.Logging.ILogger<SessionsController> logger,
+        UserNotificationService userNotifications)
     {
         _db = db;
         _sessionAuth = sessionAuth;
@@ -50,6 +53,7 @@ public sealed class SessionsController : ControllerBase
         _creditService = creditService;
         _tracker = tracker;
         _logger = logger;
+        _userNotifications = userNotifications;
     }
 
     [HttpGet("modes")]
@@ -671,6 +675,18 @@ public sealed class SessionsController : ControllerBase
         };
         _db.AuditEvents.Add(audit);
         await _db.SaveChangesAsync(cancellationToken);
+
+        if (request.NextState == SessionState.Connected)
+        {
+            await _userNotifications.CreateAsync(
+                session.ControllerUserId,
+                NotificationEventTypes.HostConnected,
+                "Host connected",
+                $"{session.HostDevice.DisplayName} connected successfully at {now:yyyy-MM-dd HH:mm} UTC.",
+                $"host-connected:{session.Id:N}",
+                "connections",
+                cancellationToken);
+        }
 
         // Prompt 3: Deduct 1 Host credit ONLY after a qualifying connection is genuinely established (Connected),
         // idempotently per session. Failed/rejected/cancelled attempts never deduct credits.

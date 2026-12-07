@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { EmptyState, StatusBadge, deviceStatusTone, formatDateTime } from '../components/UiPrimitives';
 import { useAuth } from '../context/AuthContext';
+import { DOWNLOAD_URL } from '../components/landing/content';
 
 export function ControllerSettingsPage() {
   const { controllerDevices, controllerSelfNetwork, currentUser, session } = useAuth();
@@ -25,7 +26,7 @@ export function ControllerSettingsPage() {
           <p style={{ margin: '0 0 14px', color: 'var(--lc-text-secondary)' }}>
             Use the Windows desktop app to start interactive or unattended remote screen sessions with adaptive WebRTC + TURN relay transport.
           </p>
-          <a href="/download/controller" target="_blank" rel="noreferrer" className="lc-btn lc-btn-primary">
+          <a href={DOWNLOAD_URL} target="_blank" rel="noreferrer" className="lc-btn lc-btn-primary">
             Download Windows Controller
           </a>
         </section>

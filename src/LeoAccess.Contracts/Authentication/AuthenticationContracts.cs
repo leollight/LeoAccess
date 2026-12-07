@@ -189,7 +189,9 @@ public sealed record UserDto(
     public string UsernameDisplay => AccountIdentity.DisplayUsername(Username ?? Email);
     public string EmailDisplay => AccountIdentity.DisplayEmail(Email);
     public string StatusDisplay => IsDeleted ? "Deleted" : (IsDisabled ? "Suspended" : "Active");
-    public string RoleDisplay => AppRoles.IsAdministrator(Role) ? "Administrator" : "User";
+    public string RoleDisplay => IsPrimaryAdministrator
+        ? "PRIMARY ADMINISTRATOR"
+        : (AppRoles.IsAdministrator(Role) ? "Administrator" : "User");
     public string LastKnownIpDisplay => string.IsNullOrWhiteSpace(LastKnownIp) ? "Not observed" : LastKnownIp;
 }
 

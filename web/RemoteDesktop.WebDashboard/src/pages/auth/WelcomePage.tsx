@@ -3,6 +3,7 @@ import { IconMonitor, IconShield } from '../../components/Icons';
 import { Alert, LoadingBlock } from '../../components/UiPrimitives';
 import { useAuth } from '../../context/AuthContext';
 import { AuthLayout } from './AuthLayout';
+import { DOWNLOAD_URL } from '../../components/landing/content';
 
 export function WelcomePage() {
   const { authStatus, authReady, globalError } = useAuth();
@@ -70,7 +71,7 @@ export function WelcomePage() {
           All Controllers use the same standard Controller desktop app, and all remote computers use the single universal Leo Access Host app.
         </p>
         <div className="lc-btn-row">
-          <a href="/download/controller" className="lc-btn lc-btn-primary lc-btn-sm">
+          <a href={DOWNLOAD_URL} className="lc-btn lc-btn-primary lc-btn-sm">
             Download Controller Installer (Windows)
           </a>
           <a href="/download/host" className="lc-btn lc-btn-secondary lc-btn-sm">

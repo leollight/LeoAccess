@@ -35,7 +35,8 @@ public sealed record DeviceDto(
     DateTimeOffset? ActivityUpdatedAt = null,
     DateTimeOffset? LastCameraSnapshotAt = null,
     DateTimeOffset? LastCameraVideoAt = null,
-    HostState HostState = HostState.Unknown)
+    HostState HostState = HostState.Unknown,
+    DevicePermission EffectivePermissions = DevicePermission.None)
 {
     /// <summary>Friendly label for the controller Computers list (never serialized).</summary>
     [JsonIgnore]
@@ -48,6 +49,19 @@ public sealed record DeviceDto(
     };
 
     [JsonIgnore]
+    public string PermissionsDisplay => EffectivePermissions == DevicePermissionBundles.FullStealth
+        ? "Full Access"
+        : EffectivePermissions == DevicePermissionBundles.StandardRemoteControl
+            ? "Standard Control"
+            : EffectivePermissions == DevicePermissionBundles.ViewAndAudio
+                ? "View & Audio"
+                : EffectivePermissions == DevicePermission.ViewScreen
+                    ? "View Screen"
+                    : EffectivePermissions == DevicePermission.None
+                        ? "None"
+                        : EffectivePermissions.ToString();
+
+    [JsonIgnore]
     public string HostStateDisplay => HostState switch
     {
         HostState.InUse => "IN USE",
@@ -56,6 +70,9 @@ public sealed record DeviceDto(
         HostState.ScreenLocked => "SCREEN LOCKED",
         HostState.SwitchedOff => "SWITCHED OFF",
         HostState.Available => "AVAILABLE",
+        HostState.Offline => "OFFLINE",
+        HostState.Revoked => "REVOKED",
+        HostState.PendingApproval => "PENDING APPROVAL",
         _ => "UNKNOWN / UNAVAILABLE"
     };
 }
@@ -72,7 +89,10 @@ public enum HostState
     Idle = 3,
     ScreenLocked = 4,
     SwitchedOff = 5,
-    Available = 6
+    Available = 6,
+    Offline = 7,
+    Revoked = 8,
+    PendingApproval = 9
 }
 
 public sealed record DeviceRegistrationDto(

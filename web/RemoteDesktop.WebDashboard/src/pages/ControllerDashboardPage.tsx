@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Alert, ConfirmModal, EmptyState, LoadingBlock, StatusBadge, deviceStatusTone, formatDeviceStatusLabel, formatDateTime } from '../components/UiPrimitives';
 import { useAuth } from '../context/AuthContext';
 import type { InvitationSummaryDto } from '../types/api';
+import { DOWNLOAD_URL } from '../components/landing/content';
 
 export function ControllerDashboardPage() {
   const { api, overview, invitations, controllerSelfNetwork, liveStatus, refreshData, setGlobalError, setGlobalNotice } = useAuth();
@@ -56,7 +57,7 @@ export function ControllerDashboardPage() {
           <Link to="/controller/invitations" className="lc-btn lc-btn-primary">
             Add Computer
           </Link>
-          <a href="/download/controller" target="_blank" rel="noreferrer" className="lc-btn lc-btn-secondary">
+          <a href={DOWNLOAD_URL} target="_blank" rel="noreferrer" className="lc-btn lc-btn-secondary">
             Windows Controller App
           </a>
         </div>
@@ -152,7 +153,7 @@ export function ControllerDashboardPage() {
           )}
           <div className="lc-cell-sub" style={{ marginTop: 12 }}>
             Live remote screen streaming, keyboard/mouse control, and audio run in the{' '}
-            <a href="/download/controller" target="_blank" rel="noreferrer">
+            <a href={DOWNLOAD_URL} target="_blank" rel="noreferrer">
               Leo Access Windows Desktop Controller
             </a>{' '}
             using <strong>Shared Screen / Remote Support mode (Mode A)</strong>: remote cursor and opened windows are visible on the Host desktop, and the computer owner can stop access anytime.

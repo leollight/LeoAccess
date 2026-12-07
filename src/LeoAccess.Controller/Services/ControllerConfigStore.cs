@@ -117,6 +117,12 @@ public sealed class ControllerConfigStore
             changed = true;
         }
 
+        if (string.IsNullOrWhiteSpace(config.UpdateManifestUrl))
+        {
+            config.UpdateManifestUrl = $"{config.BackendBaseUrl.TrimEnd('/')}/api/updates/latest";
+            changed = true;
+        }
+
         if (changed)
             Save(config);
 

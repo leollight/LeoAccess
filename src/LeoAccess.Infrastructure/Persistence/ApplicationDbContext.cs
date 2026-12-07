@@ -52,6 +52,22 @@ public sealed class UserEntity
     public ICollection<PasswordResetTokenEntity> PasswordResetTokens { get; set; } = new List<PasswordResetTokenEntity>();
     public ICollection<HostCreditTransactionEntity> CreditTransactions { get; set; } = new List<HostCreditTransactionEntity>();
     public ICollection<EmailTwoFactorChallengeEntity> EmailTwoFactorChallenges { get; set; } = new List<EmailTwoFactorChallengeEntity>();
+    public ICollection<UserNotificationEntity> Notifications { get; set; } = new List<UserNotificationEntity>();
+}
+
+public sealed class UserNotificationEntity
+{
+    public Guid Id { get; set; }
+    public Guid UserId { get; set; }
+    public string EventType { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+    public string? ActionKey { get; set; }
+    public string DedupeKey { get; set; } = string.Empty;
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? ReadAt { get; set; }
+
+    public UserEntity User { get; set; } = null!;
 }
 
 public sealed class EmailVerificationTokenEntity
@@ -688,6 +704,7 @@ public sealed class ApplicationDbContext : DbContext
     public DbSet<HostCreditTransactionEntity> HostCreditTransactions => Set<HostCreditTransactionEntity>();
     public DbSet<CreditRedemptionCodeEntity> CreditRedemptionCodes => Set<CreditRedemptionCodeEntity>();
     public DbSet<EmailTwoFactorChallengeEntity> EmailTwoFactorChallenges => Set<EmailTwoFactorChallengeEntity>();
+    public DbSet<UserNotificationEntity> UserNotifications => Set<UserNotificationEntity>();
     public DbSet<EmailTemplateEntity> EmailTemplates => Set<EmailTemplateEntity>();
     public DbSet<EmailTemplateAssetEntity> EmailTemplateAssets => Set<EmailTemplateAssetEntity>();
     public DbSet<EmailDeliveryLogEntity> EmailDeliveryLogs => Set<EmailDeliveryLogEntity>();
@@ -780,6 +797,23 @@ public sealed class ApplicationDbContext : DbContext
             e.HasKey(x => x.Key);
             e.Property(x => x.Key).HasMaxLength(64).IsRequired();
             e.Property(x => x.ClaimedByEmail).HasMaxLength(256).IsRequired();
+        });
+
+        modelBuilder.Entity<UserNotificationEntity>(e =>
+        {
+            e.ToTable("user_notifications");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.EventType).HasMaxLength(48).IsRequired();
+            e.Property(x => x.Title).HasMaxLength(160).IsRequired();
+            e.Property(x => x.Message).HasMaxLength(1000).IsRequired();
+            e.Property(x => x.ActionKey).HasMaxLength(64);
+            e.Property(x => x.DedupeKey).HasMaxLength(256).IsRequired();
+            e.HasIndex(x => new { x.UserId, x.CreatedAt });
+            e.HasIndex(x => new { x.UserId, x.DedupeKey }).IsUnique();
+            e.HasOne(x => x.User)
+                .WithMany(u => u.Notifications)
+                .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<UserMfaEntity>(e =>

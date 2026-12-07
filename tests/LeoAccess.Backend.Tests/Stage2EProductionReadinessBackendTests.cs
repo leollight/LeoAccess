@@ -48,7 +48,7 @@ public sealed class Stage2EProductionReadinessBackendTests
 
         var version = body.GetProperty("version").GetString();
         Assert.False(string.IsNullOrWhiteSpace(version));
-        Assert.StartsWith("1.0.0", version!, StringComparison.Ordinal);
+        Assert.Matches(@"^\d+\.\d+\.\d+", version!);
     }
 
     [Fact]

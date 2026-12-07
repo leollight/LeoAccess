@@ -307,6 +307,10 @@ public sealed class Stage12NotificationsAndReleaseTests
         var packageBytes = new byte[] { 80, 75, 3, 4, 1, 2, 3, 4 };
         var packageHash = Convert.ToHexString(SHA256.HashData(packageBytes)).ToLowerInvariant();
         var packagePath = Path.Combine(releaseDir, "ControllerSetup.zip");
+        var manifestPath = Path.Combine(releaseDir, "latest.json");
+        // The test host may use the real backend content root; preserve the staged release feed.
+        var packageBackup = File.Exists(packagePath) ? await File.ReadAllBytesAsync(packagePath) : null;
+        var manifestBackup = File.Exists(manifestPath) ? await File.ReadAllBytesAsync(manifestPath) : null;
         await File.WriteAllBytesAsync(packagePath, packageBytes);
 
         var manifest = new ReleaseManifestDto(
@@ -322,7 +326,6 @@ public sealed class Stage12NotificationsAndReleaseTests
             InstallerDownloadUrl: "/api/downloads/controller/package",
             InstallerSha256: packageHash,
             InstallerExpectedBytes: packageBytes.Length);
-        var manifestPath = Path.Combine(releaseDir, "latest.json");
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest, WebJson));
 
         try
@@ -341,8 +344,15 @@ public sealed class Stage12NotificationsAndReleaseTests
         }
         finally
         {
-            File.Delete(packagePath);
-            File.Delete(manifestPath);
+            if (packageBackup is not null)
+                await File.WriteAllBytesAsync(packagePath, packageBackup);
+            else if (File.Exists(packagePath))
+                File.Delete(packagePath);
+
+            if (manifestBackup is not null)
+                await File.WriteAllBytesAsync(manifestPath, manifestBackup);
+            else if (File.Exists(manifestPath))
+                File.Delete(manifestPath);
         }
     }
 

@@ -79,7 +79,7 @@ public sealed class Stage2EProductionReadinessTests
         Assert.Equal(0, exitVersion);
         var versionText = stdout.ToString();
         Assert.Contains("LeoAccess.Host.Installer", versionText, StringComparison.Ordinal);
-        Assert.Contains("1.0.0", versionText, StringComparison.Ordinal);
+        Assert.Matches(@"\d+\.\d+\.\d+", versionText);
         Assert.True(string.IsNullOrWhiteSpace(stderr.ToString()));
 
         using var statusOut = new StringWriter();

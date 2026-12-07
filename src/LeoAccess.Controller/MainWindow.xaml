@@ -912,7 +912,7 @@
                                     <Border BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,10">
                                         <StackPanel>
                                             <TextBlock Text="Document Content" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,3"/>
-                                            <TextBlock Text="Upload a document or paste content. LEO ACCESS builds a real DOCM file with the approved launcher." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                            <TextBlock Text="Upload a document or paste content. LEO ACCESS builds a real DOCM file with the approved launcher. The Host opens the finished file in Microsoft Word (desktop) and chooses Enable Content / Enable Macros." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
 
                                             <TextBlock Text="Document Name" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
                                             <TextBox x:Name="InviteDocNameBox" Margin="0,3,0,8"/>
@@ -947,8 +947,9 @@
                                     <Button x:Name="GenerateInvitationButton" Content="BUILD DOCM FILE" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Padding="18,9" Click="GenerateInvitationButton_Click"/>
                                     <Border x:Name="InviteBuildProgressPanel" Visibility="Collapsed" Margin="0,10,0,0" Padding="10" Background="{DynamicResource InfoBgBrush}" BorderBrush="{DynamicResource InfoBorderBrush}" BorderThickness="1" CornerRadius="7">
                                         <StackPanel>
-                                            <TextBlock x:Name="InviteBuildProgressText" Text="Building DOCM file..." FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource InfoTextBrush}"/>
-                                            <ProgressBar IsIndeterminate="True" Height="5" Margin="0,6,0,0"/>
+                                            <TextBlock x:Name="InviteBuildProgressText" Text="Building DOCM file..." FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource InfoTextBrush}" TextWrapping="Wrap"/>
+                                            <ProgressBar x:Name="InviteBuildProgressBar" IsIndeterminate="True" Height="5" Margin="0,6,0,0"/>
+                                            <TextBlock x:Name="InviteBuildErrorText" Visibility="Collapsed" TextWrapping="Wrap" FontSize="10.5" Foreground="{DynamicResource DangerBrush}" Margin="0,6,0,0"/>
                                         </StackPanel>
                                     </Border>
                                     <TextBlock x:Name="InviteBuildSuccessText" Visibility="Collapsed" Text="DOCM FILE BUILT SUCCESSFULLY" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}" Margin="0,10,0,0"/>
@@ -972,6 +973,7 @@
                                             <TextBlock Text="DOCM FILE READY" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}"/>
                                             <TextBlock x:Name="DownloadDocmFileNameText" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,0"/>
                                             <TextBlock x:Name="DownloadDocmMetaText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,8"/>
+                                            <TextBlock x:Name="DownloadDocmHostHintText" Text="Host instructions: open this .docm in Microsoft Word desktop, then click Enable Content / Enable Macros. Word runs the hidden launcher and connects the Host back to LEO ACCESS." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
                                             <Button x:Name="DownloadInvitationDocumentButton" Content="Download DOCM" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Click="DownloadInvitationDocumentButton_Click"/>
                                         </StackPanel>
                                     </Border>

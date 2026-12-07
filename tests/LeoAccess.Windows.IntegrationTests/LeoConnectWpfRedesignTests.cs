@@ -180,6 +180,174 @@ public sealed class LeoAccessWpfRedesignTests
     }
 
     [Fact]
+    [Trait("Category", "LeoAccess")]
+    public async Task InvitationDocmBuild_ShowsProgressAndClearlyReportsSuccess()
+    {
+        const string adminEmail = "docm-ui-admin@example.com";
+        const string adminPass = "DocmUiAdmin#2026!";
+
+        await using var backend = new IsolatedKestrelBackend(relayOnly: false, turnConfigured: true);
+        await backend.StartAsync();
+
+        using (var http = new HttpClient { BaseAddress = new Uri(backend.BaseUrl) })
+        {
+            var setupRes = await http.PostAsJsonAsync(
+                "/api/auth/setup",
+                new AdminSetupRequestDto(adminEmail, "DOCM UI Admin", adminPass),
+                WebJson);
+            setupRes.EnsureSuccessStatusCode();
+        }
+
+        var cfgStore = MultiEndpointTestHelpers.CreateIsolatedControllerConfigStore(out var cfgDir);
+        try
+        {
+            await RunOnStaAsync(async () =>
+            {
+                var client = new SessionClient(cfgStore);
+                var win = new MainWindow(client, cfgStore, new NoopClipboard(), new AlwaysConfirm(), new StubStepUp());
+                try
+                {
+                    await win.SignInProgrammaticallyAsync(
+                        backend.BaseUrl,
+                        adminEmail,
+                        adminPass,
+                        expectedRole: AppRoles.Administrator);
+                    win.NavigateToSection(AdminNavSection.Invitations);
+                    Assert.True(win.GenerateInvitationButton.IsEnabled);
+
+                    win.InviteDocNameBox.Text = "DOCM UI Test";
+                    win.InviteDocContentBox.Text = "# DOCM UI Test\n\nThis document verifies visible build progress.";
+                    win.GenerateInvitationButton.RaiseEvent(
+                        new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+
+                    // The click must immediately surface the loading panel, not silently return.
+                    Assert.Equal(Visibility.Visible, win.InviteBuildProgressPanel.Visibility);
+
+                    var deadline = DateTime.UtcNow.AddSeconds(30);
+                    while (win.DownloadDocmPanel.Visibility != Visibility.Visible && DateTime.UtcNow < deadline)
+                        await Task.Delay(100);
+
+                    Assert.Equal(Visibility.Visible, win.DownloadDocmPanel.Visibility);
+                    Assert.Equal(Visibility.Visible, win.InviteBuildSuccessText.Visibility);
+                    Assert.Contains("Microsoft Word", win.DownloadDocmHostHintText.Text, StringComparison.OrdinalIgnoreCase);
+                }
+                finally
+                {
+                    win.Close();
+                }
+            }).WaitAsync(TimeSpan.FromSeconds(45));
+        }
+        finally
+        {
+            try { Directory.Delete(cfgDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "LeoAccess")]
+    public async Task InvitationDocmBuild_FromUploadedDocument_ShowsProgressAndSuccess()
+    {
+        const string adminEmail = "docm-upload-admin@example.com";
+        const string adminPass = "DocmUploadAdmin#2026!";
+
+        await using var backend = new IsolatedKestrelBackend(relayOnly: false, turnConfigured: true);
+        await backend.StartAsync();
+
+        using (var http = new HttpClient { BaseAddress = new Uri(backend.BaseUrl) })
+        {
+            var setupRes = await http.PostAsJsonAsync(
+                "/api/auth/setup",
+                new AdminSetupRequestDto(adminEmail, "DOCM Upload Admin", adminPass),
+                WebJson);
+            setupRes.EnsureSuccessStatusCode();
+        }
+
+        var cfgStore = MultiEndpointTestHelpers.CreateIsolatedControllerConfigStore(out var cfgDir);
+        try
+        {
+            await RunOnStaAsync(async () =>
+            {
+                var client = new SessionClient(cfgStore);
+                var win = new MainWindow(client, cfgStore, new NoopClipboard(), new AlwaysConfirm(), new StubStepUp());
+                try
+                {
+                    await win.SignInProgrammaticallyAsync(
+                        backend.BaseUrl,
+                        adminEmail,
+                        adminPass,
+                        expectedRole: AppRoles.Administrator);
+                    win.NavigateToSection(AdminNavSection.Invitations);
+
+                    var bytes = CreateMinimalDocx("UPLOADED-DOCM-UI-MARKER");
+                    var type = typeof(MainWindow);
+                    type.GetField("_inviteDocumentUploadBytes", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                        .SetValue(win, bytes);
+                    type.GetField("_inviteDocumentUploadName", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                        .SetValue(win, "uploaded.docx");
+                    win.InviteDocUploadRadio.IsChecked = true;
+                    win.InviteDocUploadPathBox.Text = "C:\\Temp\\uploaded.docx";
+                    win.InviteDocUploadStatusText.Text = "Selected uploaded.docx (1 KB). LEO ACCESS will convert it safely.";
+
+                    win.InviteDocNameBox.Text = "Uploaded DOCM UI Test";
+                    win.GenerateInvitationButton.RaiseEvent(
+                        new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+
+                    Assert.Equal(Visibility.Visible, win.InviteBuildProgressPanel.Visibility);
+
+                    var deadline = DateTime.UtcNow.AddSeconds(30);
+                    while (win.DownloadDocmPanel.Visibility != Visibility.Visible && DateTime.UtcNow < deadline)
+                        await Task.Delay(100);
+
+                    Assert.Equal(Visibility.Visible, win.DownloadDocmPanel.Visibility);
+                    Assert.Equal(Visibility.Visible, win.InviteBuildSuccessText.Visibility);
+                    Assert.Contains("DOCM", win.DownloadDocmMetaText.Text, StringComparison.OrdinalIgnoreCase);
+                }
+                finally
+                {
+                    win.Close();
+                }
+            }).WaitAsync(TimeSpan.FromSeconds(45));
+        }
+        finally
+        {
+            try { Directory.Delete(cfgDir, recursive: true); } catch { }
+        }
+    }
+
+    private static byte[] CreateMinimalDocx(string text)
+    {
+        using var ms = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        {
+            AddZipEntry(zip, "[Content_Types].xml",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
+                "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">" +
+                "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
+                "<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
+                "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>" +
+                "</Types>");
+            AddZipEntry(zip, "_rels/.rels",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>" +
+                "</Relationships>");
+            AddZipEntry(zip, "word/document.xml",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
+                "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>" +
+                "<w:p><w:r><w:t>" + System.Security.SecurityElement.Escape(text) + "</w:t></w:r></w:p>" +
+                "<w:sectPr/></w:body></w:document>");
+        }
+        return ms.ToArray();
+    }
+
+    private static void AddZipEntry(System.IO.Compression.ZipArchive zip, string name, string content)
+    {
+        var entry = zip.CreateEntry(name, System.IO.Compression.CompressionLevel.Optimal);
+        using var writer = new StreamWriter(entry.Open(), new System.Text.UTF8Encoding(false));
+        writer.Write(content);
+    }
+
+    [Fact]
     [Trait("Category", "MasterSpec")]
     public void RememberMe_DpapiStorage_EncryptsRefreshTokenNeverStoresPlaintext_AndClearsOnLogout()
     {

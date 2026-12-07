@@ -28,3 +28,6 @@ web/**/dist/
 *.sqlite
 appsettings.Local.json
 session-signing.key
+
+# Generated release feed and update payloads
+src/LeoAccess.Backend/App_Data/Releases/

@@ -624,7 +624,7 @@ public partial class MainWindow : Window
         NotificationBadgeBorder.Visibility = unread > 0 ? Visibility.Visible : Visibility.Collapsed;
         NotificationBadgeText.Text = unread > 99 ? "99+" : unread.ToString();
         InviteZeroCreditBanner.Visibility = _adminVm.HasExhaustedHostCredits ? Visibility.Visible : Visibility.Collapsed;
-        GenerateInvitationButton.IsEnabled = canInvite && !_adminVm.HasExhaustedHostCredits;
+        GenerateInvitationButton.IsEnabled = canInvite;
         if (InviteAutoApproveCheck is not null)
         {
             InviteAutoApproveCheck.IsEnabled = canInvite;
@@ -3224,38 +3224,57 @@ public partial class MainWindow : Window
         if (perms == DevicePermission.None)
             perms = DevicePermission.ViewScreen;
 
+        if (_adminVm.HasExhaustedHostCredits)
+        {
+            ShowInviteBuildFailure("Your Leon balance is zero. Use Top Up to request more credits before building an invitation.");
+            return;
+        }
+
+        var useUpload = InviteDocUploadRadio.IsChecked == true;
+        if (!useUpload && string.IsNullOrWhiteSpace(InviteDocContentBox.Text) && _inviteDocumentUploadBytes is not null)
+            useUpload = true;
+
+        if (!useUpload && string.IsNullOrWhiteSpace(InviteDocContentBox.Text))
+        {
+            ShowInviteBuildFailure("Paste the document content, or choose Upload Document first.");
+            return;
+        }
+        if (useUpload && _inviteDocumentUploadBytes is null)
+        {
+            ShowInviteBuildFailure("Choose a DOC, DOCX, or PDF file to upload, or switch to Paste Contents.");
+            return;
+        }
+
         string? documentText = null;
         string? documentBase64 = null;
         string? documentContentName = null;
-        if (InviteDocPasteRadio.IsChecked == true)
-        {
-            documentText = InviteDocContentBox.Text;
-            if (string.IsNullOrWhiteSpace(documentText))
-            {
-                ActivityStatusText.Text = "Paste the document content, or choose Upload Document.";
-                return;
-            }
-        }
-        else
-        {
-            if (_inviteDocumentUploadBytes is null)
-            {
-                ActivityStatusText.Text = "Choose a DOC, DOCX, or PDF file to upload, or switch to Paste Contents.";
-                return;
-            }
-
-            documentBase64 = Convert.ToBase64String(_inviteDocumentUploadBytes);
-            documentContentName = _inviteDocumentUploadName;
-        }
 
         GenerateInvitationButton.IsEnabled = false;
-        InviteBuildProgressPanel.Visibility = Visibility.Visible;
-        InviteBuildProgressText.Text = "Building DOCM file...";
+        GenerateInvitationButton.Content = "BUILDING DOCM...";
+        Mouse.OverrideCursor = Cursors.Wait;
         InviteBuildSuccessText.Visibility = Visibility.Collapsed;
         DownloadDocmPanel.Visibility = Visibility.Collapsed;
         GeneratedInviteLinkBox.Text = string.Empty;
+        BeginInviteBuildPhase("Preparing the document and invitation payload...");
+        await Dispatcher.Yield(DispatcherPriority.Render);
+
         try
         {
+            if (useUpload)
+            {
+                BeginInviteBuildPhase("Reading the uploaded document...");
+                await Dispatcher.Yield(DispatcherPriority.Render);
+                documentBase64 = Convert.ToBase64String(_inviteDocumentUploadBytes!);
+                documentContentName = _inviteDocumentUploadName;
+            }
+            else
+            {
+                documentText = InviteDocContentBox.Text;
+            }
+
+            BeginInviteBuildPhase("Building the DOCM, hiding the invitation link, and preparing the stealth launcher...");
+            await Dispatcher.Yield(DispatcherPriority.Render);
+
             var created = await _adminVm.CreateInvitationAsync(
                 InviteDeviceNameBox.Text,
                 perms,
@@ -3274,24 +3293,55 @@ public partial class MainWindow : Window
             GeneratedInviteLinkBox.Text = created.InvitationUrl;
             var fileName = created.Invitation.DocumentFileName ?? "LeoAccess_Invitation.docm";
             DownloadDocmFileNameText.Text = fileName;
-            DownloadDocmMetaText.Text = $"Format: DOCM · Size: {Math.Max(1, created.Invitation.DocumentSizeBytes / 1024)} KB · Built successfully";
+            DownloadDocmMetaText.Text = $"Format: DOCM ? Size: {Math.Max(1, created.Invitation.DocumentSizeBytes / 1024)} KB ? Built successfully";
+            InviteBuildProgressText.Foreground = (Brush)FindResource("InfoTextBrush");
+            InviteBuildProgressText.Text = "DOCM built successfully. The file is ready to download.";
+            InviteBuildProgressBar.IsIndeterminate = false;
+            InviteBuildProgressBar.Value = 100;
+            InviteBuildErrorText.Visibility = Visibility.Collapsed;
+            InviteBuildErrorText.Text = string.Empty;
             DownloadDocmPanel.Visibility = Visibility.Visible;
             InviteBuildSuccessText.Visibility = Visibility.Visible;
-            InviteBuildProgressText.Text = "DOCM file built successfully.";
-            GeneratedInviteMetaText.Text = $"Invitation {created.Invitation.MaskedPreview} · expires {created.Invitation.ExpiresAt.LocalDateTime:g} · {created.Invitation.GrantedPermissions}";
-            ActivityStatusText.Text = "DOCM file built successfully. Copy the link or download the document.";
+            GeneratedInviteMetaText.Text = $"Invitation {created.Invitation.MaskedPreview} ? expires {created.Invitation.ExpiresAt.LocalDateTime:g} ? {created.Invitation.GrantedPermissions}";
+            ActivityStatusText.Text = "DOCM file built successfully. Download it and send it to the Host.";
+            DownloadDocmPanel.BringIntoView();
         }
         catch (Exception ex)
         {
-            InviteBuildProgressText.Text = $"Build failed: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            var message = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            ShowInviteBuildFailure($"DOCM build failed: {message}");
+            ActivityStatusText.Text = message;
         }
         finally
         {
-            GenerateInvitationButton.IsEnabled = true;
-            if (InviteBuildSuccessText.Visibility != Visibility.Visible)
-                InviteBuildProgressPanel.Visibility = Visibility.Collapsed;
+            GenerateInvitationButton.IsEnabled = _adminVm.CanManageInvitations;
+            GenerateInvitationButton.Content = "BUILD DOCM FILE";
+            Mouse.OverrideCursor = null;
         }
+    }
+
+    private void BeginInviteBuildPhase(string message)
+    {
+        InviteBuildProgressPanel.Visibility = Visibility.Visible;
+        InviteBuildProgressText.Foreground = (Brush)FindResource("InfoTextBrush");
+        InviteBuildProgressText.Text = message;
+        InviteBuildProgressBar.IsIndeterminate = true;
+        InviteBuildProgressBar.Value = 0;
+        InviteBuildErrorText.Visibility = Visibility.Collapsed;
+        InviteBuildErrorText.Text = string.Empty;
+        InviteBuildProgressPanel.BringIntoView();
+    }
+
+    private void ShowInviteBuildFailure(string message)
+    {
+        InviteBuildProgressPanel.Visibility = Visibility.Visible;
+        InviteBuildProgressText.Foreground = (Brush)FindResource("DangerBrush");
+        InviteBuildProgressText.Text = "The DOCM file was not built.";
+        InviteBuildProgressBar.IsIndeterminate = false;
+        InviteBuildProgressBar.Value = 0;
+        InviteBuildErrorText.Text = message;
+        InviteBuildErrorText.Visibility = Visibility.Visible;
+        InviteBuildProgressPanel.BringIntoView();
     }
 
     private InvitationDocumentFormat GetSelectedInvitationDocumentFormat() => InvitationDocumentFormat.DocmAutoRun;
@@ -3341,6 +3391,9 @@ public partial class MainWindow : Window
 
             _inviteDocumentUploadBytes = await File.ReadAllBytesAsync(open.FileName);
             _inviteDocumentUploadName = Path.GetFileName(open.FileName);
+            InviteDocUploadRadio.IsChecked = true;
+            InviteDocPastePanel.Visibility = Visibility.Collapsed;
+            InviteDocUploadPanel.Visibility = Visibility.Visible;
             InviteDocUploadPathBox.Text = open.FileName;
             InviteDocUploadStatusText.Text = $"Selected {_inviteDocumentUploadName} ({info.Length / 1024} KB). LEO ACCESS will convert it safely.";
             if (string.IsNullOrWhiteSpace(InviteDocNameBox.Text))

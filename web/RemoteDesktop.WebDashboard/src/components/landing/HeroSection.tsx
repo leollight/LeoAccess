@@ -57,7 +57,7 @@ export function HeroSection({ quality, reducedMotion, no3d, theme, onBrandReady 
           </div>
 
           <div className="hero-meta" data-hero-reveal>
-            <span><strong>v1.0</strong> · single-user install · no admin prompt</span>
+            <span><strong>v1.1.0</strong> · single-user install · no admin prompt</span>
             <span className="meta-sep" />
             <span>Windows 10 1809+ · Windows 11</span>
           </div>

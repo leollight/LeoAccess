@@ -27,4 +27,27 @@ public static class DisplayTime
             : string.Empty;
 
     public static string FormatDate(DateTimeOffset value) => Format(value, DateFormat);
+
+    /// <summary>
+    /// Formats the last confirmed presence using the fixed UTC+1 display convention.
+    /// The relative day is calculated against the same fixed-offset clock.
+    /// </summary>
+    public static string FormatPresence(DateTimeOffset? lastSeenUtc, DateTimeOffset? nowUtc = null)
+    {
+        if (lastSeenUtc is not DateTimeOffset lastSeen)
+            return "Last seen unknown";
+
+        var seen = ToDisplay(lastSeen);
+        var now = ToDisplay(nowUtc ?? DateTimeOffset.UtcNow);
+        var days = (now.Date - seen.Date).Days;
+        var clock = seen.ToString("HH:mm", CultureInfo.InvariantCulture);
+
+        return days switch
+        {
+            0 => $"Last seen {clock}",
+            1 => $"Last seen Yesterday {clock}",
+            > 1 and < 7 => $"Last seen {days} days ago {clock}",
+            _ => $"Last seen {seen.ToString(DefaultFormat, CultureInfo.InvariantCulture)}"
+        };
+    }
 }

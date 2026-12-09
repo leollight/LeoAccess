@@ -97,9 +97,12 @@ public partial class MainWindow : Window
     private string? _lastSuccessfulServerTestUrl;
     private bool _updateCheckInProgress;
     private bool _updateApplyInProgress;
+    private DispatcherTimer? _updateStatusClearTimer;
     private bool _refreshingGallery;
     private DispatcherTimer? _globalErrorToastTimer;
     private DispatcherTimer? _profileStatusToastTimer;
+    private string? _emailConfigSnapshot;
+    private readonly Stack<AdminNavSection> _navigationHistory = new();
     private DispatcherTimer? _liveStatusTimer;
     private CancellationTokenSource? _diagnosticsPollCts;
     private Guid? _activeDiagnosticsRunId;
@@ -186,6 +189,20 @@ public partial class MainWindow : Window
                 if (!_adminVm.IsAdmin)
                     await _adminVm.RefreshDevicesOnlyAsync();
 
+                if (UsersView.Visibility == Visibility.Visible
+                    && UsersList.SelectedItem is UserDto selectedUser)
+                {
+                    try
+                    {
+                        var detail = await _adminVm.LoadControllerAccountDetailsAsync(selectedUser.Id);
+                        ApplyAccountPresence(detail.IsOnline, detail.LastOnlineAt);
+                    }
+                    catch
+                    {
+                        // Presence refresh is best-effort.
+                    }
+                }
+
                 RefreshSelectedDeviceDetails();
             }
             catch
@@ -212,6 +229,7 @@ public partial class MainWindow : Window
 
         _currentTheme = ThemeManager.ParseTheme(cfg.Theme);
         ThemeManager.ApplyTheme(_currentTheme, Resources);
+        UpdateHeaderThemeVisual();
         if (ThemeToggleSwitch is not null)
         {
             _themeToggleUpdating = true;
@@ -333,7 +351,7 @@ public partial class MainWindow : Window
                 return;
             if (_sessionClient.ActiveSessionId is not Guid activeId || diag.SessionId != activeId || diag.SessionId != _activeSessionId)
                 return;
-            PreviewMetaText.Text = $"Host Capture ({diag.ProviderName}) | Monitor {diag.MonitorIndex} | {diag.Width}x{diag.Height} | Frames={diag.CapturedFrames} | FPS={diag.ActualFps} | {diag.Status} {(string.IsNullOrWhiteSpace(diag.LastError) ? string.Empty : $"ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â {diag.LastError}")}";
+            PreviewMetaText.Text = $"Host Capture ({diag.ProviderName}) | Monitor {diag.MonitorIndex} | {diag.Width}x{diag.Height} | Frames={diag.CapturedFrames} | FPS={diag.ActualFps} | {diag.Status} {(string.IsNullOrWhiteSpace(diag.LastError) ? string.Empty : $"— {diag.LastError}")}";
         });
 
         _sessionClient.CapturedFrameReceived += frame => BeginUi(() =>
@@ -396,7 +414,7 @@ public partial class MainWindow : Window
         SetActivityStatus("Opened the requested LEO ACCESS page.");
     }
 
-    internal void NavigateToSection(AdminNavSection section)
+    internal void NavigateToSection(AdminNavSection section, bool fromHistory = false)
     {
         if (section == AdminNavSection.Invitations && !_adminVm.CanManageInvitations)
             section = AdminNavSection.Overview;
@@ -404,6 +422,19 @@ public partial class MainWindow : Window
             section = AdminNavSection.Settings;
         else if (section is AdminNavSection.Users or AdminNavSection.EmailNotifications or AdminNavSection.EmailConfiguration && !_adminVm.IsAdmin)
             section = AdminNavSection.Overview;
+
+        var currentSection = _adminVm.CurrentSection;
+        if (!fromHistory && _adminVm.IsSignedIn && currentSection != section)
+        {
+            _navigationHistory.Push(currentSection);
+            if (_navigationHistory.Count > 30)
+            {
+                var items = _navigationHistory.ToArray();
+                _navigationHistory.Clear();
+                foreach (var item in items.Take(29).Reverse())
+                    _navigationHistory.Push(item);
+            }
+        }
 
         if (section != AdminNavSection.LeoAccess && _activeSessionId is not null)
             DisconnectSessionButton_Click(this, new RoutedEventArgs());
@@ -455,6 +486,40 @@ public partial class MainWindow : Window
             SyncProfileFields();
             _ = LoadAdminFundingAuditAsync();
         }
+    }
+
+    private void GoBackOr(AdminNavSection fallback)
+    {
+        if (_navigationHistory.Count > 0)
+            NavigateBack();
+        else
+            NavigateToSection(fallback, fromHistory: true);
+    }
+
+    private bool ConfirmDiscardProfileChanges()
+    {
+        var currentUsername = _sessionClient.SignedInUsername ?? string.Empty;
+        var dirty =
+            (!string.IsNullOrWhiteSpace(ProfileUsernameBox.Text)
+             && !string.Equals(ProfileUsernameBox.Text.Trim(), currentUsername, StringComparison.OrdinalIgnoreCase))
+            || !string.IsNullOrWhiteSpace(ProfileNewEmailBox.Text)
+            || !string.IsNullOrWhiteSpace(ProfileEmailPasswordBox.Password)
+            || !string.IsNullOrWhiteSpace(ProfileCurrentPasswordBox.Password)
+            || !string.IsNullOrWhiteSpace(ProfileNewPasswordBox.Password)
+            || !string.IsNullOrWhiteSpace(ProfileConfirmPasswordBox.Password);
+
+        return !dirty || _confirmationService.Confirm(
+            "Discard Profile Changes",
+            "You have unsaved Profile changes. Leave this page and discard them?",
+            isDestructive: true);
+    }
+
+    private void NavigateBack()
+    {
+        if (_navigationHistory.Count == 0)
+            return;
+        var target = _navigationHistory.Pop();
+        NavigateToSection(target, fromHistory: true);
     }
 
     private static void HighlightNavButton(Button button, bool active)
@@ -680,6 +745,8 @@ public partial class MainWindow : Window
 
         AuthShellGrid.Visibility = isSignedIn ? Visibility.Collapsed : Visibility.Visible;
         AuthenticatedShellGrid.Visibility = isSignedIn ? Visibility.Visible : Visibility.Collapsed;
+        if (!isSignedIn)
+            _navigationHistory.Clear();
         if (isSignedIn && _pendingDeepLinkTarget is not null)
             Dispatcher.BeginInvoke(ApplyPendingDeepLinkTarget, System.Windows.Threading.DispatcherPriority.Background);
         if (isSignedIn && !_startupUpdateCheckDone)
@@ -688,22 +755,7 @@ public partial class MainWindow : Window
             _ = CheckForUpdatesOnStartupAsync();
         }
 
-        Title = isSignedIn
-            ? (isAdmin ? "Leo Access ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â Administrator Console" : "Leo Access ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â User Workspace")
-            : "Leo Access";
-
-        RoleWorkspaceBadgeText.Text = _sessionClient.SignedInIsPrimaryAdministrator
-            ? "PRIMARY ADMINISTRATOR"
-            : (isAdmin ? "Administrator Console" : "User Workspace");
-        RoleWorkspaceBadgeBorder.Background = isAdmin
-            ? new SolidColorBrush((Color)ColorConverter.ConvertFromString("#123BCE"))
-            : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#EEF5FF"));
-        RoleWorkspaceBadgeBorder.BorderBrush = isAdmin
-            ? new SolidColorBrush((Color)ColorConverter.ConvertFromString("#00E5FF"))
-            : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#A9CDFF"));
-        RoleWorkspaceBadgeText.Foreground = isAdmin
-            ? Brushes.White
-            : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#123BCE"));
+        Title = "LEO ACCESS";
 
         SidebarSectionLabel.Text = isAdmin ? "ADMINISTRATION" : "WORKSPACE";
         NavOverviewLabel.Text = "Overview";
@@ -722,7 +774,7 @@ public partial class MainWindow : Window
         OverviewActivationKeyCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         NavInvitationsButton.Visibility = canInvite ? Visibility.Visible : Visibility.Collapsed;
         NavUsersButton.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
-        NavHelpButton.Visibility = isSignedIn ? Visibility.Visible : Visibility.Collapsed;
+        NavHelpButton.Visibility = isAdmin ? Visibility.Collapsed : Visibility.Visible;
         AdminDiagnosticsCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         AdminFundingAuditCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         ServerMigrationCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
@@ -791,7 +843,7 @@ public partial class MainWindow : Window
         PendingApprovalBanner.Visibility = hasPending ? Visibility.Visible : Visibility.Collapsed;
         PendingApprovalBannerText.Text = hasPending ? _adminVm.PendingApprovalBannerText : string.Empty;
         PendingApprovalDeviceNameText.Text = _adminVm.FirstPendingDevice is { } pendingDev
-            ? $"({pendingDev.DisplayName} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â {pendingDev.OperatingSystem})"
+            ? $"({pendingDev.DisplayName} — {pendingDev.OperatingSystem})"
             : string.Empty;
         BannerApprovePendingButton.IsEnabled = canInvite && hasPending;
         BannerRejectPendingButton.IsEnabled = canInvite && hasPending;
@@ -808,8 +860,6 @@ public partial class MainWindow : Window
         RenameDeviceButton.IsEnabled = canInvite;
         ApproveDeviceButton.IsEnabled = canInvite;
         RejectDeviceButton.IsEnabled = canInvite;
-        SuspendDeviceButton.IsEnabled = canInvite;
-        UnsuspendDeviceButton.IsEnabled = canInvite;
         ToggleDeviceUnattendedButton.IsEnabled = isAdmin;
         IssueReEnrolButton.IsEnabled = isAdmin;
         RevokeDeviceButton.IsEnabled = canInvite;
@@ -1466,25 +1516,6 @@ public partial class MainWindow : Window
             SignInButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
     }
 
-    private async void ProfileManagePermissionsButton_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var current = await _sessionClient.GetCurrentUserAsync();
-            var dialog = new SelfPermissionsWindow(_sessionClient, current) { Owner = this };
-            if (dialog.ShowDialog() == true)
-            {
-                await _adminVm.RefreshAllAsync();
-                SyncProfileFields();
-                SetActivityStatus("Your permission selection was saved.");
-            }
-        }
-        catch (Exception ex)
-        {
-            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
-        }
-    }
-
     private async void ProfileSaveNameButton_Click(object sender, RoutedEventArgs e)
     {
         var currentUsername = _sessionClient.SignedInUsername ?? string.Empty;
@@ -1765,6 +1796,8 @@ public partial class MainWindow : Window
 
         ThemeManager.ApplyTheme(_currentTheme, Resources);
 
+        UpdateHeaderThemeVisual();
+
         if (ThemeToggleSwitch is not null)
 
         {
@@ -1789,6 +1822,19 @@ public partial class MainWindow : Window
 
 
 
+    private void HeaderThemeToggleButton_Click(object sender, RoutedEventArgs e) =>
+        ToggleTheme(_currentTheme == AppThemeMode.Dark ? AppThemeMode.Light : AppThemeMode.Dark);
+
+    private void UpdateHeaderThemeVisual()
+    {
+        if (HeaderSunIcon is null || HeaderMoonIcon is null || HeaderThemeToggleButton is null)
+            return;
+        var dark = _currentTheme == AppThemeMode.Dark;
+        HeaderSunIcon.Visibility = dark ? Visibility.Visible : Visibility.Collapsed;
+        HeaderMoonIcon.Visibility = dark ? Visibility.Collapsed : Visibility.Visible;
+        HeaderThemeToggleButton.ToolTip = dark ? "Switch to light mode" : "Switch to dark mode";
+    }
+
     private void ThemeToggleSwitch_Changed(object sender, RoutedEventArgs e)
 
     {
@@ -1807,45 +1853,12 @@ public partial class MainWindow : Window
 
 
 
-    private void QuickInviteButton_Click(object sender, RoutedEventArgs e)
-
+    private void HomeAddComputerButton_Click(object sender, RoutedEventArgs e)
     {
-
-        if (!_adminVm.IsSignedIn)
-
-        {
-
-            ActivityStatusText.Text = "Please sign in or run the Setup Wizard first before inviting a computer.";
-
-            return;
-
-        }
-
-
-
-        if (!_adminVm.CanManageInvitations)
-
-        {
-
-            ActivityStatusText.Text = "An authorised User or Administrator account is required to create computer invitations.";
-
-            return;
-
-        }
-
-
-
-        var dlg = new QuickInviteDialog(_adminVm) { Owner = this };
-
-        ThemeManager.ApplyTheme(_currentTheme, dlg.Resources);
-
-        dlg.ShowDialog();
-
+        NavigateToSection(AdminNavSection.Invitations);
+        Dispatcher.BeginInvoke(() => InvitationsView.BringIntoView(),
+            DispatcherPriority.Background);
     }
-
-
-
-    private void HomeAddComputerButton_Click(object sender, RoutedEventArgs e) => QuickInviteButton_Click(sender, e);
 
 
 
@@ -1984,7 +1997,7 @@ public partial class MainWindow : Window
 
         HelpDiagnosticsProgressBar.Value = 5;
 
-        HelpDiagnosticsProgressText.Text = "Starting live multi-stage backend diagnosticsÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚ÂÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Âª";
+        HelpDiagnosticsProgressText.Text = "Starting live multi-stage backend diagnostics ";
 
 
 
@@ -2128,9 +2141,9 @@ public partial class MainWindow : Window
 
         HelpDiagnosticsProgressText.Text = run.Status == DiagnosticRunStatus.Running
 
-            ? $"Running ({run.CompletedChecks}/{run.TotalChecks}): {run.CurrentCheckName ?? "Checking servicesÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚ÂÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Âª"} ({run.ProgressPercent}%)"
+            ? $"Running ({run.CompletedChecks}/{run.TotalChecks}): {run.CurrentCheckName ?? "Checking services "} ({run.ProgressPercent}%)"
 
-            : $"{run.OverallSummary} ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚ÂÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¶ {run.PassedCount} passed, {run.WarningCount} warnings, {run.FailedCount} failed, {run.SkippedCount} skipped ({run.TotalDurationMs} ms)";
+            : $"{run.OverallSummary} — {run.PassedCount} passed, {run.WarningCount} warnings, {run.FailedCount} failed, {run.SkippedCount} skipped ({run.TotalDurationMs} ms)";
 
 
 
@@ -2158,7 +2171,7 @@ public partial class MainWindow : Window
 
             var dur = c.DurationMs.HasValue ? $"{c.DurationMs} ms" : "pending";
 
-            sb.AppendLine($"[{c.Status.ToString().ToUpperInvariant()}] {c.Name} ({c.AffectedService}) ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚ÂÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¶ {dur}");
+            sb.AppendLine($"[{c.Status.ToString().ToUpperInvariant()}] {c.Name} ({c.AffectedService}) — {dur}");
 
             sb.AppendLine($"  {c.Summary}");
 
@@ -2234,7 +2247,7 @@ public partial class MainWindow : Window
 
                 await _adminVm.CreateSoftwareUpdateNotificationAsync(check.LatestVersion, check.Manifest?.ReleaseNotes);
 
-                SetActivityStatus($"New LEO ACCESS version {check.LatestVersion} is available. Open Settings ? Software Updates.");
+                SetActivityStatus($"New LEO ACCESS version {check.LatestVersion} is available. Open Settings \u2192 Software Updates.");
 
             }
 
@@ -2277,6 +2290,7 @@ public partial class MainWindow : Window
 
         UpdateProgressBar.Value = 15;
 
+        _updateStatusClearTimer?.Stop();
         UpdateStatusText.Text = "Checking for updates...";
 
         try
@@ -2295,9 +2309,18 @@ public partial class MainWindow : Window
 
             UpdateProgressBar.Value = _pendingUpdateManifest is not null ? 100 : 0;
 
-            UpdateStatusText.Text = check.UserMessage;
-
-            UpdateReleaseNotesText.Text = check.Manifest?.ReleaseNotes ?? string.Empty;
+            var currentVersion = GetCurrentAppVersion();
+            if (!check.UpdateAvailable
+                && !string.IsNullOrWhiteSpace(check.LatestVersion)
+                && ReleaseVersionComparer.Compare(currentVersion, check.LatestVersion) >= 0)
+            {
+                ShowLatestVersionNotice(currentVersion);
+            }
+            else
+            {
+                UpdateStatusText.Text = check.UserMessage;
+                UpdateReleaseNotesText.Text = check.Manifest?.ReleaseNotes ?? string.Empty;
+            }
 
             if (check.UpdateAvailable && !string.IsNullOrWhiteSpace(check.LatestVersion))
 
@@ -2349,6 +2372,20 @@ public partial class MainWindow : Window
             ApplyUpdateButton.Style = (Style)FindResource("SecondaryButtonStyle");
             _updateCheckInProgress = false;
         }
+    }
+
+    private void ShowLatestVersionNotice(string version)
+    {
+        UpdateReleaseNotesText.Text = string.Empty;
+        UpdateStatusText.Text = $"You are already using the latest version ({version}).";
+        _updateStatusClearTimer?.Stop();
+        _updateStatusClearTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _updateStatusClearTimer.Tick += (_, _) =>
+        {
+            _updateStatusClearTimer?.Stop();
+            UpdateStatusText.Text = string.Empty;
+        };
+        _updateStatusClearTimer.Start();
     }
 
     private async void ApplyUpdateButton_Click(object sender, RoutedEventArgs e)
@@ -2984,40 +3021,6 @@ public partial class MainWindow : Window
 
 
 
-    private async void RefreshEmailDeliveriesButton_Click(object sender, RoutedEventArgs e)
-
-    {
-
-        RefreshEmailDeliveriesButton.IsEnabled = false;
-
-        try
-
-        {
-
-            await RefreshEmailDeliveriesAsync();
-
-        }
-
-        catch (Exception ex)
-
-        {
-
-            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
-
-        }
-
-        finally
-
-        {
-
-            RefreshEmailDeliveriesButton.IsEnabled = true;
-
-        }
-
-    }
-
-
-
     private async Task RefreshEmailDeliveriesAsync()
 
     {
@@ -3072,9 +3075,9 @@ public partial class MainWindow : Window
 
             EmailTemplateMandatoryText.Text = template.IsMandatory
 
-                ? "SECURITY / FINANCIAL ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚ÂÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¶ ALWAYS ON"
+                ? "SECURITY / FINANCIAL — ALWAYS ON"
 
-                : "OPTIONAL ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚ÂÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¶ CAN BE DISABLED";
+                : "OPTIONAL — CAN BE DISABLED";
 
             EmailTemplateMandatoryBadge.Background = template.IsMandatory
 
@@ -3480,7 +3483,12 @@ public partial class MainWindow : Window
 
 
 
-    private void ProfileBackToSettingsButton_Click(object sender, RoutedEventArgs e) => NavigateToSection(AdminNavSection.Settings);
+    private void ProfileBackToSettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!ConfirmDiscardProfileChanges())
+            return;
+        GoBackOr(AdminNavSection.Settings);
+    }
 
     private void RefreshGallery()
     {
@@ -3747,6 +3755,13 @@ public partial class MainWindow : Window
         }
     }
 
+    private void EmailConfigurationBackButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!ConfirmDiscardEmailConfiguration())
+            return;
+        GoBackOr(AdminNavSection.Settings);
+    }
+
     private void SettingsEmailConfigurationButton_Click(object sender, RoutedEventArgs e) => NavigateToSection(AdminNavSection.EmailConfiguration);
 
     private async Task LoadEmailConfigurationAsync()
@@ -3771,11 +3786,34 @@ public partial class MainWindow : Window
             EmailSmtpTestRecipientBox.Text = _sessionClient.SignedInEmail ?? string.Empty;
             EmailSmtpSaveStatusText.Text = string.Empty;
             EmailSmtpTestStatusText.Text = string.Empty;
+            _emailConfigSnapshot = BuildEmailConfigSnapshot();
         }
         catch (Exception ex)
         {
             EmailSmtpSaveStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
         }
+    }
+
+    private string BuildEmailConfigSnapshot() =>
+        string.Join('\u001f',
+            EmailSmtpHostBox.Text.Trim(),
+            EmailSmtpPortBox.Text.Trim(),
+            EmailSmtpUsernameBox.Text.Trim(),
+            EmailSmtpPasswordBox.Password,
+            (EmailSmtpSecurityCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? string.Empty,
+            EmailSmtpFromAddressBox.Text.Trim(),
+            EmailSmtpFromNameBox.Text.Trim());
+
+    private bool ConfirmDiscardEmailConfiguration()
+    {
+        if (_emailConfigSnapshot is null)
+            return true;
+        if (string.Equals(_emailConfigSnapshot, BuildEmailConfigSnapshot(), StringComparison.Ordinal))
+            return true;
+        return _confirmationService.Confirm(
+            "Discard Email Configuration Changes",
+            "You have unsaved Email Configuration changes. Leave this page and discard them?",
+            isDestructive: true);
     }
 
     private async void ReloadEmailSmtpSettingsButton_Click(object sender, RoutedEventArgs e) => await LoadEmailConfigurationAsync();
@@ -3810,6 +3848,7 @@ public partial class MainWindow : Window
             EmailSmtpSaveStatusText.Foreground = settings.IsConfigured
                 ? (Brush)FindResource("SuccessBrush")
                 : (Brush)FindResource("WarningTextBrush");
+            _emailConfigSnapshot = BuildEmailConfigSnapshot();
         }
         catch (OperationCanceledException)
         {
@@ -3924,6 +3963,15 @@ public partial class MainWindow : Window
             return;
         if (DeviceStatusFilterCombo?.SelectedItem is ComboBoxItem st && st.Content is string stText)
             _adminVm.DeviceStatusFilter = stText;
+    }
+
+    private void ApplyAccountPresence(bool isOnline, DateTimeOffset? lastOnlineAt)
+    {
+        AccountPresenceStatusText.Text = isOnline
+            ? "Online"
+            : DisplayTime.FormatPresence(lastOnlineAt);
+        AccountPresenceStatusText.Foreground = (Brush)FindResource(
+            isOnline ? "SuccessBrush" : "MutedTextBrush");
     }
 
     private void DevicesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -4092,12 +4140,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ManageHostPermissionsPanelButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (DevicesList.SelectedItem is DeviceDto device)
-            OpenPermissionsForDevice(device.Id);
-    }
-
     private void DevicesList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (DevicesList.SelectedItem is DeviceDto device)
@@ -4211,36 +4253,6 @@ public partial class MainWindow : Window
         catch (OperationCanceledException)
         {
             ActivityStatusText.Text = "Device rejection cancelled.";
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
-        }
-    }
-
-    private async void SuspendDeviceButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (DevicesList.SelectedItem is not DeviceDto d)
-            return;
-
-        try
-        {
-            await _adminVm.SuspendDeviceAsync(d.Id, "Suspended from Administrator Console");
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
-        }
-    }
-
-    private async void UnsuspendDeviceButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (DevicesList.SelectedItem is not DeviceDto d)
-            return;
-
-        try
-        {
-            await _adminVm.UnsuspendDeviceAsync(d.Id);
         }
         catch (Exception ex)
         {
@@ -4721,7 +4733,7 @@ public partial class MainWindow : Window
             GeneratedInviteLinkBox.Text = created.InvitationUrl;
             var fileName = created.Invitation.DocumentFileName ?? "Invitation.docm";
             DownloadDocmFileNameText.Text = fileName;
-            DownloadDocmMetaText.Text = $"Format: DOCM ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ Expires: {DisplayTime.Format(created.Invitation.ExpiresAt)} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ Size: {Math.Max(1, created.Invitation.DocumentSizeBytes / 1024)} KB";
+            DownloadDocmMetaText.Text = $"Format: DOCM • Expires: {DisplayTime.Format(created.Invitation.ExpiresAt)} • Size: {Math.Max(1, created.Invitation.DocumentSizeBytes / 1024)} KB";
             InviteBuildProgressText.Foreground = (Brush)FindResource("InfoTextBrush");
             InviteBuildProgressText.Text = "DOCM built successfully. The file is ready to download.";
             InviteBuildProgressBar.IsIndeterminate = false;
@@ -4730,7 +4742,7 @@ public partial class MainWindow : Window
             InviteBuildErrorText.Text = string.Empty;
             DownloadDocmPanel.Visibility = Visibility.Visible;
             InviteBuildSuccessText.Visibility = Visibility.Visible;
-            GeneratedInviteMetaText.Text = $"Invitation {created.Invitation.MaskedPreview} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ expires {DisplayTime.Format(created.Invitation.ExpiresAt)} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ reusable until expiry ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ {created.Invitation.GrantedPermissions}";
+            GeneratedInviteMetaText.Text = $"Invitation {created.Invitation.MaskedPreview} • expires {DisplayTime.Format(created.Invitation.ExpiresAt)} • reusable until expiry • {created.Invitation.GrantedPermissions}";
             ActivityStatusText.Text = "DOCM file built successfully. Download it and send it to the Host.";
             DownloadDocmPanel.BringIntoView();
         }
@@ -4983,7 +4995,7 @@ public partial class MainWindow : Window
                 _ => "This invitation has been revoked. Its link can no longer be used."
             };
             DownloadDocmFileNameText.Text = inv.DocumentFileName ?? "Invitation.docm";
-            DownloadDocmMetaText.Text = $"Format: DOCM ? Expires: {DisplayTime.Format(inv.ExpiresAt)}";
+            DownloadDocmMetaText.Text = $"Format: DOCM • Expires: {DisplayTime.Format(inv.ExpiresAt)}";
             DownloadDocmPanel.Visibility = inv.HasDocument ? Visibility.Visible : Visibility.Collapsed;
             return;
         }
@@ -4992,16 +5004,16 @@ public partial class MainWindow : Window
         {
             var link = await _adminVm.GetInvitationLinkAsync(inv.Id);
             GeneratedInviteLinkBox.Text = link.InvitationUrl;
-            GeneratedInviteMetaText.Text = $"Invitation {inv.MaskedPreview} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ expires {DisplayTime.Format(link.ExpiresAt)} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ reusable until expiry ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ {inv.BundleSummary}";
+            GeneratedInviteMetaText.Text = $"Invitation {inv.MaskedPreview} • expires {DisplayTime.Format(link.ExpiresAt)} • reusable until expiry • {inv.BundleSummary}";
             DownloadDocmFileNameText.Text = inv.DocumentFileName ?? "Invitation.docm";
-            DownloadDocmMetaText.Text = $"Format: DOCM ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ Expires: {DisplayTime.Format(link.ExpiresAt)}";
+            DownloadDocmMetaText.Text = $"Format: DOCM • Expires: {DisplayTime.Format(link.ExpiresAt)}";
             DownloadDocmPanel.Visibility = link.HasDocument ? Visibility.Visible : Visibility.Collapsed;
         }
         catch (Exception ex)
         {
             GeneratedInviteMetaText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
             DownloadDocmFileNameText.Text = "Invitation.docm";
-            DownloadDocmMetaText.Text = $"Format: DOCM ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ Expires: {DisplayTime.Format(inv.ExpiresAt)}";
+            DownloadDocmMetaText.Text = $"Format: DOCM • Expires: {DisplayTime.Format(inv.ExpiresAt)}";
             DownloadDocmPanel.Visibility = inv.HasDocument ? Visibility.Visible : Visibility.Collapsed;
         }
     }
@@ -5060,10 +5072,16 @@ public partial class MainWindow : Window
         if (OverviewInvitationsList.SelectedItem is not InvitationViewItem inv)
             return;
 
+        if (!_confirmationService.Confirm(
+                "Revoke Invitation",
+                $"Revoke the invitation for '{inv.DocumentNameDisplay}'?\n\nThe invitation links will no longer be valid and no new Host can enrol with them.",
+                isDestructive: true))
+            return;
+
         try
         {
             await _adminVm.RevokeInvitationAsync(inv.Id);
-            SetActivityStatus($"Revoked invitation for '{inv.TargetDeviceName}'.");
+            SetActivityStatus($"Invitation '{inv.DocumentNameDisplay}' revoked. Its links are no longer valid.");
         }
         catch (Exception ex)
         {
@@ -5151,8 +5169,8 @@ public partial class MainWindow : Window
         AccountEmailText.Text = u.EmailDisplay;
         AccountIdText.Text = u.Id.ToString();        AccountRoleText.Text = u.RoleDisplay;
         AccountMemberSinceText.Text = DisplayTime.Format(u.CreatedAt);
-        AccountLastOnlineText.Text = "Last online: loading...";
-        AccountEmailVerifiedText.Text = u.EmailVerified ? "Email verified" : "Email verification pending";
+        AccountPresenceStatusText.Text = "Status: loading...";
+        AccountPresenceStatusText.Foreground = (Brush)FindResource("MutedTextBrush");
         AccountLastKnownIpText.Text = $"IP: {u.LastKnownIpDisplay}";
         AccountLeonBalanceText.Text = $"\u264C {u.HostCreditBalance}";
         LoadAccountPermissionEditor(u);
@@ -5191,18 +5209,13 @@ public partial class MainWindow : Window
             var accountIsAdmin = AppRoles.IsAdministrator(acct.Role);
             AccountWalletCard.Visibility = accountIsAdmin ? Visibility.Collapsed : Visibility.Visible;
             AccountCreditHistoryCard.Visibility = accountIsAdmin ? Visibility.Collapsed : Visibility.Visible;
-            AccountLastOnlineText.Text = detail.IsOnline
-                ? "Online now"
-                : $"Last online: {(DisplayTime.Format(detail.LastOnlineAt) ?? "Never observed")}";
-            AccountEmailVerifiedText.Text = acct.EmailVerified
-                ? $"Email verified {(DisplayTime.Format(acct.EmailVerifiedAt) ?? string.Empty)}".Trim()
-                : "Email verification pending";
+            ApplyAccountPresence(detail.IsOnline, detail.LastOnlineAt);
             SelectedUserHostsList.ItemsSource = _adminVm.SelectedAccountHosts;
             SelectedHostDetailsText.Text = detail.Hosts.Count == 0
                 ? "This account has no registered Hosts."
                 : "Select a Host to inspect its details.";
             UserActionStatusText.Text = detail.IsOnline
-                ? "This user has an active remote session."
+                ? "This user is online."
                 : string.Empty;
         }
         catch (Exception ex)
@@ -5542,7 +5555,7 @@ public partial class MainWindow : Window
         var ceiling = DevicePermissionGroups.Normalize((DevicePermission)user.PermissionCeiling);
         AccountPermissionEditor.ShowTarget(
             $"{user.UsernameDisplay}",
-            $"Global permissions for {user.EmailDisplay}. They apply to every Host available to this account; the user may reduce their own selection but cannot exceed this ceiling.",
+            $"Admin permissions for {user.EmailDisplay}",
             ceiling,
             DevicePermissionBundles.All,
             allowUnattended: false,
@@ -5600,7 +5613,7 @@ public partial class MainWindow : Window
         try
         {
             var diag = await _sessionClient.CheckBackendConnectivityAsync(BackendUrlBox.Text.Trim());
-            ConnectivityResultText.Text = $"[{diag.Category}] Reachable={diag.Reachable}, TLS={diag.UsesTls} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â {diag.Message}";
+            ConnectivityResultText.Text = $"[{diag.Category}] Reachable={diag.Reachable}, TLS={diag.UsesTls} — {diag.Message}";
         }
         catch (Exception ex)
         {
@@ -5881,9 +5894,9 @@ public partial class MainWindow : Window
 
     private void ResetDiagnosticsHud(string status)
     {
-        HudHeaderText.Text = $"WebRTC Diagnostics HUD ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â {status}";
-        HudTransportText.Text = "ICE Candidate: Unknown (not connected) | Policy: ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â";
-        HudVideoText.Text = "Resolution: ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â | Dec FPS: 0.0 | Rend FPS: 0.0 | Bitrate: 0 kbps";
+        HudHeaderText.Text = $"WebRTC Diagnostics HUD — {status}";
+        HudTransportText.Text = "ICE Candidate: Unknown (not connected) | Policy: —";
+        HudVideoText.Text = "Resolution: — | Dec FPS: 0.0 | Rend FPS: 0.0 | Bitrate: 0 kbps";
         HudFrameCountersText.Text = "Frames (Recv/Dec/Rend/Drop): 0 / 0 / 0 / 0 | Decode: Unmeasured | E2E Latency: Unmeasured";
         HudAdaptationText.Text = "Adaptive Target: Unavailable | Measured RTT: Unavailable | Loss: Unavailable | Restarts/Reconnects: 0/0";
         HudAudioControlText.Text = "Audio (Opus): Disabled (0/0) | Control: Off | Desktop Input: Unchecked";
@@ -6597,22 +6610,6 @@ public partial class MainWindow : Window
         await StartRemoteSessionAsync(host);
     }
 
-    private async void AdminSuspendControllerHostButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (SelectedUserHostsList.SelectedItem is not DeviceDto host)
-            return;
-        try
-        {
-            await _adminVm.SuspendDeviceAsync(host.Id, "Suspended by Administrator from People & Accounts.");
-            if (UsersList.SelectedItem is UserDto u)
-                await _adminVm.LoadControllerAccountDetailsAsync(u.Id);
-        }
-        catch (Exception ex)
-        {
-            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
-        }
-    }
-
     private async void AdminRevokeControllerHostButton_Click(object sender, RoutedEventArgs e)
     {
         if (SelectedUserHostsList.SelectedItem is not DeviceDto host)
@@ -6690,7 +6687,7 @@ public partial class MainWindow : Window
         try
         {
             var res = await _adminVm.TestServerEndpointAsync(url);
-            MigrationResultText.Text = $"Reachable={res.Reachable}, Health={res.HealthOk}, AuthStatus={res.AuthStatusOk}, Version={res.RemoteVersion ?? "ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â"} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â {res.Message}";
+            MigrationResultText.Text = $"Reachable={res.Reachable}, Health={res.HealthOk}, AuthStatus={res.AuthStatusOk}, Version={res.RemoteVersion ?? "—"} — {res.Message}";
         }
         catch (Exception ex)
         {

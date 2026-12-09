@@ -216,6 +216,30 @@ public sealed class SignallingConnectionTracker
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, TrackedDeviceConnection>> _deviceConnections = new();
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, TrackedDeviceToken>> _issuedDeviceTokens = new();
     private readonly ConcurrentDictionary<string, byte> _invalidatedConnections = new();
+    private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, DateTimeOffset>> _userConnections = new();
+
+    public void RegisterUserConnection(Guid userId, string connectionId, DateTimeOffset nowUtc)
+    {
+        if (userId == Guid.Empty || string.IsNullOrWhiteSpace(connectionId))
+            return;
+        var connections = _userConnections.GetOrAdd(userId, _ => new ConcurrentDictionary<string, DateTimeOffset>());
+        connections[connectionId] = nowUtc;
+    }
+
+    public void RemoveUserConnection(Guid userId, string connectionId)
+    {
+        if (userId == Guid.Empty || string.IsNullOrWhiteSpace(connectionId))
+            return;
+        if (_userConnections.TryGetValue(userId, out var connections))
+        {
+            connections.TryRemove(connectionId, out _);
+            if (connections.IsEmpty)
+                _userConnections.TryRemove(userId, out _);
+        }
+    }
+
+    public bool HasActiveUserConnection(Guid userId) =>
+        _userConnections.TryGetValue(userId, out var connections) && !connections.IsEmpty;
 
     public void RegisterMembership(string connectionId, Guid sessionId, string participantRole)
     {

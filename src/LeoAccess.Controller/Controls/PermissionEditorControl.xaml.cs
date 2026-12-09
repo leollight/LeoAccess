@@ -170,22 +170,21 @@ public partial class PermissionEditorControl : UserControl
     }
 
     private void BundleFullStealthButton_Click(object sender, RoutedEventArgs e) =>
-        ApplyPreset(BundleFullStealthButton, DevicePermissionBundles.FullStealth, "Full Access");
+        ApplyPreset(BundleFullStealthButton, DevicePermissionBundles.All, "Full Access", includeUnattended: true);
 
     private void BundleStandardButton_Click(object sender, RoutedEventArgs e) =>
-        ApplyPreset(BundleStandardButton, DevicePermissionBundles.StandardRemoteControl, "Standard Control");
-
-    private void BundleViewAudioButton_Click(object sender, RoutedEventArgs e) =>
-        ApplyPreset(BundleViewAudioButton, DevicePermissionBundles.ViewAndAudio, "View + Camera/Audio");
+        ApplyPreset(BundleStandardButton, DevicePermissionBundles.StandardControl, "Standard Control", includeUnattended: true);
 
     private void BundleViewOnlyButton_Click(object sender, RoutedEventArgs e) =>
-        ApplyPreset(BundleViewOnlyButton, DevicePermission.ViewScreen, "View Screen Only");
+        ApplyPreset(BundleViewOnlyButton, DevicePermission.ViewScreen, "View Only", includeUnattended: false);
 
-    private void ApplyPreset(Button source, DevicePermission permissions, string label)
+    private void ApplyPreset(Button source, DevicePermission permissions, string label, bool includeUnattended)
     {
         if (!HasTarget || !_canEdit)
             return;
         ApplyPermissionCheckboxes(permissions & _ceiling, _ceiling);
+        if (_showUnattended)
+            PermUnattendedCheck.IsChecked = includeUnattended;
         SyncPresetHighlight(ReadPermissionCheckboxes());
         SetPresetButtonState(source);
         ShowStatus($"{label} preset selected. Save to apply.", isError: false);
@@ -193,12 +192,11 @@ public partial class PermissionEditorControl : UserControl
 
     private void SyncPresetHighlight(DevicePermission permissions)
     {
-        if (permissions == DevicePermissionBundles.FullStealth)
+        if (permissions == DevicePermissionBundles.All
+            || permissions == DevicePermissionBundles.FullStealth)
             SetPresetButtonState(BundleFullStealthButton);
-        else if (permissions == DevicePermissionBundles.StandardRemoteControl)
+        else if (permissions == DevicePermissionBundles.StandardControl)
             SetPresetButtonState(BundleStandardButton);
-        else if (permissions == DevicePermissionBundles.ViewAndAudio)
-            SetPresetButtonState(BundleViewAudioButton);
         else if (permissions == DevicePermission.ViewScreen)
             SetPresetButtonState(BundleViewOnlyButton);
         else
@@ -207,7 +205,7 @@ public partial class PermissionEditorControl : UserControl
 
     private void SetPresetButtonState(Button? selected)
     {
-        foreach (var button in new[] { BundleFullStealthButton, BundleStandardButton, BundleViewAudioButton, BundleViewOnlyButton })
+        foreach (var button in new[] { BundleFullStealthButton, BundleStandardButton, BundleViewOnlyButton })
             button.Style = (Style)FindResource(ReferenceEquals(button, selected) ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
     }
 

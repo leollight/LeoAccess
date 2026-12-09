@@ -59,6 +59,12 @@ public static class DevicePermissionBundles
         | DevicePermission.ControlKeyboard
         | DevicePermissionGroups.CameraAudio;
 
+    /// <summary>Screen, mouse and keyboard only; used by the Host permission preset.</summary>
+    public const DevicePermission StandardControl =
+        DevicePermission.ViewScreen
+        | DevicePermission.ControlMouse
+        | DevicePermission.ControlKeyboard;
+
     /// <summary>The stealth capability set exposed as first-class permissions.</summary>
     public const DevicePermission StealthCapabilities =
         DevicePermissionGroups.CameraAudio

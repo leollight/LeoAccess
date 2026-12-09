@@ -21,6 +21,8 @@ public partial class TopUpDialog : Window
         TopUpSubjectText.Text = $"{_username} Requesting Top Up";
     }
 
+    private void TopUpBackButton_Click(object sender, RoutedEventArgs e) => Close();
+
     private void ContactAdminTopUpButton_Click(object sender, RoutedEventArgs e)
     {
         var subject = $"{_username} Requesting Top Up";

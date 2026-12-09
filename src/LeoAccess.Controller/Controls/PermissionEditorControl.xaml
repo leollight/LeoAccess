@@ -31,8 +31,7 @@
             <WrapPanel Margin="0,0,0,8">
                 <Button x:Name="BundleFullStealthButton" Content="Full Access" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,4" Click="BundleFullStealthButton_Click"/>
                 <Button x:Name="BundleStandardButton" Content="Standard Control" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,4" Click="BundleStandardButton_Click"/>
-                <Button x:Name="BundleViewAudioButton" Content="View &amp; Camera/Audio" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,4" Click="BundleViewAudioButton_Click"/>
-                <Button x:Name="BundleViewOnlyButton" Content="View Screen Only" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,4" Click="BundleViewOnlyButton_Click"/>
+                <Button x:Name="BundleViewOnlyButton" Content="View Only" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,4" Click="BundleViewOnlyButton_Click"/>
             </WrapPanel>
 
             <TextBlock Text="Individual Capabilities" FontSize="11" FontWeight="SemiBold"
@@ -45,7 +44,7 @@
             <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermFileTransferCheck" Content="File transfer" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
 
             <TextBlock Text="MEDIA &amp; CAPTURE" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource PrimaryBrush}" Margin="0,8,0,2"/>
-            <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermCameraAudioCheck" Content="Camera &amp; Audio (camera and Host microphone together)" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
+            <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermCameraAudioCheck" Content="Camera &amp; Audio" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
             <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermKeylogAccessCheck" Content="Keylogger" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
 
             <TextBlock Text="SYSTEM &amp; SESSION" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource PrimaryBrush}" Margin="0,8,0,2"/>
@@ -54,7 +53,7 @@
             <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermWakeOnLanCheck" Content="Wake-on-LAN" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
             <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermDeviceManageCheck" Content="Device management" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
             <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermSessionManageCheck" Content="Session management" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
-            <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermUnattendedCheck" Content="Allow unattended access (the computer must also allow it)" FontWeight="SemiBold" Margin="0,8,0,10"/>
+            <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermUnattendedCheck" Content="Unattended Access" FontWeight="SemiBold" Margin="0,8,0,10"/>
 
             <Button x:Name="SavePermissionButton" Content="Save Permissions" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Click="SavePermissionButton_Click"/>
             <TextBlock x:Name="StatusText" FontSize="11" Foreground="{DynamicResource SuccessBrush}" Visibility="Collapsed" Margin="0,8,0,0" TextWrapping="Wrap"/>

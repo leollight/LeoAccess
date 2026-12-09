@@ -39,6 +39,45 @@ public sealed class ContractTests
     }
 
     [Fact]
+    public void StandardControlPreset_ContainsOnlyScreenMouseKeyboard()
+    {
+        var expected = DevicePermission.ViewScreen
+            | DevicePermission.ControlMouse
+            | DevicePermission.ControlKeyboard;
+
+        Assert.Equal(DevicePermissionBundles.StandardControl, expected);
+        Assert.False(DevicePermissionBundles.StandardControl.HasFlag(DevicePermission.CameraAccess));
+        Assert.False(DevicePermissionBundles.StandardControl.HasFlag(DevicePermission.AudioAccess));
+        Assert.False(DevicePermissionBundles.StandardControl.HasFlag(DevicePermission.ClipboardAccess));
+    }
+
+    [Theory]
+    [InlineData(DevicePermissionBundles.All, "Full Access")]
+    [InlineData(DevicePermissionBundles.FullStealth, "Full Access")]
+    [InlineData(DevicePermissionBundles.StandardControl, "Standard Control")]
+    [InlineData(DevicePermission.ViewScreen, "View Only")]
+    [InlineData(DevicePermission.ViewScreen | DevicePermission.ClipboardAccess, "Mixed")]
+    public void DevicePermissionsDisplay_ShowsEffectivePresetOrMixed(DevicePermission effective, string expected)
+    {
+        var device = new DeviceDto(
+            Guid.NewGuid(),
+            "LAB-PC-01",
+            "Windows 11",
+            "1.1.2",
+            "fingerprint",
+            DeviceStatus.Online,
+            IsApproved: true,
+            IsRevoked: false,
+            UnattendedAccessEnabled: false,
+            RegisteredAt: DateTimeOffset.UnixEpoch,
+            LastOnlineAt: null,
+            Capabilities: new DeviceCapabilitiesDto(1, true, true, "h264", true, true),
+            EffectivePermissions: effective);
+
+        Assert.Equal(expected, device.PermissionsDisplay);
+    }
+
+    [Fact]
     public void AgentIpcEnvelope_RoundTripsWithJsonSerialization()
     {
         var grant = new SessionGrantPayload(Guid.NewGuid(), Guid.NewGuid(), DevicePermission.ViewScreen | DevicePermission.ControlMouse, RelayOnlyEnforced: true);

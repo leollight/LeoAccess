@@ -1032,15 +1032,16 @@ public sealed class UsersController : ControllerBase
             .Where(d => d is not null)
             .Max();
         var lastOnline = new[] { controllerLastSeen, hostLastSeen }.Where(d => d is not null).Max();
-        var isOnline = await _db.Sessions.AsNoTracking().AnyAsync(
-            s => s.ControllerUserId == user.Id
-                 && s.State != SessionState.Completed
-                 && s.State != SessionState.Rejected
-                 && s.State != SessionState.TimedOut
-                 && s.State != SessionState.Cancelled
-                 && s.State != SessionState.Failed
-                 && s.State != SessionState.Revoked,
-            cancellationToken);
+        var isOnline = _tracker.HasActiveUserConnection(user.Id)
+            || await _db.Sessions.AsNoTracking().AnyAsync(
+                s => s.ControllerUserId == user.Id
+                     && s.State != SessionState.Completed
+                     && s.State != SessionState.Rejected
+                     && s.State != SessionState.TimedOut
+                     && s.State != SessionState.Cancelled
+                     && s.State != SessionState.Failed
+                     && s.State != SessionState.Revoked,
+                cancellationToken);
 
         var primary = await GetPrimaryAdministratorAsync(cancellationToken);
         return Ok(new ControllerAccountDetailDto(

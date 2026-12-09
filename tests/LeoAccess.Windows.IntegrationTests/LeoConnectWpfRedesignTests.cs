@@ -78,7 +78,7 @@ public sealed class LeoAccessWpfRedesignTests
                 try
                 {
                     // 1. Before authentication: dedicated Leo Access auth shell visible, dashboard shell hidden, legacy status removed
-                    Assert.Equal("Leo Access", win.Title);
+                    Assert.Equal("LEO ACCESS", win.Title);
                     Assert.Equal(Visibility.Visible, win.AuthShellGrid.Visibility);
                     Assert.Equal(Visibility.Collapsed, win.AuthenticatedShellGrid.Visibility);
                     Assert.Equal(Visibility.Visible, win.AuthBrandWhitePanel.Visibility);
@@ -101,7 +101,7 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.True(client.IsSignedIn);
                     Assert.Equal(Visibility.Collapsed, win.AuthShellGrid.Visibility);
                     Assert.Equal(Visibility.Visible, win.AuthenticatedShellGrid.Visibility);
-                    Assert.Contains("User Workspace", win.RoleWorkspaceBadgeText.Text, StringComparison.Ordinal);
+                    Assert.Equal("LEO ACCESS", win.Title);
                     Assert.Equal(Visibility.Collapsed, win.NavUsersButton.Visibility);
                     Assert.Null(win.FindName("NavAuditButton"));
                     Assert.Null(win.FindName("NavNetworkButton"));
@@ -154,8 +154,9 @@ public sealed class LeoAccessWpfRedesignTests
                     // 8. Administrator signs into Administrator portal -> Administrator Console shown (incl. People & Accounts + Server Migration)
                     await win.SignInProgrammaticallyAsync(backend.BaseUrl, adminEmail, adminPass, expectedRole: AppRoles.Administrator);
                     Assert.True(client.IsSignedIn);
-                    Assert.Equal("PRIMARY ADMINISTRATOR", win.RoleWorkspaceBadgeText.Text);
+                    Assert.Equal("LEO ACCESS", win.Title);
                     Assert.Equal(Visibility.Visible, win.NavUsersButton.Visibility);
+                    Assert.Equal(Visibility.Collapsed, win.NavHelpButton.Visibility);
                     Assert.Null(win.FindName("NavAuditButton"));
                     Assert.Null(win.FindName("NavNetworkButton"));
                     Assert.Equal(Visibility.Visible, win.EmailConfigurationCard.Visibility);
@@ -432,6 +433,22 @@ public sealed class LeoAccessWpfRedesignTests
         Assert.Equal("07/12/2026 13:00", DisplayTime.Format(utc));
         Assert.Equal("07/12/2026", DisplayTime.FormatDate(utc));
         Assert.Equal(TimeSpan.FromHours(1), DisplayTime.FixedOffset);
+    }
+
+    [Fact]
+    [Trait("Category", "LeoAccess")]
+    public void DisplayTime_FormatsPresenceAtFixedUtcPlusOne()
+    {
+        var now = new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero);
+        Assert.Equal("Last seen 18:22", LeoAccess.Controller.Services.DisplayTime.FormatPresence(
+            new DateTimeOffset(2026, 12, 9, 17, 22, 0, TimeSpan.Zero), now));
+        Assert.Equal("Last seen Yesterday 20:18", LeoAccess.Controller.Services.DisplayTime.FormatPresence(
+            new DateTimeOffset(2026, 12, 8, 19, 18, 0, TimeSpan.Zero), now));
+        Assert.Equal("Last seen 2 days ago 16:19", LeoAccess.Controller.Services.DisplayTime.FormatPresence(
+            new DateTimeOffset(2026, 12, 7, 15, 19, 0, TimeSpan.Zero), now));
+        Assert.Equal("Last seen 02/12/2026 14:25", LeoAccess.Controller.Services.DisplayTime.FormatPresence(
+            new DateTimeOffset(2026, 12, 2, 13, 25, 0, TimeSpan.Zero), now));
+        Assert.Equal("Last seen unknown", LeoAccess.Controller.Services.DisplayTime.FormatPresence(null, now));
     }
 
     [Fact]

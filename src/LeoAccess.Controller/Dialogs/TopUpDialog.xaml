@@ -13,6 +13,7 @@
         </ResourceDictionary>
     </Window.Resources>
     <StackPanel Margin="20">
+        <Button x:Name="TopUpBackButton" Content="Back" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" Margin="0,0,0,10" Click="TopUpBackButton_Click"/>
         <TextBlock Text="Contact Admin for Top Up" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
         <TextBlock x:Name="TopUpIntroText" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,4,0,14"/>
         <Border Style="{StaticResource CardStyle}">
@@ -28,6 +29,5 @@
                 <TextBlock x:Name="TopUpStatusText" Visibility="Collapsed" FontSize="11.5" Foreground="{DynamicResource SuccessBrush}" Margin="0,8,0,0"/>
             </StackPanel>
         </Border>
-        <Button Content="Close" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Right" Margin="0,12,0,0" IsCancel="True"/>
     </StackPanel>
 </Window>

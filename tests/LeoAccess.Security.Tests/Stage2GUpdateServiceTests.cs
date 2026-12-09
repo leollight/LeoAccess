@@ -43,6 +43,40 @@ public sealed class Stage2GUpdateServiceTests
 
     [Fact]
     [Trait("Category", "Stage2G")]
+    public async Task ReleaseUpdateService_EqualVersion_ReturnsExactAlreadyLatestMessage()
+    {
+        var manifest = new ReleaseManifestDto(
+            Product: "LEO ACCESS",
+            Version: "1.1.2",
+            MinimumOsBuild: "17763",
+            DownloadUrl: "https://updates.example.com/leo-access-1.1.2.zip",
+            Sha256: new string('a', 64),
+            ExpectedBytes: 1024,
+            ReleaseNotes: "Latest release.",
+            RequireAuthenticodeSignature: false,
+            PublishedAtUtc: DateTimeOffset.UnixEpoch);
+
+        using var handler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(manifest), Encoding.UTF8, "application/json")
+        });
+        using var http = new HttpClient(handler);
+        var service = new ReleaseUpdateService(
+            http,
+            new FakeAuthenticodeVerifier(new AuthenticodeVerificationResult(false, null, "Not signed")));
+
+        var check = await service.CheckForUpdateAsync(
+            "https://updates.example.com/manifest.json",
+            "1.1.2",
+            CancellationToken.None);
+
+        Assert.False(check.UpdateAvailable);
+        Assert.Equal("1.1.2", check.LatestVersion);
+        Assert.Equal("You are already using the latest version (1.1.2).", check.UserMessage);
+    }
+
+    [Fact]
+    [Trait("Category", "Stage2G")]
     public async Task ReleaseUpdateService_RejectsHttpUrl_AndSha256Mismatch_AndUnsignedPayload()
     {
         using var handler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));

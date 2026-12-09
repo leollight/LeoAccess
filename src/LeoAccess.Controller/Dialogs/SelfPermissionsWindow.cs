@@ -19,7 +19,7 @@ public sealed class SelfPermissionsWindow : Window
         (DevicePermission.ControlKeyboard, "Control keyboard"),
         (DevicePermission.ClipboardAccess, "Clipboard"),
         (DevicePermission.FileTransfer, "File transfer"),
-        (DevicePermissionGroups.CameraAudio, "Camera & Audio (camera and Host microphone)"),
+        (DevicePermissionGroups.CameraAudio, "Camera & Audio"),
         (DevicePermission.KeylogAccess, "Keylogger"),
         (DevicePermission.RemoteUnlock, "Remote unlock"),
         (DevicePermission.ApplicationLaunch, "Application launch"),

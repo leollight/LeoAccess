@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
         xmlns:controls="clr-namespace:LeoAccess.Controller.Controls"
-        Title="Leo Access"
+        Title="LEO ACCESS"
         Icon="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access.ico"
         Height="820" Width="1320" MinHeight="640" MinWidth="960"
         FontFamily="Segoe UI Variable Text, Segoe UI"
@@ -249,17 +249,14 @@
 
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                             <Image x:Name="HeaderEmblemImage" Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-emblem.png"
-                                   Width="126"
-                                   Height="126"
-                                   Margin="0,0,16,0"
+                                   Width="56"
+                                   Height="56"
+                                   Margin="0,0,12,0"
                                    RenderOptions.BitmapScalingMode="HighQuality"/>
                             <StackPanel VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-wordmark.png"
                                            Height="38" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,4,0"/>
-                                    <Border x:Name="RoleWorkspaceBadgeBorder" Background="#EEF5FF" BorderBrush="#A9CDFF" BorderThickness="1" CornerRadius="10" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="RoleWorkspaceBadgeText" Text="User Workspace" FontSize="11" FontWeight="SemiBold" Foreground="#123BCE"/>
-                                    </Border>
                                 </StackPanel>
                                 <TextBlock x:Name="ConfigStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
@@ -272,6 +269,12 @@
                                     <Border x:Name="NotificationBadgeBorder" Visibility="Collapsed" Background="#DC2626" CornerRadius="9" MinWidth="18" Height="18" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-5,-5,0" Padding="4,1">
                                         <TextBlock x:Name="NotificationBadgeText" Text="0" Foreground="White" FontSize="9.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                     </Border>
+                                </Grid>
+                            </Button>
+                            <Button x:Name="HeaderThemeToggleButton" Style="{StaticResource SecondaryButtonStyle}" Width="38" Height="34" Padding="0" Margin="0,0,8,0" ToolTip="Switch to dark mode" Click="HeaderThemeToggleButton_Click">
+                                <Grid>
+                                    <Path x:Name="HeaderMoonIcon" Data="M20,15.2A8.5,8.5 0 0 1 8.8,4 8.5,8.5 0 1 0 20,15.2Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7" Width="16" Height="16" Stretch="Uniform"/>
+                                    <Path x:Name="HeaderSunIcon" Visibility="Collapsed" Data="M12,8 A4,4 0 1 0 12,16 A4,4 0 1 0 12,8 Z M12,2 V4 M12,20 V22 M4.9,4.9 L6.3,6.3 M17.7,17.7 L19.1,19.1 M2,12 H4 M20,12 H22 M4.9,19.1 L6.3,17.7 M17.7,6.3 L19.1,4.9" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7" Width="16" Height="16" Stretch="Uniform"/>
                                 </Grid>
                             </Button>
                             <Border x:Name="HostCreditBadgeBorder" Visibility="Collapsed" Background="{DynamicResource LeonGoldSoftBrush}" BorderBrush="{DynamicResource LeonGoldBrush}" BorderThickness="1" CornerRadius="12" Padding="10,4" Margin="0,0,8,0" Cursor="Hand" ToolTip="Open Overview to view your balance and Top Up" MouseLeftButtonUp="HostCreditBadgeBorder_MouseLeftButtonUp">
@@ -667,7 +670,7 @@
                             <TextBlock x:Name="PermissionAudioStateText" DockPanel.Dock="Right" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"
                                        Text="Permissions: None | Control: Stopped | System Audio: Idle"/>
                             <TextBlock x:Name="PreviewMetaText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"
-                                       Text="Idle ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â select a computer to start viewing."/>
+                                       Text="Idle — select a computer to start viewing."/>
                         </DockPanel>
                     </Border>
 
@@ -722,9 +725,9 @@
                             <Border x:Name="DiagnosticsHudPanel" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" Padding="12,10" CornerRadius="8"
                                     Background="#D90F172A" BorderBrush="#426080" BorderThickness="1" IsHitTestVisible="False">
                                 <StackPanel>
-                                    <TextBlock x:Name="HudHeaderText" Foreground="#D7E6F5" FontWeight="SemiBold" FontSize="11" Text="Advanced Diagnostics ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â Idle"/>
-                                    <TextBlock x:Name="HudTransportText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,3,0,0" Text="ICE Candidate: Unknown (not connected) | Policy: ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â"/>
-                                    <TextBlock x:Name="HudVideoText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Resolution: ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â | Dec FPS: 0.0 | Rend FPS: 0.0 | Bitrate: 0 kbps"/>
+                                    <TextBlock x:Name="HudHeaderText" Foreground="#D7E6F5" FontWeight="SemiBold" FontSize="11" Text="Advanced Diagnostics — Idle"/>
+                                    <TextBlock x:Name="HudTransportText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,3,0,0" Text="ICE Candidate: Unknown (not connected) | Policy: —"/>
+                                    <TextBlock x:Name="HudVideoText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Resolution: — | Dec FPS: 0.0 | Rend FPS: 0.0 | Bitrate: 0 kbps"/>
                                     <TextBlock x:Name="HudFrameCountersText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Frames (Recv/Dec/Rend/Drop): 0 / 0 / 0 / 0 | Decode: Unmeasured | E2E Latency: Unmeasured"/>
                                     <TextBlock x:Name="HudAdaptationText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Adaptive Target: Unavailable | Measured RTT: Unavailable | Loss: Unavailable | Restarts/Reconnects: 0/0"/>
                                     <TextBlock x:Name="HudAudioControlText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Audio (Opus): Disabled (0/0) | Control: Off | Desktop Input: Unchecked"/>
@@ -923,7 +926,6 @@
                                         <Button x:Name="RenameHostPanelButton" Content="Rename" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="RenameHostPanelButton_Click"/>
                                         <Button x:Name="DisconnectHostPanelButton" Content="Disconnect" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="DisconnectHostPanelButton_Click"/>
                                         <Button x:Name="DeleteHostPanelButton" Content="Delete Host" Style="{StaticResource DangerButtonStyle}" Margin="0,0,6,6" Click="DeleteHostPanelButton_Click"/>
-                                        <Button x:Name="ManageHostPermissionsPanelButton" Content="Permissions" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="ManageHostPermissionsPanelButton_Click"/>
                                     </WrapPanel>
                                     <ComboBox x:Name="DeviceActionCombo" Width="190" Height="32" Visibility="Collapsed" SelectionChanged="DeviceActionCombo_SelectionChanged">
                                         <ComboBoxItem Content="Connect"/>
@@ -958,8 +960,6 @@
                                         <Button x:Name="DeviceConnectButton" Content="Connect" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,6" Click="DeviceConnectButton_Click"/>
                                         <Button x:Name="ApproveDeviceButton" Content="Approve" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="ApproveDeviceButton_Click"/>
                                         <Button x:Name="RejectDeviceButton" Content="Reject" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="RejectDeviceButton_Click"/>
-                                        <Button x:Name="SuspendDeviceButton" Content="Suspend Host" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="SuspendDeviceButton_Click"/>
-                                        <Button x:Name="UnsuspendDeviceButton" Content="Unsuspend Host" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="UnsuspendDeviceButton_Click"/>
                                         <Button x:Name="ToggleDeviceUnattendedButton" Content="Toggle Unattended" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="ToggleDeviceUnattendedButton_Click"/>
                                         <Button x:Name="IssueReEnrolButton" Content="New Setup Code" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="IssueReEnrolButton_Click"/>
                                         <Button x:Name="WakeHostButton" Content="Wake PC" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="WakeHostButton_Click"/>
@@ -1037,7 +1037,7 @@
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermKeyboardCheck" Content="Keyboard" IsChecked="True" Margin="0,0,12,4"/>
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermClipboardCheck" Content="Clipboard" IsChecked="True" Margin="0,0,12,4"/>
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermFileTransferCheck" Content="File Transfer" IsChecked="True" Margin="0,0,12,4"/>
-                                        <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermCameraAudioCheck" Content="Camera &amp; Audio" IsChecked="True" Margin="0,0,12,4" ToolTip="Live camera and Host microphone together"/>
+                                        <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermCameraAudioCheck" Content="Camera &amp; Audio" IsChecked="True" Margin="0,0,12,4"/>
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermKeylogCheck" Content="Keylogger" IsChecked="True" Margin="0,0,12,4" ToolTip="Capture typed text with the focused window"/>
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermUnlockCheck" Content="Remote Unlock" IsChecked="True" Margin="0,0,12,4" ToolTip="Inject the DPAPI-sealed credential into the lock screen"/>
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermLaunchCheck" Content="Launch Apps" IsChecked="True" Margin="0,0,12,4" ToolTip="Run applications in the host session"/>
@@ -1237,8 +1237,8 @@
                                                 </StackPanel>
                                             </Grid>
                                             <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                                <TextBlock x:Name="AccountLastOnlineText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,18,0"/>
-                                                <TextBlock x:Name="AccountEmailVerifiedText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,18,0"/>
+                                                <TextBlock Text="Status" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,6,0"/>
+                                                <TextBlock x:Name="AccountPresenceStatusText" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,18,0"/>
                                                 <TextBlock x:Name="AccountLastKnownIpText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" Text="IP: Not observed"/>
                                             </StackPanel>
                                         </StackPanel>
@@ -1300,7 +1300,6 @@
                                             <DockPanel Margin="0,0,0,6">
                                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                                                     <Button x:Name="AdminConnectControllerHostButton" Content="Connect to Host" Style="{StaticResource PrimaryButtonStyle}" Padding="8,3" Margin="0,0,6,0" Click="AdminConnectControllerHostButton_Click"/>
-                                                    <Button x:Name="AdminSuspendControllerHostButton" Content="Suspend Host" Style="{StaticResource SecondaryButtonStyle}" Padding="8,3" Margin="0,0,6,0" Click="AdminSuspendControllerHostButton_Click"/>
                                                     <Button x:Name="AdminRevokeControllerHostButton" Content="Revoke Host" Style="{StaticResource DangerButtonStyle}" Padding="8,3" Click="AdminRevokeControllerHostButton_Click"/>
                                                 </StackPanel>
                                                 <TextBlock Text="Host Details" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
@@ -1328,7 +1327,7 @@
                         <DockPanel Margin="0,0,0,14">
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Button x:Name="RefreshEmailTemplatesButton" Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="RefreshEmailTemplatesButton_Click"/>
-                                <Button x:Name="RefreshEmailDeliveriesButton" Content="Delivery Log" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="RefreshEmailDeliveriesButton_Click"/><Button x:Name="EmailTemplatesBackButton" Content="Back to Delivery" Style="{StaticResource SecondaryButtonStyle}" Click="EmailTemplatesBackButton_Click"/>
+                                <Button x:Name="EmailTemplatesBackButton" Content="Back to Delivery" Style="{StaticResource SecondaryButtonStyle}" Click="EmailTemplatesBackButton_Click"/>
                             </StackPanel>
                             <StackPanel>
                                 <TextBlock Text="Email Template Designer" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
@@ -1371,7 +1370,7 @@
                                         <StackPanel>
                                             <DockPanel Margin="0,0,0,10">
                                                 <Border x:Name="EmailTemplateMandatoryBadge" DockPanel.Dock="Right" Background="{DynamicResource WarningBgBrush}" BorderBrush="{DynamicResource WarningBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="10,3" VerticalAlignment="Center">
-                                                    <TextBlock x:Name="EmailTemplateMandatoryText" Text="SECURITY / FINANCIAL ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â ALWAYS ON" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource WarningTextBrush}"/>
+                                                    <TextBlock x:Name="EmailTemplateMandatoryText" Text="SECURITY / FINANCIAL — ALWAYS ON" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource WarningTextBrush}"/>
                                                 </Border>
                                                 <StackPanel>
                                                     <TextBlock x:Name="EmailTemplateHeaderText" Text="Select a template" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
@@ -1443,7 +1442,7 @@
                                         <StackPanel>
                                             <DockPanel Margin="0,0,0,8">
                                                 <TextBlock Text="Recent Delivery Log" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
-                                                <TextBlock Text="SMTP acceptance only ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â final delivery/bounce status is available in Brevo." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                <TextBlock Text="SMTP acceptance only — final delivery/bounce status is available in Brevo." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                             </DockPanel>
                                             <controls:CenteredDataGrid x:Name="EmailDeliveriesList" Height="180" Style="{StaticResource AppDataGridStyle}">
                                                 <DataGrid.Columns>
@@ -1465,8 +1464,13 @@
                 <!-- 8C. EMAIL PROVIDER CONFIGURATION (ADMINISTRATOR) -->
                 <ScrollViewer x:Name="EmailConfigurationView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <TextBlock Text="Email Configuration" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                        <TextBlock Text="Configure SMTP delivery and manage the branded email templates in one place. Credentials are stored encrypted on the server." FontSize="12" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,10" TextWrapping="Wrap"/>
+                        <DockPanel Margin="0,0,0,10">
+                            <Button x:Name="EmailConfigurationBackButton" DockPanel.Dock="Right" Content="Back" Style="{StaticResource SecondaryButtonStyle}" Click="EmailConfigurationBackButton_Click" VerticalAlignment="Center"/>
+                            <StackPanel>
+                                <TextBlock Text="Email Configuration" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                <TextBlock Text="Configure SMTP delivery and manage the branded email templates in one place. Credentials are stored encrypted on the server." FontSize="12" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </DockPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
                             <Button x:Name="EmailConfigurationDeliveryTabButton" Content="Delivery Settings" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,0" Click="EmailConfigurationDeliveryTabButton_Click"/>
                             <Button x:Name="EmailConfigurationTemplatesTabButton" Content="Email Templates &amp; Designer" Style="{StaticResource SecondaryButtonStyle}" Click="EmailConfigurationTemplatesTabButton_Click"/>
@@ -1614,7 +1618,7 @@
                                     </StackPanel>
                                     <ProgressBar x:Name="UpdateProgressBar" Height="6" Minimum="0" Maximum="100" Value="0" Margin="0,0,0,6"/>
                                     <TextBlock x:Name="UpdateStatusText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"
-                                               Text="Automatic updates verify SHA-256 checksums and digital signatures, and roll back automatically if anything fails."/>
+                                               Text=""/>
                                     <TextBlock x:Name="UpdateReleaseNotesText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,6,0,0" MaxHeight="110"/>
                                 </StackPanel>
                             </Border>
@@ -1651,7 +1655,7 @@
                                 <StackPanel>
                                     <TextBlock Text="Account &amp; Security" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
                                     <TextBlock x:Name="AccountSecurityStatusText" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10" Text="Sign in to manage your account and session."/>
-                                    <TextBlock Text="Manage profile details and credentials under Settings ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ Profile. Use Sign Out at the bottom of the navigation rail to end the session." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="Manage profile details and credentials under Settings → Profile. Use Sign Out at the bottom of the navigation rail to end the session." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
                         </Grid>
@@ -1839,17 +1843,6 @@
                                 </StackPanel>
                             </Border>
                         </Grid>
-
-                        <!-- My Permissions -->
-                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
-                            <DockPanel>
-                                <Button x:Name="ProfileManagePermissionsButton" DockPanel.Dock="Right" Content="Manage My Permissions" Style="{StaticResource SecondaryButtonStyle}" Click="ProfileManagePermissionsButton_Click" VerticalAlignment="Center"/>
-                                <StackPanel>
-                                    <TextBlock Text="My Permissions" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
-                                    <TextBlock x:Name="ProfilePermissionsSummaryText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Text="Choose which capabilities you want enabled. Your Administrator ceiling is the maximum; contact admin to enable anything disabled."/>
-                                </StackPanel>
-                            </DockPanel>
-                        </Border>
 
                         <!-- Change Password -->
                         <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">

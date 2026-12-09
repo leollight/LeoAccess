@@ -108,7 +108,10 @@ public sealed class SignallingHub : Hub
             var userIdStr = Context.User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
                 ?? Context.User?.FindFirst("sub")?.Value;
             if (Guid.TryParse(userIdStr, out var userId) && userId != Guid.Empty)
+            {
+                _tracker.RegisterUserConnection(userId, Context.ConnectionId, DateTimeOffset.UtcNow);
                 await Groups.AddToGroupAsync(Context.ConnectionId, UserGroupName(userId));
+            }
         }
 
         await base.OnConnectedAsync();
@@ -809,6 +812,14 @@ public sealed class SignallingHub : Hub
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
         _tracker.RemoveConnection(Context.ConnectionId);
+        var participantType = Context.User?.FindFirst("participant_type")?.Value;
+        if (string.Equals(participantType, "user", StringComparison.OrdinalIgnoreCase))
+        {
+            var userIdStr = Context.User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                ?? Context.User?.FindFirst("sub")?.Value;
+            if (Guid.TryParse(userIdStr, out var userId) && userId != Guid.Empty)
+                _tracker.RemoveUserConnection(userId, Context.ConnectionId);
+        }
         var deviceIdStr = Context.User?.FindFirst("device_id")?.Value;
         if (Guid.TryParse(deviceIdStr, out var deviceId) && deviceId != Guid.Empty)
         {

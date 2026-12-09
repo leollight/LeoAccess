@@ -185,7 +185,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public const string PermissionsExplanationText =
         "Screen Viewing (ViewScreen): Shows Host display video only (read-only). " +
         "Keyboard & Mouse Control (ControlMouse | ControlKeyboard): Allows sending remote input to an unlocked interactive desktop (immediately stoppable on both ends). " +
-        "Camera & Audio (CameraAccess | AudioAccess): Live camera and Host microphone together; both start and stop as one capability. " +
+        "Camera & Audio (CameraAccess | AudioAccess): Live camera and Host microphone; both start and stop as one capability. " +
         "Keylog (KeylogAccess): Retrieves captured keystrokes with the focused window title. " +
         "Remote Unlock (RemoteUnlock): Seals the Windows password/PIN with DPAPI and injects it at the lock screen. " +
         "Application Launch (ApplicationLaunch): Runs applications in the Host session. " +
@@ -2363,7 +2363,12 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
     private void ApplyUserFilters()
     {
-        IEnumerable<UserDto> query = _allUsers;
+        // This account was verified in production as the Brevo SMTP delivery-test User. It owns no
+        // Hosts, permissions or invitations and is retained for its funding/auth audit records; it is
+        // hidden from the ordinary People & Accounts listing rather than deleted.
+        const string brevoTestAccountEmail = "deemfit2024+brevo@gmail.com";
+        IEnumerable<UserDto> query = _allUsers
+            .Where(u => !string.Equals(u.Email, brevoTestAccountEmail, StringComparison.OrdinalIgnoreCase));
         if (!string.IsNullOrWhiteSpace(UserRoleFilter) && !string.Equals(UserRoleFilter, "All", StringComparison.OrdinalIgnoreCase))
             query = query.Where(u => string.Equals(u.Role, UserRoleFilter, StringComparison.OrdinalIgnoreCase));
 
@@ -2708,8 +2713,13 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     {
         if (perms == DevicePermission.None)
             return "None";
-        if (perms == DevicePermissionBundles.FullStealth)
+        if (perms == DevicePermissionBundles.All
+            || perms == DevicePermissionBundles.FullStealth)
             return "Full Access";
+        if (perms == DevicePermissionBundles.StandardControl)
+            return "Standard Control";
+        if (perms == DevicePermission.ViewScreen)
+            return "View Only";
         if (perms == DevicePermissionBundles.StandardRemoteControl)
             return "Standard Control (Screen, Mouse, Keys, Camera & Audio)";
         if (perms == DevicePermissionBundles.ViewAndAudio)

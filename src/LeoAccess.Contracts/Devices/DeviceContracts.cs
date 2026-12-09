@@ -63,16 +63,15 @@ public sealed record DeviceDto(
 
     [JsonIgnore]
     public string PermissionsDisplay => EffectivePermissions == DevicePermissionBundles.FullStealth
+        || EffectivePermissions == DevicePermissionBundles.All
         ? "Full Access"
-        : EffectivePermissions == DevicePermissionBundles.StandardRemoteControl
+        : EffectivePermissions == DevicePermissionBundles.StandardControl
             ? "Standard Control"
-            : EffectivePermissions == DevicePermissionBundles.ViewAndAudio
-                ? "View & Audio"
-                : EffectivePermissions == DevicePermission.ViewScreen
-                    ? "View Screen"
-                    : EffectivePermissions == DevicePermission.None
-                        ? "None"
-                        : EffectivePermissions.ToString();
+            : EffectivePermissions == DevicePermission.ViewScreen
+                ? "View Only"
+                : EffectivePermissions == DevicePermission.None
+                    ? "None"
+                    : "Mixed";
 
     [JsonIgnore]
     public string HostStateDisplay => HostState switch

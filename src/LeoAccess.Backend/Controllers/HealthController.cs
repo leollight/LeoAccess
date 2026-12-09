@@ -141,7 +141,6 @@ public sealed class HealthController : ControllerBase
             if (controllerDeviceId is Guid devId && devId != Guid.Empty)
             {
                 var ctrlDevice = await _db.ControllerDevices
-                    .AsNoTracking()
                     .FirstOrDefaultAsync(c => c.Id == devId, cancellationToken);
 
                 if (ctrlDevice is null)
@@ -162,6 +161,13 @@ public sealed class HealthController : ControllerBase
                         revocationReason = string.IsNullOrWhiteSpace(ctrlDevice.RevocationReason)
                             ? "Revoked by an administrator."
                             : AuditSecretRedactor.Sanitize(ctrlDevice.RevocationReason);
+                    }
+                    else
+                    {
+                        // Authenticated presence heartbeat. The Controller polls this endpoint while
+                        // signed in, including when minimised; sign-out or a crash stops the heartbeat.
+                        ctrlDevice.LastSeenAt = serverTimeUtc;
+                        await _db.SaveChangesAsync(cancellationToken);
                     }
                 }
             }

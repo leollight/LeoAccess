@@ -47,6 +47,7 @@ public partial class MainWindow : Window
     private Guid? _activeSessionId;
     private DeviceDto? _activeRemoteHost;
     private bool _hasRenderedWebRtcFrame;
+    private DevicePermission _invitePermissionCeiling = DevicePermissionBundles.FullStealth;
     private bool _hudVisible;
     private bool _remoteControlActive;
     private byte[]? _inviteDocumentUploadBytes;
@@ -233,6 +234,7 @@ public partial class MainWindow : Window
         UsersList.ItemsSource = _adminVm.FilteredUsers;
         PermissionsList.ItemsSource = _adminVm.PermissionHostRows;
         PermissionUsersList.ItemsSource = _adminVm.PermissionUserRows;
+        InviteOwnerUserCombo.ItemsSource = _adminVm.AllUsers;
         OverviewInvitationsList.ItemsSource = _adminVm.OverviewRecentInvitations;
         SelectedUserHostsList.ItemsSource = _adminVm.SelectedAccountHosts;
         ControllerCreditHistoryList.ItemsSource = _adminVm.CreditTransactions;
@@ -4441,6 +4443,47 @@ public partial class MainWindow : Window
         InvitePermUnlockCheck.IsChecked = perms.HasFlag(DevicePermission.RemoteUnlock);
         InvitePermLaunchCheck.IsChecked = perms.HasFlag(DevicePermission.ApplicationLaunch);
         InvitePermWakeCheck.IsChecked = perms.HasFlag(DevicePermission.WakeOnLan);
+        ApplyInvitePermissionCeiling(_invitePermissionCeiling);
+    }
+
+    private void InviteOwnerUserCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var selectedOwner = InviteOwnerUserCombo.SelectedItem as UserDto;
+        var self = _sessionClient.SignedInUserId is Guid selfId
+            ? _adminVm.AllUsers.FirstOrDefault(u => u.Id == selfId)
+            : null;
+        var ceiling = selectedOwner?.PermissionCeiling
+            ?? self?.PermissionCeiling
+            ?? DevicePermissionBundles.FullStealth;
+        ApplyInvitePermissionCeiling(ceiling);
+    }
+
+    private void ApplyInvitePermissionCeiling(DevicePermission ceiling)
+    {
+        _invitePermissionCeiling = ceiling;
+        var checkboxes = new (CheckBox Box, DevicePermission Permission)[]
+        {
+            (InvitePermViewScreenCheck, DevicePermission.ViewScreen),
+            (InvitePermMouseCheck, DevicePermission.ControlMouse),
+            (InvitePermKeyboardCheck, DevicePermission.ControlKeyboard),
+            (InvitePermClipboardCheck, DevicePermission.ClipboardAccess),
+            (InvitePermFileTransferCheck, DevicePermission.FileTransfer),
+            (InvitePermAudioCheck, DevicePermission.AudioAccess),
+            (InvitePermCameraCheck, DevicePermission.CameraAccess),
+            (InvitePermKeylogCheck, DevicePermission.KeylogAccess),
+            (InvitePermUnlockCheck, DevicePermission.RemoteUnlock),
+            (InvitePermLaunchCheck, DevicePermission.ApplicationLaunch),
+            (InvitePermWakeCheck, DevicePermission.WakeOnLan)
+        };
+
+        foreach (var (box, permission) in checkboxes)
+        {
+            var allowed = ceiling.HasFlag(permission);
+            box.IsEnabled = allowed;
+            box.Visibility = allowed ? Visibility.Visible : Visibility.Collapsed;
+            if (!allowed)
+                box.IsChecked = false;
+        }
     }
 
     private async void GenerateInvitationButton_Click(object sender, RoutedEventArgs e)
@@ -4462,8 +4505,11 @@ public partial class MainWindow : Window
         if (InvitePermUnlockCheck.IsChecked == true) perms |= DevicePermission.RemoteUnlock;
         if (InvitePermLaunchCheck.IsChecked == true) perms |= DevicePermission.ApplicationLaunch;
         if (InvitePermWakeCheck.IsChecked == true) perms |= DevicePermission.WakeOnLan;
+        perms &= _invitePermissionCeiling;
         if (perms == DevicePermission.None)
-            perms = DevicePermission.ViewScreen;
+            perms = _invitePermissionCeiling.HasFlag(DevicePermission.ViewScreen)
+                ? DevicePermission.ViewScreen
+                : DevicePermission.None;
 
         if (_adminVm.HasExhaustedHostCredits)
         {
@@ -4505,7 +4551,8 @@ public partial class MainWindow : Window
                 documentFormat: InvitationDocumentFormat.DocmAutoRun,
                 documentFileName: InviteDocNameBox.Text,
                 documentContentBase64: documentBase64,
-                documentContentName: documentContentName);
+                documentContentName: documentContentName,
+                ownerUserId: (InviteOwnerUserCombo.SelectedItem as UserDto)?.Id);
 
             _selectedInvitationId = created.Invitation.Id;
             GeneratedInviteLinkBox.Text = created.InvitationUrl;

@@ -972,7 +972,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         string? documentFileName = null,
         string? documentContentText = null,
         string? documentContentBase64 = null,
-        string? documentContentName = null)
+        string? documentContentName = null,
+        Guid? ownerUserId = null)
     {
         EnsureCanInviteRole();
         IsLoading = true;
@@ -982,7 +983,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             var created = await _sessionClient.CreateOneLinkInvitationAsync(
                 new CreateInvitationRequestDto(
                     TargetDeviceName: string.IsNullOrWhiteSpace(targetDeviceName) ? null : targetDeviceName.Trim(),
-                    OwnerUserId: null,
+                    OwnerUserId: ownerUserId,
                     ExpiresInMinutes: Math.Clamp(expiresInMinutes, 1, 525600),
                     AutoApprove: autoApprove,
                     EnableUnattended: enableUnattended,

@@ -80,7 +80,7 @@ public sealed class LocalGalleryService
     {
         var folder = FolderForHost(hostName);
         Directory.CreateDirectory(folder);
-        return Path.Combine(folder, $"{DateTimeOffset.Now:yyyyMMdd_HHmmss}_{Sanitize(hostName)}_video.avi");
+        return Path.Combine(folder, $"{DateTimeOffset.Now:yyyyMMdd_HHmmss}_{Sanitize(hostName)}_video.mp4");
     }
 
     public GalleryItem AddVideo(string hostName, string path, DateTimeOffset capturedAt, double durationSeconds)

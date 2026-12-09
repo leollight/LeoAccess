@@ -974,6 +974,9 @@
                                         </StackPanel>
                                     </Grid>
 
+                                    <TextBlock Text="Allow access for account (optional)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                    <ComboBox x:Name="InviteOwnerUserCombo" DisplayMemberPath="EmailDisplay" Margin="0,3,0,8" SelectionChanged="InviteOwnerUserCombo_SelectionChanged" ToolTip="Select the account that will own this Host. Invitation permissions are limited by that account's Administrator ceiling."/>
+
                                     <TextBlock Text="Permissions Allowed" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
                                     <ComboBox x:Name="InviteBundleCombo" Margin="0,3,0,6" SelectionChanged="InviteBundleCombo_SelectionChanged">
                                         <ComboBoxItem Content="Full Access" Tag="FullStealth" IsSelected="True"/>

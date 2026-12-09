@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -20,8 +20,8 @@ public partial class CameraWindow : Window
     private bool _videoMode;
     private bool _recording;
     private DateTimeOffset _recordStartedAt;
-    private MjpegAviWriter? _writer;
-    private string? _recordingPath;
+    private LocalVideoRecorder? _recorder;
+    
 
     public CameraWindow(ControllerAdminViewModel adminVm, DeviceDto device)
     {
@@ -40,10 +40,10 @@ public partial class CameraWindow : Window
             _liveTimer.Start();
             await PollLiveFrameAsync();
         };
-        Closing += (_, _) =>
+        Closing += async (_, _) =>
         {
             _liveTimer.Stop();
-            StopRecordingIfNeeded();
+            await StopRecordingIfNeededAsync();
         };
     }
 
@@ -111,10 +111,10 @@ public partial class CameraWindow : Window
         TimerText.Visibility = _recording ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void PhotoModeButton_Click(object sender, RoutedEventArgs e)
+    private async void PhotoModeButton_Click(object sender, RoutedEventArgs e)
     {
         if (_recording)
-            StopRecordingIfNeeded();
+            await StopRecordingIfNeededAsync();
         SetMode(photo: true);
         StatusText.Text = "PHOTO mode. The red button captures one image.";
     }
@@ -133,7 +133,7 @@ public partial class CameraWindow : Window
         StatusText.Text = $"Opened the local gallery folder for {_device.DisplayName}.";
     }
 
-    private void CaptureButton_Click(object sender, RoutedEventArgs e)
+    private async void CaptureButton_Click(object sender, RoutedEventArgs e)
     {
         if (_lastJpeg is null)
         {
@@ -144,7 +144,7 @@ public partial class CameraWindow : Window
         if (_videoMode)
         {
             if (_recording)
-                StopRecordingIfNeeded();
+                await StopRecordingIfNeededAsync();
             else
                 StartRecording(_lastJpeg);
             return;
@@ -158,20 +158,19 @@ public partial class CameraWindow : Window
     {
         try
         {
-            _recordingPath = _gallery.CreateVideoPath(_device.DisplayName);
-            _writer = new MjpegAviWriter(_recordingPath, firstJpeg, fps: 2);
+            _recorder = new LocalVideoRecorder(_device.DisplayName, TimeSpan.FromSeconds(1));
+            _recorder.AddFrame(firstJpeg);
             _recording = true;
             _recordStartedAt = DateTimeOffset.Now;
             RecordingBadge.Visibility = Visibility.Visible;
             TimerText.Visibility = Visibility.Visible;
             CaptureButton.Content = "■";
             CaptureButton.FontSize = 28;
-            StatusText.Text = "Recording continuously. Press the red button again to stop and save.";
+            StatusText.Text = "Recording continuously. Press the red button again to stop and render an MP4.";
         }
         catch (Exception ex)
         {
-            _writer?.Dispose();
-            _writer = null;
+            _recorder = null;
             _recording = false;
             StatusText.Text = $"Could not start local recording: {ex.Message}";
         }
@@ -181,7 +180,7 @@ public partial class CameraWindow : Window
     {
         try
         {
-            _writer?.AddFrame(jpeg);
+            _recorder?.AddFrame(jpeg);
             var elapsed = DateTimeOffset.Now - _recordStartedAt;
             TimerText.Text = elapsed.ToString(@"hh\:mm\:ss");
         }
@@ -191,7 +190,7 @@ public partial class CameraWindow : Window
         }
     }
 
-    private void StopRecordingIfNeeded()
+    private async Task StopRecordingIfNeededAsync()
     {
         if (!_recording)
             return;
@@ -200,24 +199,21 @@ public partial class CameraWindow : Window
         TimerText.Visibility = Visibility.Collapsed;
         CaptureButton.Content = "●";
         CaptureButton.FontSize = 34;
-        var duration = (DateTimeOffset.Now - _recordStartedAt).TotalSeconds;
+        var recorder = _recorder;
+        _recorder = null;
+        if (recorder is null)
+            return;
         try
         {
-            _writer?.Dispose();
-            _writer = null;
-            if (!string.IsNullOrWhiteSpace(_recordingPath) && File.Exists(_recordingPath))
-            {
-                _gallery.AddVideo(_device.DisplayName, _recordingPath, _recordStartedAt, duration);
-                StatusText.Text = $"Video saved locally to {_recordingPath}";
-            }
+            StatusText.Text = "Rendering the recording to MP4…";
+            var item = await recorder.StopAndRenderAsync(_gallery);
+            StatusText.Text = item is null
+                ? "No camera frames were captured."
+                : $"Video saved locally to {item.FilePath}";
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"Could not finalise the recording: {ex.Message}";
-        }
-        finally
-        {
-            _recordingPath = null;
+            StatusText.Text = $"Could not render the MP4: {ex.Message}";
         }
     }
 
@@ -251,3 +247,5 @@ public partial class CameraWindow : Window
 
     private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
 }
+
+

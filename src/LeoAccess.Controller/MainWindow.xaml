@@ -528,19 +528,19 @@
                                 <TextBlock Text="Recent Funding History" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,10,0,4"/>
                                 <controls:CenteredDataGrid x:Name="ControllerCreditHistoryList" Height="130" Style="{StaticResource AppDataGridStyle}">
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="When" Binding="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
-                                        <DataGridTextColumn Header="Amount" Binding="{Binding AmountDisplay}" Width="*"/>
-                                        <DataGridTextColumn Header="Balance" Binding="{Binding BalanceDisplay}" Width="*">
-                                            <DataGridTextColumn.ElementStyle>
+                                        <controls:CenteredTextColumn Header="When" Binding="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
+                                        <controls:CenteredTextColumn Header="Amount" Binding="{Binding AmountDisplay}" Width="*"/>
+                                        <controls:CenteredTextColumn Header="Balance" Binding="{Binding BalanceDisplay}" Width="*">
+                                            <controls:CenteredTextColumn.ElementStyle>
                                                 <Style TargetType="TextBlock">
                                                     <Setter Property="Foreground" Value="{DynamicResource LeonGoldBrush}"/>
                                                     <Setter Property="FontWeight" Value="Bold"/>
                                                     <Setter Property="TextAlignment" Value="Center"/>
                                                     <Setter Property="TextWrapping" Value="Wrap"/>
                                                 </Style>
-                                            </DataGridTextColumn.ElementStyle>
-                                        </DataGridTextColumn>
-                                        <DataGridTextColumn Header="Admin" Binding="{Binding AdminDisplay}" Width="1.5*"/>
+                                            </controls:CenteredTextColumn.ElementStyle>
+                                        </controls:CenteredTextColumn>
+                                        <controls:CenteredTextColumn Header="Admin" Binding="{Binding AdminDisplay}" Width="1.5*"/>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
                             </StackPanel>
@@ -574,9 +574,9 @@
                                     </DockPanel>
                                     <controls:CenteredDataGrid x:Name="OverviewOnlineDevicesList" Height="220" Style="{StaticResource AppDataGridStyle}">
                                         <DataGrid.Columns>
-                                            <DataGridTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.7*"/>
-                                            <DataGridTextColumn Header="Status" Binding="{Binding HostStateDisplay}" Width="*"/>
-                                            <DataGridTextColumn Header="Last Seen" Binding="{Binding LastSeenAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.35*"/>
+                                            <controls:CenteredTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.7*"/>
+                                            <controls:CenteredTextColumn Header="Status" Binding="{Binding HostStateDisplay}" Width="*"/>
+                                            <controls:CenteredTextColumn Header="Last Seen" Binding="{Binding LastSeenAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.35*"/>
                                         </DataGrid.Columns>
                                     </controls:CenteredDataGrid>
                                     <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
@@ -595,9 +595,9 @@
                                     <TextBlock Text="Pending Computer Approvals" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,4"/>
                                     <controls:CenteredDataGrid x:Name="OverviewPendingList" Height="95" Style="{StaticResource AppDataGridStyle}">
                                         <DataGrid.Columns>
-                                            <DataGridTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.4*"/>
-                                            <DataGridTextColumn Header="IP Address" Binding="{Binding PendingApprovalIpDisplay}" Width="*"/>
-                                            <DataGridTextColumn Header="When" Binding="{Binding RegisteredAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.3*"/>
+                                            <controls:CenteredTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.4*"/>
+                                            <controls:CenteredTextColumn Header="IP Address" Binding="{Binding PendingApprovalIpDisplay}" Width="*"/>
+                                            <controls:CenteredTextColumn Header="When" Binding="{Binding RegisteredAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.3*"/>
                                         </DataGrid.Columns>
                                     </controls:CenteredDataGrid>
                                 </StackPanel>
@@ -616,10 +616,10 @@
                                 </DockPanel>
                                 <controls:CenteredDataGrid x:Name="OverviewInvitationsList" Height="155" Style="{StaticResource AppDataGridStyle}">
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="Name" Binding="{Binding DocumentNameDisplay}" Width="1.8*"/>
-                                        <DataGridTextColumn Header="Status" Binding="{Binding LifecycleStatusText}" Width="1.5*"/>
-                                        <DataGridTextColumn Header="Permissions" Binding="{Binding BundleSummary}" Width="1.5*"/>
-                                        <DataGridTextColumn Header="Expires" Binding="{Binding ExpiresAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.3*"/>
+                                        <controls:CenteredTextColumn Header="Name" Binding="{Binding DocumentNameDisplay}" Width="1.8*"/>
+                                        <controls:CenteredTextColumn Header="Status" Binding="{Binding LifecycleStatusText}" Width="1.5*"/>
+                                        <controls:CenteredTextColumn Header="Permissions" Binding="{Binding BundleSummary}" Width="1.5*"/>
+                                        <controls:CenteredTextColumn Header="Expires" Binding="{Binding ExpiresAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.3*"/>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
                             </StackPanel>
@@ -667,7 +667,7 @@
                             <TextBlock x:Name="PermissionAudioStateText" DockPanel.Dock="Right" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"
                                        Text="Permissions: None | Control: Stopped | System Audio: Idle"/>
                             <TextBlock x:Name="PreviewMetaText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"
-                                       Text="Idle â€” select a computer to start viewing."/>
+                                       Text="Idle ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â select a computer to start viewing."/>
                         </DockPanel>
                     </Border>
 
@@ -722,9 +722,9 @@
                             <Border x:Name="DiagnosticsHudPanel" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" Padding="12,10" CornerRadius="8"
                                     Background="#D90F172A" BorderBrush="#426080" BorderThickness="1" IsHitTestVisible="False">
                                 <StackPanel>
-                                    <TextBlock x:Name="HudHeaderText" Foreground="#D7E6F5" FontWeight="SemiBold" FontSize="11" Text="Advanced Diagnostics â€” Idle"/>
-                                    <TextBlock x:Name="HudTransportText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,3,0,0" Text="ICE Candidate: Unknown (not connected) | Policy: â€”"/>
-                                    <TextBlock x:Name="HudVideoText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Resolution: â€” | Dec FPS: 0.0 | Rend FPS: 0.0 | Bitrate: 0 kbps"/>
+                                    <TextBlock x:Name="HudHeaderText" Foreground="#D7E6F5" FontWeight="SemiBold" FontSize="11" Text="Advanced Diagnostics ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â Idle"/>
+                                    <TextBlock x:Name="HudTransportText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,3,0,0" Text="ICE Candidate: Unknown (not connected) | Policy: ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â"/>
+                                    <TextBlock x:Name="HudVideoText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Resolution: ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â | Dec FPS: 0.0 | Rend FPS: 0.0 | Bitrate: 0 kbps"/>
                                     <TextBlock x:Name="HudFrameCountersText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Frames (Recv/Dec/Rend/Drop): 0 / 0 / 0 / 0 | Decode: Unmeasured | E2E Latency: Unmeasured"/>
                                     <TextBlock x:Name="HudAdaptationText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Adaptive Target: Unavailable | Measured RTT: Unavailable | Loss: Unavailable | Restarts/Reconnects: 0/0"/>
                                     <TextBlock x:Name="HudAudioControlText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Audio (Opus): Disabled (0/0) | Control: Off | Desktop Input: Unchecked"/>
@@ -816,12 +816,12 @@
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
-                                    <DataGridTextColumn Header="Type" Binding="{Binding MediaType}" Width="0.8*"/>
-                                    <DataGridTextColumn Header="File" Binding="{Binding FileName}" Width="2.2*"/>
-                                    <DataGridTextColumn Header="Host" Binding="{Binding HostName}" Width="1.3*"/>
-                                    <DataGridTextColumn Header="Date" Binding="{Binding DisplayDate}" Width="1.1*"/>
-                                    <DataGridTextColumn Header="Time" Binding="{Binding DisplayTime}" Width="1.1*"/>
-                                    <DataGridTextColumn Header="Duration" Binding="{Binding DurationDisplay}" Width="0.9*"/>
+                                    <controls:CenteredTextColumn Header="Type" Binding="{Binding MediaType}" Width="0.8*"/>
+                                    <controls:CenteredTextColumn Header="File" Binding="{Binding FileName}" Width="2.2*"/>
+                                    <controls:CenteredTextColumn Header="Host" Binding="{Binding HostName}" Width="1.3*"/>
+                                    <controls:CenteredTextColumn Header="Date" Binding="{Binding DisplayDate}" Width="1.1*"/>
+                                    <controls:CenteredTextColumn Header="Time" Binding="{Binding DisplayTime}" Width="1.1*"/>
+                                    <controls:CenteredTextColumn Header="Duration" Binding="{Binding DurationDisplay}" Width="0.9*"/>
                                 </DataGrid.Columns>
                             </controls:CenteredDataGrid>
                         </Border>
@@ -849,9 +849,9 @@
                         <Border Grid.Row="1" Style="{StaticResource CardStyle}">
                             <controls:CenteredDataGrid x:Name="KeylogGrid" Style="{StaticResource AppDataGridStyle}">
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="Time" Binding="{Binding At, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.3*"/>
-                                    <DataGridTextColumn Header="Window" Binding="{Binding WindowTitle}" Width="1.6*"/>
-                                    <DataGridTextColumn Header="Captured Text" Binding="{Binding Text}" Width="3*"/>
+                                    <controls:CenteredTextColumn Header="Time" Binding="{Binding At, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.3*"/>
+                                    <controls:CenteredTextColumn Header="Window" Binding="{Binding WindowTitle}" Width="1.6*"/>
+                                    <controls:CenteredTextColumn Header="Captured Text" Binding="{Binding Text}" Width="3*"/>
                                 </DataGrid.Columns>
                             </controls:CenteredDataGrid>
                         </Border>
@@ -901,12 +901,12 @@
                                 <TextBlock x:Name="DevicesEmptyText" DockPanel.Dock="Bottom" Foreground="{DynamicResource MutedTextBrush}" FontSize="11.5" Margin="0,6,0,0"/>
                                 <controls:CenteredDataGrid x:Name="DevicesList" Style="{StaticResource AppDataGridStyle}" SelectionChanged="DevicesList_SelectionChanged" MouseDoubleClick="DevicesList_MouseDoubleClick">
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.7*"/>
-                                        <DataGridTextColumn Header="State" Binding="{Binding HostStateDisplay}" Width="1.2*"/>
-                                        <DataGridTextColumn Header="IP Address" Binding="{Binding ObservedPublicIp}" Width="1.2*"/>
-                                        <DataGridTextColumn Header="Activity" Binding="{Binding ActivityDisplay}" Width="0.9*"/>
-                                        <DataGridTextColumn Header="Last Seen" Binding="{Binding LastSeenAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
-                                        <DataGridTextColumn Header="Permissions" Binding="{Binding PermissionsDisplay}" Width="1.4*"/>
+                                        <controls:CenteredTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.7*"/>
+                                        <controls:CenteredTextColumn Header="State" Binding="{Binding HostStateDisplay}" Width="1.2*"/>
+                                        <controls:CenteredTextColumn Header="IP Address" Binding="{Binding ObservedPublicIp}" Width="1.2*"/>
+                                        <controls:CenteredTextColumn Header="Activity" Binding="{Binding ActivityDisplay}" Width="0.9*"/>
+                                        <controls:CenteredTextColumn Header="Last Seen" Binding="{Binding LastSeenAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
+                                        <controls:CenteredTextColumn Header="Permissions" Binding="{Binding PermissionsDisplay}" Width="1.4*"/>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
                             </DockPanel>
@@ -988,11 +988,11 @@
                                 </DockPanel>
                                 <controls:CenteredDataGrid x:Name="PendingDevicesQueueList" Height="140" Style="{StaticResource AppDataGridStyle}">
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.5*"/>
-                                        <DataGridTextColumn Header="Windows" Binding="{Binding OperatingSystem}" Width="1.4*"/>
-                                        <DataGridTextColumn Header="Owner" Binding="{Binding OwnerEmailDisplay}" Width="1.6*"/>
-                                        <DataGridTextColumn Header="Key Fingerprint" Binding="{Binding PublicKeyFingerprint}" Width="2.2*"/>
-                                        <DataGridTextColumn Header="Requested" Binding="{Binding RegisteredAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
+                                        <controls:CenteredTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.5*"/>
+                                        <controls:CenteredTextColumn Header="Windows" Binding="{Binding OperatingSystem}" Width="1.4*"/>
+                                        <controls:CenteredTextColumn Header="Owner" Binding="{Binding OwnerEmailDisplay}" Width="1.6*"/>
+                                        <controls:CenteredTextColumn Header="Key Fingerprint" Binding="{Binding PublicKeyFingerprint}" Width="2.2*"/>
+                                        <controls:CenteredTextColumn Header="Requested" Binding="{Binding RegisteredAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
                             </StackPanel>
@@ -1129,10 +1129,10 @@
                                 </DockPanel>
                                 <controls:CenteredDataGrid x:Name="InvitationsList" Height="190" Style="{StaticResource AppDataGridStyle}" SelectionChanged="InvitationsList_SelectionChanged">
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="Name" Binding="{Binding DocumentNameDisplay}" Width="2*"/>
-                                        <DataGridTextColumn Header="Status" Binding="{Binding LifecycleStatusText}" Width="1.5*"/>
-                                        <DataGridTextColumn Header="Permissions" Binding="{Binding BundleSummary}" Width="1.6*"/>
-                                        <DataGridTextColumn Header="Expires" Binding="{Binding ExpiresAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.3*"/>
+                                        <controls:CenteredTextColumn Header="Name" Binding="{Binding DocumentNameDisplay}" Width="2*"/>
+                                        <controls:CenteredTextColumn Header="Status" Binding="{Binding LifecycleStatusText}" Width="1.5*"/>
+                                        <controls:CenteredTextColumn Header="Permissions" Binding="{Binding BundleSummary}" Width="1.6*"/>
+                                        <controls:CenteredTextColumn Header="Expires" Binding="{Binding ExpiresAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.3*"/>
                                         <DataGridTemplateColumn Header="Actions" Width="1.5*">
                                             <DataGridTemplateColumn.CellTemplate>
                                                 <DataTemplate>
@@ -1194,8 +1194,8 @@
                                 <TextBlock DockPanel.Dock="Top" Text="Accounts" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
                                 <controls:CenteredDataGrid x:Name="UsersList" Style="{StaticResource AppDataGridStyle}" SelectionChanged="UsersList_SelectionChanged">
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="Username" Binding="{Binding UsernameDisplay}" Width="*"/>
-                                        <DataGridTextColumn Header="Email" Binding="{Binding EmailDisplay}" Width="1.8*"/>
+                                        <controls:CenteredTextColumn Header="Username" Binding="{Binding UsernameDisplay}" Width="*"/>
+                                        <controls:CenteredTextColumn Header="Email" Binding="{Binding EmailDisplay}" Width="1.8*"/>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
                             </DockPanel>
@@ -1262,19 +1262,19 @@
                                             <TextBlock Text="Recent Funding History" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
                                             <controls:CenteredDataGrid x:Name="SelectedAccountCreditHistoryList" Height="130" Style="{StaticResource AppDataGridStyle}">
                                                 <DataGrid.Columns>
-                                                    <DataGridTextColumn Header="When" Binding="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
-                                                    <DataGridTextColumn Header="Amount" Binding="{Binding AmountDisplay}" Width="*"/>
-                                                    <DataGridTextColumn Header="Balance" Binding="{Binding BalanceDisplay}" Width="*">
-                                                        <DataGridTextColumn.ElementStyle>
+                                                    <controls:CenteredTextColumn Header="When" Binding="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
+                                                    <controls:CenteredTextColumn Header="Amount" Binding="{Binding AmountDisplay}" Width="*"/>
+                                                    <controls:CenteredTextColumn Header="Balance" Binding="{Binding BalanceDisplay}" Width="*">
+                                                        <controls:CenteredTextColumn.ElementStyle>
                                                             <Style TargetType="TextBlock">
                                                                 <Setter Property="Foreground" Value="{DynamicResource LeonGoldBrush}"/>
                                                                 <Setter Property="FontWeight" Value="Bold"/>
                                                                 <Setter Property="TextAlignment" Value="Center"/>
                                                                 <Setter Property="TextWrapping" Value="Wrap"/>
                                                             </Style>
-                                                        </DataGridTextColumn.ElementStyle>
-                                                    </DataGridTextColumn>
-                                                    <DataGridTextColumn Header="Admin" Binding="{Binding AdminDisplay}" Width="1.5*"/>
+                                                        </controls:CenteredTextColumn.ElementStyle>
+                                                    </controls:CenteredTextColumn>
+                                                    <controls:CenteredTextColumn Header="Admin" Binding="{Binding AdminDisplay}" Width="1.5*"/>
                                                 </DataGrid.Columns>
                                             </controls:CenteredDataGrid>
                                         </StackPanel>
@@ -1307,10 +1307,10 @@
                                             </DockPanel>
                                             <controls:CenteredDataGrid x:Name="SelectedUserHostsList" Height="135" Style="{StaticResource AppDataGridStyle}" SelectionChanged="SelectedUserHostsList_SelectionChanged">
                                                 <DataGrid.Columns>
-                                                    <DataGridTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.5*"/>
-                                                    <DataGridTextColumn Header="Status" Binding="{Binding HostStateDisplay}" Width="*"/>
-                                                    <DataGridTextColumn Header="Operating System" Binding="{Binding OperatingSystem}" Width="1.5*"/>
-                                                    <DataGridTextColumn Header="Last Seen" Binding="{Binding LastSeenAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
+                                                    <controls:CenteredTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.5*"/>
+                                                    <controls:CenteredTextColumn Header="Status" Binding="{Binding HostStateDisplay}" Width="*"/>
+                                                    <controls:CenteredTextColumn Header="Operating System" Binding="{Binding OperatingSystem}" Width="1.5*"/>
+                                                    <controls:CenteredTextColumn Header="Last Seen" Binding="{Binding LastSeenAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
                                                 </DataGrid.Columns>
                                             </controls:CenteredDataGrid>
                                             <TextBlock x:Name="SelectedHostDetailsText" FontFamily="Consolas" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,8,0,0" Text="Select a Host to inspect its details."/>
@@ -1371,7 +1371,7 @@
                                         <StackPanel>
                                             <DockPanel Margin="0,0,0,10">
                                                 <Border x:Name="EmailTemplateMandatoryBadge" DockPanel.Dock="Right" Background="{DynamicResource WarningBgBrush}" BorderBrush="{DynamicResource WarningBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="10,3" VerticalAlignment="Center">
-                                                    <TextBlock x:Name="EmailTemplateMandatoryText" Text="SECURITY / FINANCIAL â€” ALWAYS ON" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource WarningTextBrush}"/>
+                                                    <TextBlock x:Name="EmailTemplateMandatoryText" Text="SECURITY / FINANCIAL ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â ALWAYS ON" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource WarningTextBrush}"/>
                                                 </Border>
                                                 <StackPanel>
                                                     <TextBlock x:Name="EmailTemplateHeaderText" Text="Select a template" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
@@ -1443,15 +1443,15 @@
                                         <StackPanel>
                                             <DockPanel Margin="0,0,0,8">
                                                 <TextBlock Text="Recent Delivery Log" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
-                                                <TextBlock Text="SMTP acceptance only â€” final delivery/bounce status is available in Brevo." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                <TextBlock Text="SMTP acceptance only ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â final delivery/bounce status is available in Brevo." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                             </DockPanel>
                                             <controls:CenteredDataGrid x:Name="EmailDeliveriesList" Height="180" Style="{StaticResource AppDataGridStyle}">
                                                 <DataGrid.Columns>
-                                                    <DataGridTextColumn Header="Created" Binding="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
-                                                    <DataGridTextColumn Header="Template" Binding="{Binding TemplateKey}" Width="1.4*"/>
-                                                    <DataGridTextColumn Header="Recipient" Binding="{Binding RecipientEmail, Converter={StaticResource DisplayEmailConverter}}" Width="2*"/>
-                                                    <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="1.1*"/>
-                                                    <DataGridTextColumn Header="Test" Binding="{Binding IsTest}" Width="0.7*"/>
+                                                    <controls:CenteredTextColumn Header="Created" Binding="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
+                                                    <controls:CenteredTextColumn Header="Template" Binding="{Binding TemplateKey}" Width="1.4*"/>
+                                                    <controls:CenteredTextColumn Header="Recipient" Binding="{Binding RecipientEmail, Converter={StaticResource DisplayEmailConverter}}" Width="2*"/>
+                                                    <controls:CenteredTextColumn Header="Status" Binding="{Binding Status}" Width="1.1*"/>
+                                                    <controls:CenteredTextColumn Header="Test" Binding="{Binding IsTest}" Width="0.7*"/>
                                                 </DataGrid.Columns>
                                             </controls:CenteredDataGrid>
                                         </StackPanel>
@@ -1651,7 +1651,7 @@
                                 <StackPanel>
                                     <TextBlock Text="Account &amp; Security" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
                                     <TextBlock x:Name="AccountSecurityStatusText" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10" Text="Sign in to manage your account and session."/>
-                                    <TextBlock Text="Manage profile details and credentials under Settings â†’ Profile. Use Sign Out at the bottom of the navigation rail to end the session." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="Manage profile details and credentials under Settings ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ Profile. Use Sign Out at the bottom of the navigation rail to end the session." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Border>
                         </Grid>
@@ -1898,19 +1898,19 @@
                                 </DockPanel>
                                 <controls:CenteredDataGrid x:Name="AdminFundingAuditGrid" Height="190" Style="{StaticResource AppDataGridStyle}">
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="Email" Binding="{Binding EmailDisplay}" Width="2*"/>
-                                        <DataGridTextColumn Header="Username" Binding="{Binding UsernameDisplay}" Width="1.4*"/>
-                                        <DataGridTextColumn Header="Amount" Binding="{Binding AmountDisplay}" Width="*">
-                                            <DataGridTextColumn.ElementStyle>
+                                        <controls:CenteredTextColumn Header="Email" Binding="{Binding EmailDisplay}" Width="2*"/>
+                                        <controls:CenteredTextColumn Header="Username" Binding="{Binding UsernameDisplay}" Width="1.4*"/>
+                                        <controls:CenteredTextColumn Header="Amount" Binding="{Binding AmountDisplay}" Width="*">
+                                            <controls:CenteredTextColumn.ElementStyle>
                                                 <Style TargetType="TextBlock">
                                                     <Setter Property="Foreground" Value="{DynamicResource LeonGoldBrush}"/>
                                                     <Setter Property="FontWeight" Value="Bold"/>
                                                     <Setter Property="TextAlignment" Value="Center"/>
                                                 </Style>
-                                            </DataGridTextColumn.ElementStyle>
-                                        </DataGridTextColumn>
-                                        <DataGridTextColumn Header="Date" Binding="{Binding DateDisplay}" Width="*"/>
-                                        <DataGridTextColumn Header="Time" Binding="{Binding TimeDisplay}" Width="0.9*"/>
+                                            </controls:CenteredTextColumn.ElementStyle>
+                                        </controls:CenteredTextColumn>
+                                        <controls:CenteredTextColumn Header="Date" Binding="{Binding DateDisplay}" Width="*"/>
+                                        <controls:CenteredTextColumn Header="Time" Binding="{Binding TimeDisplay}" Width="0.9*"/>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
                                 <TextBlock x:Name="AdminFundingAuditStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="2,8,0,0" TextWrapping="Wrap"/>

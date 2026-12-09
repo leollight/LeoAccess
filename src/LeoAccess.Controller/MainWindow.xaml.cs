@@ -24,6 +24,7 @@ using LeoAccess.Contracts.Sessions;
 using LeoAccess.Contracts.Signalling;
 using LeoAccess.Contracts.Updates;
 using LeoAccess.Controller.Dialogs;
+using LeoAccess.Controller.Controls;
 using LeoAccess.Controller.Rendering;
 using LeoAccess.Controller.Services;
 using LeoAccess.Controller.ViewModels;
@@ -45,6 +46,10 @@ public partial class MainWindow : Window
     private readonly RemoteVideoRenderer _videoRenderer;
 
     private Guid? _activeSessionId;
+    private Guid? _selectedUserId;
+    private Guid? _selectedDeviceId;
+    private Guid? _hostEditorDeviceId;
+    private Guid? _accountEditorUserId;
     private DeviceDto? _activeRemoteHost;
     private bool _hasRenderedWebRtcFrame;
     private DevicePermission _invitePermissionCeiling = DevicePermissionBundles.FullStealth;
@@ -92,8 +97,7 @@ public partial class MainWindow : Window
     private string? _lastSuccessfulServerTestUrl;
     private bool _updateCheckInProgress;
     private bool _updateApplyInProgress;
-    private string _permissionAdminMode = "Users";
-    private bool _syncingPermissionSelection;
+    private bool _refreshingGallery;
     private DispatcherTimer? _globalErrorToastTimer;
     private DispatcherTimer? _profileStatusToastTimer;
     private DispatcherTimer? _liveStatusTimer;
@@ -232,14 +236,16 @@ public partial class MainWindow : Window
         InvitationsList.ItemsSource = _adminVm.FilteredInvitations;
         PendingDevicesQueueList.ItemsSource = _adminVm.PendingApprovalDevices;
         UsersList.ItemsSource = _adminVm.FilteredUsers;
-        PermissionsList.ItemsSource = _adminVm.PermissionHostRows;
-        PermissionUsersList.ItemsSource = _adminVm.PermissionUserRows;
-        InviteOwnerUserCombo.ItemsSource = _adminVm.AllUsers;
         OverviewInvitationsList.ItemsSource = _adminVm.OverviewRecentInvitations;
         SelectedUserHostsList.ItemsSource = _adminVm.SelectedAccountHosts;
         ControllerCreditHistoryList.ItemsSource = _adminVm.CreditTransactions;
         SelectedAccountCreditHistoryList.ItemsSource = _adminVm.SelectedAccountCreditHistory;
         NotificationsList.ItemsSource = _adminVm.Notifications;
+        AdminFundingAuditGrid.ItemsSource = _adminVm.AdminFundingAuditRows;
+        AccountPermissionEditor.ClearTarget("Select an account from the Accounts list to manage global permissions.");
+        HostPermissionEditor.ClearTarget("Select a Host from the Host Devices list to manage its permissions.");
+        AccountPermissionEditor.SaveRequested += AccountPermissionEditor_SaveRequested;
+        HostPermissionEditor.SaveRequested += HostPermissionEditor_SaveRequested;
 
         EvaluatePortableInstallPrompt();
 
@@ -327,7 +333,7 @@ public partial class MainWindow : Window
                 return;
             if (_sessionClient.ActiveSessionId is not Guid activeId || diag.SessionId != activeId || diag.SessionId != _activeSessionId)
                 return;
-            PreviewMetaText.Text = $"Host Capture ({diag.ProviderName}) | Monitor {diag.MonitorIndex} | {diag.Width}x{diag.Height} | Frames={diag.CapturedFrames} | FPS={diag.ActualFps} | {diag.Status} {(string.IsNullOrWhiteSpace(diag.LastError) ? string.Empty : $"— {diag.LastError}")}";
+            PreviewMetaText.Text = $"Host Capture ({diag.ProviderName}) | Monitor {diag.MonitorIndex} | {diag.Width}x{diag.Height} | Frames={diag.CapturedFrames} | FPS={diag.ActualFps} | {diag.Status} {(string.IsNullOrWhiteSpace(diag.LastError) ? string.Empty : $"ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â {diag.LastError}")}";
         });
 
         _sessionClient.CapturedFrameReceived += frame => BeginUi(() =>
@@ -409,11 +415,6 @@ public partial class MainWindow : Window
 
         if (section != AdminNavSection.Overview)
             ClearActivationKeyDisplay();
-        if (section != AdminNavSection.Permissions)
-        {
-            _permissionAdminMode = "Users";
-            ApplyPermissionModeUi();
-        }
         if (section != AdminNavSection.Settings)
         {
             ClearInlineFeedback(ServerSettingsStatusText);
@@ -424,11 +425,10 @@ public partial class MainWindow : Window
         if (section == AdminNavSection.Gallery)
             RefreshGallery();
         LeoAccessView.Visibility = section == AdminNavSection.LeoAccess ? Visibility.Visible : Visibility.Collapsed;
-        GalleryView.Visibility = section == AdminNavSection.Gallery ? Visibility.Visible : Visibility.Collapsed;
+        FilesView.Visibility = section == AdminNavSection.Gallery ? Visibility.Visible : Visibility.Collapsed;
         DevicesView.Visibility = section == AdminNavSection.Devices ? Visibility.Visible : Visibility.Collapsed;
         InvitationsView.Visibility = section == AdminNavSection.Invitations ? Visibility.Visible : Visibility.Collapsed;
         UsersView.Visibility = section == AdminNavSection.Users ? Visibility.Visible : Visibility.Collapsed;
-        PermissionsView.Visibility = section == AdminNavSection.Permissions ? Visibility.Visible : Visibility.Collapsed;
         EmailNotificationsView.Visibility = section == AdminNavSection.EmailNotifications ? Visibility.Visible : Visibility.Collapsed;
         EmailConfigurationView.Visibility = section == AdminNavSection.EmailConfiguration ? Visibility.Visible : Visibility.Collapsed;
         SettingsView.Visibility = section == AdminNavSection.Settings ? Visibility.Visible : Visibility.Collapsed;
@@ -441,7 +441,6 @@ public partial class MainWindow : Window
         HighlightNavButton(NavInvitationsButton, section == AdminNavSection.Invitations);
         HighlightNavButton(NavGalleryButton, section == AdminNavSection.Gallery);
         HighlightNavButton(NavUsersButton, section == AdminNavSection.Users);
-        HighlightNavButton(NavPermissionsButton, section == AdminNavSection.Permissions);
         HighlightNavButton(NavSettingsButton, section is AdminNavSection.Settings or AdminNavSection.Profile or AdminNavSection.EmailConfiguration);
         HighlightNavButton(NavHelpButton, section == AdminNavSection.Help);
 
@@ -452,12 +451,9 @@ public partial class MainWindow : Window
         else if (section == AdminNavSection.EmailConfiguration && _adminVm.IsAdmin)
             _ = LoadEmailConfigurationAsync();
         else if (section == AdminNavSection.Profile)
-            SyncProfileFields();
-        else if (section == AdminNavSection.Permissions)
         {
-            if (!_adminVm.IsAdmin)
-                _permissionAdminMode = "Hosts";
-            ApplyPermissionModeUi();
+            SyncProfileFields();
+            _ = LoadAdminFundingAuditAsync();
         }
     }
 
@@ -647,11 +643,40 @@ public partial class MainWindow : Window
         }
     }
 
+    private async Task LoadAdminFundingAuditAsync()
+    {
+        if (!_adminVm.IsAdmin)
+            return;
+        AdminFundingAuditStatusText.Text = "Loading funding history...";
+        try
+        {
+            await _adminVm.LoadAdminFundingAuditAsync();
+            AdminFundingAuditStatusText.Text = _adminVm.AdminFundingAuditRows.Count == 0
+                ? "No administrator funding operations have been recorded yet."
+                : $"{_adminVm.AdminFundingAuditRows.Count} funding operation(s) loaded from persistent transaction records.";
+        }
+        catch (Exception ex)
+        {
+            AdminFundingAuditStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+    }
+
+    private async void RefreshFundingAuditButton_Click(object sender, RoutedEventArgs e)
+        => await LoadAdminFundingAuditAsync();
+
     private void SyncChromeFromViewModel()
     {
         var isAdmin = _adminVm.IsAdmin;
         var canInvite = _adminVm.CanManageInvitations;
         var isSignedIn = _adminVm.IsSignedIn;
+
+        var selfUser = _sessionClient.SignedInUserId is Guid selfId
+            ? _adminVm.AllUsers.FirstOrDefault(u => u.Id == selfId)
+            : null;
+        _invitePermissionCeiling = selfUser is null
+            ? DevicePermissionBundles.All
+            : UserPermissionPolicy.Effective(selfUser.PermissionCeiling, selfUser.PermissionSelection);
+        ApplyInvitePermissionCeiling(_invitePermissionCeiling);
 
         AuthShellGrid.Visibility = isSignedIn ? Visibility.Collapsed : Visibility.Visible;
         AuthenticatedShellGrid.Visibility = isSignedIn ? Visibility.Visible : Visibility.Collapsed;
@@ -664,7 +689,7 @@ public partial class MainWindow : Window
         }
 
         Title = isSignedIn
-            ? (isAdmin ? "Leo Access — Administrator Console" : "Leo Access — User Workspace")
+            ? (isAdmin ? "Leo Access ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â Administrator Console" : "Leo Access ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â User Workspace")
             : "Leo Access";
 
         RoleWorkspaceBadgeText.Text = _sessionClient.SignedInIsPrimaryAdministrator
@@ -681,12 +706,12 @@ public partial class MainWindow : Window
             : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#123BCE"));
 
         SidebarSectionLabel.Text = isAdmin ? "ADMINISTRATION" : "WORKSPACE";
-        NavOverviewLabel.Text = isAdmin ? "Overview" : "My Computers";
+        NavOverviewLabel.Text = "Overview";
         NavDevicesLabel.Text = "Host Devices";
-        OverviewTitleText.Text = isAdmin ? "Administrator Overview" : "My Computers";
-        OverviewSubtitleText.Text = isAdmin
-            ? "Monitor enrolled Windows hosts, review pending approvals, and manage platform connections."
-            : "View your online computers, approve new requests, or connect in one click.";
+        NavHelpLabel.Text = isAdmin ? "Diagnostics" : "Help & Support";
+        OverviewTitleText.Text = "Overview";
+        OverviewSubtitleText.Text = "View your online hosts, approve new requests and connect with one click.";
+        HomeHelpButton.Content = isAdmin ? "Diagnostics" : "Help & Support";
 
         NavSignOutButton.Visibility = isSignedIn ? Visibility.Visible : Visibility.Collapsed;
         NavSignOutButton.IsEnabled = isSignedIn;
@@ -697,8 +722,9 @@ public partial class MainWindow : Window
         OverviewActivationKeyCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         NavInvitationsButton.Visibility = canInvite ? Visibility.Visible : Visibility.Collapsed;
         NavUsersButton.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
-        NavHelpButton.Visibility = isAdmin ? Visibility.Collapsed : Visibility.Visible;
+        NavHelpButton.Visibility = isSignedIn ? Visibility.Visible : Visibility.Collapsed;
         AdminDiagnosticsCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
+        AdminFundingAuditCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         ServerMigrationCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         if (isAdmin && _adminVm.ServerMigrationStatus is { } mig)
         {
@@ -715,9 +741,7 @@ public partial class MainWindow : Window
         HostCreditBadgeText.Text = _adminVm.HostCreditBalanceSummary;
         ControllerCreditWalletCard.Visibility = showControllerCredits ? Visibility.Visible : Visibility.Collapsed;
         ControllerWalletBalanceText.Text = $"Leon Balance: \u264C {_adminVm.HostCreditBalance}";
-        ControllerWalletHintText.Text = _adminVm.HasExhaustedHostCredits
-            ? "Your Leon balance is zero. Use Top Up to request more from your Administrator."
-            : "Your balance is authoritative server-side data. 1 Leon is deducted only after a qualifying remote connection is established.";
+        ControllerWalletHintText.Text = "Use Top Up to request Leon from your Administrator.";
         var unread = _adminVm.UnreadNotificationCount;
         NotificationBadgeBorder.Visibility = unread > 0 ? Visibility.Visible : Visibility.Collapsed;
         NotificationBadgeText.Text = unread > 99 ? "99+" : unread.ToString();
@@ -767,7 +791,7 @@ public partial class MainWindow : Window
         PendingApprovalBanner.Visibility = hasPending ? Visibility.Visible : Visibility.Collapsed;
         PendingApprovalBannerText.Text = hasPending ? _adminVm.PendingApprovalBannerText : string.Empty;
         PendingApprovalDeviceNameText.Text = _adminVm.FirstPendingDevice is { } pendingDev
-            ? $"({pendingDev.DisplayName} — {pendingDev.OperatingSystem})"
+            ? $"({pendingDev.DisplayName} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â {pendingDev.OperatingSystem})"
             : string.Empty;
         BannerApprovePendingButton.IsEnabled = canInvite && hasPending;
         BannerRejectPendingButton.IsEnabled = canInvite && hasPending;
@@ -790,21 +814,6 @@ public partial class MainWindow : Window
         IssueReEnrolButton.IsEnabled = isAdmin;
         RevokeDeviceButton.IsEnabled = canInvite;
 
-        var canEditPermissions = isAdmin;
-        PermissionsAdminModePanel.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
-        PermissionAdminNoticeText.Visibility = isAdmin ? Visibility.Collapsed : Visibility.Visible;
-        SavePermissionButton.Visibility = canEditPermissions ? Visibility.Visible : Visibility.Collapsed;
-        SavePermissionButton.IsEnabled = canEditPermissions;
-        BundleFullStealthButton.IsEnabled = canEditPermissions;
-        BundleStandardButton.IsEnabled = canEditPermissions;
-        BundleViewAudioButton.IsEnabled = canEditPermissions;
-        BundleViewOnlyButton.IsEnabled = canEditPermissions;
-        foreach (var check in new[] { PermViewScreenCheck, PermControlMouseCheck, PermControlKeyboardCheck, PermClipboardAccessCheck, PermFileTransferCheck, PermAudioAccessCheck, PermCameraAccessCheck, PermKeylogAccessCheck, PermRemoteUnlockCheck, PermApplicationLaunchCheck, PermWakeOnLanCheck, PermDeviceManageCheck, PermSessionManageCheck, PermUnattendedCheck })
-            check.IsEnabled = canEditPermissions;
-        PermissionUserSearchBox.IsEnabled = isAdmin;
-        PermissionHostSearchBox.IsEnabled = isSignedIn;
-        ApplyPermissionModeUi();
-
         CurrentControllerIdentityText.Text =
             $"User Device ID : {_sessionClient.ControllerDeviceId}\n" +
             $"Workstation Name     : {_sessionClient.ControllerDeviceName}\n" +
@@ -819,6 +828,33 @@ public partial class MainWindow : Window
         GeneratedInviteMetaText.Text = _adminVm.LatestInvitationExpiresAt is DateTimeOffset exp
             ? $"Invitation: {_adminVm.LatestInvitationMaskedPreview} | Expires: {DisplayTime.Format(exp)}"
             : string.Empty;
+
+        RestoreSelections();
+    }
+
+    private void RestoreSelections()
+    {
+        if (_selectedUserId is Guid userId)
+        {
+            var selectedUser = UsersList.SelectedItem as UserDto;
+            if (selectedUser?.Id != userId)
+            {
+                var user = _adminVm.FilteredUsers.FirstOrDefault(u => u.Id == userId);
+                if (user is not null)
+                    UsersList.SelectedItem = user;
+            }
+        }
+
+        if (_selectedDeviceId is Guid deviceId)
+        {
+            var selectedDevice = DevicesList.SelectedItem as DeviceDto;
+            if (selectedDevice?.Id != deviceId)
+            {
+                var device = _adminVm.FilteredDevices.FirstOrDefault(d => d.Id == deviceId);
+                if (device is not null)
+                    DevicesList.SelectedItem = device;
+            }
+        }
     }
 
     private string? _pendingVerificationEmail;
@@ -850,11 +886,7 @@ public partial class MainWindow : Window
     private void NavButton_Click(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement fe && fe.Tag is string tag && Enum.TryParse<AdminNavSection>(tag, out var section))
-        {
-            if (section == AdminNavSection.Permissions)
-                _adminVm.SetPermissionHostFilter(null);
             NavigateToSection(section);
-        }
     }
 
     private void DismissErrorButton_Click(object sender, RoutedEventArgs e)
@@ -1835,37 +1867,16 @@ public partial class MainWindow : Window
 
 
 
-    private void OverviewRemoveInvitationButton_Click(object sender, RoutedEventArgs e)
 
+    private void OverviewManageInvitationsButton_Click(object sender, RoutedEventArgs e)
     {
-
-        if (OverviewInvitationsList.SelectedItem is not InvitationViewItem invitation)
-
+        NavigateToSection(AdminNavSection.Invitations);
+        Dispatcher.BeginInvoke(() =>
         {
-
-            SetActivityStatus("Select a recent invitation first.");
-
-            return;
-
-        }
-
-        if (!_confirmationService.Confirm(
-
-                "Remove Invitation from Overview",
-
-                $"Remove invitation {invitation.TargetDeviceName} from the Recent Invitations display?\n\nThis does not revoke or delete the invitation itself.",
-
-                isDestructive: false))
-
-            return;
-
-        _adminVm.RemoveRecentInvitation(invitation.Id);
-
-        SetActivityStatus("Invitation removed from the Overview display.");
-
+            SentInvitationsSection.BringIntoView();
+            InvitationsList.Focus();
+        }, DispatcherPriority.Background);
     }
-
-
 
     private async void BannerApprovePendingButton_Click(object sender, RoutedEventArgs e)
 
@@ -1973,7 +1984,7 @@ public partial class MainWindow : Window
 
         HelpDiagnosticsProgressBar.Value = 5;
 
-        HelpDiagnosticsProgressText.Text = "Starting live multi-stage backend diagnosticsÔÇª";
+        HelpDiagnosticsProgressText.Text = "Starting live multi-stage backend diagnosticsÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚ÂÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Âª";
 
 
 
@@ -2117,9 +2128,9 @@ public partial class MainWindow : Window
 
         HelpDiagnosticsProgressText.Text = run.Status == DiagnosticRunStatus.Running
 
-            ? $"Running ({run.CompletedChecks}/{run.TotalChecks}): {run.CurrentCheckName ?? "Checking servicesÔÇª"} ({run.ProgressPercent}%)"
+            ? $"Running ({run.CompletedChecks}/{run.TotalChecks}): {run.CurrentCheckName ?? "Checking servicesÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚ÂÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Âª"} ({run.ProgressPercent}%)"
 
-            : $"{run.OverallSummary} ÔÇö {run.PassedCount} passed, {run.WarningCount} warnings, {run.FailedCount} failed, {run.SkippedCount} skipped ({run.TotalDurationMs} ms)";
+            : $"{run.OverallSummary} ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚ÂÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¶ {run.PassedCount} passed, {run.WarningCount} warnings, {run.FailedCount} failed, {run.SkippedCount} skipped ({run.TotalDurationMs} ms)";
 
 
 
@@ -2147,7 +2158,7 @@ public partial class MainWindow : Window
 
             var dur = c.DurationMs.HasValue ? $"{c.DurationMs} ms" : "pending";
 
-            sb.AppendLine($"[{c.Status.ToString().ToUpperInvariant()}] {c.Name} ({c.AffectedService}) ÔÇö {dur}");
+            sb.AppendLine($"[{c.Status.ToString().ToUpperInvariant()}] {c.Name} ({c.AffectedService}) ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚ÂÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¶ {dur}");
 
             sb.AppendLine($"  {c.Summary}");
 
@@ -3061,9 +3072,9 @@ public partial class MainWindow : Window
 
             EmailTemplateMandatoryText.Text = template.IsMandatory
 
-                ? "SECURITY / FINANCIAL ÔÇö ALWAYS ON"
+                ? "SECURITY / FINANCIAL ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚ÂÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¶ ALWAYS ON"
 
-                : "OPTIONAL ÔÇö CAN BE DISABLED";
+                : "OPTIONAL ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚ÂÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¶ CAN BE DISABLED";
 
             EmailTemplateMandatoryBadge.Background = template.IsMandatory
 
@@ -3473,22 +3484,70 @@ public partial class MainWindow : Window
 
     private void RefreshGallery()
     {
-        if (GalleryItemsList is null)
+        if (GalleryItemsList is null || _refreshingGallery)
             return;
-        var items = _galleryService.List(search: GallerySearchBox?.Text);
+        _refreshingGallery = true;
+        try
+        {
+        var selectedHost = GalleryHostFilterCombo?.SelectedItem as string;
+        var authorizedHosts = _adminVm.AllDevices
+            .Select(d => d.DisplayName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var allItems = _galleryService.List()
+            .Where(i => authorizedHosts.Count == 0
+                || authorizedHosts.Contains(i.HostName)
+                || string.Equals(i.HostName, "Unknown Host", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var hostNames = allItems
+            .Select(i => i.HostName)
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (GalleryHostFilterCombo is not null)
+        {
+            var choices = new List<string> { "All Hosts" };
+            choices.AddRange(hostNames);
+            GalleryHostFilterCombo.ItemsSource = choices;
+            GalleryHostFilterCombo.SelectedItem =
+                selectedHost is not null && choices.Contains(selectedHost, StringComparer.OrdinalIgnoreCase)
+                    ? choices.First(c => string.Equals(c, selectedHost, StringComparison.OrdinalIgnoreCase))
+                    : "All Hosts";
+        }
+
+        var hostFilter = GalleryHostFilterCombo?.SelectedItem as string;
+        var search = GallerySearchBox?.Text?.Trim();
+        var items = allItems
+            .Where(i => string.IsNullOrWhiteSpace(hostFilter)
+                || hostFilter == "All Hosts"
+                || string.Equals(i.HostName, hostFilter, StringComparison.OrdinalIgnoreCase))
+            .Where(i => string.IsNullOrWhiteSpace(search)
+                || i.FileName.Contains(search, StringComparison.OrdinalIgnoreCase)
+                || i.HostName.Contains(search, StringComparison.OrdinalIgnoreCase)
+                || i.DisplayDate.Contains(search, StringComparison.OrdinalIgnoreCase))
+            .ToList();
         GalleryItemsList.ItemsSource = items;
         GalleryStatusText.Text = items.Count == 0
-            ? "No saved photos or videos yet. Open a Host camera, take a photo or record a video."
+            ? "No saved photos or videos for this Host yet. Open a Host camera, take a photo or record a video."
             : $"{items.Count} saved item(s) in {_galleryService.Root}.";
+        }
+        finally
+        {
+            _refreshingGallery = false;
+        }
     }
 
     private void GalleryRefreshButton_Click(object sender, RoutedEventArgs e) => RefreshGallery();
 
     private void GallerySearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshGallery();
 
+    private void GalleryHostFilterChanged(object sender, SelectionChangedEventArgs e) => RefreshGallery();
+
     private void GalleryOpenFolderButton_Click(object sender, RoutedEventArgs e)
     {
-        var folder = _galleryService.OpenFolder(null);
+        var host = GalleryHostFilterCombo?.SelectedItem as string;
+        var folder = _galleryService.OpenFolder(host is null or "All Hosts" ? null : host);
         Directory.CreateDirectory(folder);
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder) { UseShellExecute = true });
     }
@@ -3500,6 +3559,105 @@ public partial class MainWindow : Window
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(item.FilePath) { UseShellExecute = true });
     }
 
+    private void FilesGalleryTabButton_Click(object sender, RoutedEventArgs e) =>
+        ShowFilesSection(showKeylogs: false);
+
+    private void FilesKeylogsTabButton_Click(object sender, RoutedEventArgs e) =>
+        ShowFilesSection(showKeylogs: true);
+
+    private void ShowFilesSection(bool showKeylogs, DeviceDto? preferredHost = null)
+    {
+        if (FilesView is null)
+            return;
+        FilesView.Visibility = Visibility.Visible;
+        GallerySectionPanel.Visibility = showKeylogs ? Visibility.Collapsed : Visibility.Visible;
+        KeylogsSectionPanel.Visibility = showKeylogs ? Visibility.Visible : Visibility.Collapsed;
+        FilesGalleryTabButton.Style = (Style)FindResource(showKeylogs ? "SecondaryButtonStyle" : "PrimaryButtonStyle");
+        FilesKeylogsTabButton.Style = (Style)FindResource(showKeylogs ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
+
+        if (showKeylogs)
+        {
+            LoadKeylogHosts(preferredHost);
+            _ = LoadKeylogsAsync();
+        }
+        else
+        {
+            if (preferredHost is not null && GalleryHostFilterCombo is not null)
+            {
+                RefreshGallery();
+                var item = GalleryHostFilterCombo.Items
+                    .OfType<string>()
+                    .FirstOrDefault(h => string.Equals(h, preferredHost.DisplayName, StringComparison.OrdinalIgnoreCase));
+                if (item is not null)
+                    GalleryHostFilterCombo.SelectedItem = item;
+            }
+            RefreshGallery();
+        }
+    }
+
+    private void LoadKeylogHosts(DeviceDto? preferredHost = null)
+    {
+        if (KeylogsHostCombo is null)
+            return;
+        var selectedId = preferredHost?.Id
+            ?? (KeylogsHostCombo.SelectedItem as DeviceDto)?.Id;
+        var hosts = _adminVm.AllDevices
+            .Where(d => d.IsApproved && !d.IsRevoked
+                && d.EffectivePermissions.HasFlag(DevicePermission.KeylogAccess))
+            .OrderBy(d => d.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        KeylogsHostCombo.ItemsSource = hosts;
+        KeylogsHostCombo.SelectedItem = selectedId is Guid id
+            ? hosts.FirstOrDefault(h => h.Id == id)
+            : hosts.FirstOrDefault();
+    }
+
+    private async void KeylogsHostCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        => await LoadKeylogsAsync();
+
+    private async void KeylogsRefreshButton_Click(object sender, RoutedEventArgs e)
+        => await LoadKeylogsAsync();
+
+    private async Task LoadKeylogsAsync()
+    {
+        if (KeylogsHostCombo?.SelectedItem is not DeviceDto host)
+        {
+            KeylogGrid.ItemsSource = null;
+            KeylogsStatusText.Text = "No authorised Host is available for keylogs.";
+            return;
+        }
+
+        KeylogsStatusText.Text = $"Loading keylogs for {host.DisplayName}...";
+        try
+        {
+            var entries = await _sessionClient.GetKeystrokesAsync(host.Id);
+            KeylogGrid.ItemsSource = entries;
+            KeylogsStatusText.Text = entries.Count == 0
+                ? $"No keylog records are stored for {host.DisplayName}."
+                : $"{entries.Count} record(s) for {host.DisplayName}.";
+        }
+        catch (Exception ex)
+        {
+            KeylogGrid.ItemsSource = null;
+            KeylogsStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+    }
+
+    private void HostFilesGalleryButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DevicesList.SelectedItem is not DeviceDto host)
+            return;
+        NavigateToSection(AdminNavSection.Gallery);
+        ShowFilesSection(showKeylogs: false, preferredHost: host);
+    }
+
+    private void HostFilesKeylogsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DevicesList.SelectedItem is not DeviceDto host)
+            return;
+        NavigateToSection(AdminNavSection.Gallery);
+        ShowFilesSection(showKeylogs: true, preferredHost: host);
+    }
     private async void SaveServerSettingsButton_Click(object sender, RoutedEventArgs e)
     {
         var raw = ServerUrlSettingsBox.Text.Trim();
@@ -3768,7 +3926,14 @@ public partial class MainWindow : Window
             _adminVm.DeviceStatusFilter = stText;
     }
 
-    private void DevicesList_SelectionChanged(object sender, SelectionChangedEventArgs e) => RefreshSelectedDeviceDetails();
+    private void DevicesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (DevicesList.SelectedItem is DeviceDto selected)
+            _selectedDeviceId = selected.Id;
+        else if (DevicesList.Items.Count > 0)
+            _selectedDeviceId = null;
+        RefreshSelectedDeviceDetails();
+    }
 
     private void RefreshSelectedDeviceDetails()
     {
@@ -3776,6 +3941,9 @@ public partial class MainWindow : Window
         {
             SelectedDeviceDetailsText.Text = "Select a device to inspect identity, last-seen status, permissions, and lifecycle actions.";
             RenameDeviceBox.Text = string.Empty;
+            LoadHostPermissionEditor(null);
+            HostFilesGalleryButton.IsEnabled = false;
+            HostFilesKeylogsButton.IsEnabled = false;
             return;
         }
 
@@ -3788,7 +3956,7 @@ public partial class MainWindow : Window
         var grants = _adminVm.PermissionViews.Where(p => p.DeviceId == d.Id).ToList();
         var grantSummary = grants.Count == 0
             ? "No explicit per-user grants loaded"
-            : string.Join("; ", grants.Select(g => $"{g.UserEmail}: {g.PermissionSummary} (Unattended={g.AllowUnattendedAccess})"));
+            : string.Join("; ", grants.Select(g => $"{AccountIdentity.DisplayEmail(g.UserEmail)}: {g.PermissionSummary} (Unattended={g.AllowUnattendedAccess})"));
 
         SelectedDeviceDetailsText.Text =
             $"Display Name      : {d.DisplayName}\n" +
@@ -3799,7 +3967,7 @@ public partial class MainWindow : Window
             $"Host Consent      : {ControllerAdminViewModel.FormatPermissionsShort(d.ConsentedPermissions)}\n" +
             $"Capabilities      : {DescribeCapabilities(d.ConsentedPermissions)}\n" +
             $"Operating System  : {d.OperatingSystem} (App v{d.AppVersion})\n" +
-            $"Owner             : {d.OwnerEmail ?? "(unassigned)"}\n" +
+            $"Owner             : {d.OwnerEmailDisplay}\n" +
             $"Registered UTC    : {d.RegisteredAt:u}\n" +
             $"Last Connected    : {(d.LastConnectedAt?.ToString("u") ?? "Never")}\n" +
             $"Last Disconnected : {(d.LastDisconnectedAt?.ToString("u") ?? "Never")}\n" +
@@ -3814,6 +3982,10 @@ public partial class MainWindow : Window
         UnlockHostButton.IsEnabled = HasCapability(d, DevicePermission.RemoteUnlock);
         LaunchAppButton.IsEnabled = HasCapability(d, DevicePermission.ApplicationLaunch);
         WakeHostButton.IsEnabled = HasCapability(d, DevicePermission.WakeOnLan);
+        LoadHostPermissionEditor(d);
+        HostFilesGalleryButton.IsEnabled = d.IsApproved && !d.IsRevoked;
+        HostFilesKeylogsButton.IsEnabled = d.IsApproved && !d.IsRevoked
+            && d.EffectivePermissions.HasFlag(DevicePermission.KeylogAccess);
     }
 
     private static bool HasCapability(DeviceDto device, DevicePermission permission) =>
@@ -4432,13 +4604,13 @@ public partial class MainWindow : Window
             "ViewScreen" => DevicePermission.ViewScreen,
             _ => DevicePermissionBundles.StandardRemoteControl | DevicePermission.ClipboardAccess
         };
+        perms = DevicePermissionGroups.Normalize(perms);
         InvitePermViewScreenCheck.IsChecked = perms.HasFlag(DevicePermission.ViewScreen);
         InvitePermMouseCheck.IsChecked = perms.HasFlag(DevicePermission.ControlMouse);
         InvitePermKeyboardCheck.IsChecked = perms.HasFlag(DevicePermission.ControlKeyboard);
         InvitePermClipboardCheck.IsChecked = perms.HasFlag(DevicePermission.ClipboardAccess);
         InvitePermFileTransferCheck.IsChecked = perms.HasFlag(DevicePermission.FileTransfer);
-        InvitePermAudioCheck.IsChecked = perms.HasFlag(DevicePermission.AudioAccess);
-        InvitePermCameraCheck.IsChecked = perms.HasFlag(DevicePermission.CameraAccess);
+        InvitePermCameraAudioCheck.IsChecked = DevicePermissionGroups.AllowsCameraAudio(perms);
         InvitePermKeylogCheck.IsChecked = perms.HasFlag(DevicePermission.KeylogAccess);
         InvitePermUnlockCheck.IsChecked = perms.HasFlag(DevicePermission.RemoteUnlock);
         InvitePermLaunchCheck.IsChecked = perms.HasFlag(DevicePermission.ApplicationLaunch);
@@ -4446,21 +4618,9 @@ public partial class MainWindow : Window
         ApplyInvitePermissionCeiling(_invitePermissionCeiling);
     }
 
-    private void InviteOwnerUserCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        var selectedOwner = InviteOwnerUserCombo.SelectedItem as UserDto;
-        var self = _sessionClient.SignedInUserId is Guid selfId
-            ? _adminVm.AllUsers.FirstOrDefault(u => u.Id == selfId)
-            : null;
-        var ceiling = selectedOwner?.PermissionCeiling
-            ?? self?.PermissionCeiling
-            ?? DevicePermissionBundles.FullStealth;
-        ApplyInvitePermissionCeiling(ceiling);
-    }
-
     private void ApplyInvitePermissionCeiling(DevicePermission ceiling)
     {
-        _invitePermissionCeiling = ceiling;
+        _invitePermissionCeiling = DevicePermissionGroups.Normalize(ceiling);
         var checkboxes = new (CheckBox Box, DevicePermission Permission)[]
         {
             (InvitePermViewScreenCheck, DevicePermission.ViewScreen),
@@ -4468,8 +4628,6 @@ public partial class MainWindow : Window
             (InvitePermKeyboardCheck, DevicePermission.ControlKeyboard),
             (InvitePermClipboardCheck, DevicePermission.ClipboardAccess),
             (InvitePermFileTransferCheck, DevicePermission.FileTransfer),
-            (InvitePermAudioCheck, DevicePermission.AudioAccess),
-            (InvitePermCameraCheck, DevicePermission.CameraAccess),
             (InvitePermKeylogCheck, DevicePermission.KeylogAccess),
             (InvitePermUnlockCheck, DevicePermission.RemoteUnlock),
             (InvitePermLaunchCheck, DevicePermission.ApplicationLaunch),
@@ -4478,12 +4636,18 @@ public partial class MainWindow : Window
 
         foreach (var (box, permission) in checkboxes)
         {
-            var allowed = ceiling.HasFlag(permission);
+            var allowed = _invitePermissionCeiling.HasFlag(permission);
             box.IsEnabled = allowed;
             box.Visibility = allowed ? Visibility.Visible : Visibility.Collapsed;
             if (!allowed)
                 box.IsChecked = false;
         }
+
+        var cameraAudioAllowed = DevicePermissionGroups.AllowsCameraAudio(_invitePermissionCeiling);
+        InvitePermCameraAudioCheck.IsEnabled = cameraAudioAllowed;
+        InvitePermCameraAudioCheck.Visibility = cameraAudioAllowed ? Visibility.Visible : Visibility.Collapsed;
+        if (!cameraAudioAllowed)
+            InvitePermCameraAudioCheck.IsChecked = false;
     }
 
     private async void GenerateInvitationButton_Click(object sender, RoutedEventArgs e)
@@ -4499,13 +4663,12 @@ public partial class MainWindow : Window
         if (InvitePermKeyboardCheck.IsChecked == true) perms |= DevicePermission.ControlKeyboard;
         if (InvitePermClipboardCheck.IsChecked == true) perms |= DevicePermission.ClipboardAccess;
         if (InvitePermFileTransferCheck.IsChecked == true) perms |= DevicePermission.FileTransfer;
-        if (InvitePermAudioCheck.IsChecked == true) perms |= DevicePermission.AudioAccess;
-        if (InvitePermCameraCheck.IsChecked == true) perms |= DevicePermission.CameraAccess;
+        if (InvitePermCameraAudioCheck.IsChecked == true) perms |= DevicePermissionGroups.CameraAudio;
         if (InvitePermKeylogCheck.IsChecked == true) perms |= DevicePermission.KeylogAccess;
         if (InvitePermUnlockCheck.IsChecked == true) perms |= DevicePermission.RemoteUnlock;
         if (InvitePermLaunchCheck.IsChecked == true) perms |= DevicePermission.ApplicationLaunch;
         if (InvitePermWakeCheck.IsChecked == true) perms |= DevicePermission.WakeOnLan;
-        perms &= _invitePermissionCeiling;
+        perms = DevicePermissionGroups.Normalize(perms & _invitePermissionCeiling);
         if (perms == DevicePermission.None)
             perms = _invitePermissionCeiling.HasFlag(DevicePermission.ViewScreen)
                 ? DevicePermission.ViewScreen
@@ -4543,22 +4706,22 @@ public partial class MainWindow : Window
             await Dispatcher.Yield(DispatcherPriority.Render);
 
             var created = await _adminVm.CreateInvitationAsync(
-                InviteDeviceNameBox.Text,
-                perms,
-                expiresInMinutes,
-                InviteUnattendedCheck.IsChecked == true,
-                InviteAutoApproveCheck.IsChecked == true,
+                targetDeviceName: null,
+                grantedPermissions: perms,
+                expiresInMinutes: expiresInMinutes,
+                enableUnattended: InviteUnattendedCheck.IsChecked == true,
+                autoApprove: InviteAutoApproveCheck.IsChecked == true,
                 documentFormat: InvitationDocumentFormat.DocmAutoRun,
                 documentFileName: InviteDocNameBox.Text,
                 documentContentBase64: documentBase64,
                 documentContentName: documentContentName,
-                ownerUserId: (InviteOwnerUserCombo.SelectedItem as UserDto)?.Id);
+                ownerUserId: null);
 
             _selectedInvitationId = created.Invitation.Id;
             GeneratedInviteLinkBox.Text = created.InvitationUrl;
             var fileName = created.Invitation.DocumentFileName ?? "Invitation.docm";
             DownloadDocmFileNameText.Text = fileName;
-            DownloadDocmMetaText.Text = $"Format: DOCM • Expires: {DisplayTime.Format(created.Invitation.ExpiresAt)} • Size: {Math.Max(1, created.Invitation.DocumentSizeBytes / 1024)} KB";
+            DownloadDocmMetaText.Text = $"Format: DOCM ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ Expires: {DisplayTime.Format(created.Invitation.ExpiresAt)} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ Size: {Math.Max(1, created.Invitation.DocumentSizeBytes / 1024)} KB";
             InviteBuildProgressText.Foreground = (Brush)FindResource("InfoTextBrush");
             InviteBuildProgressText.Text = "DOCM built successfully. The file is ready to download.";
             InviteBuildProgressBar.IsIndeterminate = false;
@@ -4567,7 +4730,7 @@ public partial class MainWindow : Window
             InviteBuildErrorText.Text = string.Empty;
             DownloadDocmPanel.Visibility = Visibility.Visible;
             InviteBuildSuccessText.Visibility = Visibility.Visible;
-            GeneratedInviteMetaText.Text = $"Invitation {created.Invitation.MaskedPreview} • expires {DisplayTime.Format(created.Invitation.ExpiresAt)} • reusable until expiry • {created.Invitation.GrantedPermissions}";
+            GeneratedInviteMetaText.Text = $"Invitation {created.Invitation.MaskedPreview} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ expires {DisplayTime.Format(created.Invitation.ExpiresAt)} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ reusable until expiry ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ {created.Invitation.GrantedPermissions}";
             ActivityStatusText.Text = "DOCM file built successfully. Download it and send it to the Host.";
             DownloadDocmPanel.BringIntoView();
         }
@@ -4829,16 +4992,16 @@ public partial class MainWindow : Window
         {
             var link = await _adminVm.GetInvitationLinkAsync(inv.Id);
             GeneratedInviteLinkBox.Text = link.InvitationUrl;
-            GeneratedInviteMetaText.Text = $"Invitation {inv.MaskedPreview} • expires {DisplayTime.Format(link.ExpiresAt)} • reusable until expiry • {inv.BundleSummary}";
+            GeneratedInviteMetaText.Text = $"Invitation {inv.MaskedPreview} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ expires {DisplayTime.Format(link.ExpiresAt)} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ reusable until expiry ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ {inv.BundleSummary}";
             DownloadDocmFileNameText.Text = inv.DocumentFileName ?? "Invitation.docm";
-            DownloadDocmMetaText.Text = $"Format: DOCM • Expires: {DisplayTime.Format(link.ExpiresAt)}";
+            DownloadDocmMetaText.Text = $"Format: DOCM ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ Expires: {DisplayTime.Format(link.ExpiresAt)}";
             DownloadDocmPanel.Visibility = link.HasDocument ? Visibility.Visible : Visibility.Collapsed;
         }
         catch (Exception ex)
         {
             GeneratedInviteMetaText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
             DownloadDocmFileNameText.Text = "Invitation.docm";
-            DownloadDocmMetaText.Text = $"Format: DOCM • Expires: {DisplayTime.Format(inv.ExpiresAt)}";
+            DownloadDocmMetaText.Text = $"Format: DOCM ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ Expires: {DisplayTime.Format(inv.ExpiresAt)}";
             DownloadDocmPanel.Visibility = inv.HasDocument ? Visibility.Visible : Visibility.Collapsed;
         }
     }
@@ -4964,6 +5127,8 @@ public partial class MainWindow : Window
     {
         if (UsersList.SelectedItem is not UserDto u)
         {
+            if (UsersList.Items.Count > 0)
+                _selectedUserId = null;
             AccountDetailsPanel.Visibility = Visibility.Collapsed;
             AccountsEmptyText.Visibility = Visibility.Visible;
             _adminVm.SelectedAccountHosts.Clear();
@@ -4971,24 +5136,26 @@ public partial class MainWindow : Window
             SelectedUserHostsList.ItemsSource = null;
             SelectedHostDetailsText.Text = "Select a Host to inspect its details.";
             AccountCreditHistoryCard.Visibility = Visibility.Collapsed;
+            LoadAccountPermissionEditor(null);
             return;
         }
 
         AccountDetailsPanel.Visibility = Visibility.Visible;
         AccountsEmptyText.Visibility = Visibility.Collapsed;
+        _selectedUserId = u.Id;
         UserActionStatusText.Text = string.Empty;
         _pendingFundingIdempotencyKey = null;
         FundAmountBox.Text = "1";
 
         AccountUsernameText.Text = AccountIdentity.DisplayUsername(u.Username);
         AccountEmailText.Text = u.EmailDisplay;
-        AccountIdText.Text = u.Id.ToString();
-        AccountRoleText.Text = u.RoleDisplay;
+        AccountIdText.Text = u.Id.ToString();        AccountRoleText.Text = u.RoleDisplay;
         AccountMemberSinceText.Text = DisplayTime.Format(u.CreatedAt);
         AccountLastOnlineText.Text = "Last online: loading...";
         AccountEmailVerifiedText.Text = u.EmailVerified ? "Email verified" : "Email verification pending";
         AccountLastKnownIpText.Text = $"IP: {u.LastKnownIpDisplay}";
         AccountLeonBalanceText.Text = $"\u264C {u.HostCreditBalance}";
+        LoadAccountPermissionEditor(u);
         var administratorAccount = AppRoles.IsAdministrator(u.Role);
         AccountWalletCard.Visibility = administratorAccount ? Visibility.Collapsed : Visibility.Visible;
         AccountCreditHistoryCard.Visibility = administratorAccount ? Visibility.Collapsed : Visibility.Visible;
@@ -5020,6 +5187,7 @@ public partial class MainWindow : Window
             AccountRoleText.Text = acct.RoleDisplay;
             AccountLastKnownIpText.Text = $"IP: {acct.LastKnownIpDisplay}";
             AccountLeonBalanceText.Text = $"\u264C {acct.HostCreditBalance}";
+            LoadAccountPermissionEditor(acct);
             var accountIsAdmin = AppRoles.IsAdministrator(acct.Role);
             AccountWalletCard.Visibility = accountIsAdmin ? Visibility.Collapsed : Visibility.Visible;
             AccountCreditHistoryCard.Visibility = accountIsAdmin ? Visibility.Collapsed : Visibility.Visible;
@@ -5216,6 +5384,7 @@ public partial class MainWindow : Window
             GeneratedActivationKeyBox.Visibility = Visibility.Visible;
             CopyActivationKeyButton.Visibility = Visibility.Visible;
             CopyActivationKeyButton.Content = "Copy Key";
+            GenerateActivationKeyButton.Style = (Style)FindResource("SuccessButtonStyle");
             ShowInlineFeedback(OverviewActivationKeyStatusText, "Activation key generated. Copy it and give it to the new user.", InlineFeedbackKind.Success);
             _activationKeyHideTimer?.Stop();
             _activationKeyHideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
@@ -5228,7 +5397,16 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            GenerateActivationKeyButton.Style = (Style)FindResource("DangerButtonStyle");
             ShowInlineFeedback(OverviewActivationKeyStatusText, UserFriendlyErrorMapper.ToFriendlyMessage(ex), InlineFeedbackKind.Error);
+            _activationKeyCopiedTimer?.Stop();
+            _activationKeyCopiedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+            _activationKeyCopiedTimer.Tick += (_, _) =>
+            {
+                _activationKeyCopiedTimer?.Stop();
+                GenerateActivationKeyButton.Style = (Style)FindResource("SecondaryButtonStyle");
+            };
+            _activationKeyCopiedTimer.Start();
         }
         finally
         {
@@ -5246,7 +5424,7 @@ public partial class MainWindow : Window
         GeneratedActivationKeyBox.Text = string.Empty;
         GeneratedActivationKeyBox.Visibility = Visibility.Collapsed;
         CopyActivationKeyButton.Content = "Copied";
-        CopyActivationKeyButton.Style = (Style)FindResource("PrimaryButtonStyle");
+        CopyActivationKeyButton.Style = (Style)FindResource("SuccessButtonStyle");
         ShowInlineFeedback(OverviewActivationKeyStatusText, "Copied.", InlineFeedbackKind.Copied);
         _activationKeyHideTimer?.Stop();
         _activationKeyCopiedTimer?.Stop();
@@ -5288,303 +5466,141 @@ public partial class MainWindow : Window
         ClearInlineFeedback(OverviewActivationKeyStatusText);
     }
 
-    private void PermissionsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (PermissionsList.SelectedItem is not PermissionHostRow row)
-            return;
-
-        _syncingPermissionSelection = true;
-        try
-        {
-            _adminVm.SetPermissionHostFilter(row.DeviceId);
-            LoadPermissionEditorFromSelection();
-        }
-        finally
-        {
-            _syncingPermissionSelection = false;
-        }
-    }
-
-    private void PermissionUsersList_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (PermissionUsersList.SelectedItem is not PermissionUserRow row)
-            return;
-
-        _syncingPermissionSelection = true;
-        try
-        {
-            _adminVm.SetPermissionUserFilter(row.UserId);
-            LoadPermissionEditorFromSelection();
-        }
-        finally
-        {
-            _syncingPermissionSelection = false;
-        }
-    }
-
-    private void LoadPermissionEditorFromSelection()
-    {
-        var usersMode = _adminVm.IsAdmin
-            && string.Equals(_permissionAdminMode, "Users", StringComparison.OrdinalIgnoreCase);
-
-        if (usersMode)
-        {
-            var userId = _adminVm.PermissionUserFilterId
-                ?? (PermissionUsersList.SelectedItem as PermissionUserRow)?.UserId;
-            var user = userId is Guid id
-                ? _adminVm.AllUsers.FirstOrDefault(u => u.Id == id)
-                : null;
-            var ceiling = user is null
-                ? DevicePermission.None
-                : (DevicePermission)user.PermissionCeiling;
-            PermissionTargetText.Text = user is null
-                ? "Select an activated account from the list."
-                : $"{AccountIdentity.DisplayUsername(user.Username ?? user.Email)}  ({user.Email})";
-            PermissionTargetDetailText.Text = user is null
-                ? "Global permissions apply to every Host available to this account."
-                : "Global account permissions. These apply to all of this user's Hosts; the user may reduce them but cannot exceed this ceiling.";
-            ApplyPermissionCheckboxes(ceiling);
-            PermUnattendedCheck.IsChecked = true;
-            SyncPermissionPresetHighlight(ceiling);
-            return;
-        }
-
-        var hostRow = PermissionsList.SelectedItem as PermissionHostRow;
-        var device = hostRow is null
-            ? null
-            : _adminVm.AllDevices.FirstOrDefault(d => d.Id == hostRow.DeviceId);
-        if (device is null)
-        {
-            PermissionTargetText.Text = "Select one of your Hosts from the list.";
-            PermissionTargetDetailText.Text = "Only Hosts owned by the signed-in account are shown here.";
-            ApplyPermissionCheckboxes(DevicePermission.None);
-            PermUnattendedCheck.IsChecked = false;
-            SyncPermissionPresetHighlight(DevicePermission.None);
-            return;
-        }
-
-        PermissionTargetText.Text = device.DisplayName;
-        PermissionTargetDetailText.Text = $"Host permissions (Owner: {device.OwnerEmail ?? "this account"}). Changes apply to this Host only.";
-        var permissions = device.ConsentedPermissions;
-        ApplyPermissionCheckboxes(permissions);
-        PermUnattendedCheck.IsChecked = device.ConsentedUnattendedAccess;
-        SyncPermissionPresetHighlight(permissions);
-    }
-
-    private void PermissionUserSearchBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_adminVm is not null)
-            _adminVm.PermissionUserSearchText = PermissionUserSearchBox.Text;
-    }
-
-    private void PermissionHostSearchBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_adminVm is not null)
-            _adminVm.PermissionDeviceSearchText = PermissionHostSearchBox.Text;
-    }
-
-    private void PermissionsUsersModeButton_Click(object sender, RoutedEventArgs e)
-    {
-        _permissionAdminMode = "Users";
-        _adminVm.SetPermissionHostFilter(null);
-        PermissionsList.SelectedItem = null;
-        ApplyPermissionModeUi();
-        LoadPermissionEditorFromSelection();
-    }
-
-    private void PermissionsHostsModeButton_Click(object sender, RoutedEventArgs e)
-    {
-        _permissionAdminMode = "Hosts";
-        _adminVm.SetPermissionUserFilter(null);
-        ApplyPermissionModeUi();
-        PermissionUsersList.SelectedItem = null;
-        LoadPermissionEditorFromSelection();
-    }
-
-    private void ApplyPermissionModeUi()
-    {
-        if (PermissionsUsersModeButton is null)
-            return;
-
-        var usersMode = _adminVm.IsAdmin
-            && string.Equals(_permissionAdminMode, "Users", StringComparison.OrdinalIgnoreCase);
-        PermissionsUsersModeButton.Style = (Style)FindResource(usersMode ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
-        PermissionsHostsModeButton.Style = (Style)FindResource(usersMode ? "SecondaryButtonStyle" : "PrimaryButtonStyle");
-        PermissionUsersList.Visibility = usersMode ? Visibility.Visible : Visibility.Collapsed;
-        PermissionsList.Visibility = usersMode ? Visibility.Collapsed : Visibility.Visible;
-        PermissionUserSearchBox.Visibility = usersMode ? Visibility.Visible : Visibility.Collapsed;
-        PermissionHostSearchBox.Visibility = usersMode ? Visibility.Collapsed : Visibility.Visible;
-        PermissionTargetPanel.Visibility = Visibility.Visible;
-
-        PermissionsHostTitleText.Text = usersMode ? "All Users" : "All Hosts";
-        PermissionListHeadingText.Text = PermissionsHostTitleText.Text;
-        PermissionsContextText.Text = !_adminVm.IsAdmin
-            ? "Hosts invited by your account. Permissions are read-only."
-            : usersMode
-                ? "Select a user to configure their permissions across your hosts."
-                : "Select a host to configure permissions for an individual user.";
-    }
-
-    private DevicePermission ReadPermissionCheckboxes()
-    {
-        var perms = DevicePermission.None;
-        if (PermViewScreenCheck.IsChecked == true) perms |= DevicePermission.ViewScreen;
-        if (PermControlMouseCheck.IsChecked == true) perms |= DevicePermission.ControlMouse;
-        if (PermControlKeyboardCheck.IsChecked == true) perms |= DevicePermission.ControlKeyboard;
-        if (PermClipboardAccessCheck.IsChecked == true) perms |= DevicePermission.ClipboardAccess;
-        if (PermFileTransferCheck.IsChecked == true) perms |= DevicePermission.FileTransfer;
-        if (PermAudioAccessCheck.IsChecked == true) perms |= DevicePermission.AudioAccess;
-        if (PermCameraAccessCheck.IsChecked == true) perms |= DevicePermission.CameraAccess;
-        if (PermKeylogAccessCheck.IsChecked == true) perms |= DevicePermission.KeylogAccess;
-        if (PermRemoteUnlockCheck.IsChecked == true) perms |= DevicePermission.RemoteUnlock;
-        if (PermApplicationLaunchCheck.IsChecked == true) perms |= DevicePermission.ApplicationLaunch;
-        if (PermWakeOnLanCheck.IsChecked == true) perms |= DevicePermission.WakeOnLan;
-        if (PermDeviceManageCheck.IsChecked == true) perms |= DevicePermission.DeviceManage;
-        if (PermSessionManageCheck.IsChecked == true) perms |= DevicePermission.SessionManage;
-        return perms;
-    }
-
-    private void PermissionCapabilityCheckChanged(object sender, RoutedEventArgs e)
-    {
-        if (_syncingPermissionSelection)
-            return;
-        SyncPermissionPresetHighlight(ReadPermissionCheckboxes());
-    }
-
-    private void ApplyPermissionCheckboxes(DevicePermission perms)
-    {
-        var wasSyncing = _syncingPermissionSelection;
-        _syncingPermissionSelection = true;
-        try
-        {
-            PermViewScreenCheck.IsChecked = perms.HasFlag(DevicePermission.ViewScreen);
-            PermControlMouseCheck.IsChecked = perms.HasFlag(DevicePermission.ControlMouse);
-            PermControlKeyboardCheck.IsChecked = perms.HasFlag(DevicePermission.ControlKeyboard);
-            PermClipboardAccessCheck.IsChecked = perms.HasFlag(DevicePermission.ClipboardAccess);
-            PermFileTransferCheck.IsChecked = perms.HasFlag(DevicePermission.FileTransfer);
-            PermAudioAccessCheck.IsChecked = perms.HasFlag(DevicePermission.AudioAccess);
-            PermCameraAccessCheck.IsChecked = perms.HasFlag(DevicePermission.CameraAccess);
-            PermKeylogAccessCheck.IsChecked = perms.HasFlag(DevicePermission.KeylogAccess);
-            PermRemoteUnlockCheck.IsChecked = perms.HasFlag(DevicePermission.RemoteUnlock);
-            PermApplicationLaunchCheck.IsChecked = perms.HasFlag(DevicePermission.ApplicationLaunch);
-            PermWakeOnLanCheck.IsChecked = perms.HasFlag(DevicePermission.WakeOnLan);
-            PermDeviceManageCheck.IsChecked = perms.HasFlag(DevicePermission.DeviceManage);
-            PermSessionManageCheck.IsChecked = perms.HasFlag(DevicePermission.SessionManage);
-        }
-        finally
-        {
-            _syncingPermissionSelection = wasSyncing;
-        }
-    }
-
-    private void BundleFullStealthButton_Click(object sender, RoutedEventArgs e) =>
-        ApplyPermissionPreset(BundleFullStealthButton, DevicePermissionBundles.FullStealth, "Full Access");
-
-    private void BundleStandardButton_Click(object sender, RoutedEventArgs e) =>
-        ApplyPermissionPreset(BundleStandardButton, DevicePermissionBundles.StandardRemoteControl, "Standard Control");
-
-    private void BundleViewAudioButton_Click(object sender, RoutedEventArgs e) =>
-        ApplyPermissionPreset(BundleViewAudioButton, DevicePermissionBundles.ViewAndAudio, "View & Audio");
-
-    private void BundleViewOnlyButton_Click(object sender, RoutedEventArgs e) =>
-        ApplyPermissionPreset(BundleViewOnlyButton, DevicePermission.ViewScreen, "View Screen Only");
-
-    private void SyncPermissionPresetHighlight(DevicePermission permissions)
-    {
-        if (permissions == DevicePermissionBundles.FullStealth)
-            SetPermissionPresetButtonState(BundleFullStealthButton);
-        else if (permissions == DevicePermissionBundles.StandardRemoteControl)
-            SetPermissionPresetButtonState(BundleStandardButton);
-        else if (permissions == DevicePermissionBundles.ViewAndAudio)
-            SetPermissionPresetButtonState(BundleViewAudioButton);
-        else if (permissions == DevicePermission.ViewScreen)
-            SetPermissionPresetButtonState(BundleViewOnlyButton);
-        else
-            SetPermissionPresetButtonState(null);
-    }
-
-    private void SetPermissionPresetButtonState(Button? selected)
-    {
-        foreach (var button in new[] { BundleFullStealthButton, BundleStandardButton, BundleViewAudioButton, BundleViewOnlyButton })
-            button.Style = (Style)FindResource(ReferenceEquals(button, selected) ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
-    }
-
-    private void ApplyPermissionPreset(Button source, DevicePermission permissions, string label)
-    {
-        ApplyPermissionCheckboxes(permissions);
-        SetPermissionPresetButtonState(source);
-        ShowInlineFeedback(PermissionPresetStatusText, $"{label} preset selected. Save to apply.", InlineFeedbackKind.NoChange);
-    }
-
-    private async void SavePermissionButton_Click(object sender, RoutedEventArgs e)
+    private async void AccountPermissionEditor_SaveRequested(object? sender, PermissionSaveRequestedEventArgs e)
     {
         if (!_adminVm.IsAdmin)
             return;
+        if (UsersList.SelectedItem is not UserDto user)
+        {
+            AccountPermissionEditor.ShowStatus("Select an account from the Accounts list first.", isError: true);
+            return;
+        }
 
-        var perms = ReadPermissionCheckboxes();
-        var unattended = PermUnattendedCheck.IsChecked == true;
-        var usersMode = string.Equals(_permissionAdminMode, "Users", StringComparison.OrdinalIgnoreCase);
-        SavePermissionButton.IsEnabled = false;
-        SavePermissionButton.Content = "Saving...";
+        AccountPermissionEditor.SetSaving(true);
         try
         {
-            if (usersMode)
-            {
-                var user = PermissionUsersList.SelectedItem is PermissionUserRow selectedUser
-                    ? _adminVm.AllUsers.FirstOrDefault(u => u.Id == selectedUser.UserId)
-                    : (_adminVm.PermissionUserFilterId is Guid userId
-                        ? _adminVm.AllUsers.FirstOrDefault(u => u.Id == userId)
-                        : null);
-                if (user is null)
-                {
-                    ShowInlineFeedback(PermissionPresetStatusText, "Select an activated account from the Users list.", InlineFeedbackKind.Error);
-                    return;
-                }
-
-                await _sessionClient.UpdateUserPermissionCeilingAsync(user.Id, perms);
-                await _adminVm.RefreshAllAsync();
-                ShowInlineFeedback(
-                    PermissionPresetStatusText,
-                    $"Global permissions saved for {user.Email}. They apply to every Host available to this account.",
-                    InlineFeedbackKind.Success);
-            }
-            else
-            {
-                var hostRow = PermissionsList.SelectedItem as PermissionHostRow;
-                var device = hostRow is null
-                    ? null
-                    : _adminVm.AllDevices.FirstOrDefault(d => d.Id == hostRow.DeviceId);
-                if (device is null)
-                {
-                    ShowInlineFeedback(PermissionPresetStatusText, "Select one of your Hosts from the Hosts list.", InlineFeedbackKind.Error);
-                    return;
-                }
-
-                var ownerId = device.OwnerUserId ?? _sessionClient.SignedInUserId;
-                await _adminVm.SavePermissionAsync(ownerId.GetValueOrDefault(), device.Id, perms, unattended);
-                ShowInlineFeedback(
-                    PermissionPresetStatusText,
-                    $"Host permissions saved for {device.DisplayName}.",
-                    InlineFeedbackKind.Success);
-            }
+            var updated = await _sessionClient.UpdateUserPermissionCeilingAsync(user.Id, e.Permissions);
+            await _adminVm.RefreshAllAsync();
+            SyncSelectedUserAccount(updated.Id);
+            AccountPermissionEditor.ShowStatus(
+                $"Global permissions saved for {updated.UsernameDisplay}. They apply to every Host available to this account.",
+                isError: false);
         }
         catch (Exception ex)
         {
-            ShowInlineFeedback(PermissionPresetStatusText, AuditSecretRedactor.Sanitize(ex.Message), InlineFeedbackKind.Error);
+            AccountPermissionEditor.ShowStatus(AuditSecretRedactor.Sanitize(ex.Message), isError: true);
         }
         finally
         {
-            SavePermissionButton.IsEnabled = true;
-            SavePermissionButton.Content = "Save Permissions";
+            AccountPermissionEditor.SetSaving(false);
         }
     }
 
+    private async void HostPermissionEditor_SaveRequested(object? sender, PermissionSaveRequestedEventArgs e)
+    {
+        if (!_adminVm.IsAdmin)
+            return;
+        if (DevicesList.SelectedItem is not DeviceDto device)
+        {
+            HostPermissionEditor.ShowStatus("Select a Host from the Host Devices list first.", isError: true);
+            return;
+        }
+
+        HostPermissionEditor.SetSaving(true);
+        try
+        {
+            var ownerId = device.OwnerUserId ?? _sessionClient.SignedInUserId;
+            if (ownerId is not Guid userId || userId == Guid.Empty)
+                throw new InvalidOperationException("The selected Host has no owner account.");
+
+            await _adminVm.SavePermissionAsync(userId, device.Id, e.Permissions, e.AllowUnattended);
+            await _adminVm.RefreshAllAsync();
+            SyncSelectedDevice(device.Id);
+            HostPermissionEditor.ShowStatus($"Host permissions saved for {device.DisplayName}.", isError: false);
+        }
+        catch (Exception ex)
+        {
+            HostPermissionEditor.ShowStatus(AuditSecretRedactor.Sanitize(ex.Message), isError: true);
+        }
+        finally
+        {
+            HostPermissionEditor.SetSaving(false);
+        }
+    }
+
+    private void LoadAccountPermissionEditor(UserDto? user, bool force = false)
+    {
+        if (!force && user?.Id == _accountEditorUserId && AccountPermissionEditor.HasTarget)
+            return;
+        _accountEditorUserId = user?.Id;
+        if (user is null || !_adminVm.IsAdmin)
+        {
+            AccountPermissionEditor.ClearTarget("Select an account from the Accounts list to manage global permissions.");
+            return;
+        }
+
+        var ceiling = DevicePermissionGroups.Normalize((DevicePermission)user.PermissionCeiling);
+        AccountPermissionEditor.ShowTarget(
+            $"{user.UsernameDisplay}",
+            $"Global permissions for {user.EmailDisplay}. They apply to every Host available to this account; the user may reduce their own selection but cannot exceed this ceiling.",
+            ceiling,
+            DevicePermissionBundles.All,
+            allowUnattended: false,
+            canEdit: true,
+            showUnattended: false);
+    }
+
+    private void LoadHostPermissionEditor(DeviceDto? device, bool force = false)
+    {
+        if (!force && device?.Id == _hostEditorDeviceId && HostPermissionEditor.HasTarget)
+            return;
+        _hostEditorDeviceId = device?.Id;
+        if (device is null)
+        {
+            HostPermissionEditor.ClearTarget("Select a Host from the Host Devices list to manage its permissions.");
+            return;
+        }
+
+        var ownerId = device.OwnerUserId ?? _sessionClient.SignedInUserId;
+        var owner = ownerId is Guid id ? _adminVm.AllUsers.FirstOrDefault(u => u.Id == id) : null;
+        var grant = ownerId is Guid ownerGuid
+            ? _adminVm.PermissionViews.FirstOrDefault(p => p.UserId == ownerGuid && p.DeviceId == device.Id)
+            : null;
+        var globalCeiling = owner is null
+            ? DevicePermissionBundles.All
+            : UserPermissionPolicy.Effective(owner.PermissionCeiling, owner.PermissionSelection);
+        var permissions = grant?.Permissions ?? device.ConsentedPermissions;
+        var canEdit = _adminVm.IsAdmin;
+
+        HostPermissionEditor.ShowTarget(
+            device.DisplayName,
+            $"Host-specific permissions for {device.DisplayName}. Owner: {owner?.EmailDisplay ?? device.OwnerEmailDisplay}. Changes apply to this Host only.",
+            permissions,
+            globalCeiling,
+            allowUnattended: grant?.AllowUnattendedAccess ?? device.ConsentedUnattendedAccess,
+            canEdit: canEdit,
+            showUnattended: true);
+    }
+
+    private void SyncSelectedUserAccount(Guid userId)
+    {
+        var user = _adminVm.AllUsers.FirstOrDefault(u => u.Id == userId);
+        if (user is not null)
+            LoadAccountPermissionEditor(user, force: true);
+    }
+
+    private void SyncSelectedDevice(Guid deviceId)
+    {
+        var device = _adminVm.AllDevices.FirstOrDefault(d => d.Id == deviceId);
+        if (device is not null)
+            LoadHostPermissionEditor(device, force: true);
+    }
     private async void TestConnectivityButton_Click(object sender, RoutedEventArgs e)
     {
         try
         {
             var diag = await _sessionClient.CheckBackendConnectivityAsync(BackendUrlBox.Text.Trim());
-            ConnectivityResultText.Text = $"[{diag.Category}] Reachable={diag.Reachable}, TLS={diag.UsesTls} — {diag.Message}";
+            ConnectivityResultText.Text = $"[{diag.Category}] Reachable={diag.Reachable}, TLS={diag.UsesTls} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â {diag.Message}";
         }
         catch (Exception ex)
         {
@@ -5865,9 +5881,9 @@ public partial class MainWindow : Window
 
     private void ResetDiagnosticsHud(string status)
     {
-        HudHeaderText.Text = $"WebRTC Diagnostics HUD — {status}";
-        HudTransportText.Text = "ICE Candidate: Unknown (not connected) | Policy: —";
-        HudVideoText.Text = "Resolution: — | Dec FPS: 0.0 | Rend FPS: 0.0 | Bitrate: 0 kbps";
+        HudHeaderText.Text = $"WebRTC Diagnostics HUD ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â {status}";
+        HudTransportText.Text = "ICE Candidate: Unknown (not connected) | Policy: ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â";
+        HudVideoText.Text = "Resolution: ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â | Dec FPS: 0.0 | Rend FPS: 0.0 | Bitrate: 0 kbps";
         HudFrameCountersText.Text = "Frames (Recv/Dec/Rend/Drop): 0 / 0 / 0 / 0 | Decode: Unmeasured | E2E Latency: Unmeasured";
         HudAdaptationText.Text = "Adaptive Target: Unavailable | Measured RTT: Unavailable | Loss: Unavailable | Restarts/Reconnects: 0/0";
         HudAudioControlText.Text = "Audio (Opus): Disabled (0/0) | Control: Off | Desktop Input: Unchecked";
@@ -6528,7 +6544,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ShowTemporaryGlobalError($"Could not open the email application: {ex.Message}. Use Copy Email instead.");
+            ShowTemporaryGlobalError($"Could not open the email application: {ex.Message}. Copy the Administrator email manually.");
         }
     }
 
@@ -6549,18 +6565,6 @@ public partial class MainWindow : Window
         dialog.ShowDialog();
     }
 
-    private void CopyTopUpEmailButton_Click(object sender, RoutedEventArgs e)
-    {
-        var identity = GetMailIdentity();
-        var subject = $"{identity.Username} Requests Funding";
-        var body =
-            $"Username: {identity.Username}{Environment.NewLine}" +
-            $"User ID: {identity.UserId}{Environment.NewLine}" +
-            $"Account email: {identity.Email}{Environment.NewLine}{Environment.NewLine}" +
-            $"Requested Leon amount: {Environment.NewLine}{Environment.NewLine}" +
-            "Additional notes:";
-        CopySupportEmail(subject, body);
-    }
 
     private void ContactAdminButton_Click(object sender, RoutedEventArgs e)
     {
@@ -6686,7 +6690,7 @@ public partial class MainWindow : Window
         try
         {
             var res = await _adminVm.TestServerEndpointAsync(url);
-            MigrationResultText.Text = $"Reachable={res.Reachable}, Health={res.HealthOk}, AuthStatus={res.AuthStatusOk}, Version={res.RemoteVersion ?? "—"} — {res.Message}";
+            MigrationResultText.Text = $"Reachable={res.Reachable}, Health={res.HealthOk}, AuthStatus={res.AuthStatusOk}, Version={res.RemoteVersion ?? "ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â"} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â {res.Message}";
         }
         catch (Exception ex)
         {
@@ -6839,23 +6843,22 @@ public partial class MainWindow : Window
 
     private void OpenPermissionsForDevice(Guid deviceId)
     {
-        _adminVm.SetPermissionHostFilter(deviceId);
-        _permissionAdminMode = "Hosts";
-        ApplyPermissionModeUi();
-        NavigateToSection(AdminNavSection.Permissions);
-        var device = _adminVm.PermissionDeviceChoices.FirstOrDefault(d => d.Id == deviceId)
+        NavigateToSection(AdminNavSection.Devices);
+        var device = _adminVm.FilteredDevices.FirstOrDefault(d => d.Id == deviceId)
             ?? _adminVm.AllDevices.FirstOrDefault(d => d.Id == deviceId);
-        PermissionsHostTitleText.Text = device?.DisplayName ?? "Selected Host";
-        PermissionsContextText.Text = device is null
-            ? "Showing permissions for the selected host."
-            : $"Host mode: showing permissions for {device.DisplayName} ({device.ObservedPublicIp ?? "no IP reported"}).";
-        _syncingPermissionSelection = true;
-        PermissionsList.SelectedItem = _adminVm.PermissionHostRows.FirstOrDefault(r => r.DeviceId == deviceId);
-        _syncingPermissionSelection = false;
+        if (device is not null)
+            DevicesList.SelectedItem = device;
+        LoadHostPermissionEditor(device, force: true);
+        Dispatcher.BeginInvoke(() => HostPermissionEditor.BringIntoView(),
+            DispatcherPriority.Background);
     }
 
     private void HostCreditBadgeBorder_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
-        => NavigateToSection(AdminNavSection.Overview);
+    {
+        NavigateToSection(AdminNavSection.Overview);
+        Dispatcher.BeginInvoke(() => ControllerCreditWalletCard.BringIntoView(),
+            DispatcherPriority.Background);
+    }
 
     private void NotificationBellButton_Click(object sender, RoutedEventArgs e)
     {

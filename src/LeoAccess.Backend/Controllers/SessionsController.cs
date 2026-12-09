@@ -119,7 +119,8 @@ public sealed class SessionsController : ControllerBase
                     hasExplicitGrantRecord: g is not null,
                     hostConsentedCeiling: d?.ConsentedPermissions);
             if (u is not null)
-                perms &= (DevicePermission)(u.PermissionCeiling & u.PermissionSelection);
+                perms = DevicePermissionGroups.Normalize(
+                    perms & UserPermissionPolicy.Effective(u.PermissionCeiling, u.PermissionSelection));
             return EntityMappers.ToDto(
                 s,
                 perms,
@@ -317,7 +318,8 @@ public sealed class SessionsController : ControllerBase
             isOwner,
             hasExplicitGrantRecord: grant is not null,
             hostConsentedCeiling: device.ConsentedPermissions);
-        effectivePermissions &= (DevicePermission)(caller.PermissionCeiling & caller.PermissionSelection);
+        effectivePermissions = DevicePermissionGroups.Normalize(
+            effectivePermissions & UserPermissionPolicy.Effective(caller.PermissionCeiling, caller.PermissionSelection));
 
         var allowed = _sessionAuth.CanInitiateSession(
             device.IsApproved,

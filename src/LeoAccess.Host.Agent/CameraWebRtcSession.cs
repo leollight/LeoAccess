@@ -3,18 +3,25 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using SIPSorcery.Net;
 using SIPSorceryMedia.Abstractions;
 using Windows.Graphics.Imaging;
+using Windows.Media;
+using Windows.Media.Capture;
 using Windows.Storage.Streams;
+using WinVideoFrame = Windows.Media.VideoFrame;
+using LeoFrame = LeoAccess.Media.VideoFrame;
+using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Sessions;
 using LeoAccess.Contracts.Signalling;
 using LeoAccess.Media;
+using LeoAccess.Media.Audio;
 using LeoAccess.Media.WebRtc;
 
 namespace LeoAccess.Host.Agent;
 
 /// <summary>
-/// Dedicated Host-side WebRTC peer for the live camera. The camera is a separate media track
-/// from the remote desktop, but uses the same session channel, TURN/ICE credentials and
-/// permission checks. Camera frames are encoded as VP8 and sent continuously until stopped.
+/// Dedicated Host-side WebRTC peer for the live camera and Host microphone. The camera is a
+/// separate media track from the remote desktop, but uses the same session channel, TURN/ICE
+/// credentials and permission checks. Camera frames are encoded as VP8 and the microphone as
+/// Opus; both start and stop together with the combined Camera &amp; Audio permission.
 /// </summary>
 public sealed class CameraWebRtcSession : IAsyncDisposable
 {
@@ -28,11 +35,20 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
     private readonly Action<string> _logWarning;
     private readonly CancellationTokenSource _cts = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly DevicePermission _grantedPermissions;
+    private readonly IAudioCaptureSource? _microphone;
+    private readonly OpusAudioCodecAdapter? _audioCodec;
     private Task? _captureTask;
+    private Task? _audioTask;
+    private MediaCapture? _previewCapture;
+    private bool _previewStarted;
+    private bool _previewUnavailable;
     private int _started;
     private int _disposed;
     private long _frames;
+    private long _audioFrames;
     private long _lastTimestampMs;
+    private string _audioStatus = "Idle";
 
     public CameraWebRtcSession(
         Guid sessionId,
@@ -42,7 +58,9 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         Func<AnswerDto, Task> sendAnswer,
         Func<IceCandidateDto, Task> sendIce,
         Action<string> logInfo,
-        Action<string> logWarning)
+        Action<string> logWarning,
+        IAudioCaptureSource? microphone = null,
+        DevicePermission grantedPermissions = DevicePermissionGroups.CameraAudio)
     {
         _sessionId = sessionId;
         _camera = camera;
@@ -50,12 +68,25 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         _sendIce = sendIce;
         _logInfo = logInfo;
         _logWarning = logWarning;
+        _grantedPermissions = DevicePermissionGroups.Normalize(grantedPermissions);
+        _microphone = microphone;
 
         var config = WebRtcHostMediaSession.BuildRtcConfiguration(iceConfig, icePolicy);
         _peerConnection = new RTCPeerConnection(config);
         _peerConnection.addTrack(new MediaStreamTrack(
             [Vp8VideoEncoderAdapter.CanonicalVp8Format],
             MediaStreamStatusEnum.SendOnly));
+
+        if (_microphone is not null && DevicePermissionGroups.AllowsCameraAudio(_grantedPermissions))
+        {
+            _audioCodec = new OpusAudioCodecAdapter();
+            var formats = _audioCodec.SupportedFormats.ToList();
+            if (formats.Count == 0)
+                formats.Add(OpusAudioCodecAdapter.CanonicalOpusFormat);
+            _peerConnection.addTrack(new MediaStreamTrack(formats, MediaStreamStatusEnum.SendOnly));
+            _audioStatus = "Ready (Opus 48kHz)";
+        }
+
         _peerConnection.onicecandidate += OnLocalIceCandidate;
         _peerConnection.onconnectionstatechange += state =>
             _logInfo($"Camera peer state: {state}");
@@ -63,6 +94,8 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
 
     public Guid SessionId => _sessionId;
     public long FramesSent => Interlocked.Read(ref _frames);
+    public long AudioFramesSent => Interlocked.Read(ref _audioFrames);
+    public string AudioStatus => Volatile.Read(ref _audioStatus);
     public RTCPeerConnectionState State => _peerConnection.connectionState;
 
     public async Task HandleOfferAsync(OfferDto offer, CancellationToken ct)
@@ -85,6 +118,7 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         await _sendAnswer(new AnswerDto(_sessionId, answer.sdp));
         _logInfo("Camera answer sent.");
         StartCaptureLoop();
+        StartAudioLoop();
     }
 
     public async Task AddIceCandidateAsync(IceCandidateDto candidate)
@@ -107,6 +141,71 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         _captureTask = Task.Run(() => RunCaptureLoopAsync(_cts.Token));
     }
 
+    private void StartAudioLoop()
+    {
+        if (_microphone is null || _audioCodec is null)
+            return;
+        _audioTask = Task.Run(() => RunAudioLoopAsync(_cts.Token));
+    }
+
+    private async Task RunAudioLoopAsync(CancellationToken ct)
+    {
+        if (_microphone is null || _audioCodec is null)
+            return;
+
+        while (!ct.IsCancellationRequested && Volatile.Read(ref _disposed) == 0)
+        {
+            try
+            {
+                AudioCapturePolicyGuard.ValidateCaptureRequest(
+                    _microphone.SourceKind,
+                    _grantedPermissions);
+                if (!_microphone.IsSupported())
+                {
+                    Volatile.Write(ref _audioStatus, "Microphone unavailable");
+                    await Task.Delay(TimeSpan.FromSeconds(2), ct);
+                    continue;
+                }
+
+                Volatile.Write(ref _audioStatus, "Capturing microphone");
+                await _microphone.StartAsync(
+                    onFrame: (pcmFrame, token) =>
+                    {
+                        if (token.IsCancellationRequested
+                            || Volatile.Read(ref _disposed) != 0
+                            || _peerConnection.connectionState != RTCPeerConnectionState.connected
+                            || _peerConnection.IsClosed)
+                        {
+                            return Task.CompletedTask;
+                        }
+
+                        var opus = _audioCodec.EncodePcm16(pcmFrame.Pcm16Samples);
+                        if (opus.Length > 0)
+                        {
+                            _peerConnection.SendAudio(AudioFormatSpec.RtpDurationUnitsPerFrame, opus);
+                            Interlocked.Increment(ref _audioFrames);
+                            Volatile.Write(ref _audioStatus, "Streaming microphone (Opus 48kHz)");
+                        }
+                        return Task.CompletedTask;
+                    },
+                    onDiagnostics: diag => Volatile.Write(ref _audioStatus, diag.Status),
+                    ct).ConfigureAwait(false);
+
+                break;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                Volatile.Write(ref _audioStatus, $"Microphone unavailable: {ex.Message}");
+                _logWarning($"Camera microphone stream error: {ex.Message}");
+                try { await Task.Delay(1000, ct); } catch { break; }
+            }
+        }
+    }
+
     private async Task RunCaptureLoopAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested && Volatile.Read(ref _disposed) == 0)
@@ -116,6 +215,16 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
                 if (_peerConnection.connectionState != RTCPeerConnectionState.connected)
                 {
                     await Task.Delay(250, ct);
+                    continue;
+                }
+
+                var previewFrame = _previewUnavailable
+                    ? null
+                    : await TryCapturePreviewFrameAsync(ct);
+                if (previewFrame is not null)
+                {
+                    await EncodeAndSendAsync(previewFrame, ct);
+                    await Task.Delay(66, ct);
                     continue;
                 }
 
@@ -130,18 +239,7 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
                 if (frame is null)
                     continue;
 
-                var encoded = _encoder.EncodeFrame(frame, targetBitrateKbps: 900, maxWidth: 1280, maxHeight: 720);
-                if (encoded.Length == 0)
-                    continue;
-
-                var timestampMs = _clock.ElapsedMilliseconds;
-                var durationUnits = (uint)Math.Clamp(
-                    (timestampMs - _lastTimestampMs) * 90.0,
-                    1,
-                    90_000);
-                _lastTimestampMs = timestampMs;
-                _peerConnection.SendVideo(durationUnits, encoded);
-                Interlocked.Increment(ref _frames);
+                await EncodeAndSendAsync(frame, ct);
                 await Task.Delay(250, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -151,12 +249,112 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
             catch (Exception ex)
             {
                 _logWarning($"Camera stream error: {ex.Message}");
+                if (_previewCapture is not null)
+                {
+                    _previewUnavailable = true;
+                    await DisposePreviewCaptureAsync();
+                }
                 try { await Task.Delay(500, ct); } catch { break; }
             }
         }
     }
 
-    private static async Task<VideoFrame?> DecodeJpegAsync(byte[] jpeg, CancellationToken ct)
+    private async Task EncodeAndSendAsync(LeoFrame frame, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var encoded = _encoder.EncodeFrame(frame, targetBitrateKbps: 1200, maxWidth: 1280, maxHeight: 720);
+        if (encoded.Length == 0)
+            return;
+
+        var timestampMs = _clock.ElapsedMilliseconds;
+        var durationUnits = (uint)Math.Clamp(
+            (timestampMs - _lastTimestampMs) * 90.0,
+            1,
+            90_000);
+        _lastTimestampMs = timestampMs;
+        _peerConnection.SendVideo(durationUnits, encoded);
+        Interlocked.Increment(ref _frames);
+    }
+
+    private async Task<LeoFrame?> TryCapturePreviewFrameAsync(CancellationToken ct)
+    {
+        if (_previewCapture is null)
+        {
+            var capture = new MediaCapture();
+            try
+            {
+                await capture.InitializeAsync(new MediaCaptureInitializationSettings
+                {
+                    StreamingCaptureMode = StreamingCaptureMode.Video,
+                    PhotoCaptureSource = PhotoCaptureSource.VideoPreview,
+                    SharingMode = MediaCaptureSharingMode.ExclusiveControl
+                });
+                await capture.StartPreviewAsync();
+                _previewCapture = capture;
+                _previewStarted = true;
+                _logInfo("Continuous camera preview started (target 15 fps).");
+            }
+            catch (Exception ex)
+            {
+                _logWarning($"Continuous camera preview unavailable; using snapshot fallback: {ex.Message}");
+                _previewUnavailable = true;
+                capture.Dispose();
+                return null;
+            }
+        }
+
+        try
+        {
+            using var videoFrame = await _previewCapture.GetPreviewFrameAsync();
+            var bitmap = videoFrame.SoftwareBitmap;
+            if (bitmap is null || bitmap.PixelWidth <= 0 || bitmap.PixelHeight <= 0)
+                return null;
+
+            SoftwareBitmap? converted = null;
+            var source = bitmap;
+            if (bitmap.BitmapPixelFormat != BitmapPixelFormat.Bgra8)
+            {
+                converted = SoftwareBitmap.Convert(bitmap, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore);
+                source = converted;
+            }
+
+            var width = source.PixelWidth;
+            var height = source.PixelHeight;
+            var stride = width * 4;
+            var pixels = new byte[stride * height];
+            source.CopyToBuffer(pixels.AsBuffer());
+            converted?.Dispose();
+            return new LeoFrame(width, height, _clock.ElapsedMilliseconds, pixels, stride);
+        }
+        catch (Exception ex)
+        {
+            _logWarning($"Camera preview frame failed; switching to snapshot fallback: {ex.Message}");
+            _previewUnavailable = true;
+            await DisposePreviewCaptureAsync();
+            return null;
+        }
+    }
+
+    private async Task DisposePreviewCaptureAsync()
+    {
+        var capture = _previewCapture;
+        _previewCapture = null;
+        if (capture is null)
+            return;
+        try
+        {
+            if (_previewStarted)
+                await capture.StopPreviewAsync();
+        }
+        catch
+        {
+            // best effort
+        }
+        _previewStarted = false;
+        capture.Dispose();
+    }
+
+    private static async Task<LeoFrame?> DecodeJpegAsync(byte[] jpeg, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         using var stream = new InMemoryRandomAccessStream();
@@ -178,7 +376,7 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         var stride = width * 4;
         var pixels = new byte[stride * height];
         bitmap.CopyToBuffer(pixels.AsBuffer());
-        return new VideoFrame(width, height, Environment.TickCount64, pixels, stride);
+        return new LeoFrame(width, height, Environment.TickCount64, pixels, stride);
     }
 
     private void OnLocalIceCandidate(RTCIceCandidate candidate)
@@ -213,6 +411,18 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         {
             if (_captureTask is not null)
                 await _captureTask.ConfigureAwait(false);
+            if (_audioTask is not null)
+                await _audioTask.ConfigureAwait(false);
+        }
+        catch
+        {
+            // best effort
+        }
+        await DisposePreviewCaptureAsync();
+        try
+        {
+            if (_microphone is not null)
+                await _microphone.DisposeAsync().ConfigureAwait(false);
         }
         catch
         {
@@ -227,6 +437,7 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         {
             // best effort
         }
+        _audioCodec?.Dispose();
         _encoder.Dispose();
         _cts.Dispose();
     }

@@ -67,8 +67,13 @@ public static class AudioCapturePolicyGuard
     {
         if (sourceKind == AudioCaptureSourceKind.Microphone)
         {
-            throw new UnauthorizedAccessException(
-                "Microphone capture is blocked: remote microphone capture requires a separate explicit permission and documented consent workflow.");
+            // Camera and microphone are one capability: both bits must be present.
+            if (!DevicePermissionGroups.AllowsCameraAudio(grantedPermissions))
+            {
+                throw new UnauthorizedAccessException(
+                    "Microphone capture denied: the combined Camera & Audio permission is not granted for this session.");
+            }
+            return;
         }
 
         if (!grantedPermissions.HasFlag(DevicePermission.AudioAccess))

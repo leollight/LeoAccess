@@ -12,17 +12,20 @@ namespace LeoAccess.Security.Tests;
 public sealed class Stage2CInputAndAudioTests
 {
     [Fact]
-    public void PermissionBundles_StandardRemoteControlIsSingleGrantAndExcludesMicrophone()
+    public void PermissionBundles_StandardRemoteControlIncludesCombinedCameraAudio()
     {
         const DevicePermission bundle = DevicePermissionBundles.StandardRemoteControl;
         Assert.True(bundle.HasFlag(DevicePermission.ViewScreen));
         Assert.True(bundle.HasFlag(DevicePermission.ControlMouse));
         Assert.True(bundle.HasFlag(DevicePermission.ControlKeyboard));
-        Assert.True(bundle.HasFlag(DevicePermission.AudioAccess));
+        Assert.True(DevicePermissionGroups.AllowsCameraAudio(bundle));
 
         AudioCapturePolicyGuard.ValidateCaptureRequest(AudioCaptureSourceKind.SystemPlaybackLoopback, bundle);
+        AudioCapturePolicyGuard.ValidateCaptureRequest(AudioCaptureSourceKind.Microphone, bundle);
         Assert.Throws<UnauthorizedAccessException>(() =>
-            AudioCapturePolicyGuard.ValidateCaptureRequest(AudioCaptureSourceKind.Microphone, bundle | DevicePermission.SessionManage));
+            AudioCapturePolicyGuard.ValidateCaptureRequest(AudioCaptureSourceKind.Microphone, DevicePermission.AudioAccess));
+        Assert.Throws<UnauthorizedAccessException>(() =>
+            AudioCapturePolicyGuard.ValidateCaptureRequest(AudioCaptureSourceKind.Microphone, DevicePermission.CameraAccess));
         Assert.Throws<UnauthorizedAccessException>(() =>
             AudioCapturePolicyGuard.ValidateCaptureRequest(AudioCaptureSourceKind.SystemPlaybackLoopback, DevicePermission.ViewScreen));
     }
@@ -242,7 +245,7 @@ public sealed class Stage2CInputAndAudioTests
                 (_, _) => Task.CompletedTask,
                 audioCaptureSource: fakeMic,
                 enableAudioTrack: true,
-                grantedPermissions: DevicePermissionBundles.StandardRemoteControl));
+                grantedPermissions: DevicePermission.AudioAccess));
 
             var fakeLoopback = new FakeAudioCaptureSource(AudioCaptureSourceKind.SystemPlaybackLoopback);
             var hostSession = new WebRtcHostMediaSession(

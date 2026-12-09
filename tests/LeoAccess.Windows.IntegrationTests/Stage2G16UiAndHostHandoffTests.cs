@@ -147,9 +147,11 @@ public sealed class Stage2G16UiAndHostHandoffTests
                     Assert.NotNull(win.FindName("AccountSecurityCard"));
                     Assert.NotNull(win.FindName("NavSignOutButton"));
                     Assert.NotNull(win.FindName("ResendVerificationBannerButton"));
-                    win.PermViewScreenCheck.ApplyTemplate();
-                    Assert.NotNull(win.PermViewScreenCheck.Template.FindName("Track", win.PermViewScreenCheck));
-                    Assert.NotNull(win.PermViewScreenCheck.Template.FindName("Thumb", win.PermViewScreenCheck));
+                    var permissionCheck = (System.Windows.Controls.CheckBox)win.HostPermissionEditor.FindName("PermViewScreenCheck");
+                    Assert.NotNull(permissionCheck);
+                    permissionCheck.ApplyTemplate();
+                    Assert.NotNull(permissionCheck.Template.FindName("Track", permissionCheck));
+                    Assert.NotNull(permissionCheck.Template.FindName("Thumb", permissionCheck));
 
                     // 3. Verify FirstRunWizardWindow and StepUpAuthDialog also omit 2FA fields & include Forgot password?
                     var wizard = new FirstRunWizardWindow(cfgStore, client);

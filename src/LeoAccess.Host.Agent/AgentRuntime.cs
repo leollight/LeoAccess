@@ -15,10 +15,12 @@ using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Input;
 using LeoAccess.Contracts.Ipc;
+using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Sessions;
 using LeoAccess.Contracts.Signalling;
 using LeoAccess.Media;
 using LeoAccess.Media.WebRtc;
+using LeoAccess.Media.Windows;
 using LeoAccess.Windows;
 
 namespace LeoAccess.Host.Agent;
@@ -55,6 +57,7 @@ public sealed class AgentRuntime
     private UnlockManager? _unlock;
     private CameraRecorder? _recorder;
     private Guid? _activeSessionId;
+    private DevicePermission _activeSessionPermissions = DevicePermission.None;
     private bool _revoked;
     private EventWaitHandle? _shutdownEvent;
 
@@ -358,6 +361,7 @@ public sealed class AgentRuntime
         {
             var previousSessionId = _activeSessionId;
             _activeSessionId = grant.SessionId;
+            _activeSessionPermissions = DevicePermissionGroups.Normalize(grant.GrantedPermissions);
             _log.Info($"Session authorised: {grant.SessionId} (RelayOnly={grant.RelayOnlyEnforced}, Perms={grant.GrantedPermissions}).");
 
             if (previousSessionId is Guid previous && previous != Guid.Empty && previous != grant.SessionId)
@@ -390,6 +394,16 @@ public sealed class AgentRuntime
             await ReportStatusAsync(DeviceStatus.InSession, powerState: "Awake");
         });
 
+        hub.On<SessionTerminationDto>("CameraRevoked", async termination =>
+        {
+            if (_cameraSession is not null && _cameraSession.SessionId == termination.SessionId)
+            {
+                await _cameraSession.DisposeAsync();
+                _cameraSession = null;
+                _log.Info($"Camera & Audio revoked for session {termination.SessionId}: {termination.Reason}");
+            }
+        });
+
         hub.On<OfferDto>("ReceiveOffer", async offer =>
         {
             if (_media is not null)
@@ -402,6 +416,11 @@ public sealed class AgentRuntime
             {
                 if (_camera is null || _media is null)
                     return;
+                if (!DevicePermissionGroups.AllowsCameraAudio(_activeSessionPermissions))
+                {
+                    _log.Warn("Camera stream requested without the combined Camera & Audio permission.");
+                    return;
+                }
                 if (_cameraSession is not null)
                     await _cameraSession.DisposeAsync();
                 var iceConfig = await _media.FetchIceConfigAsync(command.SessionId);
@@ -415,7 +434,9 @@ public sealed class AgentRuntime
                     sendAnswer: answer => hub.InvokeAsync("ForwardCameraAnswer", answer),
                     sendIce: candidate => hub.InvokeAsync("ForwardCameraIceCandidate", candidate),
                     logInfo: message => _log.Info($"[Camera] {message}"),
-                    logWarning: message => _log.Warn($"[Camera] {message}"));
+                    logWarning: message => _log.Warn($"[Camera] {message}"),
+                    microphone: new WasapiMicrophoneCaptureSource(),
+                    grantedPermissions: _activeSessionPermissions);
                 _log.Info($"Camera stream ready for session {command.SessionId}.");
                 if (_pendingCameraOffer is { } pending && pending.SessionId == command.SessionId)
                 {
@@ -538,7 +559,10 @@ public sealed class AgentRuntime
             if (_media is not null)
                 await _media.RevokeAsync(termination.SessionId);
             if (_activeSessionId == termination.SessionId)
+            {
                 _activeSessionId = null;
+                _activeSessionPermissions = DevicePermission.None;
+            }
             await ReportStatusAsync(DeviceStatus.Online, powerState: "Awake");
         });
 

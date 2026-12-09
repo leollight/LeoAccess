@@ -82,8 +82,10 @@ public sealed class PermissionsController : ControllerBase
         // Host grant for support, but ordinary users never reach this endpoint.
 
         // The target user can never be granted more than the administrator's global ceiling.
-        var targetCeiling = (DevicePermission)user.PermissionCeiling;
-        if ((request.Permissions & ~targetCeiling) != DevicePermission.None)
+        // Camera and microphone are normalized as one capability.
+        var targetCeiling = DevicePermissionGroups.Normalize((DevicePermission)user.PermissionCeiling);
+        var requestedPermissions = DevicePermissionGroups.Normalize(request.Permissions);
+        if ((requestedPermissions & ~targetCeiling) != DevicePermission.None)
         {
             return StatusCode(StatusCodes.Status403Forbidden, new
             {
@@ -103,7 +105,7 @@ public sealed class PermissionsController : ControllerBase
                 Id = Guid.NewGuid(),
                 UserId = request.UserId,
                 DeviceId = request.DeviceId,
-                Permissions = request.Permissions,
+                Permissions = requestedPermissions,
                 AllowUnattendedAccess = request.AllowUnattendedAccess,
                 GrantedAt = now
             };
@@ -111,7 +113,7 @@ public sealed class PermissionsController : ControllerBase
         }
         else
         {
-            entity.Permissions = request.Permissions;
+            entity.Permissions = requestedPermissions;
             entity.AllowUnattendedAccess = request.AllowUnattendedAccess;
             entity.GrantedAt = now;
         }
@@ -123,15 +125,15 @@ public sealed class PermissionsController : ControllerBase
             EventType = "PermissionUpdated",
             ActorEmail = actorEmail,
             TargetDeviceId = device.Id,
-            Summary = $"Updated permissions for {user.Email} on {device.DisplayName}: {request.Permissions} (Unattended={request.AllowUnattendedAccess}).",
+            Summary = $"Updated permissions for {user.Email} on {device.DisplayName}: {requestedPermissions} (Unattended={request.AllowUnattendedAccess}).",
             OccurredAt = now
         };
         _db.AuditEvents.Add(audit);
 
         // Enforce stricter restrictions immediately on active sessions (ViewScreen removed, Unattended removed, or capabilities narrowed).
-        var lostView = !request.Permissions.HasFlag(DevicePermission.ViewScreen);
+        var lostView = !requestedPermissions.HasFlag(DevicePermission.ViewScreen);
         var lostUnattended = !request.AllowUnattendedAccess && !AppRoles.IsAdministrator(user.Role);
-        var narrowedCapabilities = (previousPermissions & ~request.Permissions) != DevicePermission.None;
+        var narrowedCapabilities = (previousPermissions & ~requestedPermissions) != DevicePermission.None;
         var activeSessionsToRevoke = (lostView || lostUnattended || narrowedCapabilities)
             ? await _db.Sessions.Where(s => s.HostDeviceId == device.Id
                     && s.ControllerUserId == user.Id

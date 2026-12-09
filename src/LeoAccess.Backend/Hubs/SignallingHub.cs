@@ -199,7 +199,10 @@ public sealed class SignallingHub : Hub
             var callerUser = await _db.Users.AsNoTracking()
                 .FirstOrDefaultAsync(u => u.Id == callerUserId, Context.ConnectionAborted);
             if (callerUser is not null)
-                effective &= (DevicePermission)(callerUser.PermissionCeiling & callerUser.PermissionSelection);
+                effective = LeoAccess.Contracts.Permissions.DevicePermissionGroups.Normalize(
+                    effective & LeoAccess.Contracts.Permissions.UserPermissionPolicy.Effective(
+                        callerUser.PermissionCeiling,
+                        callerUser.PermissionSelection));
         }
 
         if (!effective.HasFlag(required))

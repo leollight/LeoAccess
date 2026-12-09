@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Threading;
+using LeoAccess.Contracts.Authentication;
 using LeoAccess.Controller.Services;
 
 namespace LeoAccess.Controller.Dialogs;
@@ -14,7 +15,7 @@ public partial class TopUpDialog : Window
     public TopUpDialog(string username, IClipboardService clipboard)
     {
         InitializeComponent();
-        _username = string.IsNullOrWhiteSpace(username) ? "User" : username;
+        _username = string.IsNullOrWhiteSpace(username) ? "User" : AccountIdentity.DisplayUsername(username);
         _clipboard = clipboard;
         TopUpIntroText.Text = $"Send a top-up request for {_username}. This does not credit the account automatically.";
         TopUpSubjectText.Text = $"{_username} Requesting Top Up";

@@ -65,16 +65,22 @@ public sealed class StealthCapabilityTests
                 IsApproved = true,
                 OwnerUserId = ownerEntity.Id,
                 RegisteredAt = DateTimeOffset.UtcNow,
-                // Host only consented to the classic screen/input/audio bundle.
-                ConsentedPermissions = DevicePermissionBundles.StandardRemoteControl
+                // Host only consented to screen/input, without the stealth capability flags.
+                ConsentedPermissions = DevicePermission.ViewScreen
+                    | DevicePermission.ControlMouse
+                    | DevicePermission.ControlKeyboard
             };
             db.Devices.Add(device);
             // LEO ACCESS uses the administrator-set global user ceiling, not Host consent.
             foreach (var user in db.Users.Where(u =>
                          u.Email == "stealth-owner@leoaccess.local" || u.Role == AppRoles.Administrator))
             {
-                user.PermissionCeiling = (int)DevicePermissionBundles.StandardRemoteControl;
-                user.PermissionSelection = (int)DevicePermissionBundles.StandardRemoteControl;
+                user.PermissionCeiling = (int)(DevicePermission.ViewScreen
+                    | DevicePermission.ControlMouse
+                    | DevicePermission.ControlKeyboard);
+                user.PermissionSelection = (int)(DevicePermission.ViewScreen
+                    | DevicePermission.ControlMouse
+                    | DevicePermission.ControlKeyboard);
             }
             await db.SaveChangesAsync();
             deviceId = device.Id;
@@ -92,7 +98,6 @@ public sealed class StealthCapabilityTests
             (await ownerClient.PostAsync($"/api/devices/{deviceId}/wake", null)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,
             (await adminClient.GetAsync($"/api/devices/{deviceId}/keystrokes")).StatusCode);
-
         // Grant the stealth capabilities on the device consent record.
         using (var scope = factory.Services.CreateScope())
         {

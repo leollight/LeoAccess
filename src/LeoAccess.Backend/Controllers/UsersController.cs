@@ -9,6 +9,7 @@ using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Credits;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.EmailNotifications;
+using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Sessions;
 using LeoAccess.Infrastructure.Persistence;
 using LeoAccess.Security;
@@ -112,8 +113,8 @@ public sealed class UsersController : ControllerBase
             u.DeletedAt,
             IsPrimaryAdministrator: primary is not null && IsPrimaryAdministrator(u, primary),
             LastKnownIp: u.LastKnownIp,
-            PermissionCeiling: (LeoAccess.Contracts.Permissions.DevicePermission)u.PermissionCeiling,
-            PermissionSelection: (LeoAccess.Contracts.Permissions.DevicePermission)u.PermissionSelection);
+            PermissionCeiling: DevicePermissionGroups.Normalize((DevicePermission)u.PermissionCeiling),
+            PermissionSelection: DevicePermissionGroups.Normalize((DevicePermission)u.PermissionSelection));
 
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<UserDto>>> ListUsers(CancellationToken cancellationToken)
@@ -125,6 +126,42 @@ public sealed class UsersController : ControllerBase
             .ToListAsync(cancellationToken);
         var primary = await GetPrimaryAdministratorAsync(cancellationToken);
         return Ok(entities.Select(u => ToUserDto(u, primary)).ToList());
+    }
+
+    /// <summary>
+    /// Persistent audit trail of Leon funding operations performed by the signed-in administrator.
+    /// Rows come directly from host credit transactions; they are never reconstructed from UI state.
+    /// </summary>
+    [HttpGet("funding-history")]
+    public async Task<ActionResult<IReadOnlyList<AdminFundingAuditDto>>> GetFundingHistory(
+        [FromQuery] int limit = 500,
+        CancellationToken cancellationToken = default)
+    {
+        limit = Math.Clamp(limit, 1, 2000);
+        var actorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? string.Empty;
+
+        var query = _db.HostCreditTransactions.AsNoTracking()
+            .Where(t => t.TransactionType == HostCreditTransactionType.AdminIssuance);
+        if (!string.IsNullOrWhiteSpace(actorEmail))
+            query = query.Where(t => t.ActorEmail == actorEmail);
+
+        var rows = await query
+            .OrderByDescending(t => t.CreatedAt)
+            .Take(limit)
+            .Join(
+                _db.Users.AsNoTracking(),
+                t => t.UserId,
+                u => u.Id,
+                (t, u) => new AdminFundingAuditDto(
+                    t.Id,
+                    t.UserId,
+                    u.Email,
+                    u.Username,
+                    t.Delta,
+                    t.CreatedAt))
+            .ToListAsync(cancellationToken);
+
+        return Ok(rows);
     }
 
     [HttpPost]
@@ -381,11 +418,13 @@ public sealed class UsersController : ControllerBase
         if (user is null)
             return NotFound(new { error = "User not found." });
 
-        var oldCeiling = (LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionCeiling;
-        var newCeiling = request.Ceiling;
+        var oldCeiling = (DevicePermission)user.PermissionCeiling;
+        var newCeiling = DevicePermissionGroups.Normalize(request.Ceiling);
         user.PermissionCeiling = (int)newCeiling;
-        // A user selection can never contain bits that the administrator has now removed.
-        user.PermissionSelection &= (int)newCeiling;
+        // A user selection can never contain bits that the administrator has now removed. Camera
+        // and microphone are normalized together so a partial media grant cannot survive.
+        user.PermissionSelection = (int)DevicePermissionGroups.Normalize(
+            (DevicePermission)user.PermissionSelection & newCeiling);
 
         var primary = await GetPrimaryAdministratorAsync(cancellationToken);
         var actorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
@@ -428,8 +467,9 @@ public sealed class UsersController : ControllerBase
         if (user is null)
             return NotFound(new { error = "User not found." });
 
-        var ceiling = (LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionCeiling;
-        if ((request.Selection & ~ceiling) != LeoAccess.Contracts.Permissions.DevicePermission.None)
+        var ceiling = (DevicePermission)user.PermissionCeiling;
+        var requestedSelection = DevicePermissionGroups.Normalize(request.Selection);
+        if ((requestedSelection & ~ceiling) != DevicePermission.None)
         {
             return BadRequest(new
             {
@@ -437,8 +477,8 @@ public sealed class UsersController : ControllerBase
             });
         }
 
-        var oldSelection = (LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionSelection;
-        user.PermissionSelection = (int)request.Selection;
+        var oldSelection = (DevicePermission)user.PermissionSelection;
+        user.PermissionSelection = (int)requestedSelection;
         var primary = await GetPrimaryAdministratorAsync(cancellationToken);
         var actorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "user";
         var now = DateTimeOffset.UtcNow;
@@ -447,13 +487,13 @@ public sealed class UsersController : ControllerBase
             Id = Guid.NewGuid(),
             EventType = "UserPermissionSelectionUpdated",
             ActorEmail = actorEmail,
-            Summary = $"Changed own global permission selection for {user.Email}: {oldSelection} -> {request.Selection} (ceiling {ceiling}).",
+            Summary = $"Changed own global permission selection for {user.Email}: {oldSelection} -> {requestedSelection} (ceiling {ceiling}).",
             OccurredAt = now
         };
         _db.AuditEvents.Add(audit);
         await _db.SaveChangesAsync(cancellationToken);
 
-        await RevokePermissionsLostFromActiveSessionsAsync(user, oldSelection, request.Selection, actorEmail, cancellationToken, notifyCameraOnly: true);
+        await RevokePermissionsLostFromActiveSessionsAsync(user, oldSelection, requestedSelection, actorEmail, cancellationToken, notifyCameraOnly: true);
         await _notifier.NotifyUserPermissionUpdatedAsync(ToUserDto(user, primary), cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
         return Ok(ToUserDto(user, primary));

@@ -24,6 +24,21 @@ public sealed class ContractTests
     }
 
     [Fact]
+    public void CameraAndMicrophonePermissions_AreAtomic()
+    {
+        Assert.Equal(DevicePermission.None, DevicePermissionGroups.Normalize(DevicePermission.AudioAccess));
+        Assert.Equal(DevicePermission.None, DevicePermissionGroups.Normalize(DevicePermission.CameraAccess));
+        Assert.Equal(DevicePermissionGroups.CameraAudio,
+            DevicePermissionGroups.Normalize(DevicePermissionGroups.CameraAudio));
+        Assert.True(DevicePermissionGroups.AllowsCameraAudio(
+            DevicePermissionBundles.StandardRemoteControl));
+        Assert.False(DevicePermissionGroups.AllowsCameraAudio(
+            UserPermissionPolicy.Effective(DevicePermissionBundles.All, DevicePermission.AudioAccess)));
+        Assert.Equal(DevicePermission.None,
+            UserPermissionPolicy.Effective(DevicePermissionBundles.All, DevicePermission.CameraAccess));
+    }
+
+    [Fact]
     public void AgentIpcEnvelope_RoundTripsWithJsonSerialization()
     {
         var grant = new SessionGrantPayload(Guid.NewGuid(), Guid.NewGuid(), DevicePermission.ViewScreen | DevicePermission.ControlMouse, RelayOnlyEnforced: true);

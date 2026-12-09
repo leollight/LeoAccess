@@ -149,7 +149,8 @@ public sealed class SessionParticipantAuthorizer : ISessionParticipantAuthorizer
             isOwner,
             hasExplicitGrantRecord: grant is not null,
             hostConsentedCeiling: session.HostDevice.ConsentedPermissions);
-        effectivePermissions &= (DevicePermission)(controllerUser.PermissionCeiling & controllerUser.PermissionSelection);
+        effectivePermissions = DevicePermissionGroups.Normalize(
+            effectivePermissions & UserPermissionPolicy.Effective(controllerUser.PermissionCeiling, controllerUser.PermissionSelection));
         var controllerIsAdmin = AppRoles.IsAdministrator(controllerUser.Role);
 
         if (!_sessionAuth.CanInitiateSession(

@@ -1404,6 +1404,13 @@ public sealed class SessionClient : IAsyncDisposable
     public Task<IReadOnlyList<UserDto>> GetUsersAsync(CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<IReadOnlyList<UserDto>>(HttpMethod.Get, "/api/users", payload: null, ct);
 
+    public Task<IReadOnlyList<AdminFundingAuditDto>> GetAdminFundingAuditAsync(CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<IReadOnlyList<AdminFundingAuditDto>>(
+            HttpMethod.Get,
+            "/api/users/funding-history",
+            payload: null,
+            ct);
+
     public Task<UserDto> CreateUserAsync(CreateUserRequestDto request, CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<UserDto>(HttpMethod.Post, "/api/users", request, ct);
 

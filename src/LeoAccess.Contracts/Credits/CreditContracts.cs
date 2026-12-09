@@ -27,7 +27,47 @@ public sealed record HostCreditTransactionDto(
     Guid? HostDeviceId,
     Guid? CreditCodeId,
     DateTimeOffset CreatedAt,
-    string? AdminUsername = null);
+    string? AdminUsername = null)
+{
+    [JsonIgnore]
+    public string AmountDisplay => $"{Delta} Leon";
+
+    [JsonIgnore]
+    public string BalanceDisplay => $"{BalanceAfter} Leon";
+
+    [JsonIgnore]
+    public string AdminDisplay =>
+        string.IsNullOrWhiteSpace(AdminUsername ?? ActorEmail)
+            ? "SYSTEM"
+            : AccountIdentity.DisplayAccountLabel(AdminUsername ?? ActorEmail);
+}
+
+/// <summary>Persistent administrator funding audit row (actual transaction data).</summary>
+public sealed record AdminFundingAuditDto(
+    Guid Id,
+    Guid UserId,
+    string Email,
+    string? Username,
+    int Amount,
+    DateTimeOffset CreatedAt)
+{
+    private DateTimeOffset DisplayStamp => CreatedAt.ToOffset(TimeSpan.FromHours(1));
+
+    [JsonIgnore]
+    public string EmailDisplay => AccountIdentity.DisplayEmail(Email);
+
+    [JsonIgnore]
+    public string UsernameDisplay => AccountIdentity.DisplayUsername(Username ?? Email);
+
+    [JsonIgnore]
+    public string AmountDisplay => $"{Amount} Leon";
+
+    [JsonIgnore]
+    public string DateDisplay => DisplayStamp.ToString("dd/MM/yyyy");
+
+    [JsonIgnore]
+    public string TimeDisplay => DisplayStamp.ToString("HH:mm:ss");
+}
 
 public sealed record HostCreditWalletDto(
     Guid UserId,

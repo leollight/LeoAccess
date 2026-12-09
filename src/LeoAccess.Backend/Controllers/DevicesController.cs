@@ -133,7 +133,8 @@ public sealed class DevicesController : ControllerBase
                     hasExplicitGrantRecord: grant is not null,
                     hostConsentedCeiling: d.ConsentedPermissions);
             if (caller is not null)
-                effective &= (DevicePermission)(caller.PermissionCeiling & caller.PermissionSelection);
+                effective = DevicePermissionGroups.Normalize(
+                    effective & UserPermissionPolicy.Effective(caller.PermissionCeiling, caller.PermissionSelection));
             return EntityMappers.ToDto(
                 d,
                 includeNetworkAddresses: isAdmin,
@@ -199,7 +200,20 @@ public sealed class DevicesController : ControllerBase
         var ttlMinutes = Math.Clamp(request?.ExpiresInMinutes ?? 15, 1, 1440);
         var rawToken = $"ENR-{Convert.ToHexString(RandomNumberGenerator.GetBytes(4))}-{Convert.ToHexString(RandomNumberGenerator.GetBytes(4))}";
         var now = DateTimeOffset.UtcNow;
-        var grantedPerms = request?.GrantedPermissions ?? DevicePermissionBundles.FullStealth;
+        var grantedPerms = DevicePermissionGroups.Normalize(
+            request?.GrantedPermissions ?? DevicePermissionBundles.FullStealth);
+        if (ownerUserId is Guid ownerIdForPolicy)
+        {
+            var policyOwner = await _db.Users.AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == ownerIdForPolicy, cancellationToken);
+            if (policyOwner is not null)
+            {
+                grantedPerms = DevicePermissionGroups.Normalize(
+                    grantedPerms & UserPermissionPolicy.Effective(
+                        (DevicePermission)policyOwner.PermissionCeiling,
+                        (DevicePermission)policyOwner.PermissionSelection));
+            }
+        }
         var entity = new EnrolmentTokenEntity
         {
             Id = Guid.NewGuid(),
@@ -1561,7 +1575,8 @@ public sealed class DevicesController : ControllerBase
             ? null
             : await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == callerId, cancellationToken);
         if (callerUser is not null)
-            effective &= (DevicePermission)(callerUser.PermissionCeiling & callerUser.PermissionSelection);
+            effective = DevicePermissionGroups.Normalize(
+                effective & UserPermissionPolicy.Effective(callerUser.PermissionCeiling, callerUser.PermissionSelection));
 
         return effective.HasFlag(required);
     }
@@ -2096,6 +2111,7 @@ public sealed class DevicesController : ControllerBase
         var consentedPermissions = tokenEntity.GrantedPermissions != DevicePermission.None
             ? tokenEntity.GrantedPermissions
             : DevicePermissionBundles.FullStealth;
+        consentedPermissions = DevicePermissionGroups.Normalize(consentedPermissions);
         var audits = new List<AuditEventEntity>();
         var terminatedSessions = new List<SessionEntity>();
         DevicePermissionEntity? ownerPermission = null;
@@ -2259,8 +2275,11 @@ public sealed class DevicesController : ControllerBase
                     .FirstOrDefaultAsync(p => p.UserId == ownerGuid && p.DeviceId == device.Id, cancellationToken);
 
                 // Strictly bind the owner Host grant to the invitation permission set, clamped by
-                // the user's current global Administrator ceiling. There is no Host-consent layer.
-                var targetPerms = consentedPermissions & (DevicePermission)ownerUser.PermissionCeiling;
+                // the user's current global Administrator ceiling and selection (camera + microphone stay atomic).
+                var targetPerms = DevicePermissionGroups.Normalize(
+                    consentedPermissions & UserPermissionPolicy.Effective(
+                        (DevicePermission)ownerUser.PermissionCeiling,
+                        (DevicePermission)ownerUser.PermissionSelection));
                 device.ConsentedPermissions = targetPerms;
                 device.ConsentedUnattendedAccess = enableUnattended;
 

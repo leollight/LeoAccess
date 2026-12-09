@@ -229,6 +229,16 @@ public sealed record InvitationSummaryDto(
     int DocumentSizeBytes = 0)
 {
     public bool HasDocument => DocumentFormat != InvitationDocumentFormat.None;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string DocumentNameDisplay =>
+        HasDocument && !string.IsNullOrWhiteSpace(DocumentFileName)
+            ? System.IO.Path.GetFileNameWithoutExtension(DocumentFileName)
+            : "No document";
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string IssuedByEmailDisplay =>
+        Authentication.AccountIdentity.DisplayEmail(IssuedByEmail);
 }
 
 public sealed record InvitationCreatedDto(

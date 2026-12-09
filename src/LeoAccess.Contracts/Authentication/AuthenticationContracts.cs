@@ -69,6 +69,18 @@ public static class AccountIdentity
         var first = char.ToUpperInvariant(value[0]);
         return value.Length == 1 ? first.ToString() : first + value[1..];
     }
+
+    /// <summary>
+    /// Presentation-only label for audit actors and admin records: emails follow the email
+    /// rule, everything else follows the uppercase username rule.
+    /// </summary>
+    public static string DisplayAccountLabel(string? value)
+    {
+        var clean = (value ?? string.Empty).Trim();
+        return clean.Contains('@', StringComparison.Ordinal)
+            ? DisplayEmail(clean)
+            : DisplayUsername(clean);
+    }
 }
 
 public sealed record AdminSetupRequestDto(

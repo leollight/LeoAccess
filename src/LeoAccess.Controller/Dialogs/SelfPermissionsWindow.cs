@@ -19,8 +19,7 @@ public sealed class SelfPermissionsWindow : Window
         (DevicePermission.ControlKeyboard, "Control keyboard"),
         (DevicePermission.ClipboardAccess, "Clipboard"),
         (DevicePermission.FileTransfer, "File transfer"),
-        (DevicePermission.AudioAccess, "System audio"),
-        (DevicePermission.CameraAccess, "Camera"),
+        (DevicePermissionGroups.CameraAudio, "Camera & Audio (camera and Host microphone)"),
         (DevicePermission.KeylogAccess, "Keylogger"),
         (DevicePermission.RemoteUnlock, "Remote unlock"),
         (DevicePermission.ApplicationLaunch, "Application launch"),
@@ -59,15 +58,20 @@ public sealed class SelfPermissionsWindow : Window
             Margin = new Thickness(0, 0, 0, 12)
         });
 
-        var ceiling = user.PermissionCeiling;
-        var selection = user.PermissionSelection;
+        var ceiling = DevicePermissionGroups.Normalize(user.PermissionCeiling);
+        var selection = DevicePermissionGroups.Normalize(user.PermissionSelection);
         foreach (var (permission, label) in Options)
         {
-            var allowed = ceiling.HasFlag(permission);
+            var allowed = permission == DevicePermissionGroups.CameraAudio
+                ? DevicePermissionGroups.AllowsCameraAudio(ceiling)
+                : ceiling.HasFlag(permission);
+            var isChecked = permission == DevicePermissionGroups.CameraAudio
+                ? DevicePermissionGroups.AllowsCameraAudio(selection)
+                : selection.HasFlag(permission);
             var box = new CheckBox
             {
                 Content = label,
-                IsChecked = selection.HasFlag(permission),
+                IsChecked = isChecked,
                 IsEnabled = allowed,
                 Margin = new Thickness(0, 4, 0, 4),
                 ToolTip = allowed
@@ -119,6 +123,7 @@ public sealed class SelfPermissionsWindow : Window
             if (box.IsChecked == true)
                 selected |= permission;
         }
+        selected = DevicePermissionGroups.Normalize(selected);
 
         if ((selected & ~_user.PermissionCeiling) != DevicePermission.None)
         {

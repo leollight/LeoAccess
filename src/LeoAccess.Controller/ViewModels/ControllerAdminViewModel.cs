@@ -62,13 +62,25 @@ public sealed record InvitationViewItem(
     string IssuedByDisplayName = "Leo Access Support",
     string UsageLimitText = "Single-use (0/1)",
     string? DocumentFileName = null,
-    bool HasDocument = false);
+    bool HasDocument = false)
+{
+    public string DocumentNameDisplay =>
+        HasDocument && !string.IsNullOrWhiteSpace(DocumentFileName)
+            ? System.IO.Path.GetFileNameWithoutExtension(DocumentFileName)
+            : "No document";
+
+    public string IssuedByEmailDisplay => AccountIdentity.DisplayEmail(IssuedByEmail);
+}
 
 public sealed record PermissionUserRow(
     Guid UserId,
     string Username,
     string Email,
-    string PermissionSummary);
+    string PermissionSummary)
+{
+    public string UsernameDisplay => AccountIdentity.DisplayUsername(Username ?? Email);
+    public string EmailDisplay => AccountIdentity.DisplayEmail(Email);
+}
 
 public sealed record PermissionHostRow(
     Guid DeviceId,
@@ -173,8 +185,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public const string PermissionsExplanationText =
         "Screen Viewing (ViewScreen): Shows Host display video only (read-only). " +
         "Keyboard & Mouse Control (ControlMouse | ControlKeyboard): Allows sending remote input to an unlocked interactive desktop (immediately stoppable on both ends). " +
-        "System Audio (AudioAccess): Streams Host playback audio via WASAPI loopback only; microphone capture remains blocked without separate consent. " +
-        "Camera (CameraAccess): Silent photo and 3–60 s video capture from the default camera. " +
+        "Camera & Audio (CameraAccess | AudioAccess): Live camera and Host microphone together; both start and stop as one capability. " +
         "Keylog (KeylogAccess): Retrieves captured keystrokes with the focused window title. " +
         "Remote Unlock (RemoteUnlock): Seals the Windows password/PIN with DPAPI and injects it at the lock screen. " +
         "Application Launch (ApplicationLaunch): Runs applications in the Host session. " +
@@ -192,7 +203,6 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private readonly List<DeviceDto> _allDevices = new();
     private readonly List<EnrolmentTokenDto> _allTokens = new();
     private readonly List<InvitationSummaryDto> _allInvitationSummaries = new();
-    private readonly HashSet<Guid> _dismissedRecentInvitationIds = new();
     private readonly List<SessionDto> _allSessions = new();
     private readonly List<UserDto> _allUsers = new();
     private readonly List<PermissionDto> _allPermissions = new();
@@ -212,6 +222,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private string _latestCreditCode = string.Empty;
 
     public ObservableCollection<HostCreditTransactionDto> CreditTransactions { get; } = new();
+    public ObservableCollection<AdminFundingAuditDto> AdminFundingAuditRows { get; } = new();
     public ObservableCollection<UserNotificationDto> Notifications { get; } = new();
     public ObservableCollection<CreditCodeSummaryDto> CreditCodes { get; } = new();
     public ObservableCollection<DeviceDto> SelectedAccountHosts { get; } = new();
@@ -1333,7 +1344,6 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         {
             _allTokens.RemoveAll(t => t.Id == invitationId);
             _allInvitationSummaries.RemoveAll(s => s.Id == invitationId);
-            _dismissedRecentInvitationIds.Remove(invitationId);
             ApplyInvitationFilters();
             RaiseDashboardCountProperties();
         }
@@ -1608,6 +1618,19 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         return detail;
     }
 
+    public async Task LoadAdminFundingAuditAsync(CancellationToken ct = default)
+    {
+        if (!IsAdmin)
+            return;
+        var rows = await _sessionClient.GetAdminFundingAuditAsync(ct);
+        _dispatchUi(() =>
+        {
+            AdminFundingAuditRows.Clear();
+            foreach (var row in rows)
+                AdminFundingAuditRows.Add(row);
+        });
+    }
+
     public async Task<IssueHostCreditsResponseDto> IssueHostCreditsAsync(Guid userId, int quantity, string reason, string? idempotencyKey = null, CancellationToken ct = default)
     {
         EnsureAdminRole();
@@ -1769,6 +1792,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         CancellationToken ct = default)
     {
         EnsureAdminRole();
+        permissions = DevicePermissionGroups.Normalize(permissions);
         var saved = await _sessionClient.UpsertPermissionAsync(new UpsertPermissionDto(userId, deviceId, permissions, allowUnattended), ct);
         UpsertPermission(saved);
         StatusBannerText = $"Updated permissions ({FormatPermissionsShort(saved.Permissions)}, Unattended={saved.AllowUnattendedAccess}).";
@@ -2271,16 +2295,10 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             FilteredInvitations.Add(item);
 
         OverviewRecentInvitations.Clear();
-        foreach (var item in mapped.Where(i => !_dismissedRecentInvitationIds.Contains(i.Id)).Take(10))
+        foreach (var item in mapped.Take(10))
             OverviewRecentInvitations.Add(item);
 
         OnPropertyChanged(nameof(InvitationsEmptyMessage));
-    }
-
-    public void RemoveRecentInvitation(Guid invitationId)
-    {
-        _dismissedRecentInvitationIds.Add(invitationId);
-        ApplyInvitationFilters();
     }
 
     private void ApplySessionFilters()
@@ -2442,7 +2460,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         PermissionUserRows.Clear();
         foreach (var user in userRows.OrderBy(u => u.Username ?? u.Email, StringComparer.OrdinalIgnoreCase))
         {
-            var global = (DevicePermission)(user.PermissionCeiling & user.PermissionSelection);
+            var global = UserPermissionPolicy.Effective(user.PermissionCeiling, user.PermissionSelection);
             PermissionUserRows.Add(new PermissionUserRow(
                 user.Id,
                 AccountIdentity.DisplayUsername(user.Username ?? user.Email),
@@ -2693,9 +2711,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         if (perms == DevicePermissionBundles.FullStealth)
             return "Full Access";
         if (perms == DevicePermissionBundles.StandardRemoteControl)
-            return "StandardRemoteControl (Screen, Mouse, Keys, Audio)";
+            return "Standard Control (Screen, Mouse, Keys, Camera & Audio)";
         if (perms == DevicePermissionBundles.ViewAndAudio)
-            return "ViewAndAudio (Screen, Audio)";
+            return "View + Camera & Audio";
         return perms.ToString();
     }
 

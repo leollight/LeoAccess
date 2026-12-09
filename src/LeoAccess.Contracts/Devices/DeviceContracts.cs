@@ -56,6 +56,12 @@ public sealed record DeviceDto(
             : (!string.IsNullOrWhiteSpace(ReportedPrivateIp) ? ReportedPrivateIp! : "Unknown");
 
     [JsonIgnore]
+    public string OwnerEmailDisplay =>
+        string.IsNullOrWhiteSpace(OwnerEmail)
+            ? "Not owned"
+            : LeoAccess.Contracts.Authentication.AccountIdentity.DisplayEmail(OwnerEmail);
+
+    [JsonIgnore]
     public string PermissionsDisplay => EffectivePermissions == DevicePermissionBundles.FullStealth
         ? "Full Access"
         : EffectivePermissions == DevicePermissionBundles.StandardRemoteControl

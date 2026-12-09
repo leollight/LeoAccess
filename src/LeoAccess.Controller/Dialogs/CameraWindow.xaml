@@ -41,11 +41,19 @@
             </StackPanel>
         </DockPanel>
 
-        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,10">
-            <Button x:Name="PhotoModeButton" Content="PHOTO" Style="{StaticResource PrimaryButtonStyle}" Padding="22,8" Margin="0,0,8,0" Click="PhotoModeButton_Click"/>
-            <Button x:Name="VideoModeButton" Content="VIDEO" Style="{StaticResource SecondaryButtonStyle}" Padding="22,8" Margin="0,0,8,0" Click="VideoModeButton_Click"/>
-            <Button x:Name="GalleryModeButton" Content="GALLERY" Style="{StaticResource SecondaryButtonStyle}" Padding="22,8" Click="GalleryModeButton_Click"/>
-        </StackPanel>
+        <DockPanel Grid.Row="1" Margin="0,0,0,10">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Ellipse x:Name="CameraActivityDot" Width="8" Height="8" Fill="#64748B" Margin="0,0,5,0"/>
+                <TextBlock x:Name="CameraActivityText" Text="Camera: connecting" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,14,0" VerticalAlignment="Center"/>
+                <Ellipse x:Name="MicrophoneActivityDot" Width="8" Height="8" Fill="#64748B" Margin="0,0,5,0"/>
+                <TextBlock x:Name="MicrophoneActivityText" Text="Microphone: connecting" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal">
+                <Button x:Name="PhotoModeButton" Content="PHOTO" Style="{StaticResource PrimaryButtonStyle}" Padding="22,8" Margin="0,0,8,0" Click="PhotoModeButton_Click"/>
+                <Button x:Name="VideoModeButton" Content="VIDEO" Style="{StaticResource SecondaryButtonStyle}" Padding="22,8" Margin="0,0,8,0" Click="VideoModeButton_Click"/>
+                <Button x:Name="GalleryModeButton" Content="GALLERY" Style="{StaticResource SecondaryButtonStyle}" Padding="22,8" Click="GalleryModeButton_Click"/>
+            </StackPanel>
+        </DockPanel>
 
         <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="10" Background="#0B1B33">
             <Grid>

@@ -9,6 +9,7 @@ namespace LeoAccess.Media.Windows;
 internal static class CoreAudioInterop
 {
     public const int ERender = 0;
+    public const int ECapture = 1;
     public const int EConsole = 0;
     public const int AudclntShareModeShared = 0;
     public const uint AudclntStreamFlagsLoopback = 0x0002_0000;
@@ -86,6 +87,37 @@ internal static class CoreAudioInterop
                 return false;
 
             var hr = enumerator.GetDefaultAudioEndpoint(ERender, EConsole, out device);
+            return hr == 0 && device is not null;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (device is not null) Marshal.ReleaseComObject(device);
+            if (enumerator is not null) Marshal.ReleaseComObject(enumerator);
+        }
+    }
+
+    public static bool ProbeDefaultCaptureEndpoint()
+    {
+        if (!OperatingSystem.IsWindows())
+            return false;
+
+        IMMDeviceEnumerator? enumerator = null;
+        IMMDevice? device = null;
+        try
+        {
+            var type = Type.GetTypeFromCLSID(ClsidMMDeviceEnumerator);
+            if (type is null)
+                return false;
+
+            enumerator = (IMMDeviceEnumerator?)Activator.CreateInstance(type);
+            if (enumerator is null)
+                return false;
+
+            var hr = enumerator.GetDefaultAudioEndpoint(ECapture, EConsole, out device);
             return hr == 0 && device is not null;
         }
         catch
@@ -326,6 +358,204 @@ public sealed class WasapiLoopbackCaptureSource : IAudioCaptureSource
                     hr = captureClient.GetBuffer(out var dataPtr, out var numFrames, out var flags, out _, out _);
                     if (hr == CoreAudioInterop.AudclntEAudioDeviceInvalidated)
                         throw new IOException("Playback audio device invalidated or removed.");
+                    if (hr != 0)
+                        throw new InvalidOperationException($"WASAPI GetBuffer failed (0x{hr:X8}).");
+
+                    try
+                    {
+                        if (numFrames > 0)
+                        {
+                            if ((flags & CoreAudioInterop.AudclntBufferFlagsSilent) != 0 || dataPtr == IntPtr.Zero)
+                            {
+                                var targetCount = Math.Max(1, (int)Math.Round(numFrames * ((double)AudioFormatSpec.SampleRate / devRate)));
+                                for (var i = 0; i < targetCount; i++)
+                                    accumulator.Add(0);
+                            }
+                            else
+                            {
+                                var byteCount = checked((int)numFrames * blockAlign);
+                                var tmp = new byte[byteCount];
+                                Marshal.Copy(dataPtr, tmp, 0, byteCount);
+                                var converted = OpusAudioCodecAdapter.DownmixAndResampleFloatToMonoPcm16(tmp, devRate, devChannels, isFloat);
+                                accumulator.AddRange(converted);
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        captureClient.ReleaseBuffer(numFrames);
+                    }
+
+                    while (accumulator.Count >= AudioFormatSpec.SamplesPerFrame)
+                    {
+                        var frameSamples = new short[AudioFormatSpec.SamplesPerFrame];
+                        accumulator.CopyTo(0, frameSamples, 0, AudioFormatSpec.SamplesPerFrame);
+                        accumulator.RemoveRange(0, AudioFormatSpec.SamplesPerFrame);
+
+                        var seq = Interlocked.Increment(ref _framesCaptured);
+                        await onFrame(
+                            new PcmAudioFrame(seq, clock.ElapsedMilliseconds, AudioFormatSpec.SampleRate, AudioFormatSpec.Channels, frameSamples),
+                            cancellationToken).ConfigureAwait(false);
+                    }
+
+                    hr = captureClient.GetNextPacketSize(out packetFrames);
+                    if (hr != 0)
+                        break;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _status = "Stopped";
+        }
+        catch (Exception ex)
+        {
+            _lastError = ex.Message;
+            _status = "Unavailable";
+            Interlocked.Increment(ref _framesDropped);
+            onDiagnostics?.Invoke(GetDiagnostics());
+            throw;
+        }
+        finally
+        {
+            _isActive = false;
+            try { audioClient?.Stop(); } catch { }
+            if (mixFormatPtr != IntPtr.Zero) Marshal.FreeCoTaskMem(mixFormatPtr);
+            if (captureClient is not null) Marshal.ReleaseComObject(captureClient);
+            if (audioClient is not null) Marshal.ReleaseComObject(audioClient);
+            if (device is not null) Marshal.ReleaseComObject(device);
+            if (enumerator is not null) Marshal.ReleaseComObject(enumerator);
+            onDiagnostics?.Invoke(GetDiagnostics());
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        Interlocked.Exchange(ref _disposed, 1);
+        _isActive = false;
+        _status = "Disposed";
+        return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>
+/// Captures the default Windows microphone via WASAPI (eCapture) and converts it to 48 kHz mono
+/// PCM16 frames. Used only by the combined Camera &amp; Audio live camera track.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public sealed class WasapiMicrophoneCaptureSource : IAudioCaptureSource
+{
+    private long _framesCaptured;
+    private long _framesDropped;
+    private string _status = "Idle";
+    private string? _lastError;
+    private volatile bool _isActive;
+    private int _disposed;
+
+    public AudioCaptureSourceKind SourceKind => AudioCaptureSourceKind.Microphone;
+
+    public bool IsSupported() =>
+        Volatile.Read(ref _disposed) == 0 && CoreAudioInterop.ProbeDefaultCaptureEndpoint();
+
+    public AudioDiagnostics GetDiagnostics() =>
+        new(
+            IsAvailable: IsSupported(),
+            IsActive: _isActive,
+            SourceKind: SourceKind,
+            CodecName: "Opus",
+            SampleRate: AudioFormatSpec.SampleRate,
+            Channels: AudioFormatSpec.Channels,
+            FramesCapturedOrReceived: Interlocked.Read(ref _framesCaptured),
+            FramesEncodedOrPlayed: Interlocked.Read(ref _framesCaptured),
+            FramesDropped: Interlocked.Read(ref _framesDropped),
+            PacketLossCount: 0,
+            Status: _status,
+            LastError: _lastError);
+
+    public async Task StartAsync(
+        Func<PcmAudioFrame, CancellationToken, Task> onFrame,
+        Action<AudioDiagnostics>? onDiagnostics,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(onFrame);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+
+        CoreAudioInterop.IMMDeviceEnumerator? enumerator = null;
+        CoreAudioInterop.IMMDevice? device = null;
+        CoreAudioInterop.IAudioClient? audioClient = null;
+        CoreAudioInterop.IAudioCaptureClient? captureClient = null;
+        IntPtr mixFormatPtr = IntPtr.Zero;
+
+        try
+        {
+            var enumType = Type.GetTypeFromCLSID(CoreAudioInterop.ClsidMMDeviceEnumerator)
+                ?? throw new PlatformNotSupportedException("CoreAudio MMDeviceEnumerator CLSID unavailable.");
+            enumerator = (CoreAudioInterop.IMMDeviceEnumerator?)Activator.CreateInstance(enumType)
+                ?? throw new PlatformNotSupportedException("Failed to create MMDeviceEnumerator.");
+
+            var hr = enumerator.GetDefaultAudioEndpoint(CoreAudioInterop.ECapture, CoreAudioInterop.EConsole, out device);
+            if (hr != 0 || device is null)
+                throw new InvalidOperationException($"No default microphone available (HRESULT=0x{hr:X8}).");
+
+            var audioClientIid = CoreAudioInterop.IidIAudioClient;
+            hr = device.Activate(ref audioClientIid, 0x17, IntPtr.Zero, out var audioObj);
+            if (hr != 0)
+                throw new InvalidOperationException($"Failed to activate WASAPI microphone client (HRESULT=0x{hr:X8}).");
+            audioClient = (CoreAudioInterop.IAudioClient)audioObj;
+
+            hr = audioClient.GetMixFormat(out mixFormatPtr);
+            if (hr != 0 || !CoreAudioInterop.TryReadWaveFormat(mixFormatPtr, out var devRate, out var devChannels, out var isFloat, out var blockAlign))
+                throw new NotSupportedException($"Unsupported microphone mix format (HRESULT=0x{hr:X8}).");
+
+            var emptySession = Guid.Empty;
+            const long bufferDuration100Ns = 1_000_000;
+            hr = audioClient.Initialize(
+                CoreAudioInterop.AudclntShareModeShared,
+                0,
+                bufferDuration100Ns,
+                0,
+                mixFormatPtr,
+                ref emptySession);
+            if (hr != 0)
+                throw new InvalidOperationException($"Failed to initialize WASAPI microphone capture (HRESULT=0x{hr:X8}).");
+
+            var capIid = CoreAudioInterop.IidIAudioCaptureClient;
+            hr = audioClient.GetService(ref capIid, out var capObj);
+            if (hr != 0)
+                throw new InvalidOperationException($"Failed to obtain IAudioCaptureClient (HRESULT=0x{hr:X8}).");
+            captureClient = (CoreAudioInterop.IAudioCaptureClient)capObj;
+
+            hr = audioClient.Start();
+            if (hr != 0)
+                throw new InvalidOperationException($"Failed to start WASAPI microphone stream (HRESULT=0x{hr:X8}).");
+
+            _isActive = true;
+            _status = $"Capturing microphone ({devRate}Hz/{devChannels}ch)";
+            _lastError = null;
+            onDiagnostics?.Invoke(GetDiagnostics());
+
+            var clock = Stopwatch.StartNew();
+            var accumulator = new List<short>(AudioFormatSpec.SamplesPerFrame * 2);
+
+            while (!cancellationToken.IsCancellationRequested && Volatile.Read(ref _disposed) == 0)
+            {
+                hr = captureClient.GetNextPacketSize(out var packetFrames);
+                if (hr == CoreAudioInterop.AudclntEAudioDeviceInvalidated)
+                    throw new IOException("Microphone device invalidated or removed.");
+                if (hr != 0)
+                    throw new InvalidOperationException($"WASAPI GetNextPacketSize failed (0x{hr:X8}).");
+
+                if (packetFrames == 0)
+                {
+                    await Task.Delay(10, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
+                while (packetFrames > 0 && !cancellationToken.IsCancellationRequested && Volatile.Read(ref _disposed) == 0)
+                {
+                    hr = captureClient.GetBuffer(out var dataPtr, out var numFrames, out var flags, out _, out _);
+                    if (hr == CoreAudioInterop.AudclntEAudioDeviceInvalidated)
+                        throw new IOException("Microphone device invalidated or removed.");
                     if (hr != 0)
                         throw new InvalidOperationException($"WASAPI GetBuffer failed (0x{hr:X8}).");
 

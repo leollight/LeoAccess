@@ -501,7 +501,7 @@ public sealed class SessionAuthorisationService : ISessionAuthorisationService
         // caller. Keep the parameter for source compatibility with older call sites.
         _ = hostConsentedCeiling;
 
-        return resolved;
+        return DevicePermissionGroups.Normalize(resolved);
     }
 }
 

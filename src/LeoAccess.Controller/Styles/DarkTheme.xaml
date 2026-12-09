@@ -63,6 +63,8 @@
     <SolidColorBrush x:Key="SuccessBrush" Color="#2BE0AE"/>
     <SolidColorBrush x:Key="SuccessBgBrush" Color="#0A3B34"/>
     <SolidColorBrush x:Key="SuccessBorderBrush" Color="#1C8F73"/>
+    <SolidColorBrush x:Key="LeonGoldBrush" Color="#FFD24A"/>
+    <SolidColorBrush x:Key="LeonGoldSoftBrush" Color="#33290A"/>
     <SolidColorBrush x:Key="WarningBgBrush" Color="#3A2A0B"/>
     <SolidColorBrush x:Key="WarningBorderBrush" Color="#D9A23A"/>
     <SolidColorBrush x:Key="WarningTextBrush" Color="#FFE2A6"/>

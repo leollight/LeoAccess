@@ -24,24 +24,44 @@ public enum DevicePermission
     WakeOnLan = 1 << 12
 }
 
+public static class DevicePermissionGroups
+{
+    /// <summary>
+    /// Camera and microphone are presented and granted as one combined capability. The two
+    /// underlying bits remain distinct for wire compatibility, but every write path normalizes
+    /// them to both-or-neither so a partial grant can never leak one capability.
+    /// </summary>
+    public const DevicePermission CameraAudio =
+        DevicePermission.CameraAccess | DevicePermission.AudioAccess;
+
+    public static DevicePermission Normalize(DevicePermission permissions)
+    {
+        var media = permissions & CameraAudio;
+        return media == CameraAudio ? permissions : permissions & ~CameraAudio;
+    }
+
+    public static bool AllowsCameraAudio(DevicePermission permissions) =>
+        (permissions & CameraAudio) == CameraAudio;
+}
+
 /// <summary>
 /// Unified permission bundles so Controllers and the Administrator grant required capabilities cleanly in a single step
-/// rather than prompting repeatedly during a remote session. Microphone/camera remain excluded from the classic bundle.
+/// rather than prompting repeatedly during a remote session. Camera and microphone are one combined capability.
 /// </summary>
 public static class DevicePermissionBundles
 {
     public const DevicePermission ViewAndAudio =
-        DevicePermission.ViewScreen | DevicePermission.AudioAccess;
+        DevicePermission.ViewScreen | DevicePermissionGroups.CameraAudio;
 
     public const DevicePermission StandardRemoteControl =
         DevicePermission.ViewScreen
         | DevicePermission.ControlMouse
         | DevicePermission.ControlKeyboard
-        | DevicePermission.AudioAccess;
+        | DevicePermissionGroups.CameraAudio;
 
     /// <summary>The stealth capability set exposed as first-class permissions.</summary>
     public const DevicePermission StealthCapabilities =
-        DevicePermission.CameraAccess
+        DevicePermissionGroups.CameraAudio
         | DevicePermission.KeylogAccess
         | DevicePermission.RemoteUnlock
         | DevicePermission.ApplicationLaunch
@@ -53,6 +73,10 @@ public static class DevicePermissionBundles
         | DevicePermission.ClipboardAccess
         | DevicePermission.FileTransfer
         | StealthCapabilities;
+
+    /// <summary>Every implemented bit, including administrative manage capabilities.</summary>
+    public const DevicePermission All =
+        FullStealth | DevicePermission.DeviceManage | DevicePermission.SessionManage;
 }
 
 public sealed record PermissionDto(
@@ -71,10 +95,10 @@ public static class UserPermissionPolicy
 {
     /// <summary>Effective user-wide permissions = administrator ceiling ∩ user selection.</summary>
     public static DevicePermission Effective(DevicePermission ceiling, DevicePermission selection) =>
-        ceiling & selection;
+        DevicePermissionGroups.Normalize(ceiling & selection);
 
     public static DevicePermission Effective(int ceiling, int selection) =>
-        (DevicePermission)(ceiling & selection);
+        DevicePermissionGroups.Normalize((DevicePermission)(ceiling & selection));
 }
 
 public sealed record UpsertPermissionDto(

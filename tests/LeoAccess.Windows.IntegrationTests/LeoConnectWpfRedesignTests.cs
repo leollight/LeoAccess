@@ -108,16 +108,15 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Equal(Visibility.Collapsed, win.EmailConfigurationCard.Visibility);
                     Assert.Equal(Visibility.Collapsed, win.ServerNetworkCard.Visibility);
 
-                    // Ordinary users see Hosts and read-only permissions; no admin mode switch or Save button.
-                    win.NavigateToSection(AdminNavSection.Permissions);
-                    Assert.Equal(Visibility.Collapsed, win.PermissionsAdminModePanel.Visibility);
-                    Assert.Equal(Visibility.Collapsed, win.SavePermissionButton.Visibility);
-                    Assert.False(win.PermViewScreenCheck.IsEnabled);
-                    Assert.Equal(Visibility.Visible, win.PermissionAdminNoticeText.Visibility);
-                    Assert.NotNull(win.PermissionTargetText);
-                    Assert.NotNull(win.PermissionHostSearchBox);
-                    Assert.Equal(Visibility.Visible, win.PermissionsList.Visibility);
-                    Assert.Equal(Visibility.Collapsed, win.PermissionUsersList.Visibility);
+                    // Ordinary users see Hosts with a read-only permission editor; the standalone
+                    // Access Permissions page has been retired.
+                    win.NavigateToSection(AdminNavSection.Devices);
+                    Assert.Equal(Visibility.Visible, win.DevicesView.Visibility);
+                    Assert.Null(win.FindName("PermissionsView"));
+                    Assert.NotNull(win.HostPermissionEditor);
+                    Assert.False(win.HostPermissionEditor.HasTarget);
+                    Assert.NotNull(win.HostFilesGalleryButton);
+                    Assert.NotNull(win.HostFilesKeylogsButton);
                     Assert.Equal(Visibility.Collapsed, win.AdminServerCheckCard.Visibility);
 
                     // 4. Sidebar audit: "My Profile" is the 2nd menu item, and internal technical / account footer text is absent
@@ -132,7 +131,7 @@ public sealed class LeoAccessWpfRedesignTests
                     // 5. User Profile is reached through Settings and displays account details
                     win.NavigateToSection(AdminNavSection.Profile);
                     Assert.Equal(Visibility.Visible, win.ProfileView.Visibility);
-                    Assert.Equal("Account & Security", win.ProfilePageHeadingText.Text);
+                    Assert.Equal("Profile", win.ProfilePageHeadingText.Text);
                     Assert.Equal(AccountIdentity.DisplayEmail(ctrlEmail), win.ProfileSummaryEmailText.Text);
                     var updated = await client.UpdateProfileAsync("Updated Controller Name", "updated-controller");
                     Assert.Equal("updated-controller", updated.Username);
@@ -173,24 +172,17 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.NotNull(win.FindName("NotificationsList"));
                     Assert.Null(win.FindName("NavSessionsButton"));
                     Assert.Null(win.FindName("SessionsView"));
-                    win.NavigateToSection(AdminNavSection.Permissions);
-                    Assert.Equal(Visibility.Visible, win.PermissionsAdminModePanel.Visibility);
-                    Assert.Equal(Visibility.Visible, win.SavePermissionButton.Visibility);
-                    Assert.True(win.PermViewScreenCheck.IsEnabled);
-                    Assert.NotNull(win.PermissionUserSearchBox);
-                    Assert.NotNull(win.PermissionsUsersModeButton);
-                    Assert.NotNull(win.PermissionsHostsModeButton);
-                    Assert.Equal(Visibility.Visible, win.AdminServerCheckCard.Visibility);
-                    Assert.Equal(Visibility.Visible, win.PermissionUsersList.Visibility);
-                    Assert.Equal(Visibility.Collapsed, win.PermissionsList.Visibility);
-                    win.PermissionsHostsModeButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-                    Assert.Equal(Visibility.Visible, win.PermissionsList.Visibility);
-                    Assert.Equal(Visibility.Collapsed, win.PermissionUsersList.Visibility);
-                    win.PermissionsUsersModeButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-                    win.BundleFullStealthButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-                    Assert.Same(win.FindResource("PrimaryButtonStyle"), win.BundleFullStealthButton.Style);
-                    await Task.Delay(2500);
-                    Assert.Same(win.FindResource("PrimaryButtonStyle"), win.BundleFullStealthButton.Style);
+                    win.NavigateToSection(AdminNavSection.Devices);
+                    Assert.Equal(Visibility.Visible, win.DevicesView.Visibility);
+                    Assert.Null(win.FindName("PermissionsView"));
+                    Assert.NotNull(win.HostPermissionEditor);
+                    Assert.NotNull(win.HostFilesGalleryButton);
+                    Assert.NotNull(win.HostFilesKeylogsButton);
+                    win.NavigateToSection(AdminNavSection.Users);
+                    Assert.Equal(Visibility.Visible, win.UsersView.Visibility);
+                    Assert.NotNull(win.AccountPermissionEditor);
+                    Assert.Null(win.FindName("PermissionsUsersModeButton"));
+                    Assert.Null(win.FindName("PermissionsHostsModeButton"));
 
                     win.NavigateToSection(AdminNavSection.Invitations);
                     Assert.NotNull(win.InviteExpiryDaysBox);
@@ -450,7 +442,7 @@ public sealed class LeoAccessWpfRedesignTests
         {
             var clipboard = new NoopClipboard();
             var dialog = new TopUpDialog("actual-user", clipboard);
-            Assert.Equal("actual-user Requesting Top Up", dialog.TopUpSubjectText.Text);
+            Assert.Equal("ACTUAL-USER Requesting Top Up", dialog.TopUpSubjectText.Text);
             dialog.CopyAdminEmailButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
             Assert.Contains("Leoaccess.online@gmail.com", clipboard.History);
             dialog.Close();

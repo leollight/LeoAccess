@@ -2018,8 +2018,8 @@ public sealed class AuthController : ControllerBase
             user.ActivatedAt ?? user.CreatedAt,
             user.HostCreditBalance,
             user.EmailTwoFactorEnabled,
-            PermissionCeiling: (LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionCeiling,
-            PermissionSelection: (LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionSelection));
+            PermissionCeiling: LeoAccess.Contracts.Permissions.DevicePermissionGroups.Normalize((LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionCeiling),
+            PermissionSelection: LeoAccess.Contracts.Permissions.DevicePermissionGroups.Normalize((LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionSelection)));
     }
 
     [HttpPost("email-2fa/toggle")]
@@ -2083,8 +2083,8 @@ public sealed class AuthController : ControllerBase
             user.ActivatedAt ?? user.CreatedAt,
             user.HostCreditBalance,
             user.EmailTwoFactorEnabled,
-            PermissionCeiling: (LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionCeiling,
-            PermissionSelection: (LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionSelection));
+            PermissionCeiling: LeoAccess.Contracts.Permissions.DevicePermissionGroups.Normalize((LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionCeiling),
+            PermissionSelection: LeoAccess.Contracts.Permissions.DevicePermissionGroups.Normalize((LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionSelection)));
     }
 
     [HttpPost("email-2fa/resend")]
@@ -2204,8 +2204,8 @@ public sealed class AuthController : ControllerBase
             user.ActivatedAt ?? user.CreatedAt,
             user.HostCreditBalance,
             user.EmailTwoFactorEnabled,
-            PermissionCeiling: (LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionCeiling,
-            PermissionSelection: (LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionSelection));
+            PermissionCeiling: LeoAccess.Contracts.Permissions.DevicePermissionGroups.Normalize((LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionCeiling),
+            PermissionSelection: LeoAccess.Contracts.Permissions.DevicePermissionGroups.Normalize((LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionSelection)));
     }
 
     [HttpPost("change-password")]

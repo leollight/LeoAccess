@@ -197,14 +197,21 @@ public sealed class InvitationsController : ControllerBase
         var grantedPerms = req.GrantedPermissions == DevicePermission.None
             ? DevicePermissionBundles.FullStealth
             : req.GrantedPermissions;
+        grantedPerms = DevicePermissionGroups.Normalize(grantedPerms);
 
         // A new invitation may never offer a permission that the target user's Administrator
-        // ceiling has removed. The same clamp is applied again at enrolment and at session time.
+        // ceiling or the user's own selection has removed. The same clamp is applied again at
+        // enrolment and at session time.
         var policyUser = ownerUserId is Guid ownerId
             ? await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == ownerId && !u.IsDeleted, cancellationToken)
             : (callerUserId == Guid.Empty ? null : await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == callerUserId, cancellationToken));
         if (policyUser is not null)
-            grantedPerms &= (DevicePermission)policyUser.PermissionCeiling;
+        {
+            grantedPerms &= UserPermissionPolicy.Effective(
+                (DevicePermission)policyUser.PermissionCeiling,
+                (DevicePermission)policyUser.PermissionSelection);
+        }
+        grantedPerms = DevicePermissionGroups.Normalize(grantedPerms);
 
         var now = DateTimeOffset.UtcNow;
         DateTimeOffset expiresAt;

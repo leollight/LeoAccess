@@ -22,6 +22,18 @@ public sealed record UserNotificationDto(
     DateTimeOffset? ReadAt)
 {
     public bool IsRead => ReadAt is not null;
+
+    /// <summary>Compact single-line preview for the notification bell list.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string MessagePreview
+    {
+        get
+        {
+            var flat = string.Join(' ', (Message ?? string.Empty)
+                .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            return flat.Length <= 110 ? flat : flat[..107] + "...";
+        }
+    }
 }
 
 public sealed record UserNotificationListDto(

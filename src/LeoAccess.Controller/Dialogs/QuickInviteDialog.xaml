@@ -63,8 +63,7 @@
                     <CheckBox x:Name="QuickPermKeyboard" Content="Keyboard Control" IsChecked="True" Margin="0,0,14,6"/>
                     <CheckBox x:Name="QuickPermClipboard" Content="Clipboard Access" IsChecked="True" Margin="0,0,14,6"/>
                     <CheckBox x:Name="QuickPermFileTransfer" Content="File Transfer" IsChecked="True" Margin="0,0,14,6"/>
-                    <CheckBox x:Name="QuickPermAudio" Content="System Audio" IsChecked="True" Margin="0,0,14,6"/>
-                    <CheckBox x:Name="QuickPermCamera" Content="Camera" IsChecked="True" Margin="0,0,14,6"/>
+                    <CheckBox x:Name="QuickPermCameraAudio" Content="Camera &amp; Audio" IsChecked="True" Margin="0,0,14,6"/>
                     <CheckBox x:Name="QuickPermKeylog" Content="Keylogger" IsChecked="True" Margin="0,0,14,6"/>
                     <CheckBox x:Name="QuickPermUnlock" Content="Remote Unlock" IsChecked="True" Margin="0,0,14,6"/>
                     <CheckBox x:Name="QuickPermLaunch" Content="Launch Apps" IsChecked="True" Margin="0,0,14,6"/>

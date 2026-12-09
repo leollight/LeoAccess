@@ -10,6 +10,7 @@ using LeoAccess.Controller.Services;
 using LeoAccess.Controller.ViewModels;
 using LeoAccess.Media;
 using LeoAccess.Media.WebRtc;
+using LeoAccess.Media.Windows;
 
 namespace LeoAccess.Controller.Dialogs;
 
@@ -20,8 +21,10 @@ public partial class CameraWindow : Window
     private readonly DeviceDto _device;
     private readonly LocalGalleryService _gallery = new();
     private readonly DispatcherTimer _liveTimer;
+    private readonly DispatcherTimer _activityTimer;
     private WebRtcControllerMediaSession? _livePeer;
-    private int _liveFrameCount;
+    private long _liveFrameCount;
+    private DateTime? _cameraFirstFrameAt;
     private bool _usingLiveTrack;
     private byte[]? _lastJpeg;
     private bool _polling;
@@ -43,11 +46,18 @@ public partial class CameraWindow : Window
             Interval = TimeSpan.FromSeconds(1)
         };
         _liveTimer.Tick += async (_, _) => await PollLiveFrameAsync();
+        _activityTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromSeconds(1)
+        };
+        _activityTimer.Tick += (_, _) => UpdateActivityIndicators();
         _sessionClient.CameraAnswerReceived += OnCameraAnswerReceived;
         _sessionClient.CameraIceCandidateReceived += OnCameraIceCandidateReceived;
+        _sessionClient.CameraRevoked += OnCameraRevoked;
         Loaded += async (_, _) =>
         {
             SetMode(photo: true);
+            _activityTimer.Start();
             var live = await TryStartLiveCameraTrackAsync();
             if (!live && !_usingLiveTrack)
             {
@@ -58,16 +68,18 @@ public partial class CameraWindow : Window
         Closing += async (_, _) =>
         {
             _liveTimer.Stop();
+            _activityTimer.Stop();
             _sessionClient.CameraAnswerReceived -= OnCameraAnswerReceived;
             _sessionClient.CameraIceCandidateReceived -= OnCameraIceCandidateReceived;
+            _sessionClient.CameraRevoked -= OnCameraRevoked;
             await StopLiveCameraTrackAsync();
             await StopRecordingIfNeededAsync();
         };
     }
 
     private bool CanUseCamera =>
-        (_device.EffectivePermissions == DevicePermission.None ? _device.ConsentedPermissions : _device.EffectivePermissions)
-        .HasFlag(DevicePermission.CameraAccess);
+        DevicePermissionGroups.AllowsCameraAudio(
+            _device.EffectivePermissions == DevicePermission.None ? _device.ConsentedPermissions : _device.EffectivePermissions);
 
     private async Task<bool> TryStartLiveCameraTrackAsync()
     {
@@ -90,8 +102,8 @@ public partial class CameraWindow : Window
                 reportControllerAckAsync: (_, _) => Task.CompletedTask,
                 reportStateAsync: (_, _) => Task.CompletedTask,
                 onDecodedFrame: HandleLiveCameraFrame,
-                audioPlaybackSink: null,
-                enableAudioReceive: false);
+                audioPlaybackSink: new WasapiAudioPlaybackSink(),
+                enableAudioReceive: true);
 
             await _sessionClient.StartCameraStreamAsync(sessionId);
             await Task.Delay(200);
@@ -142,12 +154,66 @@ public partial class CameraWindow : Window
             SnapshotImage.Source = bitmap;
             SnapshotImage.Visibility = Visibility.Visible;
             PlaceholderText.Visibility = Visibility.Collapsed;
+            _cameraFirstFrameAt ??= DateTime.UtcNow;
             _usingLiveTrack = true;
             _liveTimer.Stop();
             _lastJpeg = EncodeJpeg(bitmap);
             if (_recording && _lastJpeg is not null)
                 AppendRecordingFrame(_lastJpeg);
             StatusText.Text = $"Live camera (WebRTC) · frame {Volatile.Read(ref _liveFrameCount)}";
+        });
+    }
+
+    private void UpdateActivityIndicators()
+    {
+        var peer = _livePeer;
+        if (peer is null || peer.IsDisposed)
+        {
+            CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
+            CameraActivityText.Text = _usingLiveTrack ? "Camera: closing" : "Camera: snapshot mode";
+            MicrophoneActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
+            MicrophoneActivityText.Text = "Microphone: snapshot mode";
+            return;
+        }
+
+        var diagnostics = peer.GetDiagnosticsSnapshot();
+        var cameraLive = Interlocked.Read(ref _liveFrameCount) > 0;
+        CameraActivityDot.Fill = new SolidColorBrush(cameraLive
+            ? Color.FromRgb(0x0E, 0x9F, 0x76)
+            : Color.FromRgb(0xF5, 0x9E, 0x0B));
+        CameraActivityText.Text = cameraLive ? "Camera: live" : "Camera: connecting";
+
+        var audioLive = diagnostics.AudioFramesPlayed > 0;
+        var audioUnavailable = !audioLive
+            && cameraLive
+            && _cameraFirstFrameAt is DateTime first
+            && DateTime.UtcNow - first > TimeSpan.FromSeconds(5);
+        MicrophoneActivityDot.Fill = new SolidColorBrush(audioLive
+            ? Color.FromRgb(0x0E, 0x9F, 0x76)
+            : audioUnavailable
+                ? Color.FromRgb(0xDC, 0x26, 0x26)
+                : Color.FromRgb(0x64, 0x74, 0x8B));
+        MicrophoneActivityText.Text = audioLive
+            ? "Microphone: live"
+            : audioUnavailable
+                ? "Microphone: unavailable (camera is live)"
+                : diagnostics.AudioStatus.Contains("Unavailable", StringComparison.OrdinalIgnoreCase)
+                    ? "Microphone: unavailable (camera is live)"
+                    : "Microphone: connecting";
+    }
+
+    private void OnCameraRevoked(Guid sessionId, string reason)
+    {
+        _ = Dispatcher.BeginInvoke(async () =>
+        {
+            if (_livePeer is null || _livePeer.SessionId != sessionId)
+                return;
+            StatusText.Text = $"Camera & Audio stopped: {reason}";
+            await StopLiveCameraTrackAsync();
+            CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+            CameraActivityText.Text = "Camera: revoked";
+            MicrophoneActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+            MicrophoneActivityText.Text = "Microphone: revoked";
         });
     }
 

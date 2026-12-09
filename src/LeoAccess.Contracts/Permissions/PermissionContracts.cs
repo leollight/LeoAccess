@@ -63,6 +63,20 @@ public sealed record PermissionDto(
     bool AllowUnattendedAccess,
     DateTimeOffset GrantedAt);
 
+public sealed record UpdateUserPermissionCeilingDto(DevicePermission Ceiling);
+
+public sealed record UpdateUserPermissionSelectionDto(DevicePermission Selection);
+
+public static class UserPermissionPolicy
+{
+    /// <summary>Effective user-wide permissions = administrator ceiling ∩ user selection.</summary>
+    public static DevicePermission Effective(DevicePermission ceiling, DevicePermission selection) =>
+        ceiling & selection;
+
+    public static DevicePermission Effective(int ceiling, int selection) =>
+        (DevicePermission)(ceiling & selection);
+}
+
 public sealed record UpsertPermissionDto(
     Guid UserId,
     Guid DeviceId,

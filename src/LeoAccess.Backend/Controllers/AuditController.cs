@@ -117,7 +117,9 @@ public sealed class AuditController : ControllerBase
             DeletedAt: u.DeletedAt,
             IsPrimaryAdministrator: (primaryUserId is Guid pid && u.Id == pid)
                 || string.Equals(u.Email, configuredPrimaryEmail, StringComparison.OrdinalIgnoreCase),
-            LastKnownIp: u.LastKnownIp)).ToList();
+            LastKnownIp: u.LastKnownIp,
+            PermissionCeiling: (LeoAccess.Contracts.Permissions.DevicePermission)u.PermissionCeiling,
+            PermissionSelection: (LeoAccess.Contracts.Permissions.DevicePermission)u.PermissionSelection)).ToList();
 
         var permissionsQuery = _db.DevicePermissions.AsNoTracking();
         if (!isAdmin)
@@ -249,6 +251,8 @@ public sealed class AuditController : ControllerBase
                     d?.OwnerUserId == u.Id,
                     hasExplicitGrantRecord: g is not null,
                     hostConsentedCeiling: d?.ConsentedPermissions);
+            if (u is not null)
+                perms &= (LeoAccess.Contracts.Permissions.DevicePermission)(u.PermissionCeiling & u.PermissionSelection);
             return EntityMappers.ToDto(s, perms);
         }).ToList();
 

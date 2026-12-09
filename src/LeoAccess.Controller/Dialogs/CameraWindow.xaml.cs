@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Permissions;
 using LeoAccess.Controller.Services;
@@ -12,7 +13,15 @@ public partial class CameraWindow : Window
 {
     private readonly ControllerAdminViewModel _adminVm;
     private readonly DeviceDto _device;
-    private bool _busy;
+    private readonly LocalGalleryService _gallery = new();
+    private readonly DispatcherTimer _liveTimer;
+    private byte[]? _lastJpeg;
+    private bool _polling;
+    private bool _videoMode;
+    private bool _recording;
+    private DateTimeOffset _recordStartedAt;
+    private MjpegAviWriter? _writer;
+    private string? _recordingPath;
 
     public CameraWindow(ControllerAdminViewModel adminVm, DeviceDto device)
     {
@@ -20,107 +29,60 @@ public partial class CameraWindow : Window
         _adminVm = adminVm;
         _device = device;
         DeviceNameText.Text = $"{device.DisplayName} · {device.ActivityDisplay} · {device.Status}";
-        Loaded += async (_, _) => await LoadLatestAsync();
+        _liveTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromSeconds(1)
+        };
+        _liveTimer.Tick += async (_, _) => await PollLiveFrameAsync();
+        Loaded += async (_, _) =>
+        {
+            SetMode(photo: true);
+            _liveTimer.Start();
+            await PollLiveFrameAsync();
+        };
+        Closing += (_, _) =>
+        {
+            _liveTimer.Stop();
+            StopRecordingIfNeeded();
+        };
     }
 
-    private bool CanUseCamera => _device.ConsentedPermissions.HasFlag(DevicePermission.CameraAccess);
+    private bool CanUseCamera =>
+        (_device.EffectivePermissions == DevicePermission.None ? _device.ConsentedPermissions : _device.EffectivePermissions)
+        .HasFlag(DevicePermission.CameraAccess);
 
-    private async Task LoadLatestAsync()
+    private async Task PollLiveFrameAsync()
     {
-        if (!CanUseCamera)
+        if (_polling || !CanUseCamera)
         {
-            SetBusy(false);
-            PlaceholderText.Text = "CameraAccess is not granted for this Host.\nUpdate the invitation or the device permissions.";
+            if (!CanUseCamera)
+            {
+                PlaceholderText.Text = "Camera access is disabled for this account by the administrator.\nContact admin to be granted Camera permission.";
+                PlaceholderText.Visibility = Visibility.Visible;
+            }
             return;
         }
 
+        if (_device.Status is not (DeviceStatus.Online or DeviceStatus.InSession))
+        {
+            StatusText.Text = "Host is offline; the live camera is paused.";
+            return;
+        }
+
+        _polling = true;
         try
-        {
-            var bytes = await _adminVm.GetLatestCameraSnapshotAsync(_device.Id);
-            ShowImage(bytes);
-            StatusText.Text = "Latest stored snapshot loaded. Click “Take Photo” for a fresh capture.";
-        }
-        catch
-        {
-            PlaceholderText.Text = "No snapshot stored yet.\nClick “Take Photo” to request a silent capture from the Host.";
-        }
-    }
-
-    private async void TakePhotoButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (!EnsureLive())
-            return;
-
-        await RunAsync(async () =>
         {
             await _adminVm.RequestCameraSnapshotAsync(_device.Id);
             var bytes = await _adminVm.GetLatestCameraSnapshotAsync(_device.Id);
+            if (bytes.Length == 0)
+                return;
+            _lastJpeg = bytes;
             ShowImage(bytes);
-            StatusText.Text = $"Fresh snapshot captured and displayed ({bytes.Length / 1024} KB).";
-        });
-    }
-
-    private async void Record10Button_Click(object sender, RoutedEventArgs e) => await RecordAsync(10);
-
-    private async void Record30Button_Click(object sender, RoutedEventArgs e) => await RecordAsync(30);
-
-    private async void RecordCustomButton_Click(object sender, RoutedEventArgs e)
-    {
-        var prompt = new TextPromptDialog(
-            "Record Camera Clip",
-            "Records silently on the Host using the default camera. The clip is uploaded and opened when ready.",
-            "Duration (seconds, 3-60)",
-            defaultValue: "15",
-            minimum: 3,
-            maximum: 60)
-        {
-            Owner = this
-        };
-        if (prompt.ShowDialog() == true)
-            await RecordAsync(int.Parse(prompt.Value));
-    }
-
-    private async Task RecordAsync(int seconds)
-    {
-        if (!EnsureLive())
-            return;
-
-        await RunAsync(async () =>
-        {
-            await _adminVm.RecordCameraClipAsync(_device.Id, seconds);
-            await OpenLatestVideoAsync();
-            StatusText.Text = $"Camera clip ({seconds}s) recorded, downloaded and opened.";
-        });
-    }
-
-    private async void OpenVideoButton_Click(object sender, RoutedEventArgs e) => await RunAsync(OpenLatestVideoAsync);
-
-    private async Task OpenLatestVideoAsync()
-    {
-        var bytes = await _adminVm.GetLatestCameraVideoAsync(_device.Id);
-        var path = Path.Combine(Path.GetTempPath(), $"leoaccess-camera-{_device.Id:N}.mp4");
-        await File.WriteAllBytesAsync(path, bytes);
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
-    }
-
-    private bool EnsureLive()
-    {
-        if (_device.Status is DeviceStatus.Online or DeviceStatus.InSession)
-            return true;
-
-        StatusText.Text = "The Host must be Online to capture fresh camera media.";
-        return false;
-    }
-
-    private async Task RunAsync(Func<Task> operation)
-    {
-        if (_busy)
-            return;
-
-        try
-        {
-            SetBusy(true);
-            await operation();
+            if (_recording)
+                AppendRecordingFrame(bytes);
+            StatusText.Text = _recording
+                ? "Recording live camera to local storage…"
+                : $"Live camera · {DateTimeOffset.Now:HH:mm:ss}";
         }
         catch (Exception ex)
         {
@@ -128,18 +90,149 @@ public partial class CameraWindow : Window
         }
         finally
         {
-            SetBusy(false);
+            _polling = false;
         }
     }
 
-    private void SetBusy(bool busy)
+    private void SetMode(bool photo)
     {
-        _busy = busy;
-        TakePhotoButton.IsEnabled = !busy && CanUseCamera;
-        Record10Button.IsEnabled = !busy && CanUseCamera;
-        Record30Button.IsEnabled = !busy && CanUseCamera;
-        RecordCustomButton.IsEnabled = !busy && CanUseCamera;
-        OpenVideoButton.IsEnabled = !busy && CanUseCamera;
+        _videoMode = !photo;
+        PhotoModeButton.Style = (Style)FindResource(photo ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
+        VideoModeButton.Style = (Style)FindResource(photo ? "SecondaryButtonStyle" : "PrimaryButtonStyle");
+        GalleryModeButton.Style = (Style)FindResource("SecondaryButtonStyle");
+        CaptureButton.Visibility = Visibility.Visible;
+        if (!_recording)
+        {
+            CaptureButton.Content = "●";
+            CaptureButton.Width = 78;
+            CaptureButton.Height = 78;
+            CaptureButton.FontSize = 34;
+        }
+        TimerText.Visibility = _recording ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void PhotoModeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_recording)
+            StopRecordingIfNeeded();
+        SetMode(photo: true);
+        StatusText.Text = "PHOTO mode. The red button captures one image.";
+    }
+
+    private void VideoModeButton_Click(object sender, RoutedEventArgs e)
+    {
+        SetMode(photo: false);
+        StatusText.Text = "VIDEO mode. Press the red button to start recording; press again to stop and save.";
+    }
+
+    private void GalleryModeButton_Click(object sender, RoutedEventArgs e)
+    {
+        var folder = _gallery.OpenFolder(_device.DisplayName);
+        Directory.CreateDirectory(folder);
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder) { UseShellExecute = true });
+        StatusText.Text = $"Opened the local gallery folder for {_device.DisplayName}.";
+    }
+
+    private void CaptureButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_lastJpeg is null)
+        {
+            StatusText.Text = "No camera frame is available yet.";
+            return;
+        }
+
+        if (_videoMode)
+        {
+            if (_recording)
+                StopRecordingIfNeeded();
+            else
+                StartRecording(_lastJpeg);
+            return;
+        }
+
+        var item = _gallery.SavePhoto(_device.DisplayName, _lastJpeg);
+        StatusText.Text = $"Photo saved locally to {item.FilePath}";
+    }
+
+    private void StartRecording(byte[] firstJpeg)
+    {
+        try
+        {
+            _recordingPath = _gallery.CreateVideoPath(_device.DisplayName);
+            _writer = new MjpegAviWriter(_recordingPath, firstJpeg, fps: 2);
+            _recording = true;
+            _recordStartedAt = DateTimeOffset.Now;
+            RecordingBadge.Visibility = Visibility.Visible;
+            TimerText.Visibility = Visibility.Visible;
+            CaptureButton.Content = "■";
+            CaptureButton.FontSize = 28;
+            StatusText.Text = "Recording continuously. Press the red button again to stop and save.";
+        }
+        catch (Exception ex)
+        {
+            _writer?.Dispose();
+            _writer = null;
+            _recording = false;
+            StatusText.Text = $"Could not start local recording: {ex.Message}";
+        }
+    }
+
+    private void AppendRecordingFrame(byte[] jpeg)
+    {
+        try
+        {
+            _writer?.AddFrame(jpeg);
+            var elapsed = DateTimeOffset.Now - _recordStartedAt;
+            TimerText.Text = elapsed.ToString(@"hh\:mm\:ss");
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Recording error: {ex.Message}";
+        }
+    }
+
+    private void StopRecordingIfNeeded()
+    {
+        if (!_recording)
+            return;
+        _recording = false;
+        RecordingBadge.Visibility = Visibility.Collapsed;
+        TimerText.Visibility = Visibility.Collapsed;
+        CaptureButton.Content = "●";
+        CaptureButton.FontSize = 34;
+        var duration = (DateTimeOffset.Now - _recordStartedAt).TotalSeconds;
+        try
+        {
+            _writer?.Dispose();
+            _writer = null;
+            if (!string.IsNullOrWhiteSpace(_recordingPath) && File.Exists(_recordingPath))
+            {
+                _gallery.AddVideo(_device.DisplayName, _recordingPath, _recordStartedAt, duration);
+                StatusText.Text = $"Video saved locally to {_recordingPath}";
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Could not finalise the recording: {ex.Message}";
+        }
+        finally
+        {
+            _recordingPath = null;
+        }
+    }
+
+    private void ExpandButton_Click(object sender, RoutedEventArgs e)
+    {
+        WindowState = WindowState.Maximized;
+        WindowStyle = WindowStyle.None;
+    }
+
+    private void ReduceButton_Click(object sender, RoutedEventArgs e)
+    {
+        WindowState = WindowState.Normal;
+        WindowStyle = WindowStyle.SingleBorderWindow;
+        Width = 1080;
+        Height = 760;
     }
 
     private void ShowImage(byte[] bytes)
@@ -151,7 +244,6 @@ public partial class CameraWindow : Window
         image.StreamSource = stream;
         image.EndInit();
         image.Freeze();
-
         SnapshotImage.Source = image;
         SnapshotImage.Visibility = Visibility.Visible;
         PlaceholderText.Visibility = Visibility.Collapsed;

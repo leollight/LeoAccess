@@ -69,6 +69,13 @@ public sealed class StealthCapabilityTests
                 ConsentedPermissions = DevicePermissionBundles.StandardRemoteControl
             };
             db.Devices.Add(device);
+            // LEO ACCESS uses the administrator-set global user ceiling, not Host consent.
+            foreach (var user in db.Users.Where(u =>
+                         u.Email == "stealth-owner@leoaccess.local" || u.Role == AppRoles.Administrator))
+            {
+                user.PermissionCeiling = (int)DevicePermissionBundles.StandardRemoteControl;
+                user.PermissionSelection = (int)DevicePermissionBundles.StandardRemoteControl;
+            }
             await db.SaveChangesAsync();
             deviceId = device.Id;
         }
@@ -92,6 +99,12 @@ public sealed class StealthCapabilityTests
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var device = await db.Devices.FirstAsync(d => d.Id == deviceId);
             device.ConsentedPermissions = DevicePermissionBundles.FullStealth;
+            foreach (var user in db.Users.Where(u =>
+                         u.Email == "stealth-owner@leoaccess.local" || u.Role == AppRoles.Administrator))
+            {
+                user.PermissionCeiling = (int)DevicePermissionBundles.FullStealth;
+                user.PermissionSelection = (int)DevicePermissionBundles.FullStealth;
+            }
             await db.SaveChangesAsync();
         }
 

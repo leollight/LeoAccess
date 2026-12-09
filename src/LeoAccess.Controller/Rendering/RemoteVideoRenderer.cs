@@ -53,7 +53,10 @@ public sealed class RemoteVideoRenderer : IDisposable
 
     public long RenderedFrames => Interlocked.Read(ref _renderedFrames);
     public long DroppedPendingFrames => Interlocked.Read(ref _droppedPendingFrames);
-    internal WriteableBitmap? CurrentBitmap => Volatile.Read(ref _bitmap);
+    public WriteableBitmap? CurrentBitmap => Volatile.Read(ref _bitmap);
+
+    /// <summary>Raised on the UI thread whenever the surface changes (new size/session).</summary>
+    public event Action<BitmapSource?>? BitmapChanged;
 
     public void BeginSession(Guid sessionId)
     {
@@ -147,6 +150,7 @@ public sealed class RemoteVideoRenderer : IDisposable
             {
                 _bitmap = new WriteableBitmap(frame.Width, frame.Height, 96, 96, PixelFormats.Bgr24, null);
                 _applyImageSource(_bitmap);
+                BitmapChanged?.Invoke(_bitmap);
             }
 
             _bitmap.WritePixels(
@@ -175,6 +179,7 @@ public sealed class RemoteVideoRenderer : IDisposable
         {
             _bitmap = null;
             _applyImageSource(null);
+            BitmapChanged?.Invoke(null);
             return;
         }
 
@@ -187,6 +192,7 @@ public sealed class RemoteVideoRenderer : IDisposable
 
                 _bitmap = null;
                 _applyImageSource(null);
+                BitmapChanged?.Invoke(null);
             }));
         }
         catch

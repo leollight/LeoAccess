@@ -39,7 +39,16 @@ public sealed class PermissionsController : ControllerBase
 
         var query = _db.DevicePermissions.AsNoTracking();
         if (!isAdmin)
+        {
             query = query.Where(p => p.UserId == callerId);
+        }
+        else
+        {
+            // The Hosts permissions panel is strictly scoped to Hosts owned by the signed-in
+            // administrator. It must not expose another administrator's or user's Hosts.
+            query = query.Where(p => _db.Devices.Any(d => d.Id == p.DeviceId
+                && (d.OwnerUserId == callerId || d.OwnerUserId == null)));
+        }
 
         var list = await query
             .Select(p => new PermissionDto(p.Id, p.UserId, p.DeviceId, p.Permissions, p.AllowUnattendedAccess, p.GrantedAt))
@@ -69,20 +78,16 @@ public sealed class PermissionsController : ControllerBase
         if (user.IsDeleted || user.IsDisabled)
             return BadRequest(new { error = "Permissions cannot be changed for a deleted or suspended account." });
 
-        // Host Consent Ceiling: Administrator may restrict permissions immediately, but must never silently expand beyond Host consent.
-        if ((request.Permissions & ~device.ConsentedPermissions) != DevicePermission.None)
-        {
-            return StatusCode(StatusCodes.Status403Forbidden, new
-            {
-                error = $"Cannot expand permissions beyond what Host '{device.DisplayName}' consented to ({device.ConsentedPermissions})."
-            });
-        }
+        // The Hosts panel is account-owned in the UI. The Administrator API may still manage any
+        // Host grant for support, but ordinary users never reach this endpoint.
 
-        if (request.AllowUnattendedAccess && !device.ConsentedUnattendedAccess)
+        // The target user can never be granted more than the administrator's global ceiling.
+        var targetCeiling = (DevicePermission)user.PermissionCeiling;
+        if ((request.Permissions & ~targetCeiling) != DevicePermission.None)
         {
             return StatusCode(StatusCodes.Status403Forbidden, new
             {
-                error = $"Cannot grant unattended access for Host '{device.DisplayName}' because the Host did not consent to unattended access."
+                error = $"Cannot grant permissions beyond the user's global Administrator ceiling ({targetCeiling})."
             });
         }
 

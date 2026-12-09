@@ -194,6 +194,13 @@ public sealed class SignallingHub : Hub
             isOwner,
             hasExplicitGrantRecord: grant is not null,
             hostConsentedCeiling: device.ConsentedPermissions);
+        if (callerUserId != Guid.Empty)
+        {
+            var callerUser = await _db.Users.AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == callerUserId, Context.ConnectionAborted);
+            if (callerUser is not null)
+                effective &= (DevicePermission)(callerUser.PermissionCeiling & callerUser.PermissionSelection);
+        }
 
         if (!effective.HasFlag(required))
         {

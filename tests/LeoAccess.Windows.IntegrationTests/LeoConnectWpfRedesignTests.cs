@@ -114,7 +114,7 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Equal(Visibility.Collapsed, win.SavePermissionButton.Visibility);
                     Assert.False(win.PermViewScreenCheck.IsEnabled);
                     Assert.Equal(Visibility.Visible, win.PermissionAdminNoticeText.Visibility);
-                    Assert.NotNull(win.PermissionDeviceCombo);
+                    Assert.NotNull(win.PermissionTargetText);
                     Assert.NotNull(win.PermissionHostSearchBox);
                     Assert.Equal(Visibility.Visible, win.PermissionsList.Visibility);
                     Assert.Equal(Visibility.Collapsed, win.PermissionUsersList.Visibility);

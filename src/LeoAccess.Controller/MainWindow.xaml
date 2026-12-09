@@ -405,6 +405,12 @@
                                             <TextBlock Text="Invitations" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Button>
+                                    <Button x:Name="NavGalleryButton" Style="{StaticResource NavButtonStyle}" Click="NavButton_Click" Tag="Gallery">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path Data="M3,4 H21 V20 H3 Z M6,16 L10,11 L13,14 L16,10 L21,16 M8,8 A1.5,1.5 0 1 0 8,8.1" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.7" Width="16" Height="16" Stretch="Uniform" Margin="0,0,10,0"/>
+                                            <TextBlock Text="Gallery" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
 
                                     <TextBlock Text="MANAGEMENT" Foreground="#64748B" FontSize="10" FontWeight="Bold" Margin="10,12,0,6"/>
                                     <Button x:Name="NavUsersButton" Style="{StaticResource NavButtonStyle}" Click="NavButton_Click" Tag="Users">
@@ -683,7 +689,7 @@
                         </DockPanel>
                     </Border>
 
-                    <Border x:Name="ViewportBorder" Grid.Row="3" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" Background="#0B1B33" CornerRadius="10" ClipToBounds="True"
+                    <Border x:Name="ViewportBorder" Grid.Row="3" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" Background="#0B1B33" CornerRadius="10" ClipToBounds="True" MinHeight="430"
                             Focusable="True"
                             MouseMove="ViewportBorder_MouseMove"
                             MouseDown="ViewportBorder_MouseDown"
@@ -694,6 +700,17 @@
                             LostKeyboardFocus="ViewportBorder_LostKeyboardFocus">
                         <Grid>
                             <Image x:Name="RemoteVideoImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="Linear" SizeChanged="RemoteVideoImage_SizeChanged"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Panel.ZIndex="20">
+                                <Button x:Name="ViewportMinimizeButton" Width="30" Height="26" Padding="0" ToolTip="Minimise remote viewer" Style="{StaticResource SecondaryButtonStyle}" Click="ViewportMinimizeButton_Click" Margin="0,0,4,0">
+                                    <Path Data="M 3,12 H 21" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2" Width="18" Height="16" Stretch="Uniform"/>
+                                </Button>
+                                <Button x:Name="ViewportExpandButton" Width="30" Height="26" Padding="0" ToolTip="Expand remote desktop to full screen" Style="{StaticResource SecondaryButtonStyle}" Click="ViewportExpandButton_Click" Margin="0,0,4,0">
+                                    <Path Data="M 3,9 V 3 H 9 M 15,3 H 21 V 9 M 21,15 V 21 H 15 M 9,21 H 3 V 15" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2" Width="18" Height="18" Stretch="Uniform"/>
+                                </Button>
+                                <Button x:Name="ViewportExitButton" Width="30" Height="26" Padding="0" ToolTip="Exit Remote Screen (keeps Host session)" Style="{StaticResource DangerButtonStyle}" Click="ViewportExitButton_Click">
+                                    <Path Data="M 4,4 L 20,20 M 20,4 L 4,20" Stroke="White" StrokeThickness="2" Width="16" Height="16" Stretch="Uniform"/>
+                                </Button>
+                            </StackPanel>
                             <Canvas IsHitTestVisible="False">
                                 <Path x:Name="RemoteCursorOverlay"
                                       Visibility="Collapsed"
@@ -746,6 +763,51 @@
                             </Grid>
                         </Grid>
                     </Border>
+                </Grid>
+
+                <!-- LOCAL GALLERY VIEW -->
+                <Grid x:Name="GalleryView" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <Border Grid.Row="0" Style="{StaticResource CardStyle}" Margin="0,0,0,10">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <TextBox x:Name="GallerySearchBox" Width="220" Margin="0,0,8,0" TextChanged="GallerySearchBox_TextChanged" ToolTip="Search Host, file name, or date"/>
+                                <Button Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="GalleryRefreshButton_Click"/>
+                                <Button Content="Open Gallery Folder" Style="{StaticResource SecondaryButtonStyle}" Click="GalleryOpenFolderButton_Click"/>
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="Gallery" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                <TextBlock Text="Photos and videos saved on this PC. Media remains available after sign-out, restart, or Camera permission removal." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                    <Border Grid.Row="1" Style="{StaticResource CardStyle}">
+                        <ListView x:Name="GalleryItemsList" SelectionMode="Single" MouseDoubleClick="GalleryItemsList_MouseDoubleClick">
+                            <ListView.View>
+                                <GridView>
+                                    <GridViewColumn Header="Preview" Width="90">
+                                        <GridViewColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Image Source="{Binding Thumbnail}" Width="72" Height="48" Stretch="Uniform" Margin="2"/>
+                                            </DataTemplate>
+                                        </GridViewColumn.CellTemplate>
+                                    </GridViewColumn>
+                                    <GridViewColumn Header="Type" Width="75" DisplayMemberBinding="{Binding MediaType}"/>
+                                    <GridViewColumn Header="File" Width="260" DisplayMemberBinding="{Binding FileName}"/>
+                                    <GridViewColumn Header="Host" Width="150" DisplayMemberBinding="{Binding HostName}"/>
+                                    <GridViewColumn Header="Date" Width="95" DisplayMemberBinding="{Binding DisplayDate}"/>
+                                    <GridViewColumn Header="Time" Width="85" DisplayMemberBinding="{Binding DisplayTime}"/>
+                                    <GridViewColumn Header="Duration" Width="80" DisplayMemberBinding="{Binding DurationDisplay}"/>
+                                    <GridViewColumn Header="Folder" Width="300" DisplayMemberBinding="{Binding FilePath}"/>
+                                </GridView>
+                            </ListView.View>
+                        </ListView>
+                    </Border>
+                    <TextBlock Grid.Row="2" x:Name="GalleryStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="2,8,0,0" TextWrapping="Wrap"/>
                 </Grid>
 
                 <!-- 3. HOST DEVICES VIEW -->
@@ -1276,13 +1338,10 @@
                                     <TextBlock x:Name="PermissionAdminNoticeText" Foreground="#B45309" FontSize="11" Visibility="Collapsed" Margin="0,0,0,8" TextWrapping="Wrap"
                                                Text="Read-only: Administrator permissions are required to change access grants."/>
 
-                                    <StackPanel x:Name="PermissionUserPanel">
-                                        <TextBlock Text="Person" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                        <ComboBox x:Name="PermissionUserCombo" DisplayMemberPath="Email" Margin="0,3,0,8" SelectionChanged="PermissionUserCombo_SelectionChanged"/>
-                                    </StackPanel>
-
-                                    <StackPanel x:Name="PermissionHostPanel" Visibility="Collapsed">
-                                        <ComboBox x:Name="PermissionDeviceCombo" DisplayMemberPath="DisplayName" Visibility="Collapsed" SelectionChanged="PermissionDeviceCombo_SelectionChanged"/>
+                                    <StackPanel x:Name="PermissionTargetPanel">
+                                        <TextBlock Text="Selected target" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                        <TextBlock x:Name="PermissionTargetText" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,3,0,2" TextWrapping="Wrap" Text="Select an account or Host from the list."/>
+                                        <TextBlock x:Name="PermissionTargetDetailText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,8" TextWrapping="Wrap"/>
                                     </StackPanel>
 
                                     <TextBlock Text="Quick Presets" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,4"/>
@@ -1837,6 +1896,17 @@
                                 </StackPanel>
                             </Border>
                         </Grid>
+
+                        <!-- My Permissions -->
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                            <DockPanel>
+                                <Button x:Name="ProfileManagePermissionsButton" DockPanel.Dock="Right" Content="Manage My Permissions" Style="{StaticResource SecondaryButtonStyle}" Click="ProfileManagePermissionsButton_Click" VerticalAlignment="Center"/>
+                                <StackPanel>
+                                    <TextBlock Text="My Permissions" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
+                                    <TextBlock x:Name="ProfilePermissionsSummaryText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Text="Choose which capabilities you want enabled. Your Administrator ceiling is the maximum; contact admin to enable anything disabled."/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
 
                         <!-- Change Password -->
                         <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">

@@ -37,6 +37,19 @@ public sealed class UserEntity
     public DateTimeOffset? LockoutEnd { get; set; }
     public int MaxHostQuota { get; set; } = 10;
     public int HostCreditBalance { get; set; }
+
+    /// <summary>
+    /// Administrator-set user-wide permission ceiling. This is the maximum capability set the
+    /// account may ever hold across every Host. The user may reduce their own selection below
+    /// this ceiling but can never expand beyond it.
+    /// </summary>
+    public int PermissionCeiling { get; set; } = (int)DevicePermissionBundles.FullStealth;
+
+    /// <summary>
+    /// User-selected subset of <see cref="PermissionCeiling"/>. Effective user permissions are
+    /// <c>PermissionCeiling &amp; PermissionSelection</c>.
+    /// </summary>
+    public int PermissionSelection { get; set; } = (int)DevicePermissionBundles.FullStealth;
     public Guid? ActivatedViaKeyId { get; set; }
     public DateTimeOffset? ActivatedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
@@ -785,6 +798,8 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.SecurityStamp).HasMaxLength(64).IsRequired().HasDefaultValue(string.Empty);
             e.Property(x => x.MaxHostQuota).HasDefaultValue(0);
             e.Property(x => x.HostCreditBalance).HasDefaultValue(0);
+            e.Property(x => x.PermissionCeiling).HasDefaultValue((int)DevicePermissionBundles.FullStealth);
+            e.Property(x => x.PermissionSelection).HasDefaultValue((int)DevicePermissionBundles.FullStealth);
             e.Property(x => x.LastKnownIp).HasMaxLength(64);
             e.HasIndex(x => x.Email).IsUnique();
             e.HasIndex(x => x.Username).IsUnique();

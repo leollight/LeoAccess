@@ -149,6 +149,7 @@ public sealed class SessionParticipantAuthorizer : ISessionParticipantAuthorizer
             isOwner,
             hasExplicitGrantRecord: grant is not null,
             hostConsentedCeiling: session.HostDevice.ConsentedPermissions);
+        effectivePermissions &= (DevicePermission)(controllerUser.PermissionCeiling & controllerUser.PermissionSelection);
         var controllerIsAdmin = AppRoles.IsAdministrator(controllerUser.Role);
 
         if (!_sessionAuth.CanInitiateSession(
@@ -308,6 +309,16 @@ public sealed class SignallingConnectionTracker
 
     public bool HasActiveDeviceConnection(Guid deviceId) =>
         _deviceConnections.TryGetValue(deviceId, out var conns) && !conns.IsEmpty;
+
+    /// <summary>
+    /// Snapshot of the live signalling connection ids for a device. Used by the control plane to
+    /// attach the device connection to a session channel automatically (the per-user Host Agent
+    /// does not call JoinSessionChannel itself on every release).
+    /// </summary>
+    public IReadOnlyList<string> GetDeviceConnectionIds(Guid deviceId) =>
+        _deviceConnections.TryGetValue(deviceId, out var conns)
+            ? conns.Keys.ToList()
+            : Array.Empty<string>();
 
     private sealed class RemoteInputTrackerState
     {
@@ -679,9 +690,54 @@ public sealed class ControlPlaneNotifier
         _hubContext.Clients.Group(SignallingHub.UserGroupName(userId))
             .SendAsync("NotificationCreated", notification, ct);
 
+    public Task NotifyUserPermissionUpdatedAsync(UserDto user, CancellationToken ct) =>
+        _hubContext.Clients.Group(SignallingHub.ControlPlaneGroup)
+            .SendAsync("UserPermissionUpdated", user, ct);
+
+    public Task NotifyCameraRevokedAsync(Guid sessionId, string reason, CancellationToken ct) =>
+        _hubContext.Clients.Group(SignallingHub.SessionGroupName(sessionId))
+            .SendAsync("CameraRevoked", new SessionTerminationDto(sessionId, reason), ct);
+
     public Task NotifySessionAuthorisedToDeviceAsync(Guid deviceId, SessionGrantPayload grant, CancellationToken ct) =>
         _hubContext.Clients.Group(SignallingHub.DeviceGroupName(deviceId))
             .SendAsync("SessionAuthorised", grant, ct);
+
+    /// <summary>
+    /// Adds every live signalling connection of the device to the session channel group and records
+    /// the tracker membership. The hub's ForwardOffer/ForwardAnswer/ForwardIceCandidate methods use
+    /// the session group and EnsureActiveMembershipAsync requires the tracker membership, so both
+    /// steps are required. This is what lets the Host receive the controller's offer even when the
+    /// installed agent predates the explicit JoinSessionChannel call.
+    /// </summary>
+    public async Task AttachDeviceToSessionChannelAsync(Guid deviceId, Guid sessionId, CancellationToken ct)
+    {
+        if (deviceId == Guid.Empty || sessionId == Guid.Empty)
+            return;
+
+        var group = SignallingHub.SessionGroupName(sessionId);
+        foreach (var connectionId in _tracker.GetDeviceConnectionIds(deviceId))
+        {
+            if (_tracker.IsConnectionInvalidated(connectionId))
+                continue;
+
+            _tracker.RegisterMembership(connectionId, sessionId, "device");
+            await _hubContext.Groups.AddToGroupAsync(connectionId, group, ct);
+        }
+    }
+
+    /// <summary>Best-effort removal of a device connection from an ended session channel.</summary>
+    public async Task DetachDeviceFromSessionChannelAsync(Guid deviceId, Guid sessionId, CancellationToken ct)
+    {
+        if (deviceId == Guid.Empty || sessionId == Guid.Empty)
+            return;
+
+        var group = SignallingHub.SessionGroupName(sessionId);
+        foreach (var connectionId in _tracker.GetDeviceConnectionIds(deviceId))
+        {
+            _tracker.RemoveSessionMembership(connectionId, sessionId);
+            await _hubContext.Groups.RemoveFromGroupAsync(connectionId, group, ct);
+        }
+    }
 
     public Task NotifyDeviceRevokedAsync(Guid deviceId, string reason, CancellationToken ct) =>
         _hubContext.Clients.Group(SignallingHub.DeviceGroupName(deviceId))

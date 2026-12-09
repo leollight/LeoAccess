@@ -484,7 +484,8 @@ public sealed class MasterSpecVerificationTests
             c1Login.UserId, host1.Id, DevicePermissionBundles.StandardRemoteControl | DevicePermission.FileTransfer, true), WebJson);
         Assert.Equal(HttpStatusCode.Forbidden, permBlocked.StatusCode);
 
-        // Administrator can still narrow the grant within the Host's consent ceiling.
+        // Administrator can still narrow a Host grant for support; the Hosts panel itself is
+        // account-scoped in the Controller UI.
         var adminPerm = await admin.PutAsJsonAsync("/api/permissions", new UpsertPermissionDto(
             c1Login.UserId, host1.Id, DevicePermissionBundles.StandardRemoteControl | DevicePermission.ClipboardAccess, true), WebJson);
         Assert.Equal(HttpStatusCode.OK, adminPerm.StatusCode);

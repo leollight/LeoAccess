@@ -63,6 +63,10 @@ public partial class MainWindow : Window
     private long _lastMouseMoveSentTicks;
     private RemoteInputDiagnosticsDto? _lastInputDiag;
     private bool _isClosing;
+    private RemoteOverlayWindow? _remoteFloatingWindow;
+    private RemoteOverlayWindow? _remoteFullScreenWindow;
+    private CameraWindow? _activeCameraWindow;
+    private readonly LocalGalleryService _galleryService = new();
     private bool _isPasswordVisible;
     private bool _isAuthRegPasswordVisible;
     private bool _isAuthRegConfirmPasswordVisible;
@@ -136,12 +140,19 @@ public partial class MainWindow : Window
             {
                 _hasRenderedWebRtcFrame = true;
                 _sessionClient.NotifyWebRtcFrameRendered(sessionId, frameSequence, width, height);
+                if (_activeSessionId == sessionId)
+                {
+                    UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(
+                        FriendlyConnectionState.Connected, _activeHostDisplayName));
+                    UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
+                }
             },
             onFrameDropped: sessionId => _sessionClient.RecordWebRtcPreRenderDrop(sessionId));
 
         InitializeUiBindings();
         WireSessionClientEvents();
         Loaded += (_, _) => PopulateRememberedCredentials();
+        StateChanged += MainWindow_StateChanged;
 
         Deactivated += (_, _) => _ = StopRemoteControlAsync(sendReleaseAll: true, "LEO ACCESS window deactivated");
         Closing += async (_, _) =>
@@ -149,6 +160,8 @@ public partial class MainWindow : Window
             _isClosing = true;
             _liveStatusTimer?.Stop();
             _diagnosticsPollCts?.Cancel();
+            _remoteFloatingWindow?.Close();
+            _remoteFullScreenWindow?.Close();
             await StopRemoteControlAsync(sendReleaseAll: true, "LEO ACCESS window closing");
             _videoRenderer.Dispose();
             await _sessionClient.DisposeAsync();
@@ -220,8 +233,6 @@ public partial class MainWindow : Window
         UsersList.ItemsSource = _adminVm.FilteredUsers;
         PermissionsList.ItemsSource = _adminVm.PermissionHostRows;
         PermissionUsersList.ItemsSource = _adminVm.PermissionUserRows;
-        PermissionUserCombo.ItemsSource = _adminVm.PermissionUserChoices;
-        PermissionDeviceCombo.ItemsSource = _adminVm.PermissionDeviceChoices;
         OverviewInvitationsList.ItemsSource = _adminVm.OverviewRecentInvitations;
         SelectedUserHostsList.ItemsSource = _adminVm.SelectedAccountHosts;
         ControllerCreditHistoryList.ItemsSource = _adminVm.CreditTransactions;
@@ -253,6 +264,16 @@ public partial class MainWindow : Window
         });
         _sessionClient.SessionInvalidated += msg => BeginUi(() => _ = HandleSessionInvalidatedAsync(msg));
         _sessionClient.WebRtcFrameDecoded += frame => _videoRenderer.SubmitFrame(frame);
+        _sessionClient.CameraRevoked += (sessionId, reason) => BeginUi(() =>
+        {
+            if (_activeSessionId == sessionId || _activeSessionId is null)
+            {
+                _activeCameraWindow?.Close();
+                _activeCameraWindow = null;
+                ToggleCameraButton.Content = "Camera: Closed";
+                ActivityStatusText.Text = $"Camera access revoked: {reason}";
+            }
+        });
         _sessionClient.WebRtcDiagnosticsUpdated += snapshot => BeginUi(() => UpdateDiagnosticsHud(snapshot));
         _sessionClient.HostCursorReceived += cursor => BeginUi(() => ApplyHostCursor(cursor));
         _sessionClient.RemoteInputDiagnosticsReceived += diag => BeginUi(() =>
@@ -398,7 +419,10 @@ public partial class MainWindow : Window
         }
 
         OverviewView.Visibility = section == AdminNavSection.Overview ? Visibility.Visible : Visibility.Collapsed;
+        if (section == AdminNavSection.Gallery)
+            RefreshGallery();
         LeoAccessView.Visibility = section == AdminNavSection.LeoAccess ? Visibility.Visible : Visibility.Collapsed;
+        GalleryView.Visibility = section == AdminNavSection.Gallery ? Visibility.Visible : Visibility.Collapsed;
         DevicesView.Visibility = section == AdminNavSection.Devices ? Visibility.Visible : Visibility.Collapsed;
         InvitationsView.Visibility = section == AdminNavSection.Invitations ? Visibility.Visible : Visibility.Collapsed;
         UsersView.Visibility = section == AdminNavSection.Users ? Visibility.Visible : Visibility.Collapsed;
@@ -413,6 +437,7 @@ public partial class MainWindow : Window
         HighlightNavButton(NavLeoAccessButton, section == AdminNavSection.LeoAccess);
         HighlightNavButton(NavDevicesButton, section == AdminNavSection.Devices);
         HighlightNavButton(NavInvitationsButton, section == AdminNavSection.Invitations);
+        HighlightNavButton(NavGalleryButton, section == AdminNavSection.Gallery);
         HighlightNavButton(NavUsersButton, section == AdminNavSection.Users);
         HighlightNavButton(NavPermissionsButton, section == AdminNavSection.Permissions);
         HighlightNavButton(NavSettingsButton, section is AdminNavSection.Settings or AdminNavSection.Profile or AdminNavSection.EmailConfiguration);
@@ -428,17 +453,8 @@ public partial class MainWindow : Window
             SyncProfileFields();
         else if (section == AdminNavSection.Permissions)
         {
-            if (_adminVm.PermissionHostFilterId is null)
-                PermissionDeviceCombo.SelectedItem = null;
             if (!_adminVm.IsAdmin)
-            {
                 _permissionAdminMode = "Hosts";
-                _adminVm.SetPermissionUserFilter(_sessionClient.SignedInUserId);
-                var self = _adminVm.PermissionUserChoices.FirstOrDefault(u => u.Id == _sessionClient.SignedInUserId);
-                _syncingPermissionSelection = true;
-                PermissionUserCombo.SelectedItem = self;
-                _syncingPermissionSelection = false;
-            }
             ApplyPermissionModeUi();
         }
     }
@@ -1414,6 +1430,25 @@ public partial class MainWindow : Window
         e.Handled = true;
         if (SignInButton.IsEnabled && !_signInInProgress)
             SignInButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+    }
+
+    private async void ProfileManagePermissionsButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var current = await _sessionClient.GetCurrentUserAsync();
+            var dialog = new SelfPermissionsWindow(_sessionClient, current) { Owner = this };
+            if (dialog.ShowDialog() == true)
+            {
+                await _adminVm.RefreshAllAsync();
+                SyncProfileFields();
+                SetActivityStatus("Your permission selection was saved.");
+            }
+        }
+        catch (Exception ex)
+        {
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
     }
 
     private async void ProfileSaveNameButton_Click(object sender, RoutedEventArgs e)
@@ -3434,6 +3469,35 @@ public partial class MainWindow : Window
 
     private void ProfileBackToSettingsButton_Click(object sender, RoutedEventArgs e) => NavigateToSection(AdminNavSection.Settings);
 
+    private void RefreshGallery()
+    {
+        if (GalleryItemsList is null)
+            return;
+        var items = _galleryService.List(search: GallerySearchBox?.Text);
+        GalleryItemsList.ItemsSource = items;
+        GalleryStatusText.Text = items.Count == 0
+            ? "No saved photos or videos yet. Open a Host camera, take a photo or record a video."
+            : $"{items.Count} saved item(s) in {_galleryService.Root}.";
+    }
+
+    private void GalleryRefreshButton_Click(object sender, RoutedEventArgs e) => RefreshGallery();
+
+    private void GallerySearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshGallery();
+
+    private void GalleryOpenFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        var folder = _galleryService.OpenFolder(null);
+        Directory.CreateDirectory(folder);
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder) { UseShellExecute = true });
+    }
+
+    private void GalleryItemsList_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (GalleryItemsList.SelectedItem is not GalleryItem item || !File.Exists(item.FilePath))
+            return;
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(item.FilePath) { UseShellExecute = true });
+    }
+
     private async void SaveServerSettingsButton_Click(object sender, RoutedEventArgs e)
     {
         var raw = ServerUrlSettingsBox.Text.Trim();
@@ -5186,9 +5250,6 @@ public partial class MainWindow : Window
         try
         {
             _adminVm.SetPermissionHostFilter(row.DeviceId);
-            var device = _adminVm.PermissionDeviceChoices.FirstOrDefault(d => d.Id == row.DeviceId)
-                ?? _adminVm.AllDevices.FirstOrDefault(d => d.Id == row.DeviceId);
-            PermissionDeviceCombo.SelectedItem = device;
             LoadPermissionEditorFromSelection();
         }
         finally
@@ -5206,8 +5267,6 @@ public partial class MainWindow : Window
         try
         {
             _adminVm.SetPermissionUserFilter(row.UserId);
-            PermissionUserCombo.SelectedItem = _adminVm.PermissionUserChoices.FirstOrDefault(u => u.Id == row.UserId)
-                ?? _adminVm.AllUsers.FirstOrDefault(u => u.Id == row.UserId);
             LoadPermissionEditorFromSelection();
         }
         finally
@@ -5220,18 +5279,49 @@ public partial class MainWindow : Window
     {
         var usersMode = _adminVm.IsAdmin
             && string.Equals(_permissionAdminMode, "Users", StringComparison.OrdinalIgnoreCase);
-        var userId = (PermissionUserCombo.SelectedItem as UserDto)?.Id
-            ?? _adminVm.PermissionUserFilterId;
-        var deviceId = !usersMode && PermissionsList.SelectedItem is PermissionHostRow hostRow
-            ? hostRow.DeviceId
-            : _adminVm.PermissionHostFilterId;
 
-        var grant = _adminVm.PermissionViews.FirstOrDefault(p =>
-            (userId is null || p.UserId == userId)
-            && (deviceId is null || p.DeviceId == deviceId));
-        ApplyPermissionCheckboxes(grant?.Permissions ?? DevicePermission.None);
-        PermUnattendedCheck.IsChecked = grant?.AllowUnattendedAccess ?? false;
-        SyncPermissionPresetHighlight(grant?.Permissions ?? DevicePermission.None);
+        if (usersMode)
+        {
+            var userId = _adminVm.PermissionUserFilterId
+                ?? (PermissionUsersList.SelectedItem as PermissionUserRow)?.UserId;
+            var user = userId is Guid id
+                ? _adminVm.AllUsers.FirstOrDefault(u => u.Id == id)
+                : null;
+            var ceiling = user is null
+                ? DevicePermission.None
+                : (DevicePermission)user.PermissionCeiling;
+            PermissionTargetText.Text = user is null
+                ? "Select an activated account from the list."
+                : $"{AccountIdentity.DisplayUsername(user.Username ?? user.Email)}  ({user.Email})";
+            PermissionTargetDetailText.Text = user is null
+                ? "Global permissions apply to every Host available to this account."
+                : "Global account permissions. These apply to all of this user's Hosts; the user may reduce them but cannot exceed this ceiling.";
+            ApplyPermissionCheckboxes(ceiling);
+            PermUnattendedCheck.IsChecked = true;
+            SyncPermissionPresetHighlight(ceiling);
+            return;
+        }
+
+        var hostRow = PermissionsList.SelectedItem as PermissionHostRow;
+        var device = hostRow is null
+            ? null
+            : _adminVm.AllDevices.FirstOrDefault(d => d.Id == hostRow.DeviceId);
+        if (device is null)
+        {
+            PermissionTargetText.Text = "Select one of your Hosts from the list.";
+            PermissionTargetDetailText.Text = "Only Hosts owned by the signed-in account are shown here.";
+            ApplyPermissionCheckboxes(DevicePermission.None);
+            PermUnattendedCheck.IsChecked = false;
+            SyncPermissionPresetHighlight(DevicePermission.None);
+            return;
+        }
+
+        PermissionTargetText.Text = device.DisplayName;
+        PermissionTargetDetailText.Text = $"Host permissions (Owner: {device.OwnerEmail ?? "this account"}). Changes apply to this Host only.";
+        var permissions = device.ConsentedPermissions;
+        ApplyPermissionCheckboxes(permissions);
+        PermUnattendedCheck.IsChecked = device.ConsentedUnattendedAccess;
+        SyncPermissionPresetHighlight(permissions);
     }
 
     private void PermissionUserSearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -5244,30 +5334,6 @@ public partial class MainWindow : Window
     {
         if (_adminVm is not null)
             _adminVm.PermissionDeviceSearchText = PermissionHostSearchBox.Text;
-    }
-
-    private void PermissionUserCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_syncingPermissionSelection || !_adminVm.IsAdmin)
-            return;
-        if (PermissionUserCombo.SelectedItem is not UserDto user)
-            return;
-
-        _adminVm.SetPermissionUserFilter(user.Id);
-        LoadPermissionEditorFromSelection();
-    }
-
-    private void PermissionDeviceCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_syncingPermissionSelection || !_adminVm.IsAdmin)
-            return;
-        if (PermissionDeviceCombo.SelectedItem is not DeviceDto device)
-            return;
-        if (!string.Equals(_permissionAdminMode, "Hosts", StringComparison.OrdinalIgnoreCase))
-            return;
-
-        _adminVm.SetPermissionHostFilter(device.Id);
-        LoadPermissionEditorFromSelection();
     }
 
     private void PermissionsUsersModeButton_Click(object sender, RoutedEventArgs e)
@@ -5283,7 +5349,6 @@ public partial class MainWindow : Window
     {
         _permissionAdminMode = "Hosts";
         _adminVm.SetPermissionUserFilter(null);
-        PermissionUserCombo.SelectedItem = null;
         ApplyPermissionModeUi();
         PermissionUsersList.SelectedItem = null;
         LoadPermissionEditorFromSelection();
@@ -5302,8 +5367,7 @@ public partial class MainWindow : Window
         PermissionsList.Visibility = usersMode ? Visibility.Collapsed : Visibility.Visible;
         PermissionUserSearchBox.Visibility = usersMode ? Visibility.Visible : Visibility.Collapsed;
         PermissionHostSearchBox.Visibility = usersMode ? Visibility.Collapsed : Visibility.Visible;
-        PermissionUserPanel.Visibility = _adminVm.IsAdmin && !usersMode ? Visibility.Visible : Visibility.Collapsed;
-        PermissionHostPanel.Visibility = Visibility.Collapsed;
+        PermissionTargetPanel.Visibility = Visibility.Visible;
 
         PermissionsHostTitleText.Text = usersMode ? "All Users" : "All Hosts";
         PermissionListHeadingText.Text = PermissionsHostTitleText.Text;
@@ -5410,79 +5474,51 @@ public partial class MainWindow : Window
         if (!_adminVm.IsAdmin)
             return;
 
-        var user = PermissionUserCombo.SelectedItem as UserDto
-            ?? (_adminVm.PermissionUserFilterId is Guid userId
-                ? _adminVm.AllUsers.FirstOrDefault(u => u.Id == userId)
-                : null);
-        if (user is null)
-        {
-            ShowInlineFeedback(PermissionPresetStatusText, "Select a user before saving permissions.", InlineFeedbackKind.Error);
-            return;
-        }
-
         var perms = ReadPermissionCheckboxes();
         var unattended = PermUnattendedCheck.IsChecked == true;
         var usersMode = string.Equals(_permissionAdminMode, "Users", StringComparison.OrdinalIgnoreCase);
-
-        List<DeviceDto> targets;
-        if (usersMode)
-        {
-            var visibleIds = _adminVm.PermissionHostRows.Select(r => r.DeviceId).ToHashSet();
-            targets = _adminVm.AllDevices.Where(d => visibleIds.Contains(d.Id)).ToList();
-        }
-        else
-        {
-            var device = PermissionsList.SelectedItem is PermissionHostRow selectedRow
-                ? _adminVm.AllDevices.FirstOrDefault(d => d.Id == selectedRow.DeviceId)
-                : null;
-            if (device is null && _adminVm.PermissionHostFilterId is Guid hostId)
-                device = _adminVm.AllDevices.FirstOrDefault(d => d.Id == hostId);
-            targets = device is null ? [] : [device];
-        }
-
-        if (targets.Count == 0)
-        {
-            ShowInlineFeedback(PermissionPresetStatusText, "Select a host before saving permissions.", InlineFeedbackKind.Error);
-            return;
-        }
-
-        var previousPermissions = _adminVm.PermissionViews
-            .FirstOrDefault(p => p.UserId == user.Id
-                && (usersMode || targets[0].Id == p.DeviceId))?.Permissions
-            ?? DevicePermission.None;
-        var sensitiveAdded = (perms & ~previousPermissions
-            & (DevicePermission.CameraAccess | DevicePermission.KeylogAccess | DevicePermission.RemoteUnlock)) != DevicePermission.None;
-        if (sensitiveAdded && !_confirmationService.Confirm(
-                "Enable Sensitive Permissions",
-                "Camera, keylogger, or remote-unlock access is being enabled. These are sensitive host capabilities. Continue?",
-                isDestructive: true))
-        {
-            return;
-        }
-
         SavePermissionButton.IsEnabled = false;
         SavePermissionButton.Content = "Saving...";
         try
         {
-            var saved = 0;
-            foreach (var device in targets)
+            if (usersMode)
             {
-                var effective = perms & device.ConsentedPermissions;
-                if (effective == DevicePermission.None && perms != DevicePermission.None)
-                    continue;
-                var allowUnattended = unattended && device.ConsentedUnattendedAccess;
-                await _adminVm.SavePermissionAsync(user.Id, device.Id, effective, allowUnattended);
-                saved++;
-            }
+                var user = PermissionUsersList.SelectedItem is PermissionUserRow selectedUser
+                    ? _adminVm.AllUsers.FirstOrDefault(u => u.Id == selectedUser.UserId)
+                    : (_adminVm.PermissionUserFilterId is Guid userId
+                        ? _adminVm.AllUsers.FirstOrDefault(u => u.Id == userId)
+                        : null);
+                if (user is null)
+                {
+                    ShowInlineFeedback(PermissionPresetStatusText, "Select an activated account from the Users list.", InlineFeedbackKind.Error);
+                    return;
+                }
 
-            if (saved == 0)
-            {
-                ShowInlineFeedback(PermissionPresetStatusText, "The selected hosts do not consent to these permissions.", InlineFeedbackKind.Error);
+                await _sessionClient.UpdateUserPermissionCeilingAsync(user.Id, perms);
+                await _adminVm.RefreshAllAsync();
+                ShowInlineFeedback(
+                    PermissionPresetStatusText,
+                    $"Global permissions saved for {user.Email}. They apply to every Host available to this account.",
+                    InlineFeedbackKind.Success);
             }
             else
             {
-                ShowInlineFeedback(PermissionPresetStatusText, $"Permissions saved for {user.Email} on {saved} host(s).", InlineFeedbackKind.Success);
-                SavePermissionButton.Content = "Saved";
+                var hostRow = PermissionsList.SelectedItem as PermissionHostRow;
+                var device = hostRow is null
+                    ? null
+                    : _adminVm.AllDevices.FirstOrDefault(d => d.Id == hostRow.DeviceId);
+                if (device is null)
+                {
+                    ShowInlineFeedback(PermissionPresetStatusText, "Select one of your Hosts from the Hosts list.", InlineFeedbackKind.Error);
+                    return;
+                }
+
+                var ownerId = device.OwnerUserId ?? _sessionClient.SignedInUserId;
+                await _adminVm.SavePermissionAsync(ownerId.GetValueOrDefault(), device.Id, perms, unattended);
+                ShowInlineFeedback(
+                    PermissionPresetStatusText,
+                    $"Host permissions saved for {device.DisplayName}.",
+                    InlineFeedbackKind.Success);
             }
         }
         catch (Exception ex)
@@ -5492,7 +5528,6 @@ public partial class MainWindow : Window
         finally
         {
             SavePermissionButton.IsEnabled = true;
-            await Task.Delay(1500);
             SavePermissionButton.Content = "Save Permissions";
         }
     }
@@ -5569,6 +5604,117 @@ public partial class MainWindow : Window
     {
         ConnectionStatusHeadlineText.Text = status.Headline;
         ConnectionStatusDetailText.Text = status.Detail;
+
+        var text = $"{status.Headline} {status.Detail}".ToLowerInvariant();
+        Color background;
+        Color border;
+        var foreground = Color.FromRgb(0xE8, 0xF1, 0xFA);
+        if (_hasRenderedWebRtcFrame && text.Contains("connected") && !text.Contains("connecting") && !text.Contains("disconnected"))
+        {
+            background = Color.FromRgb(0x0E, 0x4F, 0x8A);
+            border = Color.FromRgb(0x38, 0xBD, 0xF8);
+        }
+        else if (text.Contains("failed") || text.Contains("timed out") || text.Contains("ended") || text.Contains("revoked"))
+        {
+            background = Color.FromRgb(0x4C, 0x1D, 0x1D);
+            border = Color.FromRgb(0xEF, 0x44, 0x44);
+            foreground = Color.FromRgb(0xFE, 0xF2, 0xF2);
+        }
+        else if (text.Contains("reconnect") || text.Contains("connecting") || text.Contains("waiting") || text.Contains("negotiat"))
+        {
+            background = Color.FromRgb(0x4A, 0x35, 0x0B);
+            border = Color.FromRgb(0xF5, 0x9E, 0x0B);
+            foreground = Color.FromRgb(0xFF, 0xFB, 0xEB);
+        }
+        else
+        {
+            background = Color.FromRgb(0x11, 0x2A, 0x4A);
+            border = Color.FromRgb(0x3E, 0x63, 0x8A);
+        }
+
+        ConnectionStatusPillBorder.Background = new SolidColorBrush(background);
+        ConnectionStatusPillBorder.BorderBrush = new SolidColorBrush(border);
+        ConnectionStatusHeadlineText.Foreground = new SolidColorBrush(foreground);
+        ConnectionStatusDetailText.Foreground = new SolidColorBrush(Color.FromRgb(0xC7, 0xDD, 0xF2));
+    }
+
+    private void MainWindow_StateChanged(object? sender, EventArgs e)
+    {
+        if (_isClosing)
+            return;
+
+        if (WindowState == WindowState.Minimized)
+        {
+            if (_activeCameraWindow is not null)
+                _activeCameraWindow.Topmost = true;
+            if (_activeSessionId is null || _remoteFullScreenWindow is not null)
+                return;
+            if (_remoteFloatingWindow is null || !_remoteFloatingWindow.IsVisible)
+            {
+                _ = StopRemoteControlAsync(sendReleaseAll: true, "LEO ACCESS minimized");
+                _remoteFloatingWindow = new RemoteOverlayWindow(_videoRenderer, this, fullScreen: false);
+                WireRemoteOverlayInput(_remoteFloatingWindow);
+                _remoteFloatingWindow.Show();
+            }
+        }
+        else if (_remoteFloatingWindow is not null)
+        {
+            _remoteFloatingWindow.Close();
+            _remoteFloatingWindow = null;
+            if (_activeCameraWindow is not null)
+                _activeCameraWindow.Topmost = false;
+        }
+    }
+
+    private void ViewportMinimizeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_remoteFullScreenWindow is not null)
+        {
+            _remoteFullScreenWindow.Close();
+            _remoteFullScreenWindow = null;
+            return;
+        }
+
+        if (_remoteFloatingWindow is not null)
+        {
+            _remoteFloatingWindow.Close();
+            _remoteFloatingWindow = null;
+            WindowState = WindowState.Normal;
+            Activate();
+            return;
+        }
+
+        WindowState = WindowState.Minimized;
+    }
+
+    private void ViewportExpandButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_remoteFullScreenWindow is not null)
+        {
+            _remoteFullScreenWindow.Activate();
+            return;
+        }
+
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        _remoteFullScreenWindow = new RemoteOverlayWindow(_videoRenderer, this, fullScreen: true)
+        {
+            Owner = this
+        };
+        _remoteFullScreenWindow.Closed += (_, _) => _remoteFullScreenWindow = null;
+        WireRemoteOverlayInput(_remoteFullScreenWindow);
+        _remoteFullScreenWindow.Show();
+        _remoteFullScreenWindow.Activate();
+    }
+
+    private void ViewportExitButton_Click(object sender, RoutedEventArgs e)
+    {
+        _remoteFullScreenWindow?.Close();
+        _remoteFullScreenWindow = null;
+        _remoteFloatingWindow?.Close();
+        _remoteFloatingWindow = null;
+        // Leaving the Remote Screen page must not end the Host session.
+        NavigateToSection(AdminNavSection.Overview);
     }
 
     private void ApplyHostCursor(HostCursorPositionDto cursor)
@@ -5785,25 +5931,26 @@ public partial class MainWindow : Window
     private async void StopControlNowButton_Click(object sender, RoutedEventArgs e) =>
         await StopRemoteControlAsync(sendReleaseAll: true, "Immediate Stop Input activated");
 
-    private async void ToggleCameraButton_Click(object sender, RoutedEventArgs e)
+    private void ToggleCameraButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_activeRemoteHost is null)
+        if (_activeRemoteHost is not DeviceDto host)
         {
             ActivityStatusText.Text = "Select and connect to a Host first.";
             return;
         }
 
-        if (CameraPanelOverlay.Visibility == Visibility.Visible)
+        var camera = new CameraWindow(_adminVm, host) { Owner = this };
+        _activeCameraWindow = camera;
+        camera.Closed += (_, _) =>
         {
+            if (ReferenceEquals(_activeCameraWindow, camera))
+                _activeCameraWindow = null;
             CameraPanelOverlay.Visibility = Visibility.Collapsed;
             ToggleCameraButton.Content = "Camera: Closed";
-            return;
-        }
-
-        CameraPanelOverlay.Visibility = Visibility.Visible;
+        };
+        CameraPanelOverlay.Visibility = Visibility.Collapsed;
         ToggleCameraButton.Content = "Camera: Open";
-        CameraPanelStatusText.Text = "Loading the latest stored photo...";
-        await LoadLatestCameraPanelAsync();
+        camera.Show();
     }
 
     private void CameraPanelCloseButton_Click(object sender, RoutedEventArgs e)
@@ -6000,15 +6147,17 @@ public partial class MainWindow : Window
         DisconnectSessionButton.IsEnabled = isConnected;
         IceRestartButton.IsEnabled = isConnected;
 
-        var canControl = isConnected && (perms.HasFlag(DevicePermission.ControlMouse) || perms.HasFlag(DevicePermission.ControlKeyboard));
-        var canAudio = isConnected && perms.HasFlag(DevicePermission.AudioAccess);
+        var frameReady = isConnected && _hasRenderedWebRtcFrame;
+        var canControl = frameReady && (perms.HasFlag(DevicePermission.ControlMouse) || perms.HasFlag(DevicePermission.ControlKeyboard));
+        var canAudio = frameReady && perms.HasFlag(DevicePermission.AudioAccess);
 
         ToggleControlButton.IsEnabled = canControl;
         ToggleControlButton.Content = _remoteControlActive ? "Stop Input" : "Start Input";
+        ToggleControlButton.Style = (Style)FindResource(_remoteControlActive ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
         StopControlNowButton.IsEnabled = _remoteControlActive;
         ToggleAudioButton.IsEnabled = canAudio;
         ToggleAudioButton.Content = !canAudio ? "Audio: Blocked" : (_remoteAudioEnabled ? "Audio: On" : "Audio: Off");
-        var canCamera = isConnected && perms.HasFlag(DevicePermission.CameraAccess);
+        var canCamera = frameReady && perms.HasFlag(DevicePermission.CameraAccess);
         ToggleCameraButton.IsEnabled = canCamera;
         if (!canCamera)
         {
@@ -6191,6 +6340,96 @@ public partial class MainWindow : Window
             _remoteVideoWidth,
             _remoteVideoHeight,
             mon);
+    }
+
+    private void WireRemoteOverlayInput(RemoteOverlayWindow overlay)
+    {
+        overlay.PointerMoved += (point, size) => _ = SendOverlayPointerMoveAsync(point, size);
+        overlay.MouseButtonChanged += (point, size, button, down) => _ = SendOverlayMouseButtonAsync(point, size, button, down);
+        overlay.WheelChanged += delta => _ = SendOverlayWheelAsync(delta);
+        overlay.KeyChanged += (key, down) => _ = SendOverlayKeyAsync(key, down);
+    }
+
+    private ViewportPointMappingResult MapOverlayPoint(Point point, Size size)
+    {
+        var mon = new MonitorInfo(0, "REMOTE", 0, 0, Math.Max(1, _remoteVideoWidth), Math.Max(1, _remoteVideoHeight), true, 0);
+        return DesktopCoordinateMapper.MapViewportPoint(
+            point.X,
+            point.Y,
+            Math.Max(1, size.Width),
+            Math.Max(1, size.Height),
+            _remoteVideoWidth,
+            _remoteVideoHeight,
+            mon);
+    }
+
+    private async Task SendOverlayPointerMoveAsync(Point point, Size size)
+    {
+        if (!_remoteControlActive || _activeSessionId is not Guid sid
+            || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
+            return;
+        var mapped = MapOverlayPoint(point, size);
+        if (!mapped.IsInsideVideoArea)
+            return;
+        await DispatchInputSafeAsync(new RemoteInputEventDto(
+            sid,
+            _sessionClient.AllocateNextInputSequence(),
+            RemoteInputEventKind.MouseMoveAbsolute,
+            NormalizedX: mapped.NormalizedX,
+            NormalizedY: mapped.NormalizedY,
+            Modifiers: ReadCurrentModifiers(),
+            SentAtUtc: DateTimeOffset.UtcNow));
+    }
+
+    private async Task SendOverlayMouseButtonAsync(Point point, Size size, MouseButton button, bool down)
+    {
+        if (!_remoteControlActive || _activeSessionId is not Guid sid
+            || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
+            return;
+        var mapped = MapOverlayPoint(point, size);
+        var btn = MapWpfMouseButton(button);
+        if (btn == RemoteMouseButton.None)
+            return;
+        await DispatchInputSafeAsync(new RemoteInputEventDto(
+            sid,
+            _sessionClient.AllocateNextInputSequence(),
+            down ? RemoteInputEventKind.MouseButtonDown : RemoteInputEventKind.MouseButtonUp,
+            NormalizedX: mapped.NormalizedX,
+            NormalizedY: mapped.NormalizedY,
+            MouseButton: btn,
+            Modifiers: ReadCurrentModifiers(),
+            SentAtUtc: DateTimeOffset.UtcNow));
+    }
+
+    private async Task SendOverlayWheelAsync(int delta)
+    {
+        if (!_remoteControlActive || _activeSessionId is not Guid sid
+            || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
+            return;
+        await DispatchInputSafeAsync(new RemoteInputEventDto(
+            sid,
+            _sessionClient.AllocateNextInputSequence(),
+            RemoteInputEventKind.MouseWheel,
+            WheelDelta: delta,
+            Modifiers: ReadCurrentModifiers(),
+            SentAtUtc: DateTimeOffset.UtcNow));
+    }
+
+    private async Task SendOverlayKeyAsync(Key key, bool down)
+    {
+        if (!_remoteControlActive || _activeSessionId is not Guid sid
+            || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlKeyboard))
+            return;
+        var vk = (ushort)Math.Clamp(KeyInterop.VirtualKeyFromKey(key), 0, 0xFE);
+        if (vk == 0)
+            return;
+        await DispatchInputSafeAsync(new RemoteInputEventDto(
+            sid,
+            _sessionClient.AllocateNextInputSequence(),
+            down ? RemoteInputEventKind.KeyDown : RemoteInputEventKind.KeyUp,
+            VirtualKeyCode: vk,
+            Modifiers: ReadCurrentModifiers(),
+            SentAtUtc: DateTimeOffset.UtcNow));
     }
 
     private async Task DispatchInputSafeAsync(RemoteInputEventDto evt)
@@ -6564,7 +6803,6 @@ public partial class MainWindow : Window
             ? "Showing permissions for the selected host."
             : $"Host mode: showing permissions for {device.DisplayName} ({device.ObservedPublicIp ?? "no IP reported"}).";
         _syncingPermissionSelection = true;
-        PermissionDeviceCombo.SelectedItem = device;
         PermissionsList.SelectedItem = _adminVm.PermissionHostRows.FirstOrDefault(r => r.DeviceId == deviceId);
         _syncingPermissionSelection = false;
     }

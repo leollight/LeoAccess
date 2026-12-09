@@ -111,7 +111,9 @@ public sealed class UsersController : ControllerBase
             u.IsDeleted,
             u.DeletedAt,
             IsPrimaryAdministrator: primary is not null && IsPrimaryAdministrator(u, primary),
-            LastKnownIp: u.LastKnownIp);
+            LastKnownIp: u.LastKnownIp,
+            PermissionCeiling: (LeoAccess.Contracts.Permissions.DevicePermission)u.PermissionCeiling,
+            PermissionSelection: (LeoAccess.Contracts.Permissions.DevicePermission)u.PermissionSelection);
 
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<UserDto>>> ListUsers(CancellationToken cancellationToken)
@@ -361,6 +363,152 @@ public sealed class UsersController : ControllerBase
             cancellationToken);
 
         return Ok(ToUserDto(user, primary));
+    }
+
+    /// <summary>
+    /// Administrator-set global permission ceiling for an activated account. The ceiling applies
+    /// to every Host available to that user. The user may reduce their own selection below it but
+    /// can never exceed it.
+    /// </summary>
+    [HttpPut("{id:guid}/permission-ceiling")]
+    [Authorize(Policy = "AdminOnly")]
+    public async Task<ActionResult<UserDto>> UpdateUserPermissionCeiling(
+        Guid id,
+        [FromBody] LeoAccess.Contracts.Permissions.UpdateUserPermissionCeilingDto request,
+        CancellationToken cancellationToken)
+    {
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == id && !u.IsDeleted, cancellationToken);
+        if (user is null)
+            return NotFound(new { error = "User not found." });
+
+        var oldCeiling = (LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionCeiling;
+        var newCeiling = request.Ceiling;
+        user.PermissionCeiling = (int)newCeiling;
+        // A user selection can never contain bits that the administrator has now removed.
+        user.PermissionSelection &= (int)newCeiling;
+
+        var primary = await GetPrimaryAdministratorAsync(cancellationToken);
+        var actorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
+        var now = DateTimeOffset.UtcNow;
+        var audit = new AuditEventEntity
+        {
+            Id = Guid.NewGuid(),
+            EventType = "UserPermissionCeilingUpdated",
+            ActorEmail = actorEmail,
+            Summary = $"Set global permission ceiling for {user.Email}: {oldCeiling} -> {newCeiling}; user selection clamped to {user.PermissionSelection}.",
+            OccurredAt = now
+        };
+        _db.AuditEvents.Add(audit);
+        await _db.SaveChangesAsync(cancellationToken);
+
+        await RevokePermissionsLostFromActiveSessionsAsync(user, oldCeiling, newCeiling, actorEmail, cancellationToken);
+        await _notifier.NotifyUserPermissionUpdatedAsync(ToUserDto(user, primary), cancellationToken);
+        await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
+        return Ok(ToUserDto(user, primary));
+    }
+
+    /// <summary>
+    /// Self-service reduction of a user's own permissions. The selection must be a subset of the
+    /// administrator ceiling. An Administrator may set another user's selection.
+    /// </summary>
+    [HttpPut("{id:guid}/permission-selection")]
+    [Authorize(Policy = "UserAuthenticated")]
+    public async Task<ActionResult<UserDto>> UpdateUserPermissionSelection(
+        Guid id,
+        [FromBody] LeoAccess.Contracts.Permissions.UpdateUserPermissionSelectionDto request,
+        CancellationToken cancellationToken)
+    {
+        var callerIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        Guid.TryParse(callerIdStr, out var callerId);
+        var isAdmin = User.IsInRole(AppRoles.Administrator);
+        if (!isAdmin && callerId != id)
+            return Forbid();
+
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == id && !u.IsDeleted, cancellationToken);
+        if (user is null)
+            return NotFound(new { error = "User not found." });
+
+        var ceiling = (LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionCeiling;
+        if ((request.Selection & ~ceiling) != LeoAccess.Contracts.Permissions.DevicePermission.None)
+        {
+            return BadRequest(new
+            {
+                error = "One or more selected permissions are disabled by your administrator. Contact admin to be granted that permission."
+            });
+        }
+
+        var oldSelection = (LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionSelection;
+        user.PermissionSelection = (int)request.Selection;
+        var primary = await GetPrimaryAdministratorAsync(cancellationToken);
+        var actorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "user";
+        var now = DateTimeOffset.UtcNow;
+        var audit = new AuditEventEntity
+        {
+            Id = Guid.NewGuid(),
+            EventType = "UserPermissionSelectionUpdated",
+            ActorEmail = actorEmail,
+            Summary = $"Changed own global permission selection for {user.Email}: {oldSelection} -> {request.Selection} (ceiling {ceiling}).",
+            OccurredAt = now
+        };
+        _db.AuditEvents.Add(audit);
+        await _db.SaveChangesAsync(cancellationToken);
+
+        await RevokePermissionsLostFromActiveSessionsAsync(user, oldSelection, request.Selection, actorEmail, cancellationToken, notifyCameraOnly: true);
+        await _notifier.NotifyUserPermissionUpdatedAsync(ToUserDto(user, primary), cancellationToken);
+        await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
+        return Ok(ToUserDto(user, primary));
+    }
+
+    private async Task RevokePermissionsLostFromActiveSessionsAsync(
+        UserEntity user,
+        LeoAccess.Contracts.Permissions.DevicePermission oldPermissions,
+        LeoAccess.Contracts.Permissions.DevicePermission newPermissions,
+        string actorEmail,
+        CancellationToken cancellationToken,
+        bool notifyCameraOnly = false)
+    {
+        var lost = oldPermissions & ~newPermissions;
+        if (lost == LeoAccess.Contracts.Permissions.DevicePermission.None)
+            return;
+
+        var now = DateTimeOffset.UtcNow;
+        var sessions = await _db.Sessions
+            .Include(s => s.HostDevice)
+            .Where(s => s.ControllerUserId == user.Id
+                && s.State != SessionState.Completed
+                && s.State != SessionState.Rejected
+                && s.State != SessionState.TimedOut
+                && s.State != SessionState.Cancelled
+                && s.State != SessionState.Failed
+                && s.State != SessionState.Revoked)
+            .ToListAsync(cancellationToken);
+
+        foreach (var session in sessions)
+        {
+            if (!notifyCameraOnly
+                && lost.HasFlag(LeoAccess.Contracts.Permissions.DevicePermission.ViewScreen))
+            {
+                session.State = SessionState.Revoked;
+                session.EndedAt = now;
+                session.EndReason = "ViewScreen permission revoked by Administrator";
+                _db.SessionEvents.Add(new SessionEventEntity
+                {
+                    Id = Guid.NewGuid(),
+                    SessionId = session.Id,
+                    PreviousState = SessionState.Authorised,
+                    NewState = SessionState.Revoked,
+                    ActorIdentity = actorEmail,
+                    Note = session.EndReason,
+                    OccurredAt = now
+                });
+                await _notifier.NotifySessionRevokedAsync(session.Id, session.EndReason, cancellationToken);
+            }
+
+            if (lost.HasFlag(LeoAccess.Contracts.Permissions.DevicePermission.CameraAccess))
+                await _notifier.NotifyCameraRevokedAsync(session.Id, "Camera permission revoked by Administrator", cancellationToken);
+        }
+
+        await _db.SaveChangesAsync(cancellationToken);
     }
 
     /// <summary>

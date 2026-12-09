@@ -302,6 +302,21 @@ public sealed class AgentRuntime
         hub.Reconnected += async _ =>
         {
             _log.Info("Hub reconnected.");
+            if (_activeSessionId is Guid activeSessionId && activeSessionId != Guid.Empty)
+            {
+                try
+                {
+                    await hub.InvokeAsync("JoinSessionChannel", activeSessionId);
+                    _log.Info($"Rejoined signalling session channel {activeSessionId} after reconnect.");
+                    await ReportStatusAsync(DeviceStatus.InSession, powerState: "Awake");
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    _log.Warn($"Failed to rejoin signalling session channel {activeSessionId}: {ex.Message}");
+                }
+            }
+
             await ReportStatusAsync(DeviceStatus.Online, powerState: "Awake");
         };
 
@@ -332,8 +347,35 @@ public sealed class AgentRuntime
 
         hub.On<SessionGrantPayload>("SessionAuthorised", async grant =>
         {
+            var previousSessionId = _activeSessionId;
             _activeSessionId = grant.SessionId;
             _log.Info($"Session authorised: {grant.SessionId} (RelayOnly={grant.RelayOnlyEnforced}, Perms={grant.GrantedPermissions}).");
+
+            if (previousSessionId is Guid previous && previous != Guid.Empty && previous != grant.SessionId)
+            {
+                try
+                {
+                    await hub.InvokeAsync("LeaveSessionChannel", previous);
+                }
+                catch (Exception ex)
+                {
+                    _log.Warn($"Failed to leave previous signalling session channel {previous}: {ex.Message}");
+                }
+            }
+
+            // The controller sends its WebRTC offer to the session channel group. Without joining
+            // the group the host never receives ReceiveOffer/ReceiveIceCandidate and the session
+            // remains Authorised until the backend stale-session timeout.
+            try
+            {
+                await hub.InvokeAsync("JoinSessionChannel", grant.SessionId);
+                _log.Info($"Joined signalling session channel {grant.SessionId}.");
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Failed to join signalling session channel {grant.SessionId}: {ex.Message}");
+            }
+
             if (_media is not null)
                 await _media.AuthoriseAsync(grant);
             await ReportStatusAsync(DeviceStatus.InSession, powerState: "Awake");
@@ -403,6 +445,18 @@ public sealed class AgentRuntime
         hub.On<SessionTerminationDto>("SessionRevoked", async termination =>
         {
             _log.Info($"Session revoked: {termination.SessionId} ({termination.Reason}).");
+            if (hub.State == HubConnectionState.Connected && termination.SessionId != Guid.Empty)
+            {
+                try
+                {
+                    await hub.InvokeAsync("LeaveSessionChannel", termination.SessionId);
+                }
+                catch (Exception ex)
+                {
+                    _log.Warn($"Failed to leave signalling session channel {termination.SessionId}: {ex.Message}");
+                }
+            }
+
             if (_media is not null)
                 await _media.RevokeAsync(termination.SessionId);
             if (_activeSessionId == termination.SessionId)

@@ -243,7 +243,7 @@ public sealed class Stage2DControllerAdminTests
             // 6. Approve second Controller -> Revoke second Controller (confirms step-up prompt was invoked)
             await vm.ApproveControllerDeviceAsync(secondCtrlClient.ControllerDeviceId);
             await vm.RevokeControllerDeviceAsync(secondCtrlClient.ControllerDeviceId);
-            Assert.True(stepUp.PromptCount >= 1);
+            Assert.Equal(0, stepUp.PromptCount); // authenticated session; no repeated password prompt
             Assert.Contains(vm.ControllerDevices, c => c.Id == secondCtrlClient.ControllerDeviceId && c.TrustStatus == ControllerTrustStatus.Revoked);
 
             // 7. Revoke host device terminates a fresh active session automatically

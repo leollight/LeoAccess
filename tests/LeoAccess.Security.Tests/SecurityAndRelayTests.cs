@@ -105,14 +105,14 @@ public sealed class SecurityAndRelayTests
         Assert.Equal(DevicePermission.None, auth.ResolveEffectivePermissions("Viewer", DevicePermissionBundles.StandardRemoteControl, isDeviceOwner: false));
         Assert.Equal(DevicePermission.None, auth.ResolveEffectivePermissions("Operator", DevicePermissionBundles.StandardRemoteControl, isDeviceOwner: true));
 
-        // Host consent ceiling clamps permissions so neither Controller nor Administrator can exceed Host consent
+        // No Host-consent ceiling: the per-device grant is the Host-level restriction.
         var clampedPerms = auth.ResolveEffectivePermissions(
             AppRoles.Controller,
             DevicePermissionBundles.StandardRemoteControl,
             isDeviceOwner: true,
             hasExplicitGrantRecord: true,
             hostConsentedCeiling: DevicePermission.ViewScreen);
-        Assert.Equal(DevicePermission.ViewScreen, clampedPerms);
+        Assert.Equal(DevicePermissionBundles.StandardRemoteControl, clampedPerms);
 
         // Explicit DevicePermission.None grant overrides implicit owner and admin permissions
         var explicitDenyOwner = auth.ResolveEffectivePermissions(

@@ -496,11 +496,10 @@ public sealed class SessionAuthorisationService : ISessionAuthorisationService
             return DevicePermission.None;
         }
 
-        // Enforce Host-consented permission ceiling: neither Controller nor Administrator may silently expand beyond Host consent.
-        if (hostConsentedCeiling.HasValue)
-        {
-            resolved &= hostConsentedCeiling.Value;
-        }
+        // Host consent is intentionally not a permission ceiling in LEO ACCESS. The Hosts panel /
+        // per-device grant is the host-level restriction; the global user policy is applied by the
+        // caller. Keep the parameter for source compatibility with older call sites.
+        _ = hostConsentedCeiling;
 
         return resolved;
     }

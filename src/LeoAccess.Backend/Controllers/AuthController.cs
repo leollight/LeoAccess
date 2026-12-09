@@ -2017,7 +2017,9 @@ public sealed class AuthController : ControllerBase
             string.IsNullOrWhiteSpace(user.Username) ? (user.Email.Contains('@') ? user.Email[..user.Email.IndexOf('@')] : user.Email) : user.Username,
             user.ActivatedAt ?? user.CreatedAt,
             user.HostCreditBalance,
-            user.EmailTwoFactorEnabled));
+            user.EmailTwoFactorEnabled,
+            PermissionCeiling: (LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionCeiling,
+            PermissionSelection: (LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionSelection));
     }
 
     [HttpPost("email-2fa/toggle")]
@@ -2080,7 +2082,9 @@ public sealed class AuthController : ControllerBase
             string.IsNullOrWhiteSpace(user.Username) ? (user.Email.Contains('@') ? user.Email[..user.Email.IndexOf('@')] : user.Email) : user.Username,
             user.ActivatedAt ?? user.CreatedAt,
             user.HostCreditBalance,
-            user.EmailTwoFactorEnabled));
+            user.EmailTwoFactorEnabled,
+            PermissionCeiling: (LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionCeiling,
+            PermissionSelection: (LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionSelection));
     }
 
     [HttpPost("email-2fa/resend")]
@@ -2199,7 +2203,9 @@ public sealed class AuthController : ControllerBase
             string.IsNullOrWhiteSpace(user.Username) ? (user.Email.Contains('@') ? user.Email[..user.Email.IndexOf('@')] : user.Email) : user.Username,
             user.ActivatedAt ?? user.CreatedAt,
             user.HostCreditBalance,
-            user.EmailTwoFactorEnabled));
+            user.EmailTwoFactorEnabled,
+            PermissionCeiling: (LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionCeiling,
+            PermissionSelection: (LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionSelection));
     }
 
     [HttpPost("change-password")]

@@ -66,6 +66,23 @@ if ($LASTEXITCODE -ne 0) { throw "Failed to publish LeoAccess.Controller.Install
 New-Item -ItemType Directory -Force -Path $SetupPayloadDir | Out-Null
 Copy-Item (Join-Path $OutDir "*") $SetupPayloadDir -Recurse -Force
 
+# A Controller must be able to create its identity and start WebRTC immediately after install.
+# These runtime/media files have been missing from past packages; fail the build instead of shipping
+# a Controller that crashes on first sign-in or cannot start a remote session.
+$requiredPayloadFiles = @(
+    "System.Formats.Asn1.dll",
+    "SIPSorcery.dll",
+    "BouncyCastle.Cryptography.dll",
+    "vcruntime140_cor3.dll",
+    "LeoAccess.Controller.deps.json",
+    "LeoAccess.Controller.runtimeconfig.json"
+)
+foreach ($required in $requiredPayloadFiles) {
+    if (-not (Test-Path (Join-Path $SetupPayloadDir $required))) {
+        throw "Controller payload is incomplete: '$required' is missing from $SetupPayloadDir"
+    }
+}
+
 $ctrlCorePaths = @(
     (Join-Path $SetupDir "LeoAccess.Controller.Installer.exe"),
     (Join-Path $SetupPayloadDir "LeoAccess.Controller.exe"),

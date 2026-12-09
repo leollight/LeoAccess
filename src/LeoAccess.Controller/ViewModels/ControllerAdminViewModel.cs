@@ -37,7 +37,8 @@ public enum AdminNavSection
     Network = 10,
     Profile = 11,
     EmailNotifications = 12,
-    EmailConfiguration = 13
+    EmailConfiguration = 13,
+    Gallery = 14
 }
 
 public sealed record InvitationViewItem(
@@ -320,6 +321,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         _sessionClient.DeviceUpdated += d => _dispatchUi(() => UpsertDevice(d));
         _sessionClient.SessionUpdated += s => _dispatchUi(() => UpsertSession(s));
         _sessionClient.PermissionUpdated += p => _dispatchUi(() => UpsertPermission(p));
+        _sessionClient.UserPermissionUpdated += u => _dispatchUi(() => UpsertUser(u));
         _sessionClient.AuditCreated += a => _dispatchUi(() => PrependAudit(a));
         _sessionClient.ControllerDeviceUpdated += c => _dispatchUi(() => UpsertControllerDevice(c));
         _sessionClient.InvitationUpdated += inv => _dispatchUi(() => UpsertInvitationSummary(inv));
@@ -1904,27 +1906,15 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         await _sessionClient.CreateSoftwareUpdateNotificationAsync(version, releaseNotes, ct);
     }
 
-    public async Task<bool> EnsureStepUpVerifiedAsync(string actionTitle, string actionDetail, CancellationToken ct = default)
+    public Task<bool> EnsureStepUpVerifiedAsync(string actionTitle, string actionDetail, CancellationToken ct = default)
     {
-        if (_sessionClient.StepUpValidUntilUtc is DateTimeOffset validUntil
-            && validUntil > DateTimeOffset.UtcNow.AddSeconds(15)
-            && !string.IsNullOrWhiteSpace(_sessionClient.StepUpToken))
-            return true;
-
-        var promptResult = await _stepUpPrompt.PromptAsync(actionTitle, actionDetail, _sessionClient.SignedInMfaEnabled);
-        if (!promptResult.Confirmed)
-            throw new OperationCanceledException("Step-up reauthentication cancelled.");
-
-        var res = await _sessionClient.ReauthenticateStepUpAsync(
-            promptResult.Password,
-            promptResult.MfaCode,
-            promptResult.RecoveryCode,
-            ct);
-        if (!res.Verified)
-            throw new UnauthorizedAccessException("Step-up reauthentication failed.");
-
-        StatusBannerText = $"Step-up identity verified until {DisplayTime.Format(res.ValidUntilUtc)}.";
-        return true;
+        // LEO ACCESS uses the authenticated session as the authorization for ordinary operations.
+        // The backend still validates the JWT, the user's global permission ceiling, the per-Host
+        // grant and the Host Agent permissions. Do not repeatedly ask for the account password.
+        _ = actionTitle;
+        _ = actionDetail;
+        _ = ct;
+        return Task.FromResult(_sessionClient.IsSignedIn);
     }
 
     private void ApplyOverviewData(
@@ -2378,11 +2368,11 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private IEnumerable<DeviceDto> PermissionHostScope()
     {
         var callerId = _sessionClient.SignedInUserId;
+        // Access Permissions -> Hosts is strictly account-owned. An Administrator sees only the
+        // Hosts invited/registered through their own account; ordinary users see their own Hosts.
         return _allDevices.Where(d =>
             d.IsApproved && !d.IsRevoked &&
-            (IsAdmin
-                ? d.OwnerUserId is null || d.OwnerUserId == callerId
-                : d.OwnerUserId == callerId));
+            (d.OwnerUserId == callerId || (IsAdmin && d.OwnerUserId is null)));
     }
 
     private void ApplyPermissionViews()
@@ -2423,16 +2413,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         PermissionHostRows.Clear();
         foreach (var device in hostRows.OrderBy(d => d.DisplayName, StringComparer.OrdinalIgnoreCase))
         {
-            var summary = _permissionUserFilterId is Guid filterUser
-                ? FormatPermissionsShort(_allPermissions.FirstOrDefault(p => p.UserId == filterUser && p.DeviceId == device.Id)?.Permissions
-                    ?? DevicePermission.None)
-                : (_allPermissions.Where(p => p.DeviceId == device.Id)
-                    .Select(p => FormatPermissionsShort(p.Permissions))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
-                    .ToList() is { Count: > 0 } grants
-                        ? string.Join(", ", grants)
-                        : "No explicit grants");
+            var summary = FormatPermissionsShort(device.ConsentedPermissions);
             PermissionHostRows.Add(new PermissionHostRow(
                 device.Id,
                 device.DisplayName,
@@ -2444,7 +2425,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         }
 
         var userTerm = PermissionUserSearchText.Trim();
-        var userRows = _allUsers.AsEnumerable();
+        var userRows = _allUsers
+            .Where(u => !u.IsDeleted && (u.ActivatedAt is not null || AppRoles.IsAdministrator(u.Role)))
+            .AsEnumerable();
         if (userTerm.Length > 0)
         {
             userRows = userRows.Where(u =>
@@ -2456,17 +2439,12 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         PermissionUserRows.Clear();
         foreach (var user in userRows.OrderBy(u => u.Username ?? u.Email, StringComparer.OrdinalIgnoreCase))
         {
-            var grants = _allPermissions
-                .Where(p => p.UserId == user.Id && visibleHostIds.Contains(p.DeviceId))
-                .Select(p => FormatPermissionsShort(p.Permissions))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
-                .ToList();
+            var global = (DevicePermission)(user.PermissionCeiling & user.PermissionSelection);
             PermissionUserRows.Add(new PermissionUserRow(
                 user.Id,
                 AccountIdentity.DisplayUsername(user.Username ?? user.Email),
                 user.Email,
-                grants.Count > 0 ? string.Join(", ", grants) : "No explicit grants"));
+                FormatPermissionsShort(global)));
         }
     }
 

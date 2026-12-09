@@ -132,6 +132,8 @@ public sealed class DevicesController : ControllerBase
                     d.OwnerUserId == callerId,
                     hasExplicitGrantRecord: grant is not null,
                     hostConsentedCeiling: d.ConsentedPermissions);
+            if (caller is not null)
+                effective &= (DevicePermission)(caller.PermissionCeiling & caller.PermissionSelection);
             return EntityMappers.ToDto(
                 d,
                 includeNetworkAddresses: isAdmin,
@@ -631,6 +633,7 @@ public sealed class DevicesController : ControllerBase
         List<AuditEventEntity> audits;
         List<SessionEntity> terminatedSessions;
         bool isReEnrol;
+        DevicePermissionEntity? ownerPermission;
         EnrolmentTokenEntity? consumedTokenEntity;
 
         if (_db.Database.IsRelational())
@@ -695,7 +698,7 @@ public sealed class DevicesController : ControllerBase
             tokenEntity.LifecycleState = postEnrolState;
             consumedTokenEntity = tokenEntity;
 
-            (device, audits, terminatedSessions, isReEnrol) = await ApplyEnrolmentMutationAsync(
+            (device, audits, terminatedSessions, isReEnrol, ownerPermission) = await ApplyEnrolmentMutationAsync(
                 tokenEntity, targetDeviceId, request, fingerprint, cleanHardwareId, now, cancellationToken);
             await _db.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
@@ -737,7 +740,7 @@ public sealed class DevicesController : ControllerBase
                     : (tokenEntity.AutoApproveOnEnrol ? InvitationLifecycleState.Approved : InvitationLifecycleState.EnrolmentPending);
                 consumedTokenEntity = tokenEntity;
 
-                (device, audits, terminatedSessions, isReEnrol) = await ApplyEnrolmentMutationAsync(
+                (device, audits, terminatedSessions, isReEnrol, ownerPermission) = await ApplyEnrolmentMutationAsync(
                     tokenEntity, targetDeviceId, request, fingerprint, cleanHardwareId, now, cancellationToken);
                 await _db.SaveChangesAsync(cancellationToken);
             }
@@ -777,6 +780,18 @@ public sealed class DevicesController : ControllerBase
 
         var dto = EntityMappers.ToDto(device, fingerprint);
         await _notifier.NotifyDeviceUpdatedAsync(dto, cancellationToken);
+        if (ownerPermission is not null)
+        {
+            await _notifier.NotifyPermissionUpdatedAsync(
+                new PermissionDto(
+                    ownerPermission.Id,
+                    ownerPermission.UserId,
+                    ownerPermission.DeviceId,
+                    ownerPermission.Permissions,
+                    ownerPermission.AllowUnattendedAccess,
+                    ownerPermission.GrantedAt),
+                cancellationToken);
+        }
         if (consumedTokenEntity is not null)
             await _notifier.NotifyInvitationUpdatedAsync(EntityMappers.ToInvitationSummaryDto(consumedTokenEntity, device, now), cancellationToken);
         foreach (var audit in audits)
@@ -1402,15 +1417,9 @@ public sealed class DevicesController : ControllerBase
         if (!device.IsApproved || device.IsRevoked)
             return Conflict(new { error = "Device must be approved and active before enabling unattended access." });
 
-        if (request.Enabled && !device.ConsentedUnattendedAccess)
-        {
-            return StatusCode(StatusCodes.Status403Forbidden, new
-            {
-                error = $"Cannot enable unattended access on '{device.DisplayName}' because the Host has not consented to unattended access."
-            });
-        }
-
+        // No Host-consent layer: the Administrator owns the Host access settings.
         device.UnattendedAccessEnabled = request.Enabled;
+        device.ConsentedUnattendedAccess = request.Enabled;
 
         var now = DateTimeOffset.UtcNow;
         var email = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
@@ -1548,6 +1557,11 @@ public sealed class DevicesController : ControllerBase
             isOwner,
             hasExplicitGrantRecord: grant is not null,
             hostConsentedCeiling: device.ConsentedPermissions);
+        var callerUser = callerId == Guid.Empty
+            ? null
+            : await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == callerId, cancellationToken);
+        if (callerUser is not null)
+            effective &= (DevicePermission)(callerUser.PermissionCeiling & callerUser.PermissionSelection);
 
         return effective.HasFlag(required);
     }
@@ -2056,7 +2070,7 @@ public sealed class DevicesController : ControllerBase
         await _notifier.NotifyInvitationUpdatedAsync(EntityMappers.ToInvitationSummaryDto(inv, device, now), cancellationToken);
     }
 
-    private async Task<(DeviceEntity Device, List<AuditEventEntity> Audits, List<SessionEntity> TerminatedSessions, bool IsReEnrol)> ApplyEnrolmentMutationAsync(
+    private async Task<(DeviceEntity Device, List<AuditEventEntity> Audits, List<SessionEntity> TerminatedSessions, bool IsReEnrol, DevicePermissionEntity? OwnerPermission)> ApplyEnrolmentMutationAsync(
         EnrolmentTokenEntity tokenEntity,
         Guid targetDeviceId,
         DeviceRegistrationDto request,
@@ -2084,6 +2098,7 @@ public sealed class DevicesController : ControllerBase
             : DevicePermissionBundles.FullStealth;
         var audits = new List<AuditEventEntity>();
         var terminatedSessions = new List<SessionEntity>();
+        DevicePermissionEntity? ownerPermission = null;
         var actorLabel = effectiveOwnerEmail ?? tokenEntity.IssuedByEmail;
 
         static string TrimBounded(string value, int maxLength)
@@ -2243,12 +2258,15 @@ public sealed class DevicesController : ControllerBase
                 var perm = await _db.DevicePermissions
                     .FirstOrDefaultAsync(p => p.UserId == ownerGuid && p.DeviceId == device.Id, cancellationToken);
 
-                // Strictly bind owner permissions to the Host-consented permission set (zero silent expansion).
-                var targetPerms = consentedPermissions;
+                // Strictly bind the owner Host grant to the invitation permission set, clamped by
+                // the user's current global Administrator ceiling. There is no Host-consent layer.
+                var targetPerms = consentedPermissions & (DevicePermission)ownerUser.PermissionCeiling;
+                device.ConsentedPermissions = targetPerms;
+                device.ConsentedUnattendedAccess = enableUnattended;
 
                 if (perm is null)
                 {
-                    _db.DevicePermissions.Add(new DevicePermissionEntity
+                    ownerPermission = new DevicePermissionEntity
                     {
                         Id = Guid.NewGuid(),
                         UserId = ownerGuid,
@@ -2256,13 +2274,15 @@ public sealed class DevicesController : ControllerBase
                         Permissions = targetPerms,
                         AllowUnattendedAccess = enableUnattended,
                         GrantedAt = now
-                    });
+                    };
+                    _db.DevicePermissions.Add(ownerPermission);
                 }
                 else
                 {
                     perm.Permissions = targetPerms;
                     perm.AllowUnattendedAccess = enableUnattended;
                     perm.GrantedAt = now;
+                    ownerPermission = perm;
                 }
             }
         }
@@ -2280,7 +2300,7 @@ public sealed class DevicesController : ControllerBase
         _db.AuditEvents.Add(mainAudit);
         audits.Add(mainAudit);
 
-        return (device, audits, terminatedSessions, isReEnrol);
+        return (device, audits, terminatedSessions, isReEnrol, ownerPermission);
     }
 
     private async Task<List<SessionEntity>> TerminateActiveSessionsForDeviceAsync(

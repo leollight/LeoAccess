@@ -118,6 +118,8 @@ public sealed class SessionsController : ControllerBase
                     d?.OwnerUserId == u.Id,
                     hasExplicitGrantRecord: g is not null,
                     hostConsentedCeiling: d?.ConsentedPermissions);
+            if (u is not null)
+                perms &= (DevicePermission)(u.PermissionCeiling & u.PermissionSelection);
             return EntityMappers.ToDto(
                 s,
                 perms,
@@ -315,6 +317,7 @@ public sealed class SessionsController : ControllerBase
             isOwner,
             hasExplicitGrantRecord: grant is not null,
             hostConsentedCeiling: device.ConsentedPermissions);
+        effectivePermissions &= (DevicePermission)(caller.PermissionCeiling & caller.PermissionSelection);
 
         var allowed = _sessionAuth.CanInitiateSession(
             device.IsApproved,
@@ -444,6 +447,11 @@ public sealed class SessionsController : ControllerBase
                 ControllerIdentity: controllerIdentity,
                 ControllerRole: caller.Role),
             cancellationToken);
+        // The device must be in the session group before the controller can send its WebRTC
+        // offer/ICE candidates. Older per-user agents do not call JoinSessionChannel themselves,
+        // so the control plane attaches the live device connection here (and records the tracker
+        // membership required by ForwardAnswer/ForwardIceCandidate).
+        await _notifier.AttachDeviceToSessionChannelAsync(device.Id, session.Id, cancellationToken);
         await _notifier.NotifySessionUpdatedAsync(dto, cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
         return Created(string.Empty, dto);
@@ -600,6 +608,7 @@ public sealed class SessionsController : ControllerBase
                 await _db.SaveChangesAsync(cancellationToken);
 
                 await _notifier.NotifySessionUpdatedAsync(EntityMappers.ToDto(session), cancellationToken);
+                await _notifier.DetachDeviceFromSessionChannelAsync(session.HostDeviceId, session.Id, cancellationToken);
                 await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(rejectAudit), cancellationToken);
                 return BadRequest(new { error = relayCheck.Reason, session = EntityMappers.ToDto(session) });
             }
@@ -737,6 +746,8 @@ public sealed class SessionsController : ControllerBase
         }
         await _notifier.NotifySessionUpdatedAsync(dto, cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
+        if (SessionStateTransitions.IsTerminal(request.NextState))
+            await _notifier.DetachDeviceFromSessionChannelAsync(session.HostDeviceId, session.Id, cancellationToken);
         return Ok(dto);
     }
 }

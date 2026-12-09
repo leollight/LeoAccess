@@ -164,6 +164,8 @@ public sealed class SessionClient : IAsyncDisposable
     public event Action<DeviceDto>? DeviceUpdated;
     public event Action<SessionDto>? SessionUpdated;
     public event Action<PermissionDto>? PermissionUpdated;
+    public event Action<UserDto>? UserPermissionUpdated;
+    public event Action<Guid, string>? CameraRevoked;
     public event Action<AuditEventDto>? AuditCreated;
     public event Action<ControllerDeviceDto>? ControllerDeviceUpdated;
     public event Action<InvitationSummaryDto>? InvitationUpdated;
@@ -1405,6 +1407,26 @@ public sealed class SessionClient : IAsyncDisposable
 
     public Task<UserDto> UpdateUserRoleAsync(Guid userId, string role, CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<UserDto>(HttpMethod.Patch, $"/api/users/{userId}/role", new UpdateUserRoleDto(role), ct);
+
+    public Task<UserDto> UpdateUserPermissionCeilingAsync(
+        Guid userId,
+        DevicePermission ceiling,
+        CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<UserDto>(
+            HttpMethod.Put,
+            $"/api/users/{userId}/permission-ceiling",
+            new LeoAccess.Contracts.Permissions.UpdateUserPermissionCeilingDto(ceiling),
+            ct);
+
+    public Task<UserDto> UpdateUserPermissionSelectionAsync(
+        Guid userId,
+        DevicePermission selection,
+        CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<UserDto>(
+            HttpMethod.Put,
+            $"/api/users/{userId}/permission-selection",
+            new LeoAccess.Contracts.Permissions.UpdateUserPermissionSelectionDto(selection),
+            ct);
 
     public Task<TransferAdministratorResponseDto> TransferAdministratorAsync(Guid userId, CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<TransferAdministratorResponseDto>(
@@ -2803,6 +2825,9 @@ public sealed class SessionClient : IAsyncDisposable
             HandleActiveSessionUpdate(sess);
         });
         _hubConnection.On<PermissionDto>("PermissionUpdated", perm => PermissionUpdated?.Invoke(perm));
+        _hubConnection.On<UserDto>("UserPermissionUpdated", user => UserPermissionUpdated?.Invoke(user));
+        _hubConnection.On<SessionTerminationDto>("CameraRevoked", termination =>
+            CameraRevoked?.Invoke(termination.SessionId, termination.Reason));
         _hubConnection.On<DeviceCommandResultDto>("DeviceCommandResult", result =>
         {
             if (_pendingDeviceCommands.TryRemove(result.CommandId, out var completion))

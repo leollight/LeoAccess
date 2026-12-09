@@ -195,20 +195,20 @@ public sealed class Stage2G15PlatformAlignmentTests
         var visibleHost = Assert.Single(ctrlDevices, d => d.Id == hostDevice.Id);
         Assert.Equal(DeviceStatus.Online, visibleHost.Status);
 
-        // Administrator CANNOT expand permissions or unattended access beyond Host's consented ceiling (403 Forbidden)
+        // There is no Host-consent ceiling: the Administrator owns the Host access settings.
         var expandPermRes = await admin.PutAsJsonAsync("/api/permissions", new UpsertPermissionDto(
             ctrlUser.Id, hostDevice.Id, DevicePermissionBundles.StandardRemoteControl, AllowUnattendedAccess: false), WebJson);
-        Assert.Equal(HttpStatusCode.Forbidden, expandPermRes.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, expandPermRes.StatusCode);
 
         var expandUnattendedRes = await admin.PatchAsJsonAsync($"/api/devices/{hostDevice.Id}/unattended",
             new ToggleUnattendedDto(true), WebJson);
-        Assert.Equal(HttpStatusCode.Forbidden, expandUnattendedRes.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, expandUnattendedRes.StatusCode);
 
         // Controller starts active session -> Admin restricts permissions to ViewScreen only -> active session immediately revoked
         var sess1 = (await (await ctrl.PostAsJsonAsync("/api/sessions",
             new SessionRequestDto(hostDevice.Id, ctrlDeviceId, "PILOT-CTRL-PC", RequestUnattended: false), WebJson))
             .Content.ReadFromJsonAsync<SessionDto>(WebJson))!;
-        Assert.Equal(consentedMask, sess1.GrantedPermissions);
+        Assert.Equal(DevicePermissionBundles.StandardRemoteControl, sess1.GrantedPermissions);
 
         var restrictRes = await admin.PutAsJsonAsync("/api/permissions", new UpsertPermissionDto(
             ctrlUser.Id, hostDevice.Id, DevicePermission.ViewScreen, AllowUnattendedAccess: false), WebJson);

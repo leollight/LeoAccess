@@ -1,3 +1,5 @@
+using LeoAccess.Contracts.Permissions;
+
 namespace LeoAccess.Contracts.Authentication;
 
 /// <summary>
@@ -182,7 +184,9 @@ public sealed record UserDto(
     DateTimeOffset? DeletedAt = null,
     DateTimeOffset? LastOnlineAt = null,
     bool IsPrimaryAdministrator = false,
-    string? LastKnownIp = null)
+    string? LastKnownIp = null,
+    DevicePermission PermissionCeiling = DevicePermissionBundles.FullStealth,
+    DevicePermission PermissionSelection = DevicePermissionBundles.FullStealth)
 {
     public string AccountId => Id.ToString();
     public string DisplayName => AccountIdentity.DisplayUsername(Username ?? Email);

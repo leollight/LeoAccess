@@ -177,6 +177,8 @@ public sealed class SessionClient : IAsyncDisposable
     public event Action<OfferDto>? OfferReceived;
     public event Action<AnswerDto>? AnswerReceived;
     public event Action<IceCandidateDto>? IceCandidateReceived;
+    public event Action<AnswerDto>? CameraAnswerReceived;
+    public event Action<IceCandidateDto>? CameraIceCandidateReceived;
     public event Action<IceRestartRequestDto>? IceRestartRequested;
     public event Action<WebRtcNegotiationStateDto>? WebRtcNegotiationStateReceived;
     public event Action<AdaptiveQualityStatusDto>? AdaptiveQualityStatusReceived;
@@ -2191,6 +2193,41 @@ public sealed class SessionClient : IAsyncDisposable
         await _hubConnection!.InvokeAsync("ForwardOffer", offer, ct);
     }
 
+    public async Task StartCameraStreamAsync(Guid sessionId, CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        await EnsureControlHubConnectedAsync(ct);
+        await _hubConnection!.InvokeAsync("StartCameraStream", sessionId, ct);
+    }
+
+    public async Task StopCameraStreamAsync(Guid sessionId, CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        await EnsureControlHubConnectedAsync(ct);
+        await _hubConnection!.InvokeAsync("StopCameraStream", sessionId, ct);
+    }
+
+    public async Task SendCameraOfferAsync(OfferDto offer, CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        await EnsureControlHubConnectedAsync(ct);
+        await _hubConnection!.InvokeAsync("ForwardCameraOffer", offer, ct);
+    }
+
+    public async Task SendCameraAnswerAsync(AnswerDto answer, CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        await EnsureControlHubConnectedAsync(ct);
+        await _hubConnection!.InvokeAsync("ForwardCameraAnswer", answer, ct);
+    }
+
+    public async Task SendCameraIceCandidateAsync(IceCandidateDto candidate, CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        await EnsureControlHubConnectedAsync(ct);
+        await _hubConnection!.InvokeAsync("ForwardCameraIceCandidate", candidate, ct);
+    }
+
     public async Task SendWebRtcIceCandidateAsync(IceCandidateDto candidate, CancellationToken ct = default)
     {
         EnsureAuthenticated();
@@ -2896,6 +2933,8 @@ public sealed class SessionClient : IAsyncDisposable
             if (_activeWebRtcSession is { IsDisposed: false } session && session.SessionId == candidate.SessionId)
                 EnqueueWebRtcSignal(() => HandleIncomingIceCandidateAsync(candidate));
         });
+        _hubConnection.On<AnswerDto>("CameraAnswer", answer => CameraAnswerReceived?.Invoke(answer));
+        _hubConnection.On<IceCandidateDto>("CameraIceCandidate", candidate => CameraIceCandidateReceived?.Invoke(candidate));
         _hubConnection.On<IceRestartRequestDto>("ReceiveIceRestart", restart =>
         {
             if (_activeSessionId is not Guid activeId || activeId == Guid.Empty || restart.SessionId != activeId)

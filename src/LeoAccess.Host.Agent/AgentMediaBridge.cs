@@ -1,4 +1,4 @@
-using System.Net.Http;
+﻿using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Runtime.InteropServices;
@@ -300,7 +300,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
     [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int index);
 
-    private async Task<IceServerConfigDto> FetchIceConfigAsync(Guid sessionId)
+    public async Task<IceServerConfigDto> FetchIceConfigAsync(Guid sessionId)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/sessions/{sessionId}/ice-config");
         var token = _accessToken();
@@ -334,3 +334,4 @@ public sealed class AgentMediaBridge : IAsyncDisposable
         }
     }
 }
+

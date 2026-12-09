@@ -365,6 +365,65 @@ public sealed class SignallingHub : Hub
             .SendAsync("ReceiveIceCandidate", candidate);
     }
 
+    /// <summary>Starts the dedicated camera WebRTC peer on the Host for this session.</summary>
+    public async Task StartCameraStream(Guid sessionId)
+    {
+        var verification = await EnsureActiveMembershipAsync(sessionId);
+        var session = await _db.Sessions.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Id == sessionId, Context.ConnectionAborted);
+        if (session is null)
+            throw new HubException("Session not found.");
+        await AuthorizeDeviceCommandAsync(session.HostDeviceId, DevicePermission.CameraAccess);
+        _ = verification;
+        await Clients.OthersInGroup(SessionGroupName(sessionId))
+            .SendAsync("StartCameraStream", new CameraStreamCommandDto(sessionId), Context.ConnectionAborted);
+    }
+
+    /// <summary>Stops the dedicated camera WebRTC peer on the Host for this session.</summary>
+    public async Task StopCameraStream(Guid sessionId)
+    {
+        await EnsureActiveMembershipAsync(sessionId);
+        await Clients.OthersInGroup(SessionGroupName(sessionId))
+            .SendAsync("StopCameraStream", new CameraStreamCommandDto(sessionId), Context.ConnectionAborted);
+    }
+
+    public async Task ForwardCameraOffer(OfferDto offer)
+    {
+        if (offer is null || !IsValidSdpPayload(offer.Sdp))
+            throw new HubException("Camera offer SDP is missing, malformed, or exceeds size limit.");
+        await EnsureActiveMembershipAsync(offer.SessionId);
+        await Clients.OthersInGroup(SessionGroupName(offer.SessionId))
+            .SendAsync("CameraOffer", offer, Context.ConnectionAborted);
+    }
+
+    public async Task ForwardCameraAnswer(AnswerDto answer)
+    {
+        if (answer is null || !IsValidSdpPayload(answer.Sdp))
+            throw new HubException("Camera answer SDP is missing, malformed, or exceeds size limit.");
+        await EnsureActiveMembershipAsync(answer.SessionId);
+        await Clients.OthersInGroup(SessionGroupName(answer.SessionId))
+            .SendAsync("CameraAnswer", answer, Context.ConnectionAborted);
+    }
+
+    public async Task ForwardCameraIceCandidate(IceCandidateDto candidate)
+    {
+        if (candidate is null
+            || candidate.SdpMLineIndex < 0
+            || string.IsNullOrWhiteSpace(candidate.Candidate)
+            || candidate.Candidate.Length > MaxCandidateBytes
+            || !candidate.Candidate.TrimStart().StartsWith("candidate:", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new HubException("Camera ICE candidate is missing, malformed, or exceeds size limit.");
+        }
+
+        var verification = await EnsureActiveMembershipAsync(candidate.SessionId);
+        var policy = verification.RelayOnlyEnforced ? IceTransportPolicy.RelayOnly : IceTransportPolicy.All;
+        if (!TurnRelayConfiguration.IsCandidateAllowed(candidate.Candidate, policy))
+            throw new HubException("Camera ICE candidate is not permitted by relay policy.");
+        await Clients.OthersInGroup(SessionGroupName(candidate.SessionId))
+            .SendAsync("CameraIceCandidate", candidate, Context.ConnectionAborted);
+    }
+
     public async Task<RelayVerificationResultDto> VerifySelectedCandidatePair(SelectedCandidatePairDto pair)
     {
         if (pair is null)

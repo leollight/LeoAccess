@@ -1,20 +1,28 @@
 ﻿using System.IO;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Permissions;
+using LeoAccess.Contracts.Signalling;
 using LeoAccess.Controller.Services;
 using LeoAccess.Controller.ViewModels;
+using LeoAccess.Media;
+using LeoAccess.Media.WebRtc;
 
 namespace LeoAccess.Controller.Dialogs;
 
 public partial class CameraWindow : Window
 {
     private readonly ControllerAdminViewModel _adminVm;
+    private readonly SessionClient _sessionClient;
     private readonly DeviceDto _device;
     private readonly LocalGalleryService _gallery = new();
     private readonly DispatcherTimer _liveTimer;
+    private WebRtcControllerMediaSession? _livePeer;
+    private int _liveFrameCount;
+    private bool _usingLiveTrack;
     private byte[]? _lastJpeg;
     private bool _polling;
     private bool _videoMode;
@@ -27,6 +35,7 @@ public partial class CameraWindow : Window
     {
         InitializeComponent();
         _adminVm = adminVm;
+        _sessionClient = adminVm.Client;
         _device = device;
         DeviceNameText.Text = $"{device.DisplayName} · {device.ActivityDisplay} · {device.Status}";
         _liveTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
@@ -34,15 +43,24 @@ public partial class CameraWindow : Window
             Interval = TimeSpan.FromSeconds(1)
         };
         _liveTimer.Tick += async (_, _) => await PollLiveFrameAsync();
+        _sessionClient.CameraAnswerReceived += OnCameraAnswerReceived;
+        _sessionClient.CameraIceCandidateReceived += OnCameraIceCandidateReceived;
         Loaded += async (_, _) =>
         {
             SetMode(photo: true);
-            _liveTimer.Start();
-            await PollLiveFrameAsync();
+            var live = await TryStartLiveCameraTrackAsync();
+            if (!live && !_usingLiveTrack)
+            {
+                _liveTimer.Start();
+                await PollLiveFrameAsync();
+            }
         };
         Closing += async (_, _) =>
         {
             _liveTimer.Stop();
+            _sessionClient.CameraAnswerReceived -= OnCameraAnswerReceived;
+            _sessionClient.CameraIceCandidateReceived -= OnCameraIceCandidateReceived;
+            await StopLiveCameraTrackAsync();
             await StopRecordingIfNeededAsync();
         };
     }
@@ -50,6 +68,143 @@ public partial class CameraWindow : Window
     private bool CanUseCamera =>
         (_device.EffectivePermissions == DevicePermission.None ? _device.ConsentedPermissions : _device.EffectivePermissions)
         .HasFlag(DevicePermission.CameraAccess);
+
+    private async Task<bool> TryStartLiveCameraTrackAsync()
+    {
+        if (!CanUseCamera || _sessionClient.ActiveSessionId is not Guid sessionId)
+            return false;
+
+        try
+        {
+            StatusText.Text = "Starting live camera track…";
+            var ice = await _sessionClient.GetSessionIceConfigAsync(sessionId);
+            var policy = string.Equals(ice.IceTransportPolicy, "relay", StringComparison.OrdinalIgnoreCase)
+                ? IceTransportPolicy.RelayOnly
+                : IceTransportPolicy.All;
+            _livePeer = new WebRtcControllerMediaSession(
+                sessionId,
+                ice,
+                policy,
+                sendOfferAsync: _sessionClient.SendCameraOfferAsync,
+                sendIceCandidateAsync: _sessionClient.SendCameraIceCandidateAsync,
+                reportControllerAckAsync: (_, _) => Task.CompletedTask,
+                reportStateAsync: (_, _) => Task.CompletedTask,
+                onDecodedFrame: HandleLiveCameraFrame,
+                audioPlaybackSink: null,
+                enableAudioReceive: false);
+
+            await _sessionClient.StartCameraStreamAsync(sessionId);
+            await Task.Delay(200);
+            await _livePeer.StartAndSendOfferAsync();
+
+            for (var i = 0; i < 12 && Volatile.Read(ref _liveFrameCount) == 0; i++)
+                await Task.Delay(250);
+
+            if (Volatile.Read(ref _liveFrameCount) > 0)
+            {
+                _usingLiveTrack = true;
+                _liveTimer.Stop();
+                StatusText.Text = "Live camera track connected.";
+                return true;
+            }
+
+            await StopLiveCameraTrackAsync();
+            return false;
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Live camera track unavailable; using snapshot fallback ({ex.Message}).";
+            await StopLiveCameraTrackAsync();
+            return false;
+        }
+    }
+
+    private void HandleLiveCameraFrame(DecodedBgr24Frame frame)
+    {
+        Interlocked.Increment(ref _liveFrameCount);
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_livePeer is null || frame.SessionId != _livePeer.SessionId)
+                return;
+            if (frame.Width <= 0 || frame.Height <= 0 || frame.Bgr24Pixels.Length < frame.Stride * frame.Height)
+                return;
+
+            var bitmap = BitmapSource.Create(
+                frame.Width,
+                frame.Height,
+                96,
+                96,
+                PixelFormats.Bgr24,
+                null,
+                frame.Bgr24Pixels,
+                frame.Stride);
+            bitmap.Freeze();
+            SnapshotImage.Source = bitmap;
+            SnapshotImage.Visibility = Visibility.Visible;
+            PlaceholderText.Visibility = Visibility.Collapsed;
+            _usingLiveTrack = true;
+            _liveTimer.Stop();
+            _lastJpeg = EncodeJpeg(bitmap);
+            if (_recording && _lastJpeg is not null)
+                AppendRecordingFrame(_lastJpeg);
+            StatusText.Text = $"Live camera (WebRTC) · frame {Volatile.Read(ref _liveFrameCount)}";
+        });
+    }
+
+    private void OnCameraAnswerReceived(AnswerDto answer)
+    {
+        _ = Dispatcher.BeginInvoke(async () =>
+        {
+            try
+            {
+                if (_livePeer is not null && _livePeer.SessionId == answer.SessionId)
+                    await _livePeer.ApplyRemoteAnswerAsync(answer.Sdp);
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = $"Camera answer failed: {ex.Message}";
+            }
+        });
+    }
+
+    private void OnCameraIceCandidateReceived(IceCandidateDto candidate)
+    {
+        _ = Dispatcher.BeginInvoke(async () =>
+        {
+            try
+            {
+                if (_livePeer is not null && _livePeer.SessionId == candidate.SessionId)
+                    await _livePeer.AddRemoteIceCandidateAsync(candidate);
+            }
+            catch
+            {
+                // ICE best-effort.
+            }
+        });
+    }
+
+    private async Task StopLiveCameraTrackAsync()
+    {
+        var peer = _livePeer;
+        _livePeer = null;
+        if (peer is not null)
+        {
+            try { await peer.DisposeAsync(); } catch { }
+        }
+        if (_sessionClient.ActiveSessionId is Guid sessionId)
+        {
+            try { await _sessionClient.StopCameraStreamAsync(sessionId); } catch { }
+        }
+    }
+
+    private static byte[] EncodeJpeg(BitmapSource bitmap)
+    {
+        var encoder = new JpegBitmapEncoder { QualityLevel = 82 };
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
+    }
 
     private async Task PollLiveFrameAsync()
     {
@@ -158,7 +313,9 @@ public partial class CameraWindow : Window
     {
         try
         {
-            _recorder = new LocalVideoRecorder(_device.DisplayName, TimeSpan.FromSeconds(1));
+            _recorder = new LocalVideoRecorder(
+                _device.DisplayName,
+                _usingLiveTrack ? TimeSpan.FromMilliseconds(250) : TimeSpan.FromSeconds(1));
             _recorder.AddFrame(firstJpeg);
             _recording = true;
             _recordStartedAt = DateTimeOffset.Now;

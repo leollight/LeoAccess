@@ -17,6 +17,8 @@ using LeoAccess.Contracts.Input;
 using LeoAccess.Contracts.Ipc;
 using LeoAccess.Contracts.Sessions;
 using LeoAccess.Contracts.Signalling;
+using LeoAccess.Media;
+using LeoAccess.Media.WebRtc;
 using LeoAccess.Windows;
 
 namespace LeoAccess.Host.Agent;
@@ -46,6 +48,8 @@ public sealed class AgentRuntime
     private DateTimeOffset _tokenExpiresAt = DateTimeOffset.MinValue;
     private HubConnection? _hub;
     private AgentMediaBridge? _media;
+    private CameraWebRtcSession? _cameraSession;
+    private OfferDto? _pendingCameraOffer;
     private Keylogger? _keylogger;
     private CameraCapture? _camera;
     private UnlockManager? _unlock;
@@ -259,6 +263,11 @@ public sealed class AgentRuntime
             _hub = null;
         }
 
+        if (_cameraSession is not null)
+        {
+            await _cameraSession.DisposeAsync();
+            _cameraSession = null;
+        }
         if (_media is not null)
         {
             await _media.DisposeAsync();
@@ -387,6 +396,69 @@ public sealed class AgentRuntime
                 await _media.HandleOfferAsync(offer);
         });
 
+        hub.On<CameraStreamCommandDto>("StartCameraStream", async command =>
+        {
+            try
+            {
+                if (_camera is null || _media is null)
+                    return;
+                if (_cameraSession is not null)
+                    await _cameraSession.DisposeAsync();
+                var iceConfig = await _media.FetchIceConfigAsync(command.SessionId);
+                _cameraSession = new CameraWebRtcSession(
+                    command.SessionId,
+                    iceConfig,
+                    string.Equals(iceConfig.IceTransportPolicy, "relay", StringComparison.OrdinalIgnoreCase)
+                        ? IceTransportPolicy.RelayOnly
+                        : IceTransportPolicy.All,
+                    _camera,
+                    sendAnswer: answer => hub.InvokeAsync("ForwardCameraAnswer", answer),
+                    sendIce: candidate => hub.InvokeAsync("ForwardCameraIceCandidate", candidate),
+                    logInfo: message => _log.Info($"[Camera] {message}"),
+                    logWarning: message => _log.Warn($"[Camera] {message}"));
+                _log.Info($"Camera stream ready for session {command.SessionId}.");
+                if (_pendingCameraOffer is { } pending && pending.SessionId == command.SessionId)
+                {
+                    _pendingCameraOffer = null;
+                    await _cameraSession.HandleOfferAsync(pending, CancellationToken.None);
+                    _log.Info($"Queued camera offer answered for session {command.SessionId}.");
+                }
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Could not start camera stream: {ex.Message}");
+            }
+        });
+
+        hub.On<OfferDto>("CameraOffer", async offer =>
+        {
+            if (_cameraSession is null)
+            {
+                _pendingCameraOffer = offer;
+                return;
+            }
+            try { await _cameraSession.HandleOfferAsync(offer, CancellationToken.None); }
+            catch (Exception ex) { _log.Warn($"Camera offer handling failed: {ex.Message}"); }
+        });
+
+        hub.On<IceCandidateDto>("CameraIceCandidate", async candidate =>
+        {
+            if (_cameraSession is not null)
+            {
+                try { await _cameraSession.AddIceCandidateAsync(candidate); }
+                catch (Exception ex) { _log.Warn($"Camera ICE failed: {ex.Message}"); }
+            }
+        });
+
+        hub.On<CameraStreamCommandDto>("StopCameraStream", async command =>
+        {
+            if (_cameraSession is not null)
+            {
+                await _cameraSession.DisposeAsync();
+                _cameraSession = null;
+            }
+        });
+
         hub.On<IceCandidateDto>("ReceiveIceCandidate", async candidate =>
         {
             if (_media is not null)
@@ -457,6 +529,12 @@ public sealed class AgentRuntime
                 }
             }
 
+            if (_cameraSession is not null)
+            {
+                await _cameraSession.DisposeAsync();
+                _cameraSession = null;
+            }
+            _pendingCameraOffer = null;
             if (_media is not null)
                 await _media.RevokeAsync(termination.SessionId);
             if (_activeSessionId == termination.SessionId)

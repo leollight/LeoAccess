@@ -181,6 +181,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         "Wake-on-LAN (WakeOnLan): Sends magic packets to the Host NIC.";
 
     private readonly SessionClient _sessionClient;
+
+    public SessionClient Client => _sessionClient;
     private readonly IClipboardService _clipboard;
     private readonly IConfirmationService _confirm;
     private readonly IStepUpAuthPrompt _stepUpPrompt;

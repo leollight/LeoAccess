@@ -159,6 +159,9 @@ public sealed record SessionTerminationDto(
     Guid SessionId,
     string Reason);
 
+/// <summary>Signals a Host to start or stop its dedicated live camera WebRTC peer.</summary>
+public sealed record CameraStreamCommandDto(Guid SessionId);
+
 public sealed record TurnCredentialsDto(
     IReadOnlyList<string> Urls,
     string Username,

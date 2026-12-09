@@ -5,8 +5,8 @@
     "expectedSignerThumbprint":  null,
     "files":  [
                   {
-                      "sizeBytes":  73423600,
-                      "sha256":  "d4d413db851caf0509163ebb0b4cabd92b24a16ede49b1afebd7ec2a7aef1a82",
+                      "sizeBytes":  73423909,
+                      "sha256":  "e3984c2b33e968bf7ecd50c810161d1063d87ed3e1d9f318373be66922fbc859",
                       "relativePath":  "LeoAccess.Controller.Installer.exe"
                   },
                   {
@@ -19,5 +19,5 @@
     "expectedSignerSubject":  null,
     "runtime":  "win-x64",
     "product":  "LeoAccess.Controller",
-    "generatedAtUtc":  "2026-12-09T11:49:42.6285996+00:00"
+    "generatedAtUtc":  "2026-12-09T13:01:06.6472337+00:00"
 }

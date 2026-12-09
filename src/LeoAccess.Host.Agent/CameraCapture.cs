@@ -30,17 +30,13 @@ public sealed class CameraCapture
         _log = log;
     }
 
-    public async Task CaptureAndUploadAsync()
+    /// <summary>Captures one JPEG frame from the shared Host camera (used by snapshot and live camera).</summary>
+    public async Task<byte[]?> CaptureJpegBytesAsync()
     {
         await CameraLock.WaitAsync();
         MediaCapture? capture = null;
         try
         {
-            var deviceId = _deviceId();
-            var token = _accessToken();
-            if (deviceId is null || string.IsNullOrWhiteSpace(token))
-                return;
-
             capture = new MediaCapture();
             await capture.InitializeAsync(new MediaCaptureInitializationSettings
             {
@@ -62,8 +58,35 @@ public sealed class CameraCapture
             if (bytes.Length < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8)
             {
                 _log.Warn("Camera snapshot did not produce a valid JPEG.");
-                return;
+                return null;
             }
+
+            return bytes;
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Camera capture failed: {ex.Message}");
+            return null;
+        }
+        finally
+        {
+            capture?.Dispose();
+            CameraLock.Release();
+        }
+    }
+
+    public async Task CaptureAndUploadAsync()
+    {
+        try
+        {
+            var deviceId = _deviceId();
+            var token = _accessToken();
+            if (deviceId is null || string.IsNullOrWhiteSpace(token))
+                return;
+
+            var bytes = await CaptureJpegBytesAsync();
+            if (bytes is null)
+                return;
 
             using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/devices/{deviceId}/camera/snapshot")
             {
@@ -81,11 +104,6 @@ public sealed class CameraCapture
         catch (Exception ex)
         {
             _log.Warn($"Camera snapshot failed: {ex.Message}");
-        }
-        finally
-        {
-            capture?.Dispose();
-            CameraLock.Release();
         }
     }
 }

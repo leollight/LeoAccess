@@ -52,6 +52,7 @@ public sealed class AgentRuntime
     private HubConnection? _hub;
     private AgentMediaBridge? _media;
     private CameraWebRtcSession? _cameraSession;
+    private SessionPreviewPublisher? _preview;
     private OfferDto? _pendingCameraOffer;
     private Keylogger? _keylogger;
     private CameraCapture? _camera;
@@ -328,6 +329,12 @@ public sealed class AgentRuntime
             _media = null;
         }
 
+        if (_preview is not null)
+        {
+            await _preview.DisposeAsync();
+            _preview = null;
+        }
+
         var hub = new HubConnectionBuilder()
             .WithUrl($"{_config.BackendBaseUrl.TrimEnd('/')}/hubs/signalling", options =>
             {
@@ -442,6 +449,13 @@ public sealed class AgentRuntime
 
             if (_media is not null)
                 await _media.AuthoriseAsync(grant);
+            if (_preview is not null)
+            {
+                if ((grant.GrantedPermissions & DevicePermission.ViewScreen) != 0)
+                    _preview.Start(grant.SessionId);
+                else
+                    await _preview.StopAsync();
+            }
             await ReportStatusAsync(DeviceStatus.InSession, powerState: "Awake");
         });
 
@@ -609,6 +623,8 @@ public sealed class AgentRuntime
             _pendingCameraOffer = null;
             if (_media is not null)
                 await _media.RevokeAsync(termination.SessionId);
+            if (_preview is not null)
+                await _preview.StopAsync();
             if (_activeSessionId == termination.SessionId)
             {
                 _activeSessionId = null;
@@ -630,6 +646,8 @@ public sealed class AgentRuntime
             LaunchApplication(request);
             return Task.CompletedTask;
         });
+
+        _preview = new SessionPreviewPublisher(_log, dto => hub.InvokeAsync("ForwardCapturedFrame", dto));
 
         await hub.StartAsync(ct);
         _hub = hub;

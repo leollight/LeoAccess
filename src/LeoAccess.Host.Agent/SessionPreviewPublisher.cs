@@ -1,0 +1,244 @@
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading.Channels;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using LeoAccess.Contracts.Signalling;
+using LeoAccess.Media;
+using LeoAccess.Media.Windows;
+
+namespace LeoAccess.Host.Agent;
+
+/// <summary>
+/// Low-rate JPEG preview publisher (the proven LeoConnect delivery path). It runs alongside the WebRTC
+/// video session and pushes bounded preview frames over the signalling hub, so the Controller always has
+/// a live picture even when the realtime video pipeline stalls or the capture provider never raises frames.
+/// </summary>
+internal sealed class SessionPreviewPublisher : IAsyncDisposable
+{
+    public const int MaxPreviewJpegBytes = 150_000;
+
+    private readonly AgentLogger _log;
+    private readonly Func<CaptureFramePreviewDto, Task> _sendAsync;
+    private readonly object _sync = new();
+
+    private Channel<CaptureFramePreviewDto>? _outbound;
+    private CancellationTokenSource? _cts;
+    private Task? _captureTask;
+    private Task? _forwardTask;
+    private long _frameNumber;
+    private Guid _sessionId;
+
+    public SessionPreviewPublisher(AgentLogger log, Func<CaptureFramePreviewDto, Task> sendAsync)
+    {
+        _log = log ?? throw new ArgumentNullException(nameof(log));
+        _sendAsync = sendAsync ?? throw new ArgumentNullException(nameof(sendAsync));
+    }
+
+    public void Start(Guid sessionId)
+    {
+        if (sessionId == Guid.Empty)
+            return;
+
+        lock (_sync)
+        {
+            StopLocked();
+
+            _sessionId = sessionId;
+            _frameNumber = 0;
+            var cts = new CancellationTokenSource();
+            _cts = cts;
+            var channel = Channel.CreateBounded<CaptureFramePreviewDto>(new BoundedChannelOptions(1)
+            {
+                SingleReader = true,
+                SingleWriter = true,
+                FullMode = BoundedChannelFullMode.DropOldest
+            });
+            _outbound = channel;
+            var ct = cts.Token;
+
+            _forwardTask = Task.Run(async () =>
+            {
+                try
+                {
+                    await foreach (var dto in channel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+                    {
+                        try
+                        {
+                            await _sendAsync(dto).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                        {
+                            break;
+                        }
+                        catch (Exception ex)
+                        {
+                            _log.Warn($"Preview frame forward failed: {ex.Message}");
+                        }
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // Normal stop.
+                }
+            }, CancellationToken.None);
+
+            _captureTask = Task.Run(() => RunCaptureAsync(sessionId, channel.Writer, ct), CancellationToken.None);
+            _log.Info($"Preview publisher started for session {sessionId}.");
+        }
+    }
+
+    private async Task RunCaptureAsync(Guid sessionId, ChannelWriter<CaptureFramePreviewDto> writer, CancellationToken ct)
+    {
+        // WGC first here on purpose: the WebRTC session now prefers DXGI (exclusive desktop duplication),
+        // so the preview avoids contending for the same duplicator and still works when DXGI is busy.
+        var captureManager = new CaptureManager(new IScreenCapture[]
+        {
+            new WindowsGraphicsCaptureProvider(),
+            new DxgiDesktopDuplicationProvider()
+        });
+
+        try
+        {
+            await captureManager.RunCaptureLoopAsync(
+                new CaptureOptions(MonitorIndex: 0, TargetFps: 2, IncludeCursor: true),
+                (frame, diag, token) =>
+                {
+                    if (token.IsCancellationRequested)
+                        return Task.CompletedTask;
+
+                    var jpeg = EncodeBoundedPreviewJpeg(frame, MaxPreviewJpegBytes);
+                    if (jpeg.Length == 0)
+                        return Task.CompletedTask;
+
+                    var frameNumber = Interlocked.Increment(ref _frameNumber);
+                    writer.TryWrite(new CaptureFramePreviewDto(
+                        sessionId,
+                        frame.MonitorIndex,
+                        frame.Width,
+                        frame.Height,
+                        diag.ProviderName,
+                        frameNumber,
+                        Convert.ToBase64String(jpeg),
+                        DateTimeOffset.UtcNow));
+                    return Task.CompletedTask;
+                },
+                onDiagnostics: null,
+                ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Normal stop.
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Preview capture loop stopped: {ex.Message}");
+        }
+    }
+
+    internal static byte[] EncodeBoundedPreviewJpeg(VideoFrame frame, int maxBytes)
+    {
+        if (frame.Width <= 0 || frame.Height <= 0 || frame.BgraData.IsEmpty)
+            return Array.Empty<byte>();
+
+        var rawBytes = MemoryMarshal.TryGetArray(frame.BgraData, out var segment) && segment.Array is not null && segment.Offset == 0
+            ? segment.Array
+            : frame.BgraData.ToArray();
+        var baseBitmap = BitmapSource.Create(
+            frame.Width,
+            frame.Height,
+            96,
+            96,
+            PixelFormats.Bgra32,
+            null,
+            rawBytes,
+            frame.EffectiveStride);
+        baseBitmap.Freeze();
+
+        ReadOnlySpan<(int MaxWidth, int Quality)> profiles =
+        [
+            (1280, 62),
+            (960, 52),
+            (720, 44),
+            (480, 36)
+        ];
+
+        foreach (var (maxWidth, quality) in profiles)
+        {
+            BitmapSource scaled = baseBitmap;
+            if (frame.Width > maxWidth)
+            {
+                var scale = (double)maxWidth / frame.Width;
+                scaled = new TransformedBitmap(baseBitmap, new ScaleTransform(scale, scale));
+                scaled.Freeze();
+            }
+
+            var encoder = new JpegBitmapEncoder { QualityLevel = quality };
+            encoder.Frames.Add(BitmapFrame.Create(scaled));
+            using var ms = new MemoryStream();
+            encoder.Save(ms);
+            if (ms.Length <= maxBytes)
+                return ms.ToArray();
+        }
+
+        return Array.Empty<byte>();
+    }
+
+    public Task StopAsync()
+    {
+        Task? captureTask;
+        Task? forwardTask;
+        CancellationTokenSource? cts;
+        lock (_sync)
+        {
+            cts = _cts;
+            captureTask = _captureTask;
+            forwardTask = _forwardTask;
+            _cts = null;
+            _captureTask = null;
+            _forwardTask = null;
+            _outbound?.Writer.TryComplete();
+            _outbound = null;
+        }
+
+        try
+        {
+            cts?.Cancel();
+        }
+        catch
+        {
+            // Ignore cancellation races.
+        }
+
+        return FinishAsync(cts, captureTask, forwardTask);
+    }
+
+    private async Task FinishAsync(CancellationTokenSource? cts, Task? captureTask, Task? forwardTask)
+    {
+        if (captureTask is not null)
+        {
+            try { await captureTask.ConfigureAwait(false); } catch { }
+        }
+        if (forwardTask is not null)
+        {
+            try { await forwardTask.ConfigureAwait(false); } catch { }
+        }
+        cts?.Dispose();
+        if (_sessionId != Guid.Empty)
+            _log.Info($"Preview publisher stopped for session {_sessionId}.");
+        _sessionId = Guid.Empty;
+    }
+
+    private void StopLocked()
+    {
+        try { _cts?.Cancel(); } catch { }
+        _outbound?.Writer.TryComplete();
+        _outbound = null;
+        _cts = null;
+        _captureTask = null;
+        _forwardTask = null;
+        _sessionId = Guid.Empty;
+    }
+
+    public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
+}

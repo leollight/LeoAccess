@@ -52,6 +52,7 @@ public partial class MainWindow : Window
     private Guid? _accountEditorUserId;
     private DeviceDto? _activeRemoteHost;
     private bool _hasRenderedWebRtcFrame;
+    private DateTime _lastWebRtcFrameUtc = DateTime.MinValue;
     private DevicePermission _invitePermissionCeiling = DevicePermissionBundles.FullStealth;
     private bool _hudVisible;
     private bool _remoteControlActive;
@@ -147,6 +148,7 @@ public partial class MainWindow : Window
             onFrameRendered: (sessionId, frameSequence, width, height) =>
             {
                 _hasRenderedWebRtcFrame = true;
+                _lastWebRtcFrameUtc = DateTime.UtcNow;
                 _sessionClient.NotifyWebRtcFrameRendered(sessionId, frameSequence, width, height);
                 if (_activeSessionId == sessionId)
                 {
@@ -356,7 +358,11 @@ public partial class MainWindow : Window
 
         _sessionClient.CapturedFrameReceived += frame => BeginUi(() =>
         {
-            if (_hasRenderedWebRtcFrame)
+            // Accept the JPEG preview whenever realtime video has not produced a frame in the last
+            // 1.5 s (not only before the very first WebRTC frame). This keeps the Host screen visible
+            // if the WebRTC video pipeline stalls or never starts, exactly like the working LeoConnect
+            // fallback.
+            if (_hasRenderedWebRtcFrame && DateTime.UtcNow - _lastWebRtcFrameUtc < TimeSpan.FromSeconds(1.5))
                 return;
             if (_sessionClient.ActiveSessionId is not Guid activeId || frame.SessionId != activeId || frame.SessionId != _activeSessionId)
                 return;

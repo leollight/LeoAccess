@@ -180,8 +180,11 @@ public sealed class CaptureManager
         {
             return new IScreenCapture[]
             {
-                new Windows.WindowsGraphicsCaptureProvider(),
-                new Windows.DxgiDesktopDuplicationProvider()
+                // DXGI first: its first AcquireNextFrame always returns the current desktop image, so a
+                // frame is guaranteed even when the screen never changes. WGC remains the fallback for
+                // environments where desktop duplication is unavailable (hybrid GPUs, some RDP sessions).
+                new Windows.DxgiDesktopDuplicationProvider(),
+                new Windows.WindowsGraphicsCaptureProvider()
             };
         }
 #endif
@@ -203,7 +206,13 @@ public sealed class CaptureManager
     public async Task<IScreenCapture> SelectCaptureProviderAsync(int monitorIndex, CancellationToken cancellationToken) =>
         await SelectCaptureProviderAsync(new CaptureOptions(monitorIndex), cancellationToken);
 
-    public async Task<IScreenCapture> SelectCaptureProviderAsync(CaptureOptions options, CancellationToken cancellationToken)
+    public async Task<IScreenCapture> SelectCaptureProviderAsync(CaptureOptions options, CancellationToken cancellationToken) =>
+        await SelectCaptureProviderAsync(options, excluded: null, cancellationToken);
+
+    public async Task<IScreenCapture> SelectCaptureProviderAsync(
+        CaptureOptions options,
+        ISet<IScreenCapture>? excluded,
+        CancellationToken cancellationToken)
     {
         var errors = new List<string>();
         CaptureSessionUnavailableException? sessionUnavailableEx = null;
@@ -211,6 +220,8 @@ public sealed class CaptureManager
         foreach (var provider in _providers)
         {
             if (!provider.IsSupported())
+                continue;
+            if (excluded is not null && excluded.Contains(provider))
                 continue;
 
             try
@@ -270,6 +281,7 @@ public sealed class CaptureManager
         long fpsWindowFrames = 0;
         var fpsWindowStart = sw.ElapsedMilliseconds;
         double measuredFps = 0;
+        var excludedProviders = new HashSet<IScreenCapture>();
 
         while (!cancellationToken.IsCancellationRequested)
         {
@@ -279,10 +291,14 @@ public sealed class CaptureManager
             long lastSourceTimestampMs = 0;
             long lastSourceWallMs = 0;
             long lastEmitWallMs = 0;
+            long providerStartMs = 0;
+            var providerYieldedFrame = false;
             const int idleKeepAliveMs = 500;
+            const int firstFrameWatchdogMs = 2500;
             try
             {
-                active = await SelectCaptureProviderAsync(options, cancellationToken);
+                active = await SelectCaptureProviderAsync(options, excludedProviders, cancellationToken);
+                providerStartMs = sw.ElapsedMilliseconds;
                 lastDiag = active.GetDiagnostics();
                 onDiagnostics?.Invoke(lastDiag);
 
@@ -294,6 +310,7 @@ public sealed class CaptureManager
 
                     if (frame is not null)
                     {
+                        providerYieldedFrame = true;
                         fpsWindowFrames++;
                         var windowElapsed = nowMs - fpsWindowStart;
                         if (windowElapsed >= 1000)
@@ -327,6 +344,23 @@ public sealed class CaptureManager
                             ?? new CaptureDiagnostics(active.ProviderName, options.MonitorIndex, repeat.Width, repeat.Height, 0, measuredFps, "Static", null, false))
                             with { ActualFps = Math.Round(measuredFps, 1) };
                         await onFrame(repeat, diag, cancellationToken);
+                    }
+                    else if (!providerYieldedFrame && nowMs - providerStartMs >= firstFrameWatchdogMs)
+                    {
+                        // A provider can initialise successfully yet never raise a frame (WGC does this
+                        // when no initial frame is generated). Rotate to the next provider instead of
+                        // waiting forever with a black Controller.
+                        onDiagnostics?.Invoke(new CaptureDiagnostics(
+                            active.ProviderName,
+                            options.MonitorIndex,
+                            0,
+                            0,
+                            0,
+                            0,
+                            "Reinitializing",
+                            $"{active.ProviderName} produced no frame within {firstFrameWatchdogMs} ms; trying the next capture provider.",
+                            IsSessionUnavailable: false));
+                        break;
                     }
 
                     var elapsed = sw.ElapsedMilliseconds - frameStartMs;
@@ -388,6 +422,26 @@ public sealed class CaptureManager
                 if (active is not null)
                 {
                     await active.DisposeAsync();
+
+                    // Rotate away from a provider that never produced a single frame (the watchdog break
+                    // above). Once every provider has been tried, clear the exclusions and retry after a
+                    // short pause (display hot-plug, GPU reset, unlock, and so on).
+                    if (!providerYieldedFrame && !cancellationToken.IsCancellationRequested)
+                    {
+                        excludedProviders.Add(active);
+                        if (excludedProviders.Count >= _providers.Count)
+                        {
+                            excludedProviders.Clear();
+                            try
+                            {
+                                await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
+                            }
+                            catch (OperationCanceledException)
+                            {
+                                // The outer loop exits on the cancellation check.
+                            }
+                        }
+                    }
                 }
             }
         }

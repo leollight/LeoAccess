@@ -1132,6 +1132,7 @@ public sealed class DevicesController : ControllerBase
             "Host device revoked by administrator",
             cancellationToken);
         await _notifier.NotifyDeviceRevokedAsync(device.Id, "Host device revoked by administrator", cancellationToken);
+        Hubs.SignallingHub.InvalidateSessionVerifications(hostDeviceId: device.Id);
         foreach (var s in activeSessions)
         {
             await _notifier.NotifySessionRevokedAsync(s.Id, s.EndReason ?? "Device revoked", cancellationToken);
@@ -1193,6 +1194,7 @@ public sealed class DevicesController : ControllerBase
                 reason,
                 cancellationToken);
             await _notifier.NotifyDeviceRevokedAsync(device.Id, reason, cancellationToken);
+            Hubs.SignallingHub.InvalidateSessionVerifications(hostDeviceId: device.Id);
             foreach (var s in activeSessions)
             {
                 await _notifier.NotifySessionRevokedAsync(s.Id, s.EndReason ?? "Device unregistered", cancellationToken);
@@ -1375,6 +1377,7 @@ public sealed class DevicesController : ControllerBase
             validFingerprintToKeep: null,
             "Host device temporarily suspended by administrator",
             cancellationToken);
+        Hubs.SignallingHub.InvalidateSessionVerifications(hostDeviceId: device.Id);
         foreach (var s in activeSessions)
         {
             await _notifier.NotifySessionRevokedAsync(s.Id, s.EndReason ?? "Device suspended", cancellationToken);
@@ -1483,6 +1486,7 @@ public sealed class DevicesController : ControllerBase
         _db.AuditEvents.Add(audit);
         await _db.SaveChangesAsync(cancellationToken);
 
+        Hubs.SignallingHub.InvalidateSessionVerifications(hostDeviceId: device.Id);
         foreach (var s in terminatedUnattended)
         {
             await _notifier.NotifySessionRevokedAsync(s.Id, s.EndReason ?? "Unattended disabled", cancellationToken);

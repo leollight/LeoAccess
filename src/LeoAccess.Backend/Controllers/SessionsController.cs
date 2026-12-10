@@ -744,7 +744,8 @@ public sealed class SessionsController : ControllerBase
         var dto = EntityMappers.ToDto(session, verification.EffectivePermissions);
         if (request.NextState is SessionState.Cancelled or SessionState.Revoked)
         {
-            await _notifier.NotifySessionRevokedAsync(session.Id, session.EndReason ?? $"Session {request.NextState}", cancellationToken);
+            Hubs.SignallingHub.InvalidateSessionVerifications(sessionId: session.Id);
+        await _notifier.NotifySessionRevokedAsync(session.Id, session.EndReason ?? $"Session {request.NextState}", cancellationToken);
         }
         await _notifier.NotifySessionUpdatedAsync(dto, cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);

@@ -25,6 +25,9 @@ namespace LeoAccess.Host.Agent;
 /// </summary>
 public sealed class CameraWebRtcSession : IAsyncDisposable
 {
+    private readonly object _candidateSync = new();
+    private readonly List<IceCandidateDto> _pendingCandidates = [];
+    private bool _remoteDescriptionApplied;
     private readonly Guid _sessionId;
     private readonly RTCPeerConnection _peerConnection;
     private readonly Vp8VideoEncoderAdapter _encoder = new(keyframeIntervalFrames: 30);
@@ -111,6 +114,21 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         if (set != SetDescriptionResultEnum.OK)
             throw new InvalidOperationException($"Camera offer rejected: {set}.");
 
+        // Replay candidate trickle that arrived before the remote description existed (the Controller
+        // gathers and sends immediately after its camera offer; without this the camera ICE never
+        // completed and the window stayed on "Connecting" forever).
+        List<IceCandidateDto> buffered;
+        lock (_candidateSync)
+        {
+            _remoteDescriptionApplied = true;
+            buffered = [.. _pendingCandidates];
+            _pendingCandidates.Clear();
+        }
+        foreach (var candidate in buffered)
+        {
+            try { ApplyCandidate(candidate); } catch (Exception ex) { _logWarning($"Camera buffered ICE failed: {ex.Message}"); }
+        }
+
         var answer = _peerConnection.createAnswer(new RTCAnswerOptions());
         if (answer is null || string.IsNullOrWhiteSpace(answer.sdp))
             throw new InvalidOperationException("Camera peer failed to create an answer.");
@@ -121,17 +139,39 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         StartAudioLoop();
     }
 
-    public async Task AddIceCandidateAsync(IceCandidateDto candidate)
+    public Task AddIceCandidateAsync(IceCandidateDto candidate)
     {
         if (candidate.SessionId != _sessionId)
-            return;
+            return Task.CompletedTask;
+
+        lock (_candidateSync)
+        {
+            if (!_remoteDescriptionApplied)
+            {
+                _pendingCandidates.Add(candidate);
+                return Task.CompletedTask;
+            }
+        }
+
+        try
+        {
+            ApplyCandidate(candidate);
+        }
+        catch (Exception ex)
+        {
+            _logWarning($"Camera ICE candidate failed: {ex.Message}");
+        }
+        return Task.CompletedTask;
+    }
+
+    private void ApplyCandidate(IceCandidateDto candidate)
+    {
         _peerConnection.addIceCandidate(new RTCIceCandidateInit
         {
             candidate = candidate.Candidate,
             sdpMid = candidate.SdpMid,
             sdpMLineIndex = (ushort)Math.Max(0, candidate.SdpMLineIndex)
         });
-        await Task.CompletedTask;
     }
 
     private void StartCaptureLoop()

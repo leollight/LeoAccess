@@ -28,6 +28,36 @@ public sealed class SignallingHub : Hub
     // Command results are delivered asynchronously by the host; remember which caller is waiting.
     private static readonly ConcurrentDictionary<Guid, string> PendingDeviceCommandCallers = new();
 
+    // Per-connection caches: VerifyParticipantAsync performs ~5 database queries and SignalR processes
+    // hub invocations serially per connection, so verifying each mouse move (up to 120/s) created a DB
+    // query storm and multi-second input lag. Verification is done once at join/connect and cached here.
+    private static readonly ConcurrentDictionary<(string ConnectionId, Guid SessionId), CachedSessionVerification> SessionVerifications = new();
+    private static readonly ConcurrentDictionary<string, DateTimeOffset> ValidatedDeviceConnections = new();
+    private static readonly TimeSpan SessionVerificationTtl = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan DeviceValidationTtl = TimeSpan.FromMinutes(10);
+
+    private sealed record CachedSessionVerification(SessionParticipantVerification Verification, DateTimeOffset CachedAtUtc);
+
+    /// <summary>
+    /// Removes cached participant verifications so permission/session/device revocation takes effect on
+    /// the next hub invocation (the cache exists purely to avoid per-move database queries).
+    /// </summary>
+    public static void InvalidateSessionVerifications(Guid? sessionId = null, Guid? hostDeviceId = null, Guid? actorUserId = null)
+    {
+        foreach (var entry in SessionVerifications)
+        {
+            var verification = entry.Value.Verification;
+            if (sessionId is { } sid && entry.Key.SessionId != sid)
+                continue;
+            if (hostDeviceId is { } did && verification.TargetDeviceId != did)
+                continue;
+            if (actorUserId is { } uid && verification.ActorUserId != uid)
+                continue;
+
+            SessionVerifications.TryRemove(entry.Key, out _);
+        }
+    }
+
     private readonly ISessionParticipantAuthorizer _authorizer;
     private readonly SignallingConnectionTracker _tracker;
     private readonly ApplicationDbContext _db;
@@ -79,6 +109,7 @@ public sealed class SignallingHub : Hub
                 var now = DateTimeOffset.UtcNow;
                 _tracker.RegisterDeviceConnection(deviceId, callerContext.ConnectionId, fpClaim, jti, () => callerContext.Abort());
                 _tracker.RecordDeviceHubConnected(deviceId, now);
+                ValidatedDeviceConnections[callerContext.ConnectionId] = now;
                 await Groups.AddToGroupAsync(callerContext.ConnectionId, DeviceGroupName(deviceId));
 
                 try
@@ -316,6 +347,7 @@ public sealed class SignallingHub : Hub
 
         _tracker.RegisterMembership(Context.ConnectionId, sessionId, verification.ParticipantRole);
         await Groups.AddToGroupAsync(Context.ConnectionId, SessionGroupName(sessionId));
+        SessionVerifications[(Context.ConnectionId, sessionId)] = new CachedSessionVerification(verification, DateTimeOffset.UtcNow);
         _log.LogInformation("Session channel join: session={SessionId} role={Role} connection={ConnectionId}",
             sessionId, verification.ParticipantRole, Context.ConnectionId);
     }
@@ -328,6 +360,7 @@ public sealed class SignallingHub : Hub
             return;
 
         _tracker.RemoveSessionMembership(Context.ConnectionId, sessionId);
+        SessionVerifications.TryRemove((Context.ConnectionId, sessionId), out _);
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, SessionGroupName(sessionId));
     }
 
@@ -846,6 +879,12 @@ public sealed class SignallingHub : Hub
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
         _tracker.RemoveConnection(Context.ConnectionId);
+        ValidatedDeviceConnections.TryRemove(Context.ConnectionId, out _);
+        foreach (var key in SessionVerifications.Keys)
+        {
+            if (string.Equals(key.ConnectionId, Context.ConnectionId, StringComparison.Ordinal))
+                SessionVerifications.TryRemove(key, out _);
+        }
         var participantType = Context.User?.FindFirst("participant_type")?.Value;
         if (string.Equals(participantType, "user", StringComparison.OrdinalIgnoreCase))
         {
@@ -942,6 +981,12 @@ public sealed class SignallingHub : Hub
         var participantType = Context.User?.FindFirst("participant_type")?.Value;
         if (string.Equals(participantType, "device", StringComparison.OrdinalIgnoreCase))
         {
+            if (ValidatedDeviceConnections.TryGetValue(Context.ConnectionId, out var validatedAt)
+                && DateTimeOffset.UtcNow - validatedAt < DeviceValidationTtl)
+            {
+                return;
+            }
+
             var (isValid, failureReason) = await _authorizer.VerifyActiveDeviceCredentialAsync(Context.User, Context.ConnectionAborted);
             if (!isValid)
             {
@@ -954,6 +999,8 @@ public sealed class SignallingHub : Hub
                 Context.Abort();
                 throw new HubException($"Device signalling rejected: {failureReason}");
             }
+
+            ValidatedDeviceConnections[Context.ConnectionId] = DateTimeOffset.UtcNow;
         }
     }
 
@@ -966,14 +1013,25 @@ public sealed class SignallingHub : Hub
             throw new HubException("Connection has not joined this session channel.");
         }
 
+        if (SessionVerifications.TryGetValue((Context.ConnectionId, sessionId), out var cached)
+            && DateTimeOffset.UtcNow - cached.CachedAtUtc < SessionVerificationTtl)
+        {
+            if (cached.Verification.IsAuthorised)
+                return cached.Verification;
+
+            SessionVerifications.TryRemove((Context.ConnectionId, sessionId), out _);
+        }
+
         var verification = await _authorizer.VerifyParticipantAsync(Context.User, sessionId, Context.ConnectionAborted);
         if (!verification.IsAuthorised)
         {
             _tracker.RemoveSessionMembership(Context.ConnectionId, sessionId);
+            SessionVerifications.TryRemove((Context.ConnectionId, sessionId), out _);
             await Groups.RemoveFromGroupAsync(Context.ConnectionId, SessionGroupName(sessionId));
             throw new HubException($"Session signalling rejected: {verification.FailureReason}");
         }
 
+        SessionVerifications[(Context.ConnectionId, sessionId)] = new CachedSessionVerification(verification, DateTimeOffset.UtcNow);
         return verification;
     }
 }

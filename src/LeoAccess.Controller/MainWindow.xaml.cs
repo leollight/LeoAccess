@@ -53,6 +53,14 @@ public partial class MainWindow : Window
     private DeviceDto? _activeRemoteHost;
     private bool _hasRenderedWebRtcFrame;
     private DateTime _lastWebRtcFrameUtc = DateTime.MinValue;
+    private DateTime _lastRenderedFrameUtc = DateTime.MinValue;
+    private bool _previewFallbackActive;
+    private DateTime _videoResumeSinceUtc = DateTime.MinValue;
+    private long _pendingMoveSeq;
+    private double _pendingMoveX;
+    private double _pendingMoveY;
+    private long _lastMoveSentSeq;
+    private int _movesInFlight;
     private DevicePermission _invitePermissionCeiling = DevicePermissionBundles.FullStealth;
     private bool _hudVisible;
     private bool _remoteControlActive;
@@ -291,7 +299,7 @@ public partial class MainWindow : Window
             }
         });
         _sessionClient.SessionInvalidated += msg => BeginUi(() => _ = HandleSessionInvalidatedAsync(msg));
-        _sessionClient.WebRtcFrameDecoded += frame => _videoRenderer.SubmitFrame(frame);
+        _sessionClient.WebRtcFrameDecoded += OnWebRtcFrameDecoded;
         _sessionClient.CameraRevoked += (sessionId, reason) => BeginUi(() =>
         {
             if (_activeSessionId == sessionId || _activeSessionId is null)
@@ -358,12 +366,17 @@ public partial class MainWindow : Window
 
         _sessionClient.CapturedFrameReceived += frame => BeginUi(() =>
         {
-            // Accept the JPEG preview whenever realtime video has not produced a frame in the last
-            // 2.5 s (not only before the very first WebRTC frame). This keeps the Host screen visible
-            // if the WebRTC video pipeline stalls or never starts, exactly like the working LeoConnect
-            // fallback, with enough hysteresis to avoid flickering between the two paths.
-            if (_hasRenderedWebRtcFrame && DateTime.UtcNow - _lastWebRtcFrameUtc < TimeSpan.FromSeconds(2.5))
+            var nowUtc = DateTime.UtcNow;
+
+            // Sticky fallback: when realtime video has not produced a frame for 2.5 s the JPEG preview
+            // takes over, and it stays on screen until video has produced frames continuously for 2 s.
+            // This prevents the two paths from alternating (the source of the visible flicker).
+            if (!_previewFallbackActive
+                && _hasRenderedWebRtcFrame
+                && nowUtc - _lastWebRtcFrameUtc < TimeSpan.FromSeconds(2.5))
+            {
                 return;
+            }
             if (_sessionClient.ActiveSessionId is not Guid activeId || frame.SessionId != activeId || frame.SessionId != _activeSessionId)
                 return;
             try
@@ -376,14 +389,53 @@ public partial class MainWindow : Window
                 bmp.StreamSource = ms;
                 bmp.EndInit();
                 bmp.Freeze();
-                RemoteVideoImage.Source = bmp;
+
+                var firstRenderedFrame = _lastRenderedFrameUtc == DateTime.MinValue;
+                if (!_previewFallbackActive)
+                {
+                    _previewFallbackActive = true;
+                    _videoResumeSinceUtc = DateTime.MinValue;
+                }
+
+                _videoRenderer.SubmitPreview(bmp);
+                _lastRenderedFrameUtc = nowUtc;
                 PreviewMetaText.Text = $"Preview Fallback #{frame.FrameNumber} ({frame.ProviderName}) | Monitor {frame.MonitorIndex} | {frame.Width}x{frame.Height}";
+                if (firstRenderedFrame)
+                {
+                    UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
+                }
             }
             catch
             {
                 // Ignore malformed preview payloads.
             }
         });
+    }
+
+    private void OnWebRtcFrameDecoded(DecodedBgr24Frame frame)
+    {
+        // Ignore frames still draining from a replaced session; they must not reset the preview
+        // hysteresis state or mark the current session as having produced video.
+        if (_activeSessionId is not Guid activeId || frame.SessionId != activeId)
+            return;
+
+        var nowUtc = DateTime.UtcNow;
+        _lastWebRtcFrameUtc = nowUtc;
+
+        if (_previewFallbackActive)
+        {
+            if (_videoResumeSinceUtc == DateTime.MinValue)
+                _videoResumeSinceUtc = nowUtc;
+
+            if (nowUtc - _videoResumeSinceUtc < TimeSpan.FromSeconds(2))
+                return; // keep the stable preview visible while the video path proves itself
+
+            _previewFallbackActive = false;
+            _videoResumeSinceUtc = DateTime.MinValue;
+        }
+
+        _lastRenderedFrameUtc = nowUtc;
+        _videoRenderer.SubmitFrame(frame);
     }
 
     internal void HandleDeepLinkTarget(string rawLink)
@@ -5622,6 +5674,13 @@ public partial class MainWindow : Window
             ToggleCameraButton.Content = "Camera: Closed";
             NavigateToSection(AdminNavSection.LeoAccess);
             _hasRenderedWebRtcFrame = false;
+            _lastWebRtcFrameUtc = DateTime.MinValue;
+            _lastRenderedFrameUtc = DateTime.MinValue;
+            _previewFallbackActive = false;
+            _videoResumeSinceUtc = DateTime.MinValue;
+            Interlocked.Exchange(ref _pendingMoveSeq, 0);
+            Interlocked.Exchange(ref _lastMoveSentSeq, 0);
+            _lastMouseMoveSentTicks = 0;
             _videoRenderer.ClearSession();
             _lastHostCursor = null;
             HideRemoteCursor();
@@ -6159,6 +6218,8 @@ public partial class MainWindow : Window
     {
         var wasActive = _remoteControlActive;
         _remoteControlActive = false;
+        Interlocked.Exchange(ref _pendingMoveSeq, 0);
+        Interlocked.Exchange(ref _lastMoveSentSeq, 0);
         UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
 
         if (_activeSessionId is not Guid sid)
@@ -6199,7 +6260,9 @@ public partial class MainWindow : Window
         DisconnectSessionButton.IsEnabled = isConnected;
         IceRestartButton.IsEnabled = isConnected;
 
-        var frameReady = isConnected && _hasRenderedWebRtcFrame;
+        var frameReady = isConnected
+            && _lastRenderedFrameUtc != DateTime.MinValue
+            && DateTime.UtcNow - _lastRenderedFrameUtc < TimeSpan.FromSeconds(10);
         var canControl = frameReady && (perms.HasFlag(DevicePermission.ControlMouse) || perms.HasFlag(DevicePermission.ControlKeyboard));
         var canAudio = frameReady && perms.HasFlag(DevicePermission.AudioAccess);
 
@@ -6247,29 +6310,86 @@ public partial class MainWindow : Window
             _ = StopRemoteControlAsync(sendReleaseAll: true, "Viewport lost keyboard focus");
     }
 
-    private async void ViewportBorder_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    private void ViewportBorder_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
         if (!_remoteControlActive || _activeSessionId is not Guid sid || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
             return;
-
-        var now = Environment.TickCount64;
-        if (now - _lastMouseMoveSentTicks < 16)
-            return;
-        _lastMouseMoveSentTicks = now;
 
         var pos = e.GetPosition(ViewportBorder);
         var mapped = MapViewportToNormalized(pos);
         if (!mapped.IsInsideVideoArea)
             return;
 
-        await DispatchInputSafeAsync(new RemoteInputEventDto(
-            sid,
-            _sessionClient.AllocateNextInputSequence(),
-            RemoteInputEventKind.MouseMoveAbsolute,
-            NormalizedX: mapped.NormalizedX,
-            NormalizedY: mapped.NormalizedY,
-            Modifiers: ReadCurrentModifiers(),
-            SentAtUtc: DateTimeOffset.UtcNow));
+        // Coalesce moves: always keep the latest pointer position and never let a slow hub round trip
+        // build a backlog. At most a few sends are in flight; intermediate positions are dropped.
+        _pendingMoveX = mapped.NormalizedX;
+        _pendingMoveY = mapped.NormalizedY;
+        Interlocked.Increment(ref _pendingMoveSeq);
+
+        var now = Environment.TickCount64;
+        if (now - _lastMouseMoveSentTicks < 16)
+            return;
+        _lastMouseMoveSentTicks = now;
+        TrySendCoalescedMove(sid);
+    }
+
+    private void TrySendCoalescedMove(Guid sid)
+    {
+        if (!_remoteControlActive || _activeSessionId != sid)
+            return;
+        if (!_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
+            return;
+
+        var seq = Interlocked.Read(ref _pendingMoveSeq);
+        if (seq == 0 || seq == Interlocked.Read(ref _lastMoveSentSeq))
+            return;
+        if (Volatile.Read(ref _movesInFlight) >= 4)
+            return;
+
+        Interlocked.Exchange(ref _lastMoveSentSeq, seq);
+        Interlocked.Increment(ref _movesInFlight);
+        var x = _pendingMoveX;
+        var y = _pendingMoveY;
+        _ = SendCoalescedMoveAsync(sid, x, y);
+    }
+
+    private async Task SendCoalescedMoveAsync(Guid sid, double x, double y)
+    {
+        try
+        {
+            if (_remoteControlActive && _activeSessionId == sid)
+            {
+                await _sessionClient.SendRemoteInputAsync(new RemoteInputEventDto(
+                    sid,
+                    _sessionClient.AllocateNextInputSequence(),
+                    RemoteInputEventKind.MouseMoveAbsolute,
+                    NormalizedX: x,
+                    NormalizedY: y,
+                    Modifiers: ReadCurrentModifiers(),
+                    SentAtUtc: DateTimeOffset.UtcNow));
+            }
+        }
+        catch (Exception ex)
+        {
+            // A revoked permission / ended session surfaces only on the next invocation. Stop remote
+            // control so the UI reflects reality instead of silently swallowing the error forever.
+            var message = ex.Message;
+            if (message.Contains("denied", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("revoked", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("not joined", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("not active", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("ended", StringComparison.OrdinalIgnoreCase))
+            {
+                await StopRemoteControlAsync(sendReleaseAll: false, AuditSecretRedactor.Sanitize(message));
+            }
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _movesInFlight);
+        }
+
+        // If the pointer settled while a send was in flight, flush the final position.
+        TrySendCoalescedMove(sid);
     }
 
     private async void ViewportBorder_MouseDown(object sender, MouseButtonEventArgs e)

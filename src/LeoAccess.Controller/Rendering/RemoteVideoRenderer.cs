@@ -58,6 +58,50 @@ public sealed class RemoteVideoRenderer : IDisposable
     /// <summary>Raised on the UI thread whenever the surface changes (new size/session).</summary>
     public event Action<BitmapSource?>? BitmapChanged;
 
+    /// <summary>
+    /// Shows an externally decoded still (the JPEG preview fallback) without disturbing the video
+    /// pipeline's session state. The renderer drops its WriteableBitmap reference so the next decoded
+    /// WebRTC frame creates and re-binds a fresh one; otherwise video frames would keep being written
+    /// to a bitmap that is no longer attached to the Image (a frozen picture after preview fallback).
+    /// </summary>
+    public void SubmitPreview(BitmapSource bitmap)
+    {
+        ArgumentNullException.ThrowIfNull(bitmap);
+        if (Volatile.Read(ref _disposed) != 0)
+            return;
+
+        if (_dispatcher.CheckAccess())
+        {
+            ApplyPreview(bitmap);
+            return;
+        }
+
+        try
+        {
+            _dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() => ApplyPreview(bitmap)));
+        }
+        catch
+        {
+            // Ignore shutdown races when the window is closing.
+        }
+    }
+
+    private void ApplyPreview(BitmapSource bitmap)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            return;
+
+        lock (_sessionSync)
+        {
+            if (_activeSessionId == Guid.Empty)
+                return;
+        }
+
+        _bitmap = null;
+        _applyImageSource(bitmap);
+        BitmapChanged?.Invoke(bitmap);
+    }
+
     public void BeginSession(Guid sessionId)
     {
         if (Volatile.Read(ref _disposed) != 0)

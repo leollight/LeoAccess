@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Runtime.Versioning;
 using System.Text.Json;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.AspNetCore.SignalR.Client;
 using LeoAccess.Contracts.Authentication;
@@ -25,6 +27,84 @@ public sealed class Stage2B5ResilienceIntegrationTests
     private readonly ITestOutputHelper _output;
 
     public Stage2B5ResilienceIntegrationTests(ITestOutputHelper output) => _output = output;
+
+    [Fact]
+    [Trait("Category", "Stage2B5Resilience")]
+    public void RemoteVideoRenderer_PreviewFallback_RebindsVideoBitmapWithoutGoingStale()
+    {
+        var sources = new List<BitmapSource?>();
+        var renderedFrames = 0;
+        var sessionId = Guid.NewGuid();
+        using var ready = new ManualResetEventSlim(false);
+        Dispatcher? dispatcher = null;
+        RemoteVideoRenderer? renderer = null;
+        Exception? failure = null;
+
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                dispatcher = Dispatcher.CurrentDispatcher;
+                renderer = new RemoteVideoRenderer(
+                    dispatcher,
+                    source => sources.Add(source),
+                    (_, _, _, _) => renderedFrames++);
+                renderer.BeginSession(sessionId);
+                sources.Clear(); // BeginSession clears the surface; ignore that initial notification.
+                ready.Set();
+                Dispatcher.Run();
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+                ready.Set();
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+        thread.Start();
+
+        Assert.True(ready.Wait(TimeSpan.FromSeconds(5)), "Renderer dispatcher thread did not start.");
+        Assert.Null(failure);
+        Assert.NotNull(dispatcher);
+        Assert.NotNull(renderer);
+        var activeDispatcher = dispatcher!;
+        var activeRenderer = renderer!;
+
+        try
+        {
+            activeDispatcher.Invoke(() => activeRenderer.SubmitFrame(CreateFrame(sessionId, 1)));
+            activeDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            Assert.Equal(1, renderedFrames);
+            var videoBitmap = Assert.IsType<WriteableBitmap>(Assert.Single(sources));
+
+            // A JPEG preview takes over the surface while video is stale.
+            var preview = BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgr24, null, new byte[12], 6);
+            activeDispatcher.Invoke(() => activeRenderer.SubmitPreview(preview));
+            activeDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            Assert.Same(preview, sources[^1]);
+
+            // When video resumes at the same resolution, the renderer must re-bind a fresh bitmap
+            // instead of writing into the detached one (the frozen-picture regression).
+            activeDispatcher.Invoke(() => activeRenderer.SubmitFrame(CreateFrame(sessionId, 2)));
+            activeDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            Assert.Equal(2, renderedFrames);
+            var resumedBitmap = Assert.IsType<WriteableBitmap>(sources[^1]);
+            Assert.NotSame(videoBitmap, resumedBitmap);
+            var (resumedWidth, resumedHeight) = activeDispatcher.Invoke(() => (resumedBitmap.PixelWidth, resumedBitmap.PixelHeight));
+            Assert.Equal(4, resumedWidth);
+            Assert.Equal(4, resumedHeight);
+        }
+        finally
+        {
+            activeRenderer.Dispose();
+            activeDispatcher.InvokeShutdown();
+            thread.Join(TimeSpan.FromSeconds(2));
+        }
+
+        static DecodedBgr24Frame CreateFrame(Guid sessionId, long sequence) =>
+            new(sessionId, sequence, 4, 4, 12, new byte[48], sequence * 100, sequence * 100);
+    }
 
     [Fact]
     [Trait("Category", "Stage2B5Resilience")]

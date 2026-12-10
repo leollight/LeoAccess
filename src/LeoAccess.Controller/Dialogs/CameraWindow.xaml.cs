@@ -109,10 +109,20 @@ public partial class CameraWindow : Window
             await Task.Delay(200);
             await _livePeer.StartAndSendOfferAsync();
 
-            for (var i = 0; i < 12 && Volatile.Read(ref _liveFrameCount) == 0; i++)
+            // Give the camera peer enough time to allocate TURN, complete ICE/DTLS and deliver the
+            // first frame; show progressive status instead of an indefinite "Connecting".
+            var framesBefore = Volatile.Read(ref _liveFrameCount);
+            for (var i = 0; i < 32 && Volatile.Read(ref _liveFrameCount) == framesBefore; i++)
+            {
+                StatusText.Text = i < 8
+                    ? "Connecting camera (ICE/TURN)…"
+                    : i < 20
+                        ? "Camera connected; waiting for video…"
+                        : "Waiting for the Host camera to start…";
                 await Task.Delay(250);
+            }
 
-            if (Volatile.Read(ref _liveFrameCount) > 0)
+            if (Volatile.Read(ref _liveFrameCount) > framesBefore)
             {
                 _usingLiveTrack = true;
                 _liveTimer.Stop();
@@ -120,6 +130,7 @@ public partial class CameraWindow : Window
                 return true;
             }
 
+            StatusText.Text = "Live camera track timed out; using Host camera snapshots.";
             await StopLiveCameraTrackAsync();
             return false;
         }

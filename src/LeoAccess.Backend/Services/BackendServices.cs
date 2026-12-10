@@ -705,8 +705,13 @@ public sealed class ControlPlaneNotifier
     public Task NotifyDeviceUpdatedAsync(DeviceDto device, CancellationToken ct) =>
         _hubContext.Clients.Group(SignallingHub.ControlPlaneGroup).SendAsync("DeviceUpdated", device, ct);
 
-    public Task NotifySessionUpdatedAsync(SessionDto session, CancellationToken ct) =>
-        _hubContext.Clients.Group(SignallingHub.ControlPlaneGroup).SendAsync("SessionUpdated", session, ct);
+    public Task NotifySessionUpdatedAsync(SessionDto session, CancellationToken ct)
+    {
+        if (SessionStateTransitions.IsTerminal(session.State))
+            SignallingHub.InvalidateSessionVerifications(sessionId: session.Id);
+
+        return _hubContext.Clients.Group(SignallingHub.ControlPlaneGroup).SendAsync("SessionUpdated", session, ct);
+    }
 
     public Task NotifyPermissionUpdatedAsync(PermissionDto permission, CancellationToken ct) =>
         _hubContext.Clients.Group(SignallingHub.ControlPlaneGroup).SendAsync("PermissionUpdated", permission, ct);
@@ -777,9 +782,12 @@ public sealed class ControlPlaneNotifier
         _hubContext.Clients.Group(SignallingHub.DeviceGroupName(deviceId))
             .SendAsync("DeviceRevoked", new SessionTerminationDto(Guid.Empty, reason), ct);
 
-    public Task NotifySessionRevokedAsync(Guid sessionId, string reason, CancellationToken ct) =>
-        _hubContext.Clients.Group(SignallingHub.SessionGroupName(sessionId))
+    public Task NotifySessionRevokedAsync(Guid sessionId, string reason, CancellationToken ct)
+    {
+        SignallingHub.InvalidateSessionVerifications(sessionId: sessionId);
+        return _hubContext.Clients.Group(SignallingHub.SessionGroupName(sessionId))
             .SendAsync("SessionRevoked", new SessionTerminationDto(sessionId, reason), ct);
+    }
 
     public async Task DisconnectObsoleteDeviceConnectionsAsync(
         Guid deviceId,

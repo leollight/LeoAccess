@@ -59,6 +59,8 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
     private int _lastSendX;
     private int _lastSendY;
     private IReadOnlyList<MonitorInfo> _cachedMonitors = Array.Empty<MonitorInfo>();
+    private DateTimeOffset _lastDesktopCheckUtc = DateTimeOffset.MinValue;
+    private bool _lastDesktopAccessible = true;
 
     public RemoteInputSessionGuard(
         IWin32InputExecutor executor,
@@ -102,6 +104,7 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
             _grantedPermissions = permissions;
             _lastSequenceNumber = 0;
             _recentTimestamps.Clear();
+            _lastDesktopCheckUtc = DateTimeOffset.MinValue;
             _lastError = null;
             _lastStatus = $"SessionActive ({permissions})";
             try
@@ -266,6 +269,10 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
 
             if (input.Kind == RemoteInputEventKind.ReleaseAll)
             {
+                // Drop any queued (stale) moves/clicks so nothing executes after the Controller stops input.
+                while (_inputQueue.Reader.TryRead(out _))
+                {
+                }
                 ReleaseHeldInputsUnlocked("ControllerReleaseAll");
                 Interlocked.Increment(ref _injectedEvents);
                 _lastError = null;
@@ -286,7 +293,7 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
                 return new InputExecutionResult(false, _lastError, diag);
             }
 
-            if (!_executor.IsInputDesktopAccessible(out var desktopErr))
+            if (!IsInputDesktopAccessibleCached(now, allowCache: input.Kind is RemoteInputEventKind.MouseMoveAbsolute or RemoteInputEventKind.MouseMoveRelative, out var desktopErr))
             {
                 ReleaseHeldInputsUnlocked("InputDesktopUnavailable");
                 Interlocked.Increment(ref _rejectedEvents);
@@ -500,9 +507,29 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
         }
     }
 
-    private (int SendX, int SendY) ResolveSendInputCoordinates(double normX, double normY, int monitorIndex)
+    private bool IsInputDesktopAccessibleCached(DateTimeOffset now, bool allowCache, out string diagnosticReason)
     {
-        var monitors = _cachedMonitors.Count > 0 ? _cachedMonitors : _executor.GetMonitors();
+        // Opening/querying the input desktop on every mouse move (up to ~120/s) is expensive; cache the
+        // result for one second for move floods only. Key/button/wheel events always probe so a lock or
+        // secure desktop is detected immediately.
+        if (allowCache
+            && _lastDesktopCheckUtc != DateTimeOffset.MinValue
+            && now - _lastDesktopCheckUtc < TimeSpan.FromSeconds(1))
+        {
+            diagnosticReason = _lastDesktopAccessible
+                ? string.Empty
+                : _lastError ?? "Interactive input desktop is inaccessible.";
+            return _lastDesktopAccessible;
+        }
+
+        var accessible = _executor.IsInputDesktopAccessible(out diagnosticReason);
+        _lastDesktopCheckUtc = now;
+        _lastDesktopAccessible = accessible;
+        return accessible;
+    }
+
+    private (int SendX, int SendY) ResolveSendInputCoordinates(double normX, double normY, int monitorIndex)
+    {        var monitors = _cachedMonitors.Count > 0 ? _cachedMonitors : _executor.GetMonitors();
         if (monitors.Count == 0)
         {
             return (

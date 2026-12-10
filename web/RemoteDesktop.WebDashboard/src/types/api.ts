@@ -557,7 +557,12 @@ export const PERMISSION_FLAGS = [
 
 export const PERMISSION_BUNDLES = {
   viewOnly: 1 << 0,
-  viewAndAudio: (1 << 0) | (1 << 3),
-  standardControl: (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3),
-  fullSupport: (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5)
+  // Camera and microphone are one combined capability (the Host normalizes audio-only grants away).
+  viewAndAudio: (1 << 0) | (1 << 3) | (1 << 8),
+  standardControl: (1 << 0) | (1 << 1) | (1 << 2),
+  // Mirrors the backend's DevicePermissionBundles.FullStealth (the default for new invitations):
+  // screen, mouse, keyboard, camera+audio, clipboard, file transfer, keylog, unlock, app launch, WOL.
+  fullSupport:
+    (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) |
+    (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 12)
 } as const;

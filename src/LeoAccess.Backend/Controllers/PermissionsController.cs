@@ -187,6 +187,7 @@ public sealed class PermissionsController : ControllerBase
         }
 
         var dto = new PermissionDto(entity.Id, entity.UserId, entity.DeviceId, entity.Permissions, entity.AllowUnattendedAccess, entity.GrantedAt);
+        Hubs.SignallingHub.InvalidateSessionVerifications(hostDeviceId: entity.DeviceId, actorUserId: entity.UserId);
         await _notifier.NotifyPermissionUpdatedAsync(dto, cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
         return Ok(dto);

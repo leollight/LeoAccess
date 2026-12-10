@@ -674,15 +674,8 @@
                         </DockPanel>
                     </Border>
 
-                    <Border x:Name="RemoteControlWarningBanner" Grid.Row="2" Visibility="Collapsed" Margin="0,0,0,8" Padding="12,7"
-                            Background="#7F1D1D" BorderBrush="#DC2626" BorderThickness="1" CornerRadius="6">
-                        <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="STOP INPUT" Padding="10,4" Background="#DC2626" Foreground="White" FontWeight="SemiBold"
-                                    Click="StopControlNowButton_Click"/>
-                            <TextBlock Foreground="#FEF2F2" FontWeight="SemiBold" FontSize="11.5" VerticalAlignment="Center"
-                                       Text="Remote input is ACTIVE - keyboard and mouse inside the screen area go to the other PC. Press Ctrl+Alt+Pause or click STOP INPUT to release viewing control."/>
-                        </DockPanel>
-                    </Border>
+                    <!-- The input-active warning is rendered as an overlay inside the viewport (below) so
+                         starting remote input never changes the layout or hides the remote screen. -->
 
                     <Border x:Name="ViewportBorder" Grid.Row="3" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" Background="#0B1B33" CornerRadius="10" ClipToBounds="True" MinHeight="430"
                             Focusable="True"
@@ -695,6 +688,17 @@
                             LostKeyboardFocus="ViewportBorder_LostKeyboardFocus">
                         <Grid>
                             <Image x:Name="RemoteVideoImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="Linear" SizeChanged="RemoteVideoImage_SizeChanged"/>
+                            <Border x:Name="RemoteControlWarningBanner" Visibility="Collapsed"
+                                    VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Margin="8" Padding="12,7"
+                                    Background="#7F1D1D" BorderBrush="#DC2626" BorderThickness="1" CornerRadius="6"
+                                    Panel.ZIndex="25">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="STOP INPUT" Padding="10,4" Background="#DC2626" Foreground="White" FontWeight="SemiBold"
+                                            Click="StopControlNowButton_Click"/>
+                                    <TextBlock Foreground="#FEF2F2" FontWeight="SemiBold" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap"
+                                               Text="Remote input is ACTIVE - keyboard and mouse inside the screen area go to the other PC. Press Ctrl+Alt+Pause or click STOP INPUT to release viewing control."/>
+                                </DockPanel>
+                            </Border>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Panel.ZIndex="20">
                                 <Button x:Name="ViewportMinimizeButton" Width="30" Height="26" Padding="0" ToolTip="Minimise remote viewer" Style="{StaticResource SecondaryButtonStyle}" Click="ViewportMinimizeButton_Click" Margin="0,0,4,0">
                                     <Path Data="M 3,12 H 21" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2" Width="18" Height="16" Stretch="Uniform"/>

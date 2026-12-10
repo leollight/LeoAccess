@@ -519,6 +519,15 @@ public sealed class SignallingHub : Hub
             throw new HubException("Only the authenticated User may report decoded/rendered media acknowledgements.");
         }
 
+        // Periodic media telemetry: shows exactly how many frames reach/decode/render at the Controller.
+        if (ack.FramesReceived % 50 == 0
+            || (ack.FramesReceived > 0 && ack.FramesDecoded == 0 && ack.FramesReceived % 10 == 0))
+        {
+            _log.LogInformation("Media ack: session={SessionId} recv={Received} decoded={Decoded} rendered={Rendered} dropped={Dropped} decodedFps={DecodedFps:F1} renderedFps={RenderedFps:F1} state={State} decodeMs={DecodeMs} rttMs={RttMs} loss={Loss}",
+                ack.SessionId, ack.FramesReceived, ack.FramesDecoded, ack.FramesRendered, ack.FramesDropped,
+                ack.DecodedFps, ack.RenderedFps, ack.ConnectionState, ack.DecodeProcessingMs, ack.RttMs, ack.PacketLossPercent);
+        }
+
         await Clients.OthersInGroup(SessionGroupName(ack.SessionId))
             .SendAsync("ReceiveControllerMediaAcknowledgement", ack);
     }
@@ -549,6 +558,10 @@ public sealed class SignallingHub : Hub
         {
             throw new HubException("Only the authenticated Host device may report adaptive quality status.");
         }
+
+        _log.LogInformation("Adaptive quality: session={SessionId} {Width}x{Height}@{Fps}fps {Bitrate}kbps q={Quantizer} reason={Reason} encodeMs={EncodeMs} rttMs={RttMs} loss={Loss}",
+            status.SessionId, status.TargetWidth, status.TargetHeight, status.TargetFps, status.TargetBitrateKbps,
+            status.QuantizerIndex, status.AdaptationReason, status.MeasuredEncodeMs, status.MeasuredRttMs, status.MeasuredPacketLossPercent);
 
         await Clients.OthersInGroup(SessionGroupName(status.SessionId))
             .SendAsync("ReceiveAdaptiveQualityStatus", status);
@@ -773,6 +786,13 @@ public sealed class SignallingHub : Hub
         if (!string.Equals(verification.ParticipantRole, "HostDevice", StringComparison.Ordinal))
         {
             throw new HubException("Only the authenticated host device for this session may publish captured frames.");
+        }
+
+        if (frame.FrameNumber % 10 == 1)
+        {
+            _log.LogInformation("Preview frame: session={SessionId} n={FrameNumber} {Width}x{Height} provider={Provider} jpegKB={JpegKb}",
+                frame.SessionId, frame.FrameNumber, frame.Width, frame.Height, frame.ProviderName,
+                frame.JpegBase64.Length * 3 / 4 / 1024);
         }
 
         await Clients.OthersInGroup(SessionGroupName(frame.SessionId))

@@ -359,10 +359,10 @@ public partial class MainWindow : Window
         _sessionClient.CapturedFrameReceived += frame => BeginUi(() =>
         {
             // Accept the JPEG preview whenever realtime video has not produced a frame in the last
-            // 1.5 s (not only before the very first WebRTC frame). This keeps the Host screen visible
+            // 2.5 s (not only before the very first WebRTC frame). This keeps the Host screen visible
             // if the WebRTC video pipeline stalls or never starts, exactly like the working LeoConnect
-            // fallback.
-            if (_hasRenderedWebRtcFrame && DateTime.UtcNow - _lastWebRtcFrameUtc < TimeSpan.FromSeconds(1.5))
+            // fallback, with enough hysteresis to avoid flickering between the two paths.
+            if (_hasRenderedWebRtcFrame && DateTime.UtcNow - _lastWebRtcFrameUtc < TimeSpan.FromSeconds(2.5))
                 return;
             if (_sessionClient.ActiveSessionId is not Guid activeId || frame.SessionId != activeId || frame.SessionId != _activeSessionId)
                 return;

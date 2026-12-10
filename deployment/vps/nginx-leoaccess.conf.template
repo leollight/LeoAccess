@@ -2,6 +2,9 @@ server {
     listen 80;
     server_name {{BACKEND_DOMAIN}};
 
+    # Invitation documents upload up to 20 MB of DOCX as base64 JSON (~27 MB on the wire).
+    client_max_body_size 32m;
+
     location / {
         proxy_pass http://127.0.0.1:5000;
         proxy_http_version 1.1;

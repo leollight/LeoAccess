@@ -4,9 +4,9 @@ set -euo pipefail
 # Stage 2E: Safe PostgreSQL backup script for LeoAccess Backend.
 # Usage:
 #   sudo bash deployment/vps/backup-postgres.sh [output_dir]
-# Reads database connection settings from /etc/leoaccess/server.env (unless PG_DSN / DB_NAME provided).
+# Reads database connection settings from /etc/leoaccess/leoaccess.env (unless PG_DSN / DB_NAME provided).
 
-ENV_FILE="${REMOTEDESKTOP_ENV_FILE:-/etc/leoaccess/server.env}"
+ENV_FILE="${REMOTEDESKTOP_ENV_FILE:-/etc/leoaccess/leoaccess.env}"
 OUTPUT_DIR="${1:-/var/backups/leoaccess}"
 RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
 

@@ -521,7 +521,31 @@ public sealed class InvitationsController : ControllerBase
         // fall back to the classic universal installer executable for compatibility.
         var agentZipPath = Path.Combine(installerDir, "LeoAccess.Host.Agent.zip");
         var isAgentZip = System.IO.File.Exists(agentZipPath);
-        var installerPath = isAgentZip ? agentZipPath : LocateUniversalHostExecutable(installerDir);
+
+        // Versioned package selection: invitation documents embed the agent-package SHA-256 at
+        // generation time. If the request pins that hash and the staged package has since been
+        // rebuilt, serve the archived package that still matches so older invitations keep working.
+        string? installerPath = null;
+        if (isAgentZip && TryNormalizeAgentHash(Request.Query["agent"].FirstOrDefault(), out var pinnedHash))
+        {
+            var currentHash = await ComputeFileSha256Async(agentZipPath, cancellationToken);
+            if (string.Equals(currentHash, pinnedHash, StringComparison.OrdinalIgnoreCase))
+            {
+                installerPath = agentZipPath;
+            }
+            else
+            {
+                var archivePath = Path.Combine(installerDir, "agent-archives", $"LeoAccess.Host.Agent-{pinnedHash}.zip");
+                installerPath = System.IO.File.Exists(archivePath)
+                    ? archivePath
+                    : agentZipPath; // current package; the launcher reports the mismatch visibly
+            }
+        }
+        else
+        {
+            installerPath = isAgentZip ? agentZipPath : LocateUniversalHostExecutable(installerDir);
+        }
+
         if (installerPath is null || !System.IO.File.Exists(installerPath))
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new
@@ -530,8 +554,8 @@ public sealed class InvitationsController : ControllerBase
             });
         }
 
-        // Integrity gate: never serve an agent package that no longer matches the staged manifest.
-        if (isAgentZip)
+        // Integrity gate: never serve the current agent package when it no longer matches the staged manifest.
+        if (isAgentZip && string.Equals(installerPath, agentZipPath, StringComparison.OrdinalIgnoreCase))
         {
             var expectedHash = InvitationDocumentService.TryReadAgentPackageSha256(installerDir);
             if (!string.IsNullOrWhiteSpace(expectedHash))
@@ -1411,6 +1435,26 @@ public sealed class InvitationsController : ControllerBase
         return Convert.ToHexString(hash).ToLowerInvariant();
     }
 
+    /// <summary>Normalizes a ?agent= SHA-256 pin from invitation documents; returns false for malformed values.</summary>
+    private static bool TryNormalizeAgentHash(string? value, out string normalized)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            normalized = string.Empty;
+            return false;
+        }
+
+        var trimmed = value.Trim().ToLowerInvariant();
+        if (trimmed.Length == 64 && trimmed.All(Uri.IsHexDigit))
+        {
+            normalized = trimmed;
+            return true;
+        }
+
+        normalized = string.Empty;
+        return false;
+    }
+
     private static string? LocateUniversalHostExecutable(string installerDir)
     {
         if (string.IsNullOrWhiteSpace(installerDir) || !Directory.Exists(installerDir))
@@ -1419,7 +1463,6 @@ public sealed class InvitationsController : ControllerBase
         var candidates = new[]
         {
             "LeoAccessHost-Setup.exe",
-            "LeoAccess.Host.Installer.exe",
             "LeoAccess.Host.Installer.exe"
         };
 
@@ -1930,10 +1973,10 @@ body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif
 
     private static string ResolveDefaultInstallerExeName(string? installerDir)
     {
+        // The invitation ZIP bundle always contains LeoAccess.Host.Installer.exe (the packed
+        // LeoAccessHost-Setup.exe is excluded from the bundle), so it is the canonical name.
         if (!string.IsNullOrWhiteSpace(installerDir) && Directory.Exists(installerDir))
         {
-            if (System.IO.File.Exists(Path.Combine(installerDir, "LeoAccess.Host.Installer.exe")))
-                return "LeoAccess.Host.Installer.exe";
             if (System.IO.File.Exists(Path.Combine(installerDir, "LeoAccess.Host.Installer.exe")))
                 return "LeoAccess.Host.Installer.exe";
         }

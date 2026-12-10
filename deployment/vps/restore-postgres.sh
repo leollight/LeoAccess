@@ -13,7 +13,7 @@ fi
 
 BACKUP_FILE="$1"
 FORCE_RESTORE="${2:-}"
-ENV_FILE="${REMOTEDESKTOP_ENV_FILE:-/etc/leoaccess/server.env}"
+ENV_FILE="${REMOTEDESKTOP_ENV_FILE:-/etc/leoaccess/leoaccess.env}"
 
 if [[ ! -f "$BACKUP_FILE" ]]; then
   echo "ERROR: Backup file not found: $BACKUP_FILE" >&2

@@ -52,6 +52,76 @@ function Test-TcpPortOutbound {
     }
 }
 
+function Test-SignalRNegotiate {
+    param(
+        [Parameter(Mandatory = $true)][string]$BaseUri,
+        [int]$TimeoutMs = 5000
+    )
+
+    try {
+        $negotiateUrl = "$($BaseUri.TrimEnd('/'))/hubs/signalling/negotiate?negotiateVersion=1"
+        $resp = Invoke-WebRequest -Uri $negotiateUrl -Method Post -UseBasicParsing -TimeoutSec ([Math]::Max(2, [int]($TimeoutMs / 1000)))
+        if ($resp.StatusCode -ne 200) {
+            return [ordered]@{ ok = $false; status = ("Http{0}" -f $resp.StatusCode); error = "SignalR negotiate returned HTTP $($resp.StatusCode)." }
+        }
+        $body = $resp.Content | ConvertFrom-Json
+        if (-not $body.connectionId) {
+            return [ordered]@{ ok = $false; status = "Malformed"; error = "SignalR negotiate response has no connectionId." }
+        }
+        return [ordered]@{ ok = $true; status = "Connected"; error = $null }
+    }
+    catch {
+        return [ordered]@{ ok = $false; status = "Failed"; error = Remove-DiagSecrets $_.Exception.Message }
+    }
+}
+
+function Test-StunBinding {
+    param(
+        [Parameter(Mandatory = $true)][string]$TargetHost,
+        [Parameter(Mandatory = $true)][int]$Port,
+        [int]$TimeoutMs = 5000
+    )
+
+    # Send a real STUN Binding Request (RFC 5389) over UDP and require a Binding Success
+    # Response. A bare TCP/UDP connect cannot prove the relay actually answers.
+    try {
+        $magicCookie = [byte[]]@(0x21, 0x12, 0xA4, 0x42)
+        $transactionId = New-Object byte[] 16
+        [System.Security.Cryptography.RandomNumberGenerator]::Fill($transactionId)
+
+        $request = New-Object byte[] 20
+        [BitConverter]::GetBytes([ushort]0x0001).CopyTo($request, 0)   # Binding Request
+        [BitConverter]::GetBytes([ushort]0x0000).CopyTo($request, 2)   # message length
+        $magicCookie.CopyTo($request, 4)
+        $transactionId.CopyTo($request, 8)
+
+        $client = New-Object System.Net.Sockets.UdpClient
+        try {
+            $client.Connect($TargetHost, $Port)
+            $client.SendTimeout = $TimeoutMs
+            $client.ReceiveTimeout = $TimeoutMs
+            $client.Send($request, $request.Length) | Out-Null
+            $remote = New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any, 0)
+            $reply = $client.Receive([ref]$remote)
+            if ($reply.Length -lt 20) {
+                return [ordered]@{ ok = $false; status = "ShortResponse"; error = "STUN reply shorter than 20 bytes (${TargetHost}:${Port})." }
+            }
+            $msgType = [BitConverter]::ToUInt16($reply, 0)
+            $cookie = [System.BitConverter]::ToString($reply[4..7]).Replace('-', '').ToLowerInvariant()
+            if ($msgType -ne 0x0101 -or $cookie -ne "2112a442") {
+                return [ordered]@{ ok = $false; status = "NotBindingSuccess"; error = "STUN reply is not a Binding Success Response (type=0x$([Convert]::ToString($msgType, 16)), cookie=$cookie)." }
+            }
+            return [ordered]@{ ok = $true; status = "BindingSuccess"; error = $null }
+        }
+        finally {
+            $client.Dispose()
+        }
+    }
+    catch {
+        return [ordered]@{ ok = $false; status = "Failed"; error = Remove-DiagSecrets $_.Exception.Message }
+    }
+}
+
 $errors = New-Object System.Collections.Generic.List[string]
 $warnings = New-Object System.Collections.Generic.List[string]
 $backendResult = [ordered]@{
@@ -63,6 +133,7 @@ $backendResult = [ordered]@{
     turnConfigured      = $false
     iceTransportPolicy  = "unknown"
     controllerPageOk    = $false
+    signalrNegotiateOk  = $null
     error               = $null
 }
 
@@ -112,6 +183,14 @@ else {
             catch {
                 $warnings.Add("Controller download page check ($ctrlUrl) failed: $(Remove-DiagSecrets $_.Exception.Message)")
             }
+
+            # The health endpoint proves TLS + HTTP, but the product depends on SignalR
+            # WebSockets: verify the hub actually negotiates before declaring ready.
+            $signalr = Test-SignalRNegotiate -BaseUri $uri.AbsoluteUri.TrimEnd('/') -TimeoutMs $TimeoutMs
+            $backendResult.signalrNegotiateOk = [bool]$signalr.ok
+            if (-not $backendResult.signalrNegotiateOk) {
+                $errors.Add("SignalR hub negotiate failed on $($uri.Host): $($signalr.error) (TCP/HTTP health alone does not prove the control plane works.)")
+            }
         }
     }
     catch {
@@ -126,6 +205,7 @@ $turnResult = [ordered]@{
     turnTlsPort    = $TurnTlsPort
     tcpReachable   = $null
     tlsReachable   = $null
+    stunUdpOk      = $null
     status         = "NotTested"
 }
 
@@ -141,14 +221,19 @@ else {
     else {
         $tcp = Test-TcpPortOutbound -TargetHost $TurnHost -Port $TurnPort -TimeoutMs $TimeoutMs
         $tls = Test-TcpPortOutbound -TargetHost $TurnHost -Port $TurnTlsPort -TimeoutMs $TimeoutMs
+        $stun = Test-StunBinding -TargetHost $TurnHost -Port $TurnPort -TimeoutMs $TimeoutMs
         $turnResult.tcpReachable = $tcp.reachable
         $turnResult.tlsReachable = $tls.reachable
+        $turnResult.stunUdpOk = [bool]$stun.ok
         $turnResult.status = if ($tcp.reachable -or $tls.reachable) { "Reachable" } else { "Unreachable" }
         if (-not $tcp.reachable) {
             $warnings.Add("TURN TCP port $TurnPort on $TurnHost was unreachable: $($tcp.error)")
         }
         if (-not $tls.reachable) {
             $warnings.Add("TURNS TLS port $TurnTlsPort on $TurnHost was unreachable: $($tls.error)")
+        }
+        if (-not $stun.ok) {
+            $errors.Add("STUN Binding Request over UDP to ${TurnHost}:${TurnPort} got no valid Binding Success Response: $($stun.error) (ICE/TURN media will fail even if the port opens.)")
         }
         if (-not $tcp.reachable -and -not $tls.reachable) {
             $errors.Add("Neither TURN TCP/$TurnPort nor TURNS TLS/$TurnTlsPort is reachable on $TurnHost.")

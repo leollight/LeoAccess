@@ -1,0 +1,45 @@
+[Unit]
+Description=LEO ACCESS Control Plane Backend (ASP.NET Core)
+After=network-online.target postgresql.service
+Wants=network-online.target postgresql.service
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=leoaccess
+Group=leoaccess
+WorkingDirectory=/opt/leoaccess/app
+EnvironmentFile=/etc/leoaccess/leoaccess.env
+Environment=HOME=/var/lib/leoaccess
+Environment=DOTNET_CLI_HOME=/var/lib/leoaccess
+Environment=DOTNET_EnableWriteXorExecute=1
+ExecStart=/usr/bin/dotnet /opt/leoaccess/app/LeoAccess.Backend.dll
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStartSec=40
+TimeoutStopSec=25
+StateDirectory=leoaccess
+StateDirectoryMode=0750
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+LockPersonality=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

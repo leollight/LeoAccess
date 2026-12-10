@@ -21,7 +21,7 @@ set -Eeuo pipefail
 #   - Tracks every stage explicitly; on failure, STOPS cleanly, preserves evidence & backups,
 #     NEVER runs a broad automatic rollback, and prints manual recovery instructions without leaking secrets
 #   - NEVER touches leoaccess_prod, leoaccess_app, /opt/leoaccess/backend,
-#     /etc/leoaccess/server.env, leoaccess-backend.service, port 5000, /etc/turnserver.conf,
+#     /etc/leoaccess/leoaccess.env, leoaccess-backend.service, port 5000, /etc/turnserver.conf,
 #     stock coturn.service, /etc/coturn/certs, /etc/nginx/sites-enabled/default, or OCI InstanceServices
 #   - NEVER installs UFW or outdated Ubuntu apt certbot (2.9.0)
 #   - NEVER deletes existing App_Data/HostInstaller or ControllerPackage before replacement is staged & verified
@@ -102,7 +102,7 @@ TEMP_DIST_DIR=""
 
 # Hardcoded production protection guards
 if [[ "${APP_DIR}" == "/opt/leoaccess/backend" \
-   || "${ENV_FILE}" == "/etc/leoaccess/server.env" \
+   || "${ENV_FILE}" == "/etc/leoaccess/leoaccess.env" \
    || "${SERVICE_NAME}" == "leoaccess-backend" \
    || "${SERVICE_USER}" == "leoaccess" \
    || "${BACKEND_PORT}" == "5000" \

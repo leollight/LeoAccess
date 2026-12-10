@@ -7,7 +7,7 @@ set -euo pipefail
 #   - Defaults to --dry-run (modifies nothing until --confirm-rollback is explicitly supplied)
 #   - Removes ONLY resources proven to belong to stage2g15-test
 #   - NEVER touches leoaccess_prod, leoaccess_app, /opt/leoaccess/backend,
-#     /etc/leoaccess/server.env, leoaccess-backend.service, shared /etc/leoaccess directory,
+#     /etc/leoaccess/leoaccess.env, leoaccess-backend.service, shared /etc/leoaccess directory,
 #     /etc/turnserver.conf, stock coturn.service, shared /etc/coturn/certs, /etc/nginx/sites-enabled/default,
 #     unrelated Nginx sites, SSH 22/tcp, or OCI's InstanceServices iptables chain
 #   - NEVER stops or disables shared Nginx service (validates nginx -t before & after removing only test site)
@@ -39,7 +39,7 @@ readonly STATE_DIR="/var/lib/leoaccess-stage2g15-test"
 readonly META_DIR="/var/lib/leoaccess-stage2g15-test-meta"
 readonly PROVENANCE_FILE="${META_DIR}/provenance.json"
 readonly ENV_FILE="/etc/leoaccess/stage2g15-test.env"
-readonly PROD_ENV_FILE="/etc/leoaccess/server.env"
+readonly PROD_ENV_FILE="/etc/leoaccess/leoaccess.env"
 
 readonly BACKEND_SERVICE="leoaccess-stage2g15-test.service"
 readonly COTURN_SERVICE="coturn-stage2g15-test.service"
@@ -178,7 +178,7 @@ echo "   - Any backups inside ${META_DIR}/backups remain preserved for operator 
 echo ""
 echo "3. WHAT ROLLBACK INTENTIONALLY LEAVES BEHIND (PROTECTED):"
 echo "   - PostgreSQL cluster postgresql@17-main, database '${PROD_DB}', role '${PROD_ROLE}'"
-echo "   - Shared /etc/leoaccess directory and any production /etc/leoaccess/server.env"
+echo "   - Shared /etc/leoaccess directory and any production /etc/leoaccess/leoaccess.env"
 echo "   - Production backend paths (/opt/leoaccess/backend, leoaccess-backend.service)"
 echo "   - Nginx service, /etc/nginx/sites-enabled/default, and all unrelated Nginx sites"
 echo "   - Stock coturn.service, /etc/turnserver.conf, and shared /etc/coturn/certs"

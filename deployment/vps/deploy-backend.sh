@@ -7,16 +7,20 @@ BACKEND_DOMAIN="${1:?Provide public backend domain name (e.g. rdp.your-domain.ex
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SOLUTION_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-PUBLISH_DIR="/opt/leoaccess/backend"
+PUBLISH_DIR="/opt/leoaccess/app"
 ENV_DIR="/etc/leoaccess"
-ENV_FILE="${ENV_DIR}/server.env"
+ENV_FILE="${ENV_DIR}/leoaccess.env"
 
 mkdir -p "${ENV_DIR}" "${PUBLISH_DIR}"
 chown root:leoaccess "${ENV_DIR}"
 chmod 750 "${ENV_DIR}"
+if [[ ! -f "${ENV_FILE}" && -f "${ENV_DIR}/server.env" ]]; then
+  mv "${ENV_DIR}/server.env" "${ENV_FILE}"
+  echo "Migrated legacy environment file server.env -> leoaccess.env."
+fi
 touch "${ENV_FILE}"
-chown root:leoaccess "${ENV_FILE}"
-chmod 640 "${ENV_FILE}"
+chown root:root "${ENV_FILE}"
+chmod 600 "${ENV_FILE}"
 
 if ! grep -q '^SESSION_SECRET=' "${ENV_FILE}"; then
   echo "SESSION_SECRET=$(openssl rand -hex 48)" >> "${ENV_FILE}"

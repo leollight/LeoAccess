@@ -7,7 +7,7 @@ set -euo pipefail
 #   - Defaults to --dry-run (modifies nothing until --apply is explicitly supplied)
 #   - Also supports --verify-only for read-only positive/negative checks in a controlled environment
 #   - NEVER modifies leoaccess_prod, leoaccess_app, postgresql.conf, pg_hba.conf,
-#     /etc/leoaccess/server.env, or existing ownership/permissions of shared /etc/leoaccess
+#     /etc/leoaccess/leoaccess.env, or existing ownership/permissions of shared /etc/leoaccess
 #   - If leoaccess_prod grants CONNECT via PUBLIC, STOPS safely without altering production ACLs
 #   - Refuses ambiguous or privileged pre-existing test role/database states without proven provenance
 #   - Uses dedicated test-only Linux service user (leoaccess-stage2g15-test) and root:root 0600 env file
@@ -33,7 +33,7 @@ readonly PROD_DB="leoaccess_prod"
 readonly PROD_ROLE="leoaccess_app"
 readonly ENV_DIR="/etc/leoaccess"
 readonly ENV_FILE="${ENV_DIR}/stage2g15-test.env"
-readonly PROD_ENV_FILE="${ENV_DIR}/server.env"
+readonly PROD_ENV_FILE="${ENV_DIR}/leoaccess.env"
 readonly META_DIR="/var/lib/leoaccess-stage2g15-test-meta"
 readonly PROVENANCE_FILE="${META_DIR}/provenance.json"
 readonly SERVICE_USER="leoaccess-stage2g15-test"

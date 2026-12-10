@@ -1,6 +1,14 @@
 #!/usr/bin/env python3
 """Builds the LEO ACCESS brand asset set from the supplied master logo.
 
+LEGACY (2026-12-10): this generator predates the corrected 2D wordmark that is live in
+production (verified in wwwroot with SHA-256 848C4C5C5051BD9113FA3EC301870945E3439070D45E96C3D3CEA9AE31437947).
+Its edge flood-fill background removal leaves enclosed counters (O/A letter holes) opaque
+white, and the "-white" variants are white-BACKGROUND composites, not white-foreground logos.
+Running it overwrites artifacts/brand/ and will REGRESS the corrected assets unless the
+output is visually diffed against production before deploy. Use it only when the master
+logo itself changes and a corrected regeneration is intended.
+
 Input : the master PNG (emblem + wordmark + tagline).
 Output: artifacts/brand/
   - leo-access-logo.png / -white.png          (full composition)
@@ -83,6 +91,11 @@ def main() -> None:
     source_path = Path(args.source)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+
+    print("WARNING: Build-BrandAssets.py is a LEGACY generator. Its edge flood-fill regresses the "
+          "corrected production wordmark (enclosed O/A counters stay opaque white; -white variants "
+          "are white-background composites). Visually diff the output against the live wwwroot "
+          "assets before deploying anything regenerated here.")
 
     master = Image.open(source_path).convert("RGB")
     # Verified composition of the supplied 1536x1024 master:

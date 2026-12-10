@@ -65,7 +65,9 @@ Remove-Item ..\..\src\LeoAccess.Backend\wwwroot\assets -Recurse -Force
 Copy-Item dist\* ..\..\src\LeoAccess.Backend\wwwroot -Recurse -Force
 ```
 
-Brand assets are generated with `python scripts\Build-BrandAssets.py --source "<master logo>.png"`.
+Brand assets were generated with the legacy `python scripts\Build-BrandAssets.py --source "<master logo>.png"`
+generator; the corrected 2D wordmark in `artifacts/brand` and production `wwwroot` is canonical
+(only re-run the generator when the master logo itself changes, and diff the output first).
 The 3D brand traces and bleed textures under `public/brand/3d/` are derived from the approved
 logo; the original colours are preserved in both themes. Earth and map assets are local and
 credited in `public/earth/README.md`.

@@ -5,7 +5,7 @@
 ## 1. Pre-Deployment Configuration & Infrastructure
 - [ ] PostgreSQL 16/17+ provisioned with least-privilege application role (not superuser). See [ConfigurationReference.md](ConfigurationReference.md).
 - [ ] Signing key pre-provisioned (`SESSION_SIGNING_KEY_PATH` / `/var/lib/leoaccess/session-signing.key`, mode `0600`, >= 32 random bytes; live keys are never bundled in archives).
-- [ ] `/etc/leoaccess/server.env` (mode `0600`) sets `ASPNETCORE_ENVIRONMENT=Production`, `REMOTEDESKTOP_DB`, `Relay__Host`, `Relay__Realm`, and `Relay__SharedSecret` (>= 32 chars).
+- [ ] `/etc/leoaccess/leoaccess.env` (mode `0600`) sets `ASPNETCORE_ENVIRONMENT=Production`, `REMOTEDESKTOP_DB`, `Relay__Host`, `Relay__Realm`, and `Relay__SharedSecret` (>= 32 chars).
 - [ ] Coturn configured with matching `static-auth-secret`, TLS cert, `3478` UDP/TCP, `5349` TLS (if used), and UDP relay range open in cloud/host firewall.
 
 ## 2. Backend & Web Deployment

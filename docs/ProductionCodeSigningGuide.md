@@ -70,7 +70,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\Build-Distributi
 
 ### Step C — Enable Automatic Per-Invitation & Custom-Build Signing on the Backend Server
 
-Add to your backend `appsettings.Production.json` (or `server.env` as `HostBuilder__SigningCommand=...`):
+Add to your backend `appsettings.Production.json` (or `leoaccess.env` as `HostBuilder__SigningCommand=...`):
 
 **On a Windows Backend server:**
 ```json
@@ -95,7 +95,7 @@ Add to your backend `appsettings.Production.json` (or `server.env` as `HostBuild
      --tsaurl "http://timestamp.acs.microsoft.com" \
      "$1"
    ```
-3. Set in `/etc/leoaccess/server.env`:
+3. Set in `/etc/leoaccess/leoaccess.env`:
    ```bash
    HostBuilder__RequireSigning=true
    HostBuilder__SigningCommand=/opt/leoaccess/sign-trusted.sh "{file}"

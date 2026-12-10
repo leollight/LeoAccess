@@ -1110,11 +1110,6 @@
                                     </Border>
 
                                     <TextBlock x:Name="GeneratedInviteMetaText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,10,0,0"/>
-
-                                    <StackPanel Visibility="Collapsed">
-                                        <Button x:Name="SaveInvitationZipButton" Click="SaveInvitationZipButton_Click"/>
-                                        <Button x:Name="SaveInvitationHandoffButton" Click="SaveInvitationHandoffButton_Click"/>
-                                    </StackPanel>
                                 </StackPanel>
                             </Border>
                         </Grid>

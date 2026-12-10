@@ -1,7 +1,7 @@
 # External Coturn Pilot Test Checklist (`RelayOnly` Enforcement)
 
 ## 1. Secure Configuration Without Exposing TURN Secrets
-- On the Backend server (`/etc/leoaccess/server.env`, mode `0600`), set `Relay__Host`, `Relay__Port=3478`, `Relay__Realm`, `Relay__RelayOnly=true`, and your 32+ char `Relay__SharedSecret` matching Coturn `static-auth-secret`.
+- On the Backend server (`/etc/leoaccess/leoaccess.env`, mode `0600`), set `Relay__Host`, `Relay__Port=3478`, `Relay__Realm`, `Relay__RelayOnly=true`, and your 32+ char `Relay__SharedSecret` matching Coturn `static-auth-secret`.
 - **Do NOT pass your Coturn `SharedSecret` directly on an interactive command line** if shell history persistence is enabled. Instead, populate variables cleanly inside your current session using `Read-Host -AsSecureString`:
   ```powershell
   $secTurn = Read-Host -Prompt "Enter Coturn shared secret (input masked)" -AsSecureString

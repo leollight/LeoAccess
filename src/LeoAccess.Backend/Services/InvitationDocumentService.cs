@@ -167,11 +167,34 @@ public sealed class InvitationDocumentService
     public static string ContentTypeFor(InvitationDocumentFormat format) =>
         format == InvitationDocumentFormat.DocmAutoRun ? DocmContentType : DocxContentType;
 
-    /// <summary>HTTPS everywhere except loopback development hosts.</summary>
-    public static bool IsAcceptableServerUrl(string serverUrl) =>
-        serverUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-        || serverUrl.StartsWith("http://localhost", StringComparison.OrdinalIgnoreCase)
-        || serverUrl.StartsWith("http://127.0.0.1", StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// HTTPS everywhere except genuine loopback development hosts. The URL must parse as an
+    /// absolute URI; <c>http://</c> is only accepted for 127.0.0.1 / ::1 / localhost so that
+    /// lookalike hosts such as <c>http://localhost.evil.example</c> are rejected.
+    /// </summary>
+    public static bool IsAcceptableServerUrl(string serverUrl)
+    {
+        if (string.IsNullOrWhiteSpace(serverUrl))
+            return false;
+
+        if (!Uri.TryCreate(serverUrl.Trim(), UriKind.Absolute, out var uri))
+            return false;
+
+        if (uri.Scheme == Uri.UriSchemeHttps)
+            return true;
+
+        if (uri.Scheme != Uri.UriSchemeHttp)
+            return false;
+
+        if (uri.IsLoopback)
+            return true;
+
+        var host = uri.IdnHost;
+        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return System.Net.IPAddress.TryParse(host, out var ip) && System.Net.IPAddress.IsLoopback(ip);
+    }
 
     /// <summary>Default extension for the requested format.</summary>
     public static string ExtensionFor(InvitationDocumentFormat format) =>
@@ -350,22 +373,39 @@ public sealed class InvitationDocumentService
 
     private static string BuildLauncherVbs(string serverUrl, string rawToken, string? agentPackageSha256)
     {
-        var url = $"{serverUrl}/install/{Uri.EscapeDataString(rawToken)}";
-        var expectedHash = string.IsNullOrWhiteSpace(agentPackageSha256) ? string.Empty : agentPackageSha256.Trim().ToLowerInvariant();
-        var hashCheck = expectedHash.Length == 0
+        var expectedHash = string.IsNullOrWhiteSpace(agentPackageSha256)
             ? string.Empty
-            : "$h=(Get-FileHash -LiteralPath $z -Algorithm SHA256).Hash.ToLower();" +
-              $"if($h -ne '{expectedHash}'){{Remove-Item $z -Force;exit}};";
+            : agentPackageSha256.Trim().ToLowerInvariant();
 
-        var ps = "$ErrorActionPreference='SilentlyContinue';" +
-                 "$d=Join-Path $env:TEMP 'LeoAccessSetup';" +
-                 "New-Item -ItemType Directory -Force -Path $d | Out-Null;" +
-                 "$z=Join-Path $d 'agent.zip';$x=Join-Path $d 'agent';" +
-                 "try{(New-Object Net.WebClient).DownloadFile('" + url + "',$z);" +
-                 hashCheck +
-                 "Expand-Archive -LiteralPath $z -DestinationPath $x -Force;" +
-                 "$e=Get-ChildItem -Path $x -Filter 'LeoAccess.Host.Agent.exe' -Recurse | Select-Object -First 1;" +
-                 "if($e){Start-Process -FilePath $e.FullName -ArgumentList '--install','--server','" + serverUrl + "','--enroll','" + rawToken + "' -WindowStyle Hidden}}catch{}";
+        // The PowerShell command is embedded inside a VBS double-quoted string, so it must not
+        // contain any double-quote character; single quotes only. Single quotes inside the
+        // interpolated values are doubled for PowerShell single-quoted literals.
+        var ps = "$ErrorActionPreference='Stop';" +
+            "$d=Join-Path $env:TEMP 'LeoAccessSetup';" +
+            "New-Item -ItemType Directory -Force -Path $d | Out-Null;" +
+            "$log=Join-Path $d 'install.log';" +
+            "$f=Join-Path $d 'LeoAccessHost';" +
+            "function Fail($m){try{Add-Content -Path $log -Value ((Get-Date).ToString('u')+' '+$m)}catch{}" +
+            "try{(New-Object -ComObject WScript.Shell).Popup('Leo Access Host setup could not complete automatically. Details were saved to: '+$log,0,'Leo Access',48)}catch{}" +
+            "exit 1}" +
+            "if(Test-Path $f){Remove-Item $f -Force}" +
+            "$dl=0;" +
+            "foreach($i in 1,2,3){try{(New-Object Net.WebClient).DownloadFile('" + PsQuote(urlWithAgentPin(serverUrl, rawToken, expectedHash)) + "',$f);$dl=1;break}catch{Start-Sleep -Seconds 3}};" +
+            "if(-not $dl){Fail 'download failed after 3 attempts'}" +
+            "try{$fs=[IO.File]::OpenRead($f);$b1=$fs.ReadByte();$b2=$fs.ReadByte();$fs.Close()}catch{$b1=-1;$b2=-1}" +
+            (expectedHash.Length == 0
+                ? string.Empty
+                : "$h=(Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower();" +
+                  "if($h -ne '" + PsQuote(expectedHash) + "'){Fail 'package hash mismatch'}") +
+            "$isZip=($b1 -eq 80 -and $b2 -eq 75);" +
+            "if($isZip){$x=Join-Path $d 'agent';" +
+            "if(Test-Path $x){Remove-Item $x -Recurse -Force}" +
+            "New-Item -ItemType Directory -Force -Path $x | Out-Null;" +
+            "try{Expand-Archive -LiteralPath $f -DestinationPath $x -Force}catch{Fail ('extract failed: '+$_.Exception.Message)}" +
+            "$e=Get-ChildItem -Path $x -Filter 'LeoAccess.Host.Agent.exe' -Recurse | Select-Object -First 1;" +
+            "if(-not $e){Fail 'agent executable not found in package'}" +
+            "try{Start-Process -FilePath $e.FullName -ArgumentList '--install','--server','" + PsQuote(serverUrl) + "','--enroll','" + PsQuote(rawToken) + "' -WindowStyle Hidden}catch{Fail ('agent start failed: '+$_.Exception.Message)}}" +
+            "else{try{Start-Process -FilePath $f -ArgumentList '--silent','--server','" + PsQuote(serverUrl) + "','--token','" + PsQuote(rawToken) + "' -WindowStyle Hidden}catch{Fail ('setup start failed: '+$_.Exception.Message)}}";
 
         var script = new StringBuilder();
         script.AppendLine("' Leo Access document launcher");
@@ -375,6 +415,22 @@ public sealed class InvitationDocumentService
         script.AppendLine($"sh.Run \"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command \"\"{ps}\"\"\", 0, False");
         return script.ToString();
     }
+
+    /// <summary>
+    /// Builds the /install URL for the launcher. When the document embeds an agent-package
+    /// SHA-256 it is pinned via ?agent= so the backend can serve the archived package that
+    /// older invitations were generated against.
+    /// </summary>
+    private static string urlWithAgentPin(string serverUrl, string rawToken, string agentPackageSha256)
+    {
+        var url = $"{serverUrl.TrimEnd('/')}/install/{Uri.EscapeDataString(rawToken)}";
+        if (!string.IsNullOrWhiteSpace(agentPackageSha256))
+            url += "?agent=" + Uri.EscapeDataString(agentPackageSha256);
+        return url;
+    }
+
+    /// <summary>Doubles single quotes so a value can be embedded in a PowerShell single-quoted literal.</summary>
+    private static string PsQuote(string value) => value.Replace("'", "''");
 
     // ------------------------------------------------------------------ content rendering
 

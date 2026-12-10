@@ -28,7 +28,8 @@ npm run build
 # copy dist\* into src\LeoAccess.Backend\wwwroot
 ```
 
-Brand assets:
+Brand assets (legacy generator — the corrected wordmark in `artifacts/brand` and production
+`wwwroot` is canonical; only re-run when the master logo itself changes):
 
 ```powershell
 python scripts\Build-BrandAssets.py --source "C:\Users\deenl\Downloads\Leo Access Logo.png"

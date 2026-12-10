@@ -195,8 +195,28 @@ if (-not [string]::IsNullOrWhiteSpace($SetupOutputPath)) {
 
 if ($StageToBackend) {
     $BackendStage = Join-Path $RepoRoot "src\LeoAccess.Backend\App_Data\HostInstaller"
+
+    # Preserve the stealth agent payload (staged by scripts\Build-HostAgentPayload.ps1) and its
+    # archived older packages, which this script's artifact wipe would otherwise destroy.
+    $preservedItems = @()
+    $stagingBackup = Join-Path $env:TEMP "leoaccess-staged-agent-$(Get-Random)"
+    if (Test-Path $BackendStage) {
+        foreach ($keep in @("LeoAccess.Host.Agent.zip", "host-agent-manifest.json", "agent-archives")) {
+            $keepPath = Join-Path $BackendStage $keep
+            if (Test-Path $keepPath) {
+                if (-not (Test-Path $stagingBackup)) { New-Item -ItemType Directory -Force -Path $stagingBackup | Out-Null }
+                Copy-Item -LiteralPath $keepPath -Destination (Join-Path $stagingBackup $keep) -Recurse -Force
+                $preservedItems += $keep
+            }
+        }
+    }
+
     if (Test-Path $BackendStage) { Remove-Item $BackendStage -Recurse -Force }
     Copy-Item $OutDir $BackendStage -Recurse -Force
+    foreach ($keep in $preservedItems) {
+        Copy-Item -LiteralPath (Join-Path $stagingBackup $keep) -Destination (Join-Path $BackendStage $keep) -Recurse -Force
+    }
+    if (Test-Path $stagingBackup) { Remove-Item $stagingBackup -Recurse -Force }
     Write-Host "Staged Host installer (including LeoAccessHost-Setup.exe) to $BackendStage"
 }
 

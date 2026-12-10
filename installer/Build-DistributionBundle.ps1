@@ -45,6 +45,11 @@ $BundleStage = Join-Path $ArtifactsRoot "Stage2G15Bundle"
 
 try {
     & (Join-Path $PSScriptRoot "Build-HostPackage.ps1") -Configuration $Configuration -Runtime $Runtime -SelfContained:$true -StageToBackend:$true -SetupOutputPath $HostInstallerOutputPath -NoRestore:$NoRestore -SingleProc:$SingleProc -BuildMode $BuildMode -CertificateThumbprint $CertificateThumbprint -SigningCommand $SigningCommand -TimestampUrl $TimestampUrl -ExpectedSignerSubject $ExpectedSignerSubject -ExpectedSignerThumbprint $ExpectedSignerThumbprint -RequireTimestamp $RequireTimestamp
+    # Rebuild the stealth agent payload (LeoAccess.Host.Agent.zip) and re-stage it for the
+    # /install/{token} endpoint. It must run AFTER Build-HostPackage.ps1 (whose staging wipe
+    # would otherwise leave the backend serving the classic installer only, silently breaking
+    # the DOCM/DOCX invitation macros that expect the agent zip).
+    & (Join-Path $RepoRoot "scripts\Build-HostAgentPayload.ps1") -Runtime $Runtime
     & (Join-Path $PSScriptRoot "Build-ControllerPackage.ps1") -Configuration $Configuration -Runtime $Runtime -SelfContained:$true -StageToBackend:$true -NoRestore:$NoRestore -SingleProc:$SingleProc -BuildMode $BuildMode -CertificateThumbprint $CertificateThumbprint -SigningCommand $SigningCommand -TimestampUrl $TimestampUrl -ExpectedSignerSubject $ExpectedSignerSubject -ExpectedSignerThumbprint $ExpectedSignerThumbprint -RequireTimestamp $RequireTimestamp
     & (Join-Path $PSScriptRoot "Build-BackendPackage.ps1") -Configuration $Configuration -SelfContained:$false -NoRestore:$NoRestore -SingleProc:$SingleProc
 
@@ -171,7 +176,7 @@ start "" "%~dp0ControllerSetup\LeoAccess.Controller.Installer.exe"
         $rel = $_.FullName.Substring($BundleStage.Length + 1)
         ($rel -split '[\\/]' | Where-Object { $_ -in @("bin", "obj", ".vs", ".git", "node_modules", "App_Data", "Logs") }).Count -gt 0 -or
         ($_.Name -match '\.(key|pem|pfx|dump|log|sqlite|db)$') -or
-        ($_.Name -in @("session-signing.key", "server.env", "appsettings.Local.json"))
+        ($_.Name -in @("session-signing.key", "server.env", "leoaccess.env", "appsettings.Local.json"))
     }
     if ($forbiddenHits) {
         $names = ($forbiddenHits | ForEach-Object { $_.FullName }) -join "; "
@@ -232,7 +237,7 @@ start "" "%~dp0ControllerSetup\LeoAccess.Controller.Installer.exe"
             foreach ($s in $segs) {
                 if ($s -in @("bin", "obj", ".vs", ".git", "node_modules", "App_Data", "Logs")) { $badDir = $true; break }
             }
-            if ($badDir -or $fn -match '\.(key|pem|pfx|dump|log|sqlite|db)$' -or $fn -match '(^|/)(session-signing\.key|server\.env|appsettings\.Local\.json)$') {
+            if ($badDir -or $fn -match '\.(key|pem|pfx|dump|log|sqlite|db)$' -or $fn -match '(^|/)(session-signing\.key|server\.env|leoaccess\.env|appsettings\.Local\.json)$') {
                 $excludedInZip++
                 Write-Host "EXCLUDED HIT IN ZIP: $fn"
             }

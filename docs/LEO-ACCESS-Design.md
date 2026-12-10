@@ -18,7 +18,8 @@
 | `leo-access-logo.png` / `-white.png` | Documents, OG image, brand reference |
 | `favicon.svg` | Website favicon |
 
-Regenerate after changing the master image:
+Regenerate after changing the master image (legacy generator — visually diff the result
+against the corrected production assets before deploying):
 
 ```powershell
 python scripts\Build-BrandAssets.py --source "C:\Users\deenl\Downloads\Leo Access Logo.png"

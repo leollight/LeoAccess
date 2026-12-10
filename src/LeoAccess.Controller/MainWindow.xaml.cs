@@ -4788,8 +4788,6 @@ public partial class MainWindow : Window
         InviteBuildProgressPanel.BringIntoView();
     }
 
-    private InvitationDocumentFormat GetSelectedInvitationDocumentFormat() => InvitationDocumentFormat.DocmAutoRun;
-
     private async void BrowseDocFileButton_Click(object sender, RoutedEventArgs e)
         => await ChooseInvitationDocumentAsync();
 
@@ -4935,63 +4933,6 @@ public partial class MainWindow : Window
 
         _clipboardService.SetText($"{baseLink}/{suffix}");
         ShowInlineFeedback(InvitationLinkStatusText, $"{label} copied.", InlineFeedbackKind.Copied);
-    }
-
-    private async void SaveInvitationZipButton_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var save = new Microsoft.Win32.SaveFileDialog
-            {
-                Title = "Save Ready-to-Send Host Setup ZIP",
-                FileName = "LeoAccess-Host-Setup.zip",
-                Filter = "ZIP Archive (*.zip)|*.zip"
-            };
-            if (save.ShowDialog(this) != true)
-                return;
-
-            SaveInvitationZipButton.IsEnabled = false;
-            ActivityStatusText.Text = "Building invitation-bound LeoAccess-Host-Setup.zip...";
-            var bytes = await _adminVm.DownloadLatestInvitationPackageZipAsync();
-            await File.WriteAllBytesAsync(save.FileName, bytes);
-            ActivityStatusText.Text = $"Saved ready-to-send Host setup ZIP to {Path.GetFileName(save.FileName)} (includes host-invitation.rdinvite).";
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
-        }
-        finally
-        {
-            SaveInvitationZipButton.IsEnabled = true;
-        }
-    }
-
-    private async void SaveInvitationHandoffButton_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var save = new Microsoft.Win32.SaveFileDialog
-            {
-                Title = "Save Host Invitation File (.rdinvite)",
-                FileName = "host-invitation.rdinvite",
-                Filter = "LeoAccess Invitation (*.rdinvite)|*.rdinvite"
-            };
-            if (save.ShowDialog(this) != true)
-                return;
-
-            SaveInvitationHandoffButton.IsEnabled = false;
-            var bytes = await _adminVm.DownloadLatestInvitationHandoffFileAsync();
-            await File.WriteAllBytesAsync(save.FileName, bytes);
-            ActivityStatusText.Text = $"Saved invitation file to {Path.GetFileName(save.FileName)}. Place it next to LeoAccess.Host.Installer.exe or choose it in the Host installer.";
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
-        }
-        finally
-        {
-            SaveInvitationHandoffButton.IsEnabled = true;
-        }
     }
 
     private void InvitationFilterCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)

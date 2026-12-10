@@ -22,6 +22,6 @@
    - **Development (`allowDevelopmentAutoGeneration == true`):** Safely generates 48 cryptographic random bytes (protected via DPAPI on Windows) using `FileMode.CreateNew` so concurrent startups cannot overwrite an existing key.
 
 ## 4. Production Setup
-- Linux VPS deployments (`deployment/vps/deploy-backend.sh`) generate `SESSION_SECRET` into `/etc/leoaccess/server.env` (`0640 root:leoaccess`), outside the source repository and application publish folder.
+- Linux VPS deployments (`deployment/vps/deploy-backend.sh`) generate `SESSION_SECRET` into `/etc/leoaccess/leoaccess.env` (`0600 root:root`), outside the source repository and application publish folder.
 - Windows deployments can supply `SESSION_SECRET` via protected service environment configuration, `Security:SessionSigningKeyPath` pointing to a machine-ACL-restricted directory, or `<ContentRoot>/App_Data/session-signing.key` protected by DPAPI `LocalMachine`.
 - Never commit or archive `session-signing.key`, and never log `SESSION_SECRET`.

@@ -47,6 +47,20 @@ Write-Host "Integrity manifest: $manifestPath (sha256=$zipHash)"
 # Stage for the backend's /install endpoint (dev convenience).
 $stageDir = Join-Path $root "src\LeoAccess.Backend\App_Data\HostInstaller"
 New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+
+# Archive the previously staged agent package under its SHA-256 so older invitation documents
+# (which embed the previous hash via ?agent=) keep resolving after a rebuild.
+$stagedZip = Join-Path $stageDir "LeoAccess.Host.Agent.zip"
+if (Test-Path $stagedZip) {
+    $stagedHash = (Get-FileHash -LiteralPath $stagedZip -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($stagedHash -ne $zipHash) {
+        $archiveDir = Join-Path $stageDir "agent-archives"
+        New-Item -ItemType Directory -Force -Path $archiveDir | Out-Null
+        Move-Item -LiteralPath $stagedZip -Destination (Join-Path $archiveDir "LeoAccess.Host.Agent-$stagedHash.zip") -Force
+        Write-Host "Archived previous agent package as agent-archives\LeoAccess.Host.Agent-$stagedHash.zip"
+    }
+}
+
 Copy-Item $zipPath (Join-Path $stageDir "LeoAccess.Host.Agent.zip") -Force
 Copy-Item $manifestPath (Join-Path $stageDir "host-agent-manifest.json") -Force
 Write-Host "Staged to: $stageDir\LeoAccess.Host.Agent.zip"

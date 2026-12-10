@@ -40,8 +40,6 @@ public interface IHostSystemExecutor
     void CopyDirectoryRecursive(string sourceDir, string targetDir);
     void MoveDirectory(string sourceDir, string destinationDir);
     bool TryLaunchAgentInActiveConsoleSession(string agentExePath, out string diagnosticMessage);
-    void ApplyHostBrandingAndShortcuts(string installDir, string payloadDir, IInstallLogger log) { }
-    void RemoveHostBrandingShortcuts(string installDir, IInstallLogger log) { }
 }
 
 [SupportedOSPlatform("windows")]
@@ -191,17 +189,6 @@ public sealed class WindowsHostSystemExecutor : IHostSystemExecutor
             DisplayIcon: agentExe + ",0",
             UninstallString: $"\"{installerExe}\" --uninstall",
             QuietUninstallString: $"\"{installerExe}\" --uninstall --silent");
-    }
-
-    public void ApplyHostBrandingAndShortcuts(string installDir, string payloadDir, IInstallLogger log)
-    {
-        // One universal standard Host application — no per-invitation custom branding or custom shortcut generation.
-        log.Info($"Standard universal Leo Access Host installed in '{installDir}'.");
-    }
-
-    public void RemoveHostBrandingShortcuts(string installDir, IInstallLogger log)
-    {
-        // Standard universal Host uses standard installation paths without custom branding shortcuts.
     }
 
     public void RemoveUninstallRegistryEntry(IInstallLogger log)
@@ -1668,13 +1655,9 @@ public sealed class HostInstallationEngine : IHostInstallerActions
                 _executor.EnsureEventLogSource(ServiceName, "Application");
                 log.Info($"Verified Windows Event Log source '{ServiceName}' in 'Application' log.");
                 touchedScheduledTask = await ConfigureLogonScheduledTaskAsync(installedAgentExe, serviceAccount, log, ct);
-                _executor.ApplyHostBrandingAndShortcuts(installDir, payloadDir, log);
+                log.Info($"Standard universal Leo Access Host installed in '{installDir}'.");
                 _executor.WriteUninstallRegistryEntry(installDir, log);
                 wroteUninstallEntry = true;
-            }
-            else
-            {
-                _executor.ApplyHostBrandingAndShortcuts(installDir, payloadDir, log);
             }
 
             await _executor.StartAndVerifyServiceAsync(ServiceName, log, ct);
@@ -1792,7 +1775,6 @@ public sealed class HostInstallationEngine : IHostInstallerActions
 
             if (!string.IsNullOrWhiteSpace(installDir) && Directory.Exists(installDir))
             {
-                _executor.RemoveHostBrandingShortcuts(installDir, log);
                 var hasHostPayload = File.Exists(Path.Combine(installDir, ServiceExecutableName))
                     || File.Exists(Path.Combine(installDir, LegacyServiceExecutableName))
                     || File.Exists(Path.Combine(installDir, InstallerExecutableName))

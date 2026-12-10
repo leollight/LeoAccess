@@ -30,7 +30,7 @@ The entire control plane and relay architecture is portable across local develop
    ```bash
    sudo ./deployment/vps/deploy-relay.sh turn.your-domain.example 3478 turn.your-domain.example [optional-public-nat-ip] [--rotate-secret]
    ```
-   - Keeps `TURN_SHARED_SECRET` strictly in `/etc/leoaccess/server.env` (`0640`) and `/etc/turnserver.conf` (`0640`), preserving existing secrets across idempotent upgrades unless `--rotate-secret` is explicitly passed.
+   - Keeps `TURN_SHARED_SECRET` strictly in `/etc/leoaccess/leoaccess.env` (`0600`) and `/etc/turnserver.conf` (`0640`), preserving existing secrets across idempotent upgrades unless `--rotate-secret` is explicitly passed.
    - Configures UDP `3478`, TCP fallback (`TURN_ENABLE_TCP_FALLBACK=true`), and TLS `5349` (`TURN_ENABLE_TLS_FALLBACK=true`), blocks loopback/RFC1918/IPv6 link-local & cloud metadata peer IPs (`169.254.0.0/16`), and installs `certbot-coturn-hook.sh` scoped strictly to the configured TURN domain.
 4. Publish and deploy `LeoAccess.Backend` (`deployment/vps/deploy-backend.sh`) and apply EF Core migrations:
    ```bash

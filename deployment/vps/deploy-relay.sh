@@ -20,7 +20,7 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ENV_DIR="/etc/leoaccess"
-ENV_FILE="${ENV_DIR}/server.env"
+ENV_FILE="${ENV_DIR}/leoaccess.env"
 CERT_SRC_DIR="/etc/letsencrypt/live/${TURN_HOST_VALUE}"
 COTURN_CERT_DIR="/etc/coturn/certs"
 
@@ -43,9 +43,13 @@ chmod 644 /etc/coturn/turn-domain
 mkdir -p "${ENV_DIR}"
 chown root:leoaccess "${ENV_DIR}" || true
 chmod 750 "${ENV_DIR}"
+if [ ! -f "${ENV_FILE}" ] && [ -f "${ENV_DIR}/server.env" ]; then
+  mv "${ENV_DIR}/server.env" "${ENV_FILE}"
+  echo "Migrated legacy environment file server.env -> leoaccess.env."
+fi
 touch "${ENV_FILE}"
-chown root:leoaccess "${ENV_FILE}" || true
-chmod 640 "${ENV_FILE}"
+chown root:root "${ENV_FILE}" || true
+chmod 600 "${ENV_FILE}"
 
 # Preserve existing TURN_SHARED_SECRET across idempotent re-runs unless --rotate-secret is requested.
 TURN_SECRET=""

@@ -32,10 +32,15 @@ mkdir -p /opt/leoaccess /etc/leoaccess
 chown root:leoaccess /etc/leoaccess
 chmod 750 /etc/leoaccess
 
-ENV_FILE="/etc/leoaccess/server.env"
+ENV_FILE="/etc/leoaccess/leoaccess.env"
+LEGACY_ENV_FILE="/etc/leoaccess/server.env"
+if [[ ! -f "${ENV_FILE}" && -f "${LEGACY_ENV_FILE}" ]]; then
+  mv "${LEGACY_ENV_FILE}" "${ENV_FILE}"
+  echo "Migrated legacy environment file ${LEGACY_ENV_FILE} -> ${ENV_FILE}."
+fi
 touch "${ENV_FILE}"
-chown root:leoaccess "${ENV_FILE}"
-chmod 640 "${ENV_FILE}"
+chown root:root "${ENV_FILE}"
+chmod 600 "${ENV_FILE}"
 
 # Provision PostgreSQL database & dedicated least-privilege application role
 if ! grep -q '^REMOTEDESKTOP_DB=' "${ENV_FILE}"; then

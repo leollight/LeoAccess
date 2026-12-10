@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -84,6 +85,18 @@ public sealed class AgentRuntime
                 return;
             }
 
+            if (!Uri.TryCreate(_config.BackendBaseUrl, UriKind.Absolute, out var backendUri)
+                || backendUri.Scheme is not ("http" or "https"))
+            {
+                _log.Error($"Backend URL '{_config.BackendBaseUrl}' is not a valid absolute http(s) URL; agent exiting.");
+                return;
+            }
+
+            if (backendUri.Scheme == Uri.UriSchemeHttp && !IsLoopbackUri(backendUri))
+            {
+                _log.Warn("Backend URL uses plaintext HTTP for a non-loopback server; enrolment data is transmitted unencrypted.");
+            }
+
             _http.BaseAddress = new Uri(_config.BackendBaseUrl);
 
             if (!string.IsNullOrWhiteSpace(_options.EnrolmentToken))
@@ -97,7 +110,7 @@ public sealed class AgentRuntime
                     return;
                 }
 
-                await EnrolAsync(_config.PendingEnrolmentToken, _cts.Token);
+                await EnrolWithRetryAsync(_config.PendingEnrolmentToken, _cts.Token);
             }
 
             MarkInstalled();
@@ -148,6 +161,44 @@ public sealed class AgentRuntime
     }
 
     // ------------------------------------------------------------------ enrolment
+
+    /// <summary>
+    /// Retries device enrolment with exponential backoff. A single transient network failure
+    /// (server restart, offline laptop, Wi-Fi switch) must never kill the agent process; the
+    /// per-user Run-at-logon registration would not relaunch it until the next logon.
+    /// </summary>
+    private async Task EnrolWithRetryAsync(string enrolmentToken, CancellationToken ct)
+    {
+        var backoff = MinBackoff;
+        while (true)
+        {
+            try
+            {
+                await EnrolAsync(enrolmentToken, ct);
+                return;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Enrolment attempt failed ({ex.Message}); retrying in {backoff.TotalSeconds:F0}s.");
+            }
+
+            await Task.Delay(backoff, ct);
+            backoff = TimeSpan.FromSeconds(Math.Min(backoff.TotalSeconds * 2, MaxBackoff.TotalSeconds));
+        }
+    }
+
+    private static bool IsLoopbackUri(Uri uri)
+    {
+        if (uri.IsLoopback)
+            return true;
+        if (string.Equals(uri.IdnHost, "localhost", StringComparison.OrdinalIgnoreCase))
+            return true;
+        return IPAddress.TryParse(uri.IdnHost, out var ip) && IPAddress.IsLoopback(ip);
+    }
 
     private async Task EnrolAsync(string enrolmentToken, CancellationToken ct)
     {

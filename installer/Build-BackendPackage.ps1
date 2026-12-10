@@ -64,6 +64,7 @@ Get-ChildItem -Path $AppOutDir -Recurse -File | Where-Object {
     $_.Name -match '\.(key|pem|pfx|dump|log|sqlite|db)$' -or
     $_.Name -eq 'session-signing.key' -or
     $_.Name -eq 'server.env' -or
+    $_.Name -eq 'leoaccess.env' -or
     $_.Name -eq 'appsettings.Local.json'
 } | Remove-Item -Force
 

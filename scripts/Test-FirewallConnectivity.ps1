@@ -51,6 +51,49 @@ function Test-TcpPortOutbound {
     }
 }
 
+function Test-StunBinding {
+    param(
+        [Parameter(Mandatory = $true)][string]$TargetHost,
+        [Parameter(Mandatory = $true)][int]$Port,
+        [int]$TimeoutMs = 3000
+    )
+
+    try {
+        $magicCookie = [byte[]]@(0x21, 0x12, 0xA4, 0x42)
+        $transactionId = New-Object byte[] 16
+        [System.Security.Cryptography.RandomNumberGenerator]::Fill($transactionId)
+
+        $request = New-Object byte[] 20
+        [BitConverter]::GetBytes([ushort]0x0001).CopyTo($request, 0)
+        [BitConverter]::GetBytes([ushort]0x0000).CopyTo($request, 2)
+        $magicCookie.CopyTo($request, 4)
+        $transactionId.CopyTo($request, 8)
+
+        $client = New-Object System.Net.Sockets.UdpClient
+        try {
+            $client.Connect($TargetHost, $Port)
+            $client.SendTimeout = $TimeoutMs
+            $client.ReceiveTimeout = $TimeoutMs
+            $client.Send($request, $request.Length) | Out-Null
+            $remote = New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any, 0)
+            $reply = $client.Receive([ref]$remote)
+            if ($reply.Length -lt 20) { return [ordered]@{ ok = $false; status = "ShortResponse"; error = "STUN reply shorter than 20 bytes." } }
+            $msgType = [BitConverter]::ToUInt16($reply, 0)
+            $cookie = [System.BitConverter]::ToString($reply[4..7]).Replace('-', '').ToLowerInvariant()
+            if ($msgType -ne 0x0101 -or $cookie -ne "2112a442") {
+                return [ordered]@{ ok = $false; status = "NotBindingSuccess"; error = "STUN reply is not a Binding Success Response." }
+            }
+            return [ordered]@{ ok = $true; status = "BindingSuccess"; error = $null }
+        }
+        finally {
+            $client.Dispose()
+        }
+    }
+    catch {
+        return [ordered]@{ ok = $false; status = "Failed"; error = Remove-DiagSecrets $_.Exception.Message }
+    }
+}
+
 $profiles = New-Object System.Collections.Generic.List[object]
 $firewallInspectionStatus = "Unknown"
 $firewallNote = "Windows Defender Firewall can remain enabled with default inbound blocking; LeoAccess requires outbound HTTPS/WSS/WebRTC/TURN only."
@@ -89,6 +132,38 @@ if (-not [string]::IsNullOrWhiteSpace($BackendUrl)) {
             category  = if ($tcp.reachable) { "Reachable" } else { "OutboundPortOrFirewallBlocked" }
             message   = if ($tcp.reachable) { "Outbound TCP connection to $($uri.Host):$port succeeded without opening any inbound firewall port." } else { "$($tcp.error) Ensure outbound HTTPS/$port (and WebSockets) is permitted; do NOT disable Windows Firewall." }
         }
+
+        # A TCP connect proves the port, not the service. Run a real TLS handshake + HTTP
+        # health request and a SignalR negotiate so "reachable" means the backend actually answers.
+        if ($tcp.reachable) {
+            $healthOk = $false
+            try {
+                $health = Invoke-RestMethod -Uri "$($uri.AbsoluteUri.TrimEnd('/'))/api/health" -Method Get -TimeoutSec ([Math]::Max(2, [int]($TimeoutMs / 1000)))
+                $healthOk = $true
+                $backendCheck.healthReady = [bool]$health.ready
+            }
+            catch {
+                $backendCheck.healthError = Remove-DiagSecrets $_.Exception.Message
+            }
+            $backendCheck.healthOk = $healthOk
+            if (-not $healthOk) {
+                $backendCheck.category = "ServiceNotAnswering"
+                $backendCheck.message = "TCP connects but /api/health failed over TLS: $($backendCheck.healthError)"
+            }
+
+            $negotiateOk = $false
+            try {
+                $neg = Invoke-WebRequest -Uri "$($uri.AbsoluteUri.TrimEnd('/'))/hubs/signalling/negotiate?negotiateVersion=1" -Method Post -UseBasicParsing -TimeoutSec ([Math]::Max(2, [int]($TimeoutMs / 1000)))
+                $negotiateOk = ($neg.StatusCode -eq 200)
+            }
+            catch {
+                $backendCheck.signalrNegotiateError = Remove-DiagSecrets $_.Exception.Message
+            }
+            $backendCheck.signalrNegotiateOk = $negotiateOk
+            if ($healthOk -and -not $negotiateOk) {
+                $backendCheck.message = "Health OK but SignalR negotiate failed: $($backendCheck.signalrNegotiateError) (WebSockets/proxy may be blocking the hub.)"
+            }
+        }
     }
     catch {
         $backendCheck = [ordered]@{
@@ -103,13 +178,15 @@ if (-not [string]::IsNullOrWhiteSpace($BackendUrl)) {
 $turnCheck = [ordered]@{ tested = $false; reachable = $null; category = "NotTested"; message = "Specify -TurnHost to test outbound TURN relay TCP reachability." }
 if (-not [string]::IsNullOrWhiteSpace($TurnHost)) {
     $tcpTurn = Test-TcpPortOutbound -TargetHost $TurnHost -Port $TurnPort -TimeoutMs $TimeoutMs
+    $stunTurn = Test-StunBinding -TargetHost $TurnHost -Port $TurnPort -TimeoutMs $TimeoutMs
     $turnCheck = [ordered]@{
-        tested    = $true
-        turnHost  = $TurnHost
-        turnPort  = $TurnPort
-        reachable = $tcpTurn.reachable
-        category  = if ($tcpTurn.reachable) { "Reachable" } else { "OutboundTurnBlocked" }
-        message   = if ($tcpTurn.reachable) { "Outbound TCP reachability to TURN ${TurnHost}:${TurnPort} succeeded (keep UDP/TCP $TurnPort and TURNS 5349 outbound permitted across restrictive NATs)." } else { "$($tcpTurn.error) Permit outbound UDP/TCP $TurnPort or TLS/443/5349 toward the TURN relay." }
+        tested       = $true
+        turnHost     = $TurnHost
+        turnPort     = $TurnPort
+        reachable    = $tcpTurn.reachable
+        stunUdpOk    = [bool]$stunTurn.ok
+        category     = if ($tcpTurn.reachable -and $stunTurn.ok) { "Reachable" } elseif ($tcpTurn.reachable) { "TcpOnlyUdpBlocked" } else { "OutboundTurnBlocked" }
+        message      = if ($tcpTurn.reachable -and $stunTurn.ok) { "Outbound TCP and STUN-over-UDP to TURN ${TurnHost}:${TurnPort} both succeeded (keep UDP/TCP $TurnPort and TURNS 5349 outbound permitted across restrictive NATs)." } elseif ($tcpTurn.reachable) { "TCP opens but the relay did not answer a STUN Binding Request over UDP: $($stunTurn.error) Media will fail on UDP-blocked networks; permit outbound UDP $TurnPort." } else { "$($tcpTurn.error) Permit outbound UDP/TCP $TurnPort or TLS/443/5349 toward the TURN relay." }
     }
 }
 
@@ -145,8 +222,20 @@ foreach ($p in $report.profiles) {
 }
 if ($backendCheck.tested) {
     Write-Host ("  Backend Outbound: Reachable={0} ({1})" -f $backendCheck.reachable, $backendCheck.category)
+    if ($null -ne $backendCheck['healthOk']) {
+        $hr = if ($backendCheck['healthOk']) { "OK" } else { "FAILED" }
+        Write-Host ("  Backend Health  : {0} (real TLS + /api/health)" -f $hr)
+    }
+    if ($null -ne $backendCheck['signalrNegotiateOk']) {
+        $sr = if ($backendCheck['signalrNegotiateOk']) { "OK" } else { "FAILED" }
+        Write-Host ("  SignalR Hub     : {0} (negotiate probe)" -f $sr)
+    }
 }
 if ($turnCheck.tested) {
     Write-Host ("  TURN Outbound   : Reachable={0} ({1})" -f $turnCheck.reachable, $turnCheck.category)
+    if ($null -ne $turnCheck['stunUdpOk']) {
+        $st = if ($turnCheck['stunUdpOk']) { "OK" } else { "FAILED" }
+        Write-Host ("  TURN STUN/UDP   : {0} (real Binding Request)" -f $st)
+    }
 }
 exit 0

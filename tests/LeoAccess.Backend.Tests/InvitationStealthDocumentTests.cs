@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -10,6 +11,7 @@ using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using LeoAccess.Backend.Services;
 using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Infrastructure.Persistence;
@@ -365,6 +367,97 @@ public sealed class InvitationStealthDocumentTests
         var classicCreated = (await classic.Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
         var noDoc = await anon.GetAsync($"/invite/{classicCreated.RawToken}/document");
         Assert.Equal(HttpStatusCode.NotFound, noDoc.StatusCode);
+    }
+
+    [Fact]
+    public void IsAcceptableServerUrl_RequiresHttpsForNonLoopbackHosts()
+    {
+        // Public HTTPS is always acceptable.
+        Assert.True(InvitationDocumentService.IsAcceptableServerUrl("https://connect.leoaccess.online"));
+        Assert.True(InvitationDocumentService.IsAcceptableServerUrl("https://internal.corp.example:8443"));
+        Assert.True(InvitationDocumentService.IsAcceptableServerUrl("https://localhost"));
+
+        // Loopback development URLs may use HTTP.
+        Assert.True(InvitationDocumentService.IsAcceptableServerUrl("http://localhost:55180"));
+        Assert.True(InvitationDocumentService.IsAcceptableServerUrl("http://127.0.0.1:5000"));
+        Assert.True(InvitationDocumentService.IsAcceptableServerUrl("http://[::1]:5000"));
+        Assert.True(InvitationDocumentService.IsAcceptableServerUrl("http://127.0.0.2:5000"));
+
+        // Lookalike loopback hosts must NOT be accepted over HTTP.
+        Assert.False(InvitationDocumentService.IsAcceptableServerUrl("http://localhost.evil.example"));
+        Assert.False(InvitationDocumentService.IsAcceptableServerUrl("http://127.0.0.1.evil.example"));
+        Assert.False(InvitationDocumentService.IsAcceptableServerUrl("http://example.com"));
+
+        // Garbage is rejected.
+        Assert.False(InvitationDocumentService.IsAcceptableServerUrl(""));
+        Assert.False(InvitationDocumentService.IsAcceptableServerUrl("   "));
+        Assert.False(InvitationDocumentService.IsAcceptableServerUrl("ftp://example.com"));
+        Assert.False(InvitationDocumentService.IsAcceptableServerUrl("not a url"));
+    }
+
+    [Fact]
+    public async Task InstallEndpoint_ServesArchivedAgentPackageWhenHashIsPinned()
+    {
+        var stagingDir = Path.Combine(Path.GetTempPath(), "leoaccess-stage-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(stagingDir);
+
+        // Current agent package + manifest.
+        var currentZipBytes = Encoding.UTF8.GetBytes("PK-curr-agent-zip-bytes");
+        var currentHash = Convert.ToHexString(SHA256.HashData(currentZipBytes)).ToLowerInvariant();
+        File.WriteAllBytes(Path.Combine(stagingDir, "LeoAccess.Host.Agent.zip"), currentZipBytes);
+        File.WriteAllText(Path.Combine(stagingDir, "host-agent-manifest.json"),
+            $$"""{"fileName":"LeoAccess.Host.Agent.zip","runtime":"win-x64","sizeBytes":#{currentZipBytes.Length},"sha256":"#{currentHash}","generatedAtUtc":"2026-12-10 00:00:00Z"}""");
+
+        // An older archived package that an earlier invitation document pins.
+        var archivedZipBytes = Encoding.UTF8.GetBytes("PK-old-agent-zip-bytes");
+        var archivedHash = Convert.ToHexString(SHA256.HashData(archivedZipBytes)).ToLowerInvariant();
+        Directory.CreateDirectory(Path.Combine(stagingDir, "agent-archives"));
+        File.WriteAllBytes(Path.Combine(stagingDir, "agent-archives", $"LeoAccess.Host.Agent-{archivedHash}.zip"), archivedZipBytes);
+
+        try
+        {
+            await using var factory = new BackendTestFactory(
+                publicBaseUrl: "https://test.leoaccess.local",
+                hostPackageDirectory: stagingDir);
+            using var client = factory.CreateClient();
+            await SetupAdminAsync(client);
+
+            var create = await client.PostAsJsonAsync("/api/invitations", DocmRequest(), WebJson);
+            Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+            var created = (await create.Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
+
+            using var anon = factory.CreateClient();
+
+            // Default: the current package.
+            var current = await anon.GetAsync($"/install/{created.RawToken}");
+            Assert.Equal(HttpStatusCode.OK, current.StatusCode);
+            Assert.Equal(currentZipBytes, await current.Content.ReadAsByteArrayAsync());
+
+            // Pin the current hash: still the current package.
+            var pinnedCurrent = await anon.GetAsync($"/install/{created.RawToken}?agent={currentHash}");
+            Assert.Equal(HttpStatusCode.OK, pinnedCurrent.StatusCode);
+            Assert.Equal(currentZipBytes, await pinnedCurrent.Content.ReadAsByteArrayAsync());
+
+            // Pin the archived hash: the archived package is served so older documents keep working.
+            var pinnedArchived = await anon.GetAsync($"/install/{created.RawToken}?agent={archivedHash}");
+            Assert.Equal(HttpStatusCode.OK, pinnedArchived.StatusCode);
+            Assert.Equal(archivedZipBytes, await pinnedArchived.Content.ReadAsByteArrayAsync());
+
+            // Unknown well-formed hash: falls back to the current package (the launcher reports the mismatch).
+            var unknownHash = new string('a', 64);
+            var pinnedUnknown = await anon.GetAsync($"/install/{created.RawToken}?agent={unknownHash}");
+            Assert.Equal(HttpStatusCode.OK, pinnedUnknown.StatusCode);
+            Assert.Equal(currentZipBytes, await pinnedUnknown.Content.ReadAsByteArrayAsync());
+
+            // Malformed pin is ignored.
+            var malformed = await anon.GetAsync($"/install/{created.RawToken}?agent=xyz");
+            Assert.Equal(HttpStatusCode.OK, malformed.StatusCode);
+            Assert.Equal(currentZipBytes, await malformed.Content.ReadAsByteArrayAsync());
+        }
+        finally
+        {
+            try { Directory.Delete(stagingDir, recursive: true); } catch { }
+        }
     }
 
     [Fact]

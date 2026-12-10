@@ -42,7 +42,7 @@ function Test-ForbiddenEntries([string[]]$Paths) {
             if ($s -in @("bin", "obj", ".vs", ".git", "node_modules", "App_Data", "Logs")) { $badDir = $true; break }
         }
         $leaf = ($segs | Select-Object -Last 1)
-        if ($badDir -or $leaf -match '\.(key|pem|pfx|dump|log|sqlite|db)$' -or $leaf -in @("session-signing.key", "server.env", "appsettings.Local.json")) {
+        if ($badDir -or $leaf -match '\.(key|pem|pfx|dump|log|sqlite|db)$' -or $leaf -in @("session-signing.key", "server.env", "leoaccess.env", "appsettings.Local.json")) {
             $hits.Add($p)
         }
     }

@@ -35,7 +35,7 @@
 Every script enforces explicit refusal guards and must never modify:
 
 - PostgreSQL database `leoaccess_prod`, role `leoaccess_app`, `postgresql.conf`, or `pg_hba.conf`.
-- Shared `/etc/leoaccess` directory ownership/permissions (if already present) and `/etc/leoaccess/server.env`.
+- Shared `/etc/leoaccess` directory ownership/permissions (if already present) and `/etc/leoaccess/leoaccess.env`.
 - `/opt/leoaccess/backend`, `leoaccess-backend.service`, Linux user `leoaccess`, and port `5000`.
 - Stock `/etc/turnserver.conf`, stock `coturn.service`, and shared `/etc/coturn/certs`.
 - `/etc/nginx/sites-enabled/default`, unrelated Nginx sites, and the running `nginx` service lifecycle during rollback.

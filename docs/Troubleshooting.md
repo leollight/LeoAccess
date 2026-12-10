@@ -12,7 +12,7 @@
   .\Payload\LeoAccess.Host.Service.exe --version
   Invoke-RestMethod http://127.0.0.1:5000/api/health
   ```
-- **Never attach raw `server.env`, `session-signing.key`, `enrolment-bootstrap.json`, or DB connection strings with passwords to bug reports.**
+- **Never attach raw `leoaccess.env` (or legacy `server.env`), `session-signing.key`, `enrolment-bootstrap.json`, or DB connection strings with passwords to bug reports.**
 
 ## 2. Backend Fails on Startup or Returns `503 unhealthy`
 - **Symptom:** `/api/health` returns `503` (`databaseReady: false`), or Kestrel aborts on startup.

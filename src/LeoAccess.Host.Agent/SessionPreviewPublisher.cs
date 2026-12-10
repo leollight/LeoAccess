@@ -215,13 +215,11 @@ internal sealed class SessionPreviewPublisher : IAsyncDisposable
 
     private async Task FinishAsync(CancellationTokenSource? cts, Task? captureTask, Task? forwardTask)
     {
-        if (captureTask is not null)
+        var pending = new[] { captureTask, forwardTask }.Where(t => t is not null).Cast<Task>().ToArray();
+        if (pending.Length > 0)
         {
-            try { await captureTask.ConfigureAwait(false); } catch { }
-        }
-        if (forwardTask is not null)
-        {
-            try { await forwardTask.ConfigureAwait(false); } catch { }
+            // Never block the caller (Hub handler) on a stalled capture/dispose.
+            await Task.WhenAny(Task.WhenAll(pending), Task.Delay(TimeSpan.FromSeconds(2))).ConfigureAwait(false);
         }
         cts?.Dispose();
         if (_sessionId != Guid.Empty)

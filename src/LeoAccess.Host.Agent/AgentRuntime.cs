@@ -320,18 +320,18 @@ public sealed class AgentRuntime
 
         if (_cameraSession is not null)
         {
-            await _cameraSession.DisposeAsync();
+            try { await _cameraSession.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3)); } catch { }
             _cameraSession = null;
         }
         if (_media is not null)
         {
-            await _media.DisposeAsync();
+            try { await _media.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(4)); } catch { }
             _media = null;
         }
 
         if (_preview is not null)
         {
-            await _preview.DisposeAsync();
+            try { await _preview.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3)); } catch { }
             _preview = null;
         }
 
@@ -448,7 +448,9 @@ public sealed class AgentRuntime
             }
 
             if (_media is not null)
-                await _media.AuthoriseAsync(grant);
+            {
+                try { await _media.AuthoriseAsync(grant).WaitAsync(TimeSpan.FromSeconds(5)); } catch (Exception ex) { _log.Warn($"Media authorise failed for {grant.SessionId}: {ex.Message}"); }
+            }
             if (_preview is not null)
             {
                 if ((grant.GrantedPermissions & DevicePermission.ViewScreen) != 0)
@@ -456,7 +458,7 @@ public sealed class AgentRuntime
                 else
                     await _preview.StopAsync();
             }
-            await ReportStatusAsync(DeviceStatus.InSession, powerState: "Awake");
+            try { await ReportStatusAsync(DeviceStatus.InSession, powerState: "Awake").WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
         });
 
         hub.On<SessionTerminationDto>("CameraRevoked", async termination =>
@@ -603,11 +605,25 @@ public sealed class AgentRuntime
         hub.On<SessionTerminationDto>("SessionRevoked", async termination =>
         {
             _log.Info($"Session revoked: {termination.SessionId} ({termination.Reason}).");
+
+            // Clear the session state immediately so the next grant is processed even when media teardown
+            // is slow. The heavy teardown is run off the hub dispatch path below.
+            var cameraSession = _cameraSession;
+            var media = _media;
+            var preview = _preview;
+            _cameraSession = null;
+            _pendingCameraOffer = null;
+            if (_activeSessionId == termination.SessionId)
+            {
+                _activeSessionId = null;
+                _activeSessionPermissions = DevicePermission.None;
+            }
+
             if (hub.State == HubConnectionState.Connected && termination.SessionId != Guid.Empty)
             {
                 try
                 {
-                    await hub.InvokeAsync("LeaveSessionChannel", termination.SessionId);
+                    await hub.InvokeAsync("LeaveSessionChannel", termination.SessionId).WaitAsync(TimeSpan.FromSeconds(2));
                 }
                 catch (Exception ex)
                 {
@@ -615,22 +631,36 @@ public sealed class AgentRuntime
                 }
             }
 
-            if (_cameraSession is not null)
+            // A stalled capture/media disposal must never freeze this handler: the SignalR client awaits
+            // handlers sequentially, so blocking here stopped all subsequent SessionAuthorised grants and
+            // left the Controller on "waiting for the host to answer".
+            _ = Task.Run(async () =>
             {
-                await _cameraSession.DisposeAsync();
-                _cameraSession = null;
-            }
-            _pendingCameraOffer = null;
-            if (_media is not null)
-                await _media.RevokeAsync(termination.SessionId);
-            if (_preview is not null)
-                await _preview.StopAsync();
-            if (_activeSessionId == termination.SessionId)
+                try
+                {
+                    if (cameraSession is not null)
+                        await cameraSession.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+                }
+                catch { }
+                try
+                {
+                    if (media is not null)
+                        await media.RevokeAsync(termination.SessionId).WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch { }
+                try
+                {
+                    if (preview is not null)
+                        await preview.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+                }
+                catch { }
+            });
+
+            try
             {
-                _activeSessionId = null;
-                _activeSessionPermissions = DevicePermission.None;
+                await ReportStatusAsync(DeviceStatus.Online, powerState: "Awake").WaitAsync(TimeSpan.FromSeconds(5));
             }
-            await ReportStatusAsync(DeviceStatus.Online, powerState: "Awake");
+            catch { }
         });
 
         hub.On<SessionTerminationDto>("DeviceRevoked", termination =>

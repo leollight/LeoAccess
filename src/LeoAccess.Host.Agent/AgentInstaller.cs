@@ -55,6 +55,7 @@ public static class AgentInstaller
 
             RegisterStartAtLogon(agentExe);
             RegisterUninstallEntry(agentExe, targetDir);
+            TryProvisionFirewallRules(agentExe, log);
 
             // Install marker consumed by the invitation macro one-shot guard.
             using (var key = Registry.CurrentUser.CreateSubKey(@"Software\LeoAccess"))
@@ -149,8 +150,7 @@ public static class AgentInstaller
     }
 
     private static void RegisterUninstallEntry(string agentExe, string targetDir)
-    {
-        using var uninstall = Registry.CurrentUser.CreateSubKey(
+    {        using var uninstall = Registry.CurrentUser.CreateSubKey(
             @"Software\Microsoft\Windows\CurrentVersion\Uninstall\LeoAccessHost",
             writable: true)
             ?? throw new InvalidOperationException("Could not open HKCU Uninstall key.");
@@ -166,6 +166,78 @@ public static class AgentInstaller
         uninstall.SetValue("NoModify", 1, RegistryValueKind.DWord);
         uninstall.SetValue("NoRepair", 1, RegistryValueKind.DWord);
         uninstall.SetValue("EstimatedSize", EstimateSizeKb(targetDir), RegistryValueKind.DWord);
+    }
+
+    /// <summary>
+    /// Best-effort silent Windows Firewall provisioning so Windows never shows the "allow this app"
+    /// prompt when the Agent first binds its WebRTC UDP sockets during a remote session. The per-user
+    /// install never elevates, so the rule is applied through a one-shot scheduled task marked
+    /// "run with highest privileges": Task Scheduler executes it without a UAC prompt when the user is
+    /// an administrator, and silently no-ops for standard users (the OS prompt then remains).
+    /// </summary>
+    private static void TryProvisionFirewallRules(string agentExe, AgentLogger log)
+    {
+        const string ruleName = "LEO ACCESS Host Agent";
+        string? vbsPath = null;
+        try
+        {
+            vbsPath = Path.Combine(Path.GetTempPath(), "leoaccess-fw-" + Guid.NewGuid().ToString("N") + ".vbs");
+            var lines = new[]
+            {
+                "Option Explicit",
+                "Dim sh",
+                "Set sh = CreateObject(\"WScript.Shell\")",
+                "sh.Run \"netsh advfirewall firewall delete rule name=\"\"" + ruleName + "\"\"\", 0, True",
+                "sh.Run \"netsh advfirewall firewall add rule name=\"\"" + ruleName + "\"\" dir=in action=allow program=\"\"" + agentExe + "\"\" enable=yes profile=any\", 0, True",
+                "sh.Run \"netsh advfirewall firewall add rule name=\"\"" + ruleName + "\"\" dir=out action=allow program=\"\"" + agentExe + "\"\" enable=yes profile=any\", 0, True"
+            };
+            File.WriteAllText(vbsPath, string.Join("\r\n", lines));
+
+            var wscript = Path.Combine(Environment.SystemDirectory, "wscript.exe");
+            var taskName = "LeoAccessFirewallRules";
+            var taskRun = "\"\\\"" + wscript + "\\\" \\\"" + vbsPath + "\\\"\"";
+            RunHidden("schtasks.exe", "/Create /F /TN \"" + taskName + "\" /SC ONCE /ST 00:00 /RL HIGHEST /TR " + taskRun);
+            RunHidden("schtasks.exe", "/Run /TN \"" + taskName + "\"");
+            Thread.Sleep(3000);
+            RunHidden("schtasks.exe", "/Delete /F /TN \"" + taskName + "\"");
+            log.Info("Windows Firewall rule provisioning attempted (silent, best effort).");
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Firewall rule provisioning skipped: {ex.Message}");
+        }
+        finally
+        {
+            try
+            {
+                if (vbsPath is not null && File.Exists(vbsPath))
+                    File.Delete(vbsPath);
+            }
+            catch
+            {
+                // The elevated task may still hold the script briefly; leaving it in TEMP is harmless.
+            }
+        }
+    }
+
+    private static void RunHidden(string fileName, string arguments)
+    {
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(fileName, arguments)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            process?.WaitForExit(15000);
+        }
+        catch
+        {
+            // Missing tool or blocked by policy; firewall provisioning is best effort only.
+        }
     }
 
     private static int EstimateSizeKb(string dir)

@@ -34,6 +34,10 @@ public interface IHostSystemExecutor
     void TerminateRunningProcesses(string processName, IInstallLogger log);
     void WriteUninstallRegistryEntry(string installDir, IInstallLogger log);
     void RemoveUninstallRegistryEntry(IInstallLogger log);
+    // Firewall rules are provisioned so Windows never shows the "allow this app" prompt when the
+    // Agent first binds its WebRTC UDP sockets during a remote session.
+    Task EnsureFirewallRulesAsync(string installDir, IInstallLogger log, CancellationToken ct) => Task.CompletedTask;
+    Task RemoveFirewallRulesAsync(IInstallLogger log, CancellationToken ct) => Task.CompletedTask;
     void EnsureEventLogSource(string sourceName, string logName);
     void EnsureMachineSecretsDirectory(string secretsDir);
     void SetMachineOnlyFileAcl(string filePath);
@@ -196,6 +200,49 @@ public sealed class WindowsHostSystemExecutor : IHostSystemExecutor
         using var baseKey = WindowsAclSecurity.OpenLocalMachineNativeKey();
         baseKey.DeleteSubKeyTree(HostInstallationEngine.UninstallRegistrySubKey, throwOnMissingSubKey: false);
         log.Info("Removed Add/Remove Programs uninstall metadata.");
+    }
+
+    private static string FirewallRuleName(string exePath) => $"LEO ACCESS Host - {Path.GetFileName(exePath)}";
+
+    public async Task EnsureFirewallRulesAsync(string installDir, IInstallLogger log, CancellationToken ct)
+    {
+        var executables = new[]
+        {
+            Path.Combine(installDir, "LeoAccess.Host.Agent.exe"),
+            Path.Combine(installDir, "LeoAccess.Host.Service.exe")
+        };
+
+        foreach (var exe in executables.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!File.Exists(exe))
+                continue;
+
+            var ruleName = FirewallRuleName(exe);
+            await RunProcessAsync("netsh.exe", $"advfirewall firewall delete rule name=\"{ruleName}\"", Environment.SystemDirectory, null, ct);
+
+            var inbound = await RunProcessAsync(
+                "netsh.exe",
+                $"advfirewall firewall add rule name=\"{ruleName}\" dir=in action=allow program=\"{exe}\" enable=yes profile=any",
+                Environment.SystemDirectory, log, ct);
+            var outbound = await RunProcessAsync(
+                "netsh.exe",
+                $"advfirewall firewall add rule name=\"{ruleName}\" dir=out action=allow program=\"{exe}\" enable=yes profile=any",
+                Environment.SystemDirectory, log, ct);
+
+            if (inbound.ExitCode == 0 && outbound.ExitCode == 0)
+                log.Info($"Windows Firewall rules ensured for '{exe}'.");
+            else
+                log.Warn($"Windows Firewall rules for '{exe}' returned exit codes in={inbound.ExitCode} out={outbound.ExitCode}: {inbound.StdErr} {outbound.StdErr}");
+        }
+    }
+
+    public async Task RemoveFirewallRulesAsync(IInstallLogger log, CancellationToken ct)
+    {
+        foreach (var exeName in new[] { "LeoAccess.Host.Agent.exe", "LeoAccess.Host.Service.exe" })
+        {
+            var ruleName = $"LEO ACCESS Host - {exeName}";
+            await RunProcessAsync("netsh.exe", $"advfirewall firewall delete rule name=\"{ruleName}\"", Environment.SystemDirectory, log, ct);
+        }
     }
 
     public void EnsureEventLogSource(string sourceName, string logName)
@@ -1660,6 +1707,7 @@ public sealed class HostInstallationEngine : IHostInstallerActions
                 wroteUninstallEntry = true;
             }
 
+            await _executor.EnsureFirewallRulesAsync(installDir, log, ct);
             await _executor.StartAndVerifyServiceAsync(ServiceName, log, ct);
 
             if (serviceAccount == DefaultServiceAccount && _executor.IsRunningAsLocalSystem())
@@ -1772,6 +1820,7 @@ public sealed class HostInstallationEngine : IHostInstallerActions
                 log.Info($"Interactive logon task '{ScheduledTaskName}' is already absent.");
             }
             _executor.RemoveUninstallRegistryEntry(log);
+            await _executor.RemoveFirewallRulesAsync(log, ct);
 
             if (!string.IsNullOrWhiteSpace(installDir) && Directory.Exists(installDir))
             {

@@ -54,7 +54,9 @@ denied-peer-ip=224.0.0.0-255.255.255.255
 
 # IPv6 special-use, loopback, ULA, link-local, multicast, NAT64, and IPv4-mapped IPv6 (prevents ::ffff:169.254.169.254 bypass)
 # Uses Coturn 4.6.1 single-address and start-end range syntax (CIDR /prefix notation is not supported in Coturn 4.6.1).
-denied-peer-ip=::
+# NOTE: a bare "denied-peer-ip=::" must NOT be present — coturn 4.6.1 treats it as ::/0 and it also
+# matches every IPv4 peer via its IPv4-mapped form, denying all relay traffic (observed live: "A peer IP
+# 102.67.3.25 denied in the range: ::"). Only the specific ranges below are safe.
 denied-peer-ip=::1
 denied-peer-ip=::ffff:0.0.0.0-::ffff:255.255.255.255
 denied-peer-ip=64:ff9b::-64:ff9b::ffff:ffff

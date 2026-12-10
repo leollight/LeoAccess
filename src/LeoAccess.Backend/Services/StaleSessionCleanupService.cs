@@ -147,7 +147,7 @@ public sealed class StaleSessionCleanupService : BackgroundService, IStaleSessio
                 && s.State != SessionState.Revoked)
             .ToListAsync(cancellationToken);
 
-        var cleaned = new List<(SessionEntity Session, AuditEventEntity Audit, bool WasRevoked)>();
+        var cleaned = new List<(SessionEntity Session, AuditEventEntity Audit)>();
 
         foreach (var session in openSessions)
         {
@@ -185,7 +185,7 @@ public sealed class StaleSessionCleanupService : BackgroundService, IStaleSessio
                 OccurredAt = now
             };
             db.AuditEvents.Add(audit);
-            cleaned.Add((session, audit, evaluation.TargetState == SessionState.Revoked));
+            cleaned.Add((session, audit));
         }
 
         if (cleaned.Count == 0)
@@ -215,8 +215,10 @@ public sealed class StaleSessionCleanupService : BackgroundService, IStaleSessio
         {
             try
             {
-                if (item.WasRevoked)
-                    await notifier.NotifySessionRevokedAsync(item.Session.Id, item.Session.EndReason ?? "Revoked", cancellationToken);
+                // Every terminal state (Revoked, TimedOut, Failed, Cancelled, Completed) must reach the Host and
+                // Controller so they stop screen capture, clear the capture indicator and return to Online. Without
+                // this the Host stayed InSession with the capture border running after a signalling timeout.
+                await notifier.NotifySessionRevokedAsync(item.Session.Id, item.Session.EndReason ?? "Session closed", cancellationToken);
 
                 await notifier.NotifySessionUpdatedAsync(EntityMappers.ToDto(item.Session), cancellationToken);
                 await notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(item.Audit), cancellationToken);

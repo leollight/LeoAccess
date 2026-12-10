@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Alert, ConfirmModal, EmptyState, LoadingBlock, StatusBadge, deviceStatusTone, formatDeviceStatusLabel, formatDateTime } from '../components/UiPrimitives';
+import { Alert, ConfirmModal, EmptyState, LoadingBlock, StatusBadge, deviceStatusTone, formatDeviceStatusLabel, formatDateTime, formatInvitationLifecycleLabel, invitationLifecycleTone } from '../components/UiPrimitives';
 import { useAuth } from '../context/AuthContext';
 import type { InvitationSummaryDto } from '../types/api';
 import { DOWNLOAD_URL } from '../components/landing/content';
@@ -282,8 +282,22 @@ export function ControllerDashboardPage() {
                       <td>{inv.isReusable ? `Reusable (${inv.usedCount ?? 0}/${inv.maxUses ?? 1})` : 'Single-use (Universal Host)'}</td>
                       <td>
                         <StatusBadge
-                          label={inv.lifecycleState || (inv.revokedAt ? 'Revoked' : inv.usedAt ? 'Used' : isActive ? 'Active' : 'Expired')}
-                          tone={deviceStatusTone(inv.enrolledDeviceStatus || (inv.revokedAt ? 'Revoked' : isActive ? 'Online' : 'Offline'))}
+                          label={
+                            inv.lifecycleState
+                              ? formatInvitationLifecycleLabel(inv.lifecycleState)
+                              : inv.revokedAt
+                                ? 'Revoked'
+                                : inv.usedAt
+                                  ? 'Installed — completed'
+                                  : isActive
+                                    ? 'Active'
+                                    : 'Expired'
+                          }
+                          tone={
+                            inv.lifecycleState
+                              ? invitationLifecycleTone(inv.lifecycleState)
+                              : deviceStatusTone(inv.enrolledDeviceStatus || (inv.revokedAt ? 'Revoked' : isActive ? 'Online' : 'Offline'))
+                          }
                         />
                       </td>
                       <td style={{ whiteSpace: 'nowrap' }}>

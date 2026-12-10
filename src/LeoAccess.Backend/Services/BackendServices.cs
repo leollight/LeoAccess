@@ -320,12 +320,21 @@ public sealed class SignallingConnectionTracker
         _devicePresence.AddOrUpdate(
             deviceId,
             _ => new HostPresenceSnapshot(nowUtc, DeviceStatus.Unreachable, nowUtc, null, false, "Host signalling connection dropped."),
-            (_, existing) => existing with
+            (_, existing) =>
             {
-                HubDisconnectedAtUtc = nowUtc,
-                Detail = string.Equals(existing.PowerState, "Suspend", StringComparison.OrdinalIgnoreCase)
-                    ? "Host laptop entered Sleep/Suspend."
-                    : "Host signalling connection dropped; waiting for recovery."
+                // "Suspend" is only trusted when the suspend heartbeat arrived just before the drop
+                // (a genuine Windows sleep). A stale Suspend from hours ago must not keep the device
+                // marked "asleep" after the Agent restarts (for example during an agent update).
+                var suspendIsFresh = string.Equals(existing.PowerState, "Suspend", StringComparison.OrdinalIgnoreCase)
+                    && nowUtc - existing.LastHeartbeatUtc <= TimeSpan.FromMinutes(2);
+                return existing with
+                {
+                    HubDisconnectedAtUtc = nowUtc,
+                    PowerState = suspendIsFresh ? existing.PowerState : null,
+                    Detail = suspendIsFresh
+                        ? "Host laptop entered Sleep/Suspend."
+                        : "Host signalling connection dropped; waiting for recovery."
+                };
             });
     }
 
@@ -841,7 +850,12 @@ public static class EntityMappers
             var lastSeen = presence?.LastHeartbeatUtc ?? device.LastSeenAt ?? device.LastOnlineAt;
             if (lastSeen is null || (now - lastSeen.Value) >= timeout)
             {
-                return string.Equals(presence?.PowerState, "Suspend", StringComparison.OrdinalIgnoreCase)
+                // Only a recent Suspend report means the host is really asleep; a stale one (for example
+                // left over from before an agent restart/update) must resolve to Offline instead.
+                var suspendIsRecent = string.Equals(presence?.PowerState, "Suspend", StringComparison.OrdinalIgnoreCase)
+                    && lastSeen is not null
+                    && now - lastSeen.Value < TimeSpan.FromMinutes(10);
+                return suspendIsRecent
                     ? DeviceStatus.Sleeping
                     : DeviceStatus.Offline;
             }

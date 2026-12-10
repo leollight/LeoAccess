@@ -227,13 +227,13 @@ public sealed class SessionsController : ControllerBase
         }
 
         if (effectiveDeviceStatus == DeviceStatus.Sleeping)
-            return Conflict(new { error = "Target host laptop is currently asleep (lid closed or Windows Sleep). Open and unlock the laptop to reconnect." });
+            return Conflict(new { error = "Target host is asleep (lid closed or Windows Sleep), or it is restarting after an agent update. It reconnects automatically — try Connect again in a few seconds." });
 
         if (effectiveDeviceStatus == DeviceStatus.Unreachable)
-            return Conflict(new { error = "Target host device is temporarily unreachable. Waiting for Windows wake or network restoration." });
+            return Conflict(new { error = "Target host device is temporarily unreachable (it may be restarting or finishing an agent update). Try again in a few seconds." });
 
         if (effectiveDeviceStatus == DeviceStatus.Offline)
-            return Conflict(new { error = "Target host device is offline." });
+            return Conflict(new { error = "Target host device is offline (asleep, restarting, or finishing an agent update). It reconnects automatically — try again in a few seconds." });
 
         // Enforce server-side simultaneous user limits for invitations configured with SimultaneousUsers mode.
         if (device.EnrolledViaTokenId is Guid enrolledTokenId && enrolledTokenId != Guid.Empty)

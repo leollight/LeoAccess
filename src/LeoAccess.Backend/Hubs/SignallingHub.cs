@@ -34,6 +34,7 @@ public sealed class SignallingHub : Hub
     private readonly ControlPlaneNotifier _notifier;
     private readonly StepUpGrantService _stepUpGrants;
     private readonly ISessionAuthorisationService _sessionAuth;
+    private readonly ILogger<SignallingHub> _log;
 
     public SignallingHub(
         ISessionParticipantAuthorizer authorizer,
@@ -41,7 +42,8 @@ public sealed class SignallingHub : Hub
         ApplicationDbContext db,
         ControlPlaneNotifier notifier,
         StepUpGrantService stepUpGrants,
-        ISessionAuthorisationService sessionAuth)
+        ISessionAuthorisationService sessionAuth,
+        ILogger<SignallingHub> log)
     {
         _authorizer = authorizer;
         _tracker = tracker;
@@ -49,6 +51,7 @@ public sealed class SignallingHub : Hub
         _notifier = notifier;
         _stepUpGrants = stepUpGrants;
         _sessionAuth = sessionAuth;
+        _log = log;
     }
 
     public static string SessionGroupName(Guid sessionId) => $"session-{sessionId:N}";
@@ -313,6 +316,8 @@ public sealed class SignallingHub : Hub
 
         _tracker.RegisterMembership(Context.ConnectionId, sessionId, verification.ParticipantRole);
         await Groups.AddToGroupAsync(Context.ConnectionId, SessionGroupName(sessionId));
+        _log.LogInformation("Session channel join: session={SessionId} role={Role} connection={ConnectionId}",
+            sessionId, verification.ParticipantRole, Context.ConnectionId);
     }
 
     public async Task LeaveSessionChannel(Guid sessionId)
@@ -332,6 +337,7 @@ public sealed class SignallingHub : Hub
             throw new HubException("Offer SDP is missing, malformed, or exceeds size limit.");
 
         await EnsureActiveMembershipAsync(offer.SessionId);
+        _log.LogInformation("Offer forwarded: session={SessionId} from={ConnectionId}", offer.SessionId, Context.ConnectionId);
         await Clients.OthersInGroup(SessionGroupName(offer.SessionId))
             .SendAsync("ReceiveOffer", offer);
     }
@@ -342,6 +348,7 @@ public sealed class SignallingHub : Hub
             throw new HubException("Answer SDP is missing, malformed, or exceeds size limit.");
 
         await EnsureActiveMembershipAsync(answer.SessionId);
+        _log.LogInformation("Answer forwarded: session={SessionId} from={ConnectionId}", answer.SessionId, Context.ConnectionId);
         await Clients.OthersInGroup(SessionGroupName(answer.SessionId))
             .SendAsync("ReceiveAnswer", answer);
     }
@@ -367,6 +374,8 @@ public sealed class SignallingHub : Hub
                 : "ICE candidate contains an unsupported or malformed candidate type.");
         }
 
+        _log.LogInformation("ICE candidate forwarded: session={SessionId} policy={Policy} type={Type} candidate={Candidate}",
+            candidate.SessionId, policy, candidate.CandidateType, Truncate(candidate.Candidate, 140));
         await Clients.OthersInGroup(SessionGroupName(candidate.SessionId))
             .SendAsync("ReceiveIceCandidate", candidate);
     }
@@ -473,6 +482,8 @@ public sealed class SignallingHub : Hub
         }
 
         await EnsureActiveMembershipAsync(state.SessionId);
+        _log.LogInformation("WebRTC negotiation state: session={SessionId} phase={Phase} policy={Policy} selected={Selected} mediaVerified={Verified} detail={Detail}",
+            state.SessionId, state.Phase, state.IceTransportPolicy, state.SelectedCandidateType, state.MediaFramesVerified, state.Detail);
         await Clients.OthersInGroup(SessionGroupName(state.SessionId))
             .SendAsync("ReceiveWebRtcNegotiationState", state);
     }
@@ -729,6 +740,9 @@ public sealed class SignallingHub : Hub
 
     private static bool IsOptionalMetricValid(double? value, double max) =>
         value is null || (double.IsFinite(value.Value) && value.Value >= 0 && value.Value <= max);
+
+    private static string Truncate(string? value, int max) =>
+        string.IsNullOrEmpty(value) ? string.Empty : (value.Length <= max ? value : value[..max] + "...");
 
     private static bool IsValidSdpPayload(string? sdp)
     {

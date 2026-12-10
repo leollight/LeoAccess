@@ -87,6 +87,58 @@ export function formatDeviceStatusLabel(status: string): string {
   }
 }
 
+export function invitationLifecycleTone(state: string): BadgeTone {
+  switch (state) {
+    case 'Active':
+    case 'Approved':
+    case 'Consumed':
+      return 'success';
+    case 'AwaitingHostConsent':
+    case 'InstallationStarted':
+    case 'EnrolmentPending':
+      return 'warning';
+    case 'Expired':
+    case 'Revoked':
+    case 'Failed':
+      return 'danger';
+    default:
+      return 'neutral';
+  }
+}
+
+export function formatInvitationLifecycleLabel(state: string): string {
+  switch (state) {
+    case 'Created':
+      return 'Created';
+    case 'Delivered':
+      return 'Delivered';
+    case 'Opened':
+      return 'Opened on Host';
+    case 'Downloaded':
+      return 'Downloaded by Host';
+    case 'AwaitingHostConsent':
+      return 'Awaiting Host Consent';
+    case 'InstallationStarted':
+      return 'Installing…';
+    case 'EnrolmentPending':
+      return 'Installed — awaiting approval';
+    case 'Approved':
+      return 'Installed — ready to connect';
+    case 'Active':
+      return 'Installed — active';
+    case 'Consumed':
+      return 'Installed — completed';
+    case 'Expired':
+      return 'Expired';
+    case 'Revoked':
+      return 'Revoked';
+    case 'Failed':
+      return 'Failed';
+    default:
+      return state;
+  }
+}
+
 interface PasswordInputProps {
   id?: string;
   label: string;

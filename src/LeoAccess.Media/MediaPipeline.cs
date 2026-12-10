@@ -274,31 +274,59 @@ public sealed class CaptureManager
         while (!cancellationToken.IsCancellationRequested)
         {
             IScreenCapture? active = null;
+            VideoFrame? lastFrame = null;
+            CaptureDiagnostics? lastDiag = null;
+            long lastSourceTimestampMs = 0;
+            long lastSourceWallMs = 0;
+            long lastEmitWallMs = 0;
+            const int idleKeepAliveMs = 500;
             try
             {
                 active = await SelectCaptureProviderAsync(options, cancellationToken);
-                onDiagnostics?.Invoke(active.GetDiagnostics());
+                lastDiag = active.GetDiagnostics();
+                onDiagnostics?.Invoke(lastDiag);
 
                 while (!cancellationToken.IsCancellationRequested)
                 {
                     var frameStartMs = sw.ElapsedMilliseconds;
                     var frame = await active.CaptureNextFrameAsync(cancellationToken);
+                    var nowMs = sw.ElapsedMilliseconds;
 
                     if (frame is not null)
                     {
                         fpsWindowFrames++;
-                        var windowElapsed = sw.ElapsedMilliseconds - fpsWindowStart;
+                        var windowElapsed = nowMs - fpsWindowStart;
                         if (windowElapsed >= 1000)
                         {
                             measuredFps = fpsWindowFrames * 1000.0 / windowElapsed;
                             fpsWindowFrames = 0;
-                            fpsWindowStart = sw.ElapsedMilliseconds;
+                            fpsWindowStart = nowMs;
                         }
 
                         var rawDiag = active.GetDiagnostics();
                         var diag = rawDiag with { ActualFps = Math.Round(measuredFps, 1) };
+                        lastFrame = frame;
+                        lastSourceTimestampMs = frame.TimestampMs;
+                        lastSourceWallMs = nowMs;
+                        lastEmitWallMs = nowMs;
+                        lastDiag = diag;
                         await onFrame(frame, diag, cancellationToken);
                         onDiagnostics?.Invoke(diag);
+                    }
+                    else if (lastFrame is not null && nowMs - lastEmitWallMs >= idleKeepAliveMs)
+                    {
+                        // Windows.Graphics.Capture / DXGI only produce frames when the desktop changes.
+                        // On an idle (static) Host screen that meant the Controller received nothing and
+                        // stayed black; re-emit the last frame at a low rate so the picture stays live.
+                        lastEmitWallMs = nowMs;
+                        var repeat = lastFrame with
+                        {
+                            TimestampMs = lastSourceTimestampMs + Math.Max(1, nowMs - lastSourceWallMs)
+                        };
+                        var diag = (lastDiag
+                            ?? new CaptureDiagnostics(active.ProviderName, options.MonitorIndex, repeat.Width, repeat.Height, 0, measuredFps, "Static", null, false))
+                            with { ActualFps = Math.Round(measuredFps, 1) };
+                        await onFrame(repeat, diag, cancellationToken);
                     }
 
                     var elapsed = sw.ElapsedMilliseconds - frameStartMs;

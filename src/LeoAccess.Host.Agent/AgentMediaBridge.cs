@@ -158,16 +158,27 @@ public sealed class AgentMediaBridge : IAsyncDisposable
 
     public async Task AddIceCandidateAsync(IceCandidateDto candidate)
     {
-        var session = _session;
-        if (session is null || candidate.SessionId != _sessionId)
-            return;
+        // The offer handler holds this lock while it fetches the ICE configuration over HTTP and applies
+        // the remote SDP. Taking the lock here makes controllers' trickled candidates wait for that work
+        // instead of being dropped while _session is still null (which stalled ICE at "checking" forever).
+        await _lock.WaitAsync();
         try
         {
-            await session.AddRemoteIceCandidateAsync(candidate);
+            var session = _session;
+            if (session is null || candidate.SessionId != _sessionId)
+                return;
+            try
+            {
+                await session.AddRemoteIceCandidateAsync(candidate);
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Failed adding ICE candidate: {ex.Message}");
+            }
         }
-        catch (Exception ex)
+        finally
         {
-            _log.Warn($"Failed adding ICE candidate: {ex.Message}");
+            _lock.Release();
         }
     }
 

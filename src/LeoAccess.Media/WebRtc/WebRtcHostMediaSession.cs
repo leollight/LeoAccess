@@ -61,6 +61,9 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
     private readonly object _lifecycleSync = new();
     private readonly object _restartSync = new();
     private readonly object _telemetrySync = new();
+    private readonly object _candidateSync = new();
+    private readonly List<IceCandidateDto> _pendingRemoteCandidates = [];
+    private bool _remoteDescriptionApplied;
 
     private Task? _captureTask;
     private Task? _encodeSendTask;
@@ -82,6 +85,8 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
     private string? _lastRestartCorrelationId;
     private long _lastAckDroppedCount;
     private long _lastHostDroppedCount;
+    private string? _lastCaptureStatus;
+    private DateTimeOffset _lastCaptureReportUtc = DateTimeOffset.MinValue;
     private double? _latestRtcpRttMs;
     private double? _latestRtcpLossPercent;
     private double? _latestEncodeMs;
@@ -302,6 +307,18 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
             throw new InvalidOperationException(reason);
         }
 
+        // Candidates may have trickled in while the ICE configuration was being fetched and the offer
+        // applied; replay them now that the remote description exists.
+        List<IceCandidateDto> bufferedCandidates;
+        lock (_candidateSync)
+        {
+            _remoteDescriptionApplied = true;
+            bufferedCandidates = [.. _pendingRemoteCandidates];
+            _pendingRemoteCandidates.Clear();
+        }
+        foreach (var bufferedCandidate in bufferedCandidates)
+            ApplyRemoteIceCandidateCore(bufferedCandidate);
+
         var answer = _peerConnection.createAnswer(new RTCAnswerOptions());
         if (answer is null || string.IsNullOrWhiteSpace(answer.sdp))
         {
@@ -332,14 +349,35 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
             return Task.FromResult(false);
         }
 
-        _peerConnection.addIceCandidate(new RTCIceCandidateInit
+        var safeCandidate = candidate with { Candidate = normalisedCandidate };
+        lock (_candidateSync)
         {
-            candidate = normalisedCandidate,
-            sdpMid = string.IsNullOrWhiteSpace(candidate.SdpMid) ? "0" : candidate.SdpMid,
-            sdpMLineIndex = (ushort)Math.Max(0, candidate.SdpMLineIndex)
-        });
+            if (!_remoteDescriptionApplied)
+            {
+                _pendingRemoteCandidates.Add(safeCandidate);
+                return Task.FromResult(true);
+            }
+        }
 
+        ApplyRemoteIceCandidateCore(safeCandidate);
         return Task.FromResult(true);
+    }
+
+    private void ApplyRemoteIceCandidateCore(IceCandidateDto candidate)
+    {
+        try
+        {
+            _peerConnection.addIceCandidate(new RTCIceCandidateInit
+            {
+                candidate = candidate.Candidate,
+                sdpMid = string.IsNullOrWhiteSpace(candidate.SdpMid) ? "0" : candidate.SdpMid,
+                sdpMLineIndex = (ushort)Math.Max(0, candidate.SdpMLineIndex)
+            });
+        }
+        catch (Exception ex)
+        {
+            _logWarning?.Invoke($"Failed to apply remote ICE candidate for session {_sessionId}: {ex.Message}");
+        }
     }
 
     public async Task HandleIceRestartAsync(IceRestartRequestDto restart, CancellationToken ct = default)
@@ -522,7 +560,25 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
                     _latestFrameChannel.Writer.TryWrite(frame);
                     return Task.CompletedTask;
                 },
-                onDiagnostics: null,
+                onDiagnostics: diag =>
+                {
+                    // Surface capture-provider failures to the Controller and the control-plane log;
+                    // a silently stalled capture previously looked like "connected but black screen".
+                    var status = diag.Status ?? string.Empty;
+                    if (string.Equals(status, _lastCaptureStatus, StringComparison.Ordinal))
+                        return;
+                    _lastCaptureStatus = status;
+                    if (status is "SessionUnavailable" or "Reinitializing"
+                        && DateTimeOffset.UtcNow - _lastCaptureReportUtc > TimeSpan.FromSeconds(5))
+                    {
+                        _lastCaptureReportUtc = DateTimeOffset.UtcNow;
+                        _ = TryReportStateAsync(
+                            "CaptureError",
+                            ObserveSelectedCandidateType(),
+                            ControllerMediaVerified,
+                            diag.LastError ?? status);
+                    }
+                },
                 ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

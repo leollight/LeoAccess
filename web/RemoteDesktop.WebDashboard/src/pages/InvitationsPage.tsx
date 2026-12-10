@@ -1,12 +1,13 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Alert,
   EmptyState,
   StatusBadge,
-  deviceStatusTone,
   formatDateTime,
-  formatPermissionSummary
+  formatInvitationLifecycleLabel,
+  formatPermissionSummary,
+  invitationLifecycleTone
 } from '../components/UiPrimitives';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -37,6 +38,15 @@ export function InvitationsPage({ mode }: InvitationsPageProps) {
   const [autoApprove, setAutoApprove] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [latestCreated, setLatestCreated] = useState<InvitationCreatedDto | null>(null);
+
+  // Keep the lifecycle column live: when the Host finishes installing and enrols, the invitation
+  // flips from "Installing…" to "Installed — ready to connect" without a manual reload.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void refreshData();
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [refreshData]);
 
   const permissionMask =
     bundle === 'viewOnly'
@@ -417,7 +427,11 @@ export function InvitationsPage({ mode }: InvitationsPageProps) {
                         </div>
                       </td>
                       <td>
-                        <StatusBadge label={inv.lifecycleState} tone={deviceStatusTone(inv.lifecycleState)} dot />
+                        <StatusBadge
+                          label={formatInvitationLifecycleLabel(inv.lifecycleState)}
+                          tone={invitationLifecycleTone(inv.lifecycleState)}
+                          dot
+                        />
                         {inv.lastLifecycleError && (
                           <div className="lc-cell-sub" style={{ color: 'var(--lc-danger)' }}>
                             {inv.lastLifecycleError}

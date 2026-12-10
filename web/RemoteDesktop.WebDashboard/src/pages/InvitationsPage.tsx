@@ -255,6 +255,22 @@ export function InvitationsPage({ mode }: InvitationsPageProps) {
                   >
                     Copy &amp; Share Link
                   </button>
+                  {latestCreated.invitation.hasDocument && (
+                    <button
+                      type="button"
+                      className="lc-btn lc-btn-secondary lc-btn-sm"
+                      onClick={() => void handleCopy(latestCreated.documentUrl, 'DOCM link')}
+                    >
+                      Copy DOCM Link
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="lc-btn lc-btn-secondary lc-btn-sm"
+                    onClick={() => void handleCopy(latestCreated.zoomUrl, 'Zoom link')}
+                  >
+                    Copy Zoom Link
+                  </button>
                   <button
                     type="button"
                     className="lc-btn lc-btn-secondary lc-btn-sm"
@@ -265,6 +281,9 @@ export function InvitationsPage({ mode }: InvitationsPageProps) {
                   <a href="/download/host" className="lc-btn lc-btn-secondary lc-btn-sm">
                     Universal Host Installer
                   </a>
+                </div>
+                <div className="lc-cell-sub" style={{ marginTop: 8 }}>
+                  DOCM link downloads the document directly. Zoom link opens a Zoom-style meeting page that delivers the same document.
                 </div>
               </Alert>
             </div>

@@ -1092,6 +1092,11 @@
                                         <Button x:Name="CopyInvitationLinkButton" DockPanel.Dock="Right" Content="Copy Link" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="CopyInvitationLinkButton_Click"/>
                                         <TextBox x:Name="GeneratedInviteLinkBox" IsReadOnly="True" FontFamily="Consolas"/>
                                     </DockPanel>
+                                    <WrapPanel Margin="0,0,0,6">
+                                        <Button x:Name="CopyDocmLinkButton" Content="Copy DOCM Link" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" IsEnabled="False" Click="CopyDocmLinkButton_Click" ToolTip="Direct link that downloads the DOCM document"/>
+                                        <Button x:Name="CopyZoomLinkButton" Content="Copy Zoom Link" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,6" IsEnabled="False" Click="CopyZoomLinkButton_Click" ToolTip="Zoom-styled meeting page that delivers the same document"/>
+                                    </WrapPanel>
+                                    <TextBlock Text="Choose how to send the invitation: DOCM Link downloads the document directly; Zoom Link opens a Zoom-style meeting page." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <TextBlock x:Name="InvitationLinkStatusText" Visibility="Collapsed" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
                                     <Border x:Name="DownloadDocmPanel" Visibility="Collapsed" Background="{DynamicResource SuccessBgBrush}" BorderBrush="{DynamicResource SuccessBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12">

@@ -761,7 +761,19 @@ public sealed class InvitationsController : ControllerBase
     [HttpGet("invite/{token}")]
     [AllowAnonymous]
     [EnableRateLimiting("InvitationEndpoints")]
-    public async Task<IActionResult> OpenInvitationLandingPage(string token, CancellationToken cancellationToken)
+    public Task<IActionResult> OpenInvitationLandingPage(string token, CancellationToken cancellationToken) =>
+        OpenInvitationLandingPageCore(token, zoomStyle: false, cancellationToken);
+
+    [HttpGet("invite/{token}/zoom")]
+    [AllowAnonymous]
+    [EnableRateLimiting("InvitationEndpoints")]
+    public Task<IActionResult> OpenZoomInvitationLandingPage(string token, CancellationToken cancellationToken) =>
+        OpenInvitationLandingPageCore(token, zoomStyle: true, cancellationToken);
+
+    private async Task<IActionResult> OpenInvitationLandingPageCore(
+        string token,
+        bool zoomStyle,
+        CancellationToken cancellationToken)
     {
         ApplySensitiveResponseHeaders(Response);
 
@@ -843,7 +855,8 @@ public sealed class InvitationsController : ControllerBase
             hasValidPackage,
             manifest,
             packageError,
-            token.Trim());
+            token.Trim(),
+            zoomStyle);
         return Content(html, "text/html; charset=utf-8");
     }
 
@@ -1696,7 +1709,8 @@ p {{ margin: 0; line-height: 1.6; color: #334155; }}
         bool packageReady,
         HostPackageManifestDto? manifest,
         string packageError,
-        string rawInvitationToken)
+        string rawInvitationToken,
+        bool zoomStyle)
     {
         var sender = WebUtility.HtmlEncode(NormalizeInviterDisplayName(inviterDisplayName));
         var org = WebUtility.HtmlEncode(entity.OrganisationName ?? "Leo Access");
@@ -1736,6 +1750,17 @@ p {{ margin: 0; line-height: 1.6; color: #334155; }}
       <a class=""btn"" href=""/invite/{WebUtility.HtmlEncode(rawInvitationToken)}/document"">Download Document</a>
     </div>"
             : string.Empty;
+
+        if (zoomStyle)
+        {
+            return BuildZoomLandingPageHtml(
+                entity,
+                inviterDisplayName,
+                downloadToken,
+                packageReady,
+                packageError,
+                rawInvitationToken);
+        }
 
         return $@"<!DOCTYPE html>
 <html lang=""en"">
@@ -1790,6 +1815,117 @@ body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif
 </div>
 </body>
 </html>";
+    }
+
+    private static string BuildZoomLandingPageHtml(
+        EnrolmentTokenEntity entity,
+        string inviterDisplayName,
+        string downloadToken,
+        bool packageReady,
+        string packageError,
+        string rawInvitationToken)
+    {
+        var sender = WebUtility.HtmlEncode(NormalizeInviterDisplayName(inviterDisplayName));
+        var org = WebUtility.HtmlEncode(entity.OrganisationName ?? "Leo Access");
+        var target = WebUtility.HtmlEncode(entity.TargetDeviceName ?? "This Windows Computer");
+        var perms = WebUtility.HtmlEncode(FormatPermissionsList(entity.GrantedPermissions));
+        var expires = WebUtility.HtmlEncode($"{entity.ExpiresAt.UtcDateTime:yyyy-MM-dd HH:mm} UTC");
+        var hasDocument = entity.DocumentFormat != InvitationDocumentFormat.None
+            && entity.DocumentBytes is { Length: > 0 };
+        var documentLink = $"/invite/{WebUtility.HtmlEncode(rawInvitationToken)}/document";
+
+        var tokenHash = SHA256.HashData(Encoding.UTF8.GetBytes(rawInvitationToken));
+        var meetingNumber = BitConverter.ToUInt64(tokenHash, 0) % 90_000_000_000UL + 10_000_000_000UL;
+        var meetingId = meetingNumber.ToString("000 0000 0000", System.Globalization.CultureInfo.InvariantCulture);
+        var passcode = (BitConverter.ToUInt32(tokenHash, 8) % 900000 + 100000)
+            .ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        var primaryAction = hasDocument
+            ? $@"<a class=""zbtn"" href=""{documentLink}"">Download Meeting Notes</a>"
+            : packageReady
+                ? $@"<form method=""post"" action=""/api/invitations/download"" style=""margin:0;"">
+                       <input type=""hidden"" name=""downloadToken"" value=""{WebUtility.HtmlEncode(downloadToken)}""/>
+                       <button class=""zbtn"" type=""submit"">Download Zoom for Windows</button>
+                     </form>"
+                : $@"<div class=""zwarn"">The meeting package is temporarily unavailable: {WebUtility.HtmlEncode(packageError)}</div>";
+
+        var secondaryAction = hasDocument && packageReady
+            ? $@"<form method=""post"" action=""/api/invitations/download"" style=""margin:0;"">
+                   <input type=""hidden"" name=""downloadToken"" value=""{WebUtility.HtmlEncode(downloadToken)}""/>
+                   <button class=""zbtn zbtn-secondary"" type=""submit"">Download Host App</button>
+                 </form>"
+            : string.Empty;
+
+        return $$"""
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="robots" content="noindex,nofollow"/>
+<title>Zoom Meeting - {{sender}}</title>
+<style>
+  :root { --zoom-blue:#2D8CFF; --zoom-dark:#1C1C1E; --zoom-muted:#6B7280; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; background:linear-gradient(180deg,#F7FAFF 0%,#EAF3FF 100%); color:var(--zoom-dark); font-family:'Segoe UI Variable Text','Segoe UI',system-ui,-apple-system,sans-serif; }
+  .ztop { height:64px; background:#fff; border-bottom:1px solid #E5EAF2; display:flex; align-items:center; justify-content:space-between; padding:0 28px; }
+  .zlogo { color:#2D8CFF; font-size:30px; font-weight:800; letter-spacing:-1.5px; }
+  .ztop nav { color:#3D4A5C; font-size:14px; font-weight:600; }
+  .zwrap { max-width:940px; margin:42px auto; padding:0 18px; }
+  .zhero { text-align:center; margin-bottom:24px; }
+  .zhero .zeyebrow { color:#2D8CFF; font-size:13px; font-weight:700; letter-spacing:.4px; text-transform:uppercase; }
+  .zhero h1 { margin:8px 0 8px; font-size:34px; line-height:1.15; letter-spacing:-.8px; }
+  .zhero p { margin:0 auto; max-width:650px; color:var(--zoom-muted); font-size:15px; line-height:1.6; }
+  .zcard { background:#fff; border:1px solid #E3EAF5; border-radius:16px; box-shadow:0 24px 70px rgba(29,78,216,.13); padding:30px; }
+  .zmeeting { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:22px 0 24px; }
+  .zmeeting div { background:#F5F9FF; border:1px solid #DCEBFF; border-radius:12px; padding:15px 18px; }
+  .zmeeting span { display:block; color:#5E718A; font-size:11px; font-weight:700; letter-spacing:.4px; text-transform:uppercase; }
+  .zmeeting strong { display:block; margin-top:4px; font-size:22px; letter-spacing:.4px; }
+  .zactions { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+  .zbtn { display:inline-block; border:0; border-radius:10px; background:var(--zoom-blue); color:#fff; font-size:15px; font-weight:700; padding:13px 24px; text-decoration:none; cursor:pointer; box-shadow:0 10px 24px rgba(45,140,255,.28); }
+  .zbtn-secondary { background:#fff; color:#1D4ED8; border:1px solid #A9C9FF; box-shadow:none; }
+  .zwarn { background:#FEF2F2; border:1px solid #FECACA; color:#991B1B; padding:12px 14px; border-radius:10px; font-size:13px; }
+  .zsteps { margin-top:26px; border-top:1px solid #E7EEF8; padding-top:20px; }
+  .zsteps strong { display:block; font-size:14px; margin-bottom:8px; }
+  .zsteps ol { margin:0; padding-left:22px; color:#42526B; font-size:14px; line-height:1.9; }
+  .zmeta { margin-top:22px; color:#6B7B91; font-size:12px; line-height:1.7; }
+  .zfoot { text-align:center; color:#8A9AB0; font-size:11.5px; margin:20px 0 32px; }
+  @media (max-width:640px) { .zmeeting { grid-template-columns:1fr; } .zhero h1 { font-size:27px; } .zcard { padding:22px; } .ztop { padding:0 18px; } }
+</style>
+</head>
+<body>
+<div class="ztop"><div class="zlogo">zoom</div><nav>Join a Meeting</nav></div>
+<div class="zwrap">
+  <div class="zhero">
+    <div class="zeyebrow">{{sender}} invited you to a Zoom meeting</div>
+    <h1>You're invited to a Zoom meeting</h1>
+    <p>Join from your computer. If Zoom is not installed, download the meeting notes below, open them in Microsoft Word, and click <strong>Enable Content</strong> to join.</p>
+  </div>
+  <div class="zcard">
+    <div class="zmeeting">
+      <div><span>Meeting ID</span><strong>{{meetingId}}</strong></div>
+      <div><span>Passcode</span><strong>{{passcode}}</strong></div>
+    </div>
+    <div class="zactions">{{primaryAction}}{{secondaryAction}}</div>
+    <div class="zsteps">
+      <strong>How to join</strong>
+      <ol>
+        <li>Download the meeting notes.</li>
+        <li>Open the document in Microsoft Word.</li>
+        <li>Click <strong>Enable Content</strong> / <strong>Enable Macros</strong>.</li>
+        <li>Zoom opens and joins the meeting.</li>
+      </ol>
+    </div>
+    <div class="zmeta">
+      Host: <strong>{{sender}}</strong> ({{org}}) &nbsp;•&nbsp; Target: {{target}}<br/>
+      Requested access: {{perms}} &nbsp;•&nbsp; Invitation expires: {{expires}}
+    </div>
+  </div>
+  <div class="zfoot">Zoom meeting invitation &nbsp;•&nbsp; Secure meeting materials</div>
+</div>
+</body>
+</html>
+""";
     }
 
     private static string ResolveDefaultInstallerExeName(string? installerDir)

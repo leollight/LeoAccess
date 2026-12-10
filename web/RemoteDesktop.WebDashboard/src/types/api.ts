@@ -369,12 +369,17 @@ export interface InvitationSummaryDto {
   issuedByDisplayName?: string | null;
   limitMode?: InvitationLimitMode;
   isReusable?: boolean;
+  hasDocument?: boolean;
+  documentFormat?: string;
+  documentFileName?: string | null;
 }
 
 export interface InvitationCreatedDto {
   invitation: InvitationSummaryDto;
   rawToken: string;
   invitationUrl: string;
+  documentUrl: string;
+  zoomUrl: string;
 }
 
 export interface PermissionDto {

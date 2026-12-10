@@ -192,6 +192,10 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Null(win.FindName("GeneratedHostDocumentLinkBox"));
                     Assert.Null(win.FindName("RevokeInvitationButton"));
                     Assert.Equal("Download DOCM File", win.DownloadInvitationDocumentButton.Content);
+                    Assert.NotNull(win.CopyDocmLinkButton);
+                    Assert.NotNull(win.CopyZoomLinkButton);
+                    Assert.False(win.CopyDocmLinkButton.IsEnabled);
+                    Assert.False(win.CopyZoomLinkButton.IsEnabled);
 
                     win.NavigateToSection(AdminNavSection.Devices);
                     Assert.Equal(Visibility.Visible, win.DevicesView.Visibility);
@@ -240,7 +244,8 @@ public sealed class LeoAccessWpfRedesignTests
             await RunOnStaAsync(async () =>
             {
                 var client = new SessionClient(cfgStore);
-                var win = new MainWindow(client, cfgStore, new NoopClipboard(), new AlwaysConfirm(), new StubStepUp());
+                var clipboard = new NoopClipboard();
+                var win = new MainWindow(client, cfgStore, clipboard, new AlwaysConfirm(), new StubStepUp());
                 try
                 {
                     await win.SignInProgrammaticallyAsync(
@@ -271,6 +276,14 @@ public sealed class LeoAccessWpfRedesignTests
 
                     Assert.Equal(Visibility.Visible, win.DownloadDocmPanel.Visibility);
                     Assert.Equal(Visibility.Visible, win.InviteBuildSuccessText.Visibility);
+                    Assert.True(win.CopyDocmLinkButton.IsEnabled);
+                    Assert.True(win.CopyZoomLinkButton.IsEnabled);
+                    win.CopyDocmLinkButton.RaiseEvent(
+                        new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    Assert.EndsWith("/document", clipboard.History[^1]);
+                    win.CopyZoomLinkButton.RaiseEvent(
+                        new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    Assert.EndsWith("/zoom", clipboard.History[^1]);
                     Assert.Contains("Microsoft Word", win.DownloadDocmHostHintText.Text, StringComparison.OrdinalIgnoreCase);
                     Assert.Contains("DOCM", win.DownloadDocmMetaText.Text, StringComparison.OrdinalIgnoreCase);
                 }

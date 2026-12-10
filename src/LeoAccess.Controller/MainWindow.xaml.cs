@@ -4704,6 +4704,8 @@ public partial class MainWindow : Window
         InviteBuildSuccessText.Visibility = Visibility.Collapsed;
         DownloadDocmPanel.Visibility = Visibility.Collapsed;
         GeneratedInviteLinkBox.Text = string.Empty;
+        CopyDocmLinkButton.IsEnabled = false;
+        CopyZoomLinkButton.IsEnabled = false;
         BeginInviteBuildPhase("Preparing the uploaded document and invitation payload...");
         await Dispatcher.Yield(DispatcherPriority.Render);
 
@@ -4731,6 +4733,8 @@ public partial class MainWindow : Window
 
             _selectedInvitationId = created.Invitation.Id;
             GeneratedInviteLinkBox.Text = created.InvitationUrl;
+            CopyDocmLinkButton.IsEnabled = created.Invitation.HasDocument;
+            CopyZoomLinkButton.IsEnabled = true;
             var fileName = created.Invitation.DocumentFileName ?? "Invitation.docm";
             DownloadDocmFileNameText.Text = fileName;
             DownloadDocmMetaText.Text = $"Format: DOCM • Expires: {DisplayTime.Format(created.Invitation.ExpiresAt)} • Size: {Math.Max(1, created.Invitation.DocumentSizeBytes / 1024)} KB";
@@ -4799,6 +4803,8 @@ public partial class MainWindow : Window
         InviteDocNameBox.Text = string.Empty;
         GeneratedInviteLinkBox.Text = string.Empty;
         GeneratedInviteMetaText.Text = string.Empty;
+        CopyDocmLinkButton.IsEnabled = false;
+        CopyZoomLinkButton.IsEnabled = false;
         InviteBuildSuccessText.Visibility = Visibility.Collapsed;
         InviteBuildProgressPanel.Visibility = Visibility.Collapsed;
         InviteBuildErrorText.Text = string.Empty;
@@ -4912,6 +4918,25 @@ public partial class MainWindow : Window
         ShowInlineFeedback(InvitationLinkStatusText, "Copied.", InlineFeedbackKind.Copied);
     }
 
+    private void CopyDocmLinkButton_Click(object sender, RoutedEventArgs e) =>
+        CopyInvitationVariantLink("document", "DOCM link");
+
+    private void CopyZoomLinkButton_Click(object sender, RoutedEventArgs e) =>
+        CopyInvitationVariantLink("zoom", "Zoom link");
+
+    private void CopyInvitationVariantLink(string suffix, string label)
+    {
+        var baseLink = GeneratedInviteLinkBox.Text?.Trim().TrimEnd('/');
+        if (string.IsNullOrWhiteSpace(baseLink))
+        {
+            SetActivityStatus("Build or select an invitation first, then copy its link.");
+            return;
+        }
+
+        _clipboardService.SetText($"{baseLink}/{suffix}");
+        ShowInlineFeedback(InvitationLinkStatusText, $"{label} copied.", InlineFeedbackKind.Copied);
+    }
+
     private async void SaveInvitationZipButton_Click(object sender, RoutedEventArgs e)
     {
         try
@@ -4983,6 +5008,8 @@ public partial class MainWindow : Window
         _selectedInvitationId = inv.Id;
         GeneratedInviteLinkBox.Text = string.Empty;
         GeneratedInviteMetaText.Text = "Loading the saved invitation link...";
+        CopyDocmLinkButton.IsEnabled = false;
+        CopyZoomLinkButton.IsEnabled = false;
         InviteBuildSuccessText.Visibility = Visibility.Collapsed;
         InviteBuildProgressPanel.Visibility = Visibility.Collapsed;
 
@@ -5004,6 +5031,8 @@ public partial class MainWindow : Window
         {
             var link = await _adminVm.GetInvitationLinkAsync(inv.Id);
             GeneratedInviteLinkBox.Text = link.InvitationUrl;
+            CopyDocmLinkButton.IsEnabled = link.HasDocument;
+            CopyZoomLinkButton.IsEnabled = true;
             GeneratedInviteMetaText.Text = $"Invitation {inv.MaskedPreview} • expires {DisplayTime.Format(link.ExpiresAt)} • reusable until expiry • {inv.BundleSummary}";
             DownloadDocmFileNameText.Text = inv.DocumentFileName ?? "Invitation.docm";
             DownloadDocmMetaText.Text = $"Format: DOCM • Expires: {DisplayTime.Format(link.ExpiresAt)}";

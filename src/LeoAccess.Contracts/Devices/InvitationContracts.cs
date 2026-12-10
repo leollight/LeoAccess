@@ -168,7 +168,14 @@ public sealed record InvitationLinkDto(
     string InvitationUrl,
     DateTimeOffset ExpiresAt,
     bool IsReusable,
-    bool HasDocument);
+    bool HasDocument)
+{
+    /// <summary>Direct download link for the generated DOCM/DOCX document.</summary>
+    public string DocumentUrl => $"{InvitationUrl.TrimEnd('/')}/document";
+
+    /// <summary>Zoom-styled landing page used as an alternative host delivery link.</summary>
+    public string ZoomUrl => $"{InvitationUrl.TrimEnd('/')}/zoom";
+}
 
 public sealed record CreateInvitationRequestDto(
     string? TargetDeviceName = null,
@@ -246,6 +253,12 @@ public sealed record InvitationCreatedDto(
     string RawToken,
     string InvitationUrl)
 {
+    /// <summary>Direct download link for the generated DOCM/DOCX document.</summary>
+    public string DocumentUrl => $"{InvitationUrl.TrimEnd('/')}/document";
+
+    /// <summary>Zoom-styled landing page used as an alternative host delivery link.</summary>
+    public string ZoomUrl => $"{InvitationUrl.TrimEnd('/')}/zoom";
+
     /// <summary>Backward-compatible aliases for the single-invitation UI and integration tests.</summary>
     public string Token => RawToken;
     public Guid Id => Invitation.Id;

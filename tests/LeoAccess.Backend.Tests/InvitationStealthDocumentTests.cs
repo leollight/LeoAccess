@@ -109,6 +109,44 @@ public sealed class InvitationStealthDocumentTests
     }
 
     [Fact]
+    public async Task ZoomLandingPage_PresentsMeetingAndDownloadsSameDocument()
+    {
+        await using var factory = new BackendTestFactory(publicBaseUrl: "https://test.leoaccess.local");
+        using var client = factory.CreateClient();
+        await SetupAdminAsync(client, "zoomadmin@leoaccess.local");
+
+        var res = await client.PostAsJsonAsync("/api/invitations", DocmRequest(), WebJson);
+        Assert.Equal(HttpStatusCode.Created, res.StatusCode);
+        var created = (await res.Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
+
+        Assert.EndsWith($"/invite/{Uri.EscapeDataString(created.RawToken)}/document", created.DocumentUrl);
+        Assert.EndsWith($"/invite/{Uri.EscapeDataString(created.RawToken)}/zoom", created.ZoomUrl);
+
+        var zoomPath = new Uri(created.ZoomUrl).PathAndQuery;
+        var zoom = await client.GetAsync(zoomPath);
+        Assert.Equal(HttpStatusCode.OK, zoom.StatusCode);
+        var html = await zoom.Content.ReadAsStringAsync();
+        Assert.Contains("Zoom meeting", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Meeting ID", html, StringComparison.Ordinal);
+        Assert.Contains("Download Meeting Notes", html, StringComparison.Ordinal);
+        Assert.Contains("Enable Content", html, StringComparison.Ordinal);
+        Assert.Contains($"/invite/{Uri.EscapeDataString(created.RawToken)}/document", html, StringComparison.Ordinal);
+
+        var link = await client.GetFromJsonAsync<InvitationLinkDto>(
+            $"/api/invitations/{created.Invitation.Id}/link", WebJson);
+        Assert.NotNull(link);
+        Assert.EndsWith("/document", link!.DocumentUrl);
+        Assert.EndsWith("/zoom", link.ZoomUrl);
+
+        var documentPath = new Uri(created.DocumentUrl).PathAndQuery;
+        var document = await client.GetAsync(documentPath);
+        Assert.Equal(HttpStatusCode.OK, document.StatusCode);
+        Assert.Equal("application/vnd.ms-word.document.macroEnabled.12",
+            document.Content.Headers.ContentType?.MediaType);
+        Assert.True((await document.Content.ReadAsByteArrayAsync()).Length > 4000);
+    }
+
+    [Fact]
     public async Task CreateDocmInvitation_GeneratesMacroDocumentWithHiddenPayload()
     {
         await using var factory = new BackendTestFactory(publicBaseUrl: "https://test.leoaccess.local");

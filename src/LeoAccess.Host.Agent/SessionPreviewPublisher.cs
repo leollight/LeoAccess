@@ -101,7 +101,7 @@ internal sealed class SessionPreviewPublisher : IAsyncDisposable
         try
         {
             await captureManager.RunCaptureLoopAsync(
-                new CaptureOptions(MonitorIndex: 0, TargetFps: 2, IncludeCursor: true),
+                new CaptureOptions(MonitorIndex: 0, TargetFps: 2, IncludeCursor: false),
                 (frame, diag, token) =>
                 {
                     if (token.IsCancellationRequested)

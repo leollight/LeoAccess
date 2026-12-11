@@ -156,6 +156,30 @@ public sealed class WebRtcMediaPipelineTests
     }
 
     [Fact]
+    public void Vp8Encoder_HandlesAdaptiveResolutionDownscaleWithoutSrcYSizeMismatch()
+    {
+        using var encoder = new Vp8VideoEncoderAdapter();
+
+        const int smallW = 320;
+        const int smallH = 240;
+        const int largeW = 640;
+        const int largeH = 480;
+
+        var smallFrame = new VideoFrame(
+            smallW, smallH, 100, BuildPatternBgra(smallW, smallH, seed: 3), smallW * 4, MonitorIndex: 0);
+        var largeFrame = new VideoFrame(
+            largeW, largeH, 200, BuildPatternBgra(largeW, largeH, seed: 4), largeW * 4, MonitorIndex: 0);
+
+        Assert.NotEmpty(encoder.EncodeFrame(smallFrame, 800, smallW, smallH));
+        Assert.NotEmpty(encoder.EncodeFrame(largeFrame, 2000, largeW, largeH));
+
+        // Adaptive quality stepping down used to leave VP8Codec's cached planes oversized and
+        // throw "srcY size mismatch", killing Host video mid-session.
+        Assert.NotEmpty(encoder.EncodeFrame(smallFrame, 800, smallW, smallH));
+        Assert.NotEmpty(encoder.EncodeFrame(largeFrame, 2000, largeW, largeH));
+    }
+
+    [Fact]
     public void RtpTimestampCalculator_ProducesPositiveBounded90kHzDurations()
     {
         Assert.Equal(3000u, RtpTimestampCalculator.ComputeRtpDurationUnits(null, 1000, fallbackFps: 30));

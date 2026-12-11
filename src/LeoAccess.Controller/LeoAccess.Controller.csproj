@@ -37,5 +37,6 @@
     <ProjectReference Include="..\LeoAccess.Contracts\LeoAccess.Contracts.csproj" />
     <ProjectReference Include="..\LeoAccess.Security\LeoAccess.Security.csproj" />
     <ProjectReference Include="..\LeoAccess.Media\LeoAccess.Media.csproj" />
+    <ProjectReference Include="..\LeoAccess.Windows\LeoAccess.Windows.csproj" />
   </ItemGroup>
 </Project>

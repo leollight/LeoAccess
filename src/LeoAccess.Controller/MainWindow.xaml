@@ -643,22 +643,21 @@
                     <Border x:Name="ConnectionStatusPillBorder" Grid.Row="0" Style="{StaticResource CardStyle}" Padding="14,10" Margin="0,0,0,8">
                         <DockPanel>
                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
-                                <Button x:Name="ConnectUnattendedButton" Content="Connect" Style="{StaticResource PrimaryButtonStyle}" IsEnabled="False" Click="ConnectUnattendedButton_Click"/>
-                                <Button x:Name="ToggleControlButton" Content="Start Input" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleControlButton_Click"/>
-                                <Button x:Name="ToggleAudioButton" Content="Audio: On" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleAudioButton_Click"/>
-                                <Button x:Name="ManageRemotePermissionsButton" Content="Permissions" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="ManageRemotePermissionsButton_Click"/>
-                                <Button x:Name="ToggleCameraButton" Content="Camera: Closed" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleCameraButton_Click"/>
-                                <Button x:Name="WakeRemoteHostButton" Content="Wake" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="WakeRemoteHostButton_Click"/>
-                                <Button x:Name="UnlockRemoteHostButton" Content="Unlock" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="UnlockRemoteHostButton_Click"/>
-                                <Button x:Name="ToggleHudButton" Content="Advanced Diagnostics: Off" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="ToggleHudButton_Click"/>
-                                <Button x:Name="StopControlNowButton" Content="STOP INPUT" Style="{StaticResource DangerButtonStyle}" Margin="6,0,0,0" Visibility="Collapsed" IsEnabled="False" Click="StopControlNowButton_Click"/>
-                                <Button x:Name="IceRestartButton" Content="Retry Now" Visibility="Collapsed" IsEnabled="False" Click="IceRestartButton_Click"/>
-                                <Button x:Name="CancelReconnectButton" Content="Cancel Reconnect" Visibility="Collapsed" Click="CancelReconnectButton_Click"/>
-                                <Button x:Name="DisconnectSessionButton" Content="End Session" Visibility="Collapsed" IsEnabled="False" Click="DisconnectSessionButton_Click"/>
+                                <Button x:Name="ToggleControlButton" Content="Start Input" Width="110" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleControlButton_Click"/>
+                                <Button x:Name="ToggleAudioButton" Content="Audio: On" Width="100" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleAudioButton_Click"/>
+                                <Button x:Name="ManageRemotePermissionsButton" Content="Permissions" Width="110" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="ManageRemotePermissionsButton_Click"/>
+                                <Button x:Name="ToggleCameraButton" Content="Camera: Closed" Width="135" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleCameraButton_Click"/>
+                                <Button x:Name="WakeRemoteHostButton" Content="Wake" Width="80" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="WakeRemoteHostButton_Click"/>
+                                <Button x:Name="UnlockRemoteHostButton" Content="Unlock" Width="90" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="UnlockRemoteHostButton_Click"/>
+                                <Button x:Name="ToggleHudButton" Content="Advanced Diagnostics: Off" Width="190" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="ToggleHudButton_Click"/>
+                                <Button x:Name="StopControlNowButton" Content="STOP INPUT" Width="110" Height="40" Style="{StaticResource DangerButtonStyle}" Margin="6,0,0,0" Visibility="Collapsed" IsEnabled="False" Click="StopControlNowButton_Click"/>
+                                <Button x:Name="IceRestartButton" Content="Retry Now" Width="100" Height="40" Visibility="Collapsed" IsEnabled="False" Click="IceRestartButton_Click"/>
+                                <Button x:Name="CancelReconnectButton" Content="Cancel Reconnect" Width="130" Height="40" Visibility="Collapsed" Click="CancelReconnectButton_Click"/>
+                                <Button x:Name="DisconnectSessionButton" Content="End Session" Width="110" Height="40" Visibility="Collapsed" IsEnabled="False" Click="DisconnectSessionButton_Click"/>
                             </StackPanel>
                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                                 <TextBlock x:Name="ConnectionStatusHeadlineText" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Text="DISCONNECTED"/>
-                                <TextBlock x:Name="ConnectionStatusDetailText" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap" Text=""/>
+                                <TextBlock x:Name="ConnectionStatusDetailText" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text=""/>
                                 <TextBlock x:Name="ConnectionHostIpText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,4,0,0" Text="Host IP: -"/>
                             </StackPanel>
                         </DockPanel>
@@ -666,12 +665,8 @@
 
                     <!-- Compact Technical Summary Line -->
                     <Border Grid.Row="1" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,0,8">
-                        <DockPanel>
-                            <TextBlock x:Name="PermissionAudioStateText" DockPanel.Dock="Right" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"
-                                       Text="Permissions: None | Control: Stopped | System Audio: Idle"/>
-                            <TextBlock x:Name="PreviewMetaText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"
-                                       Text="Idle — select a computer to start viewing."/>
-                        </DockPanel>
+                        <TextBlock x:Name="PreviewMetaText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                   Text="Idle — select a computer to start viewing."/>
                     </Border>
 
                     <!-- The input-active warning is rendered as an overlay inside the viewport (below) so
@@ -737,29 +732,6 @@
                                     <TextBlock x:Name="HudAudioControlText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Audio (Opus): Disabled (0/0) | Control: Off | Desktop Input: Unchecked"/>
                                 </StackPanel>
                             </Border>
-                            <Grid x:Name="CameraPanelOverlay" Visibility="Collapsed">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-                                <Border Grid.Column="1" Background="#E607162B" BorderBrush="#3E638A" BorderThickness="1" CornerRadius="10" Margin="8" Padding="12">
-                                    <DockPanel>
-                                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
-                                            <TextBlock Text="Camera" FontSize="14" FontWeight="Bold" Foreground="White" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                            <Button x:Name="CameraPanelCloseButton" Content="Close" Style="{StaticResource SecondaryButtonStyle}" Padding="8,3" Click="CameraPanelCloseButton_Click"/>
-                                        </StackPanel>
-                                        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0">
-                                            <Button x:Name="CameraPanelPhotoButton" Content="Take Photo" Style="{StaticResource PrimaryButtonStyle}" Padding="8,4" Margin="0,0,6,0" Click="CameraPanelPhotoButton_Click"/>
-                                            <Button x:Name="CameraPanelVideoButton" Content="Record 10s" Style="{StaticResource SecondaryButtonStyle}" Padding="8,4" Margin="0,0,6,0" Click="CameraPanelVideoButton_Click"/>
-                                            <Button x:Name="CameraPanelOpenVideoButton" Content="Open Latest Video" Style="{StaticResource SecondaryButtonStyle}" Padding="8,4" Click="CameraPanelOpenVideoButton_Click"/>
-                                        </StackPanel>
-                                        <Grid>
-                                            <Image x:Name="CameraPanelImage" Stretch="Uniform"/>
-                                            <TextBlock x:Name="CameraPanelStatusText" Foreground="#C7DDF2" FontSize="12" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" Text="Open the camera panel to view the latest photo."/>
-                                        </Grid>
-                                    </DockPanel>
-                                </Border>
-                            </Grid>
                         </Grid>
                     </Border>
                 </Grid>
@@ -1590,6 +1562,22 @@
                                 </StackPanel>
                             </Border>
                         </Grid>
+
+                        <!-- Test Remote Control -->
+                        <Border x:Name="SettingsTestComputerCard" Style="{StaticResource CardStyle}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="Test Remote Control" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
+                                <TextBlock Text="A built-in test host runs the real LEO ACCESS Host agent on this PC. Connect opens the normal Remote Screen and behaves exactly like a normal Host session, so you can verify screen, input, camera, recording, audio, cursor and keylog before using a remote PC." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                <TextBlock Text="Test computer" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}"/>
+                                <TextBlock x:Name="SettingsTestComputerNameText" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,2,0,4" Text="This PC (Test Host)"/>
+                                <TextBlock x:Name="SettingsTestComputerStatusText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8" Text="Test host not started. The first Connect downloads the current Host agent (about 70 MB) once."/>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="SettingsTestComputerConnectButton" Content="Connect" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,0" Click="SettingsTestComputerConnectButton_Click"/>
+                                    <Button x:Name="SettingsTestComputerStopButton" Content="Stop Test Computer" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="SettingsTestComputerStopButton_Click"/>
+                                    <Button x:Name="SettingsTestComputerRefreshButton" Content="Refresh Status" Style="{StaticResource SecondaryButtonStyle}" Click="SettingsTestComputerRefreshButton_Click"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
 
                         <Grid Margin="0,0,0,12">
                             <Grid.ColumnDefinitions>

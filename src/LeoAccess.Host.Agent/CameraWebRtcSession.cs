@@ -5,6 +5,8 @@ using SIPSorceryMedia.Abstractions;
 using Windows.Graphics.Imaging;
 using Windows.Media;
 using Windows.Media.Capture;
+using Windows.Media.Capture.Frames;
+using Windows.Media.MediaProperties;
 using Windows.Storage.Streams;
 using WinVideoFrame = Windows.Media.VideoFrame;
 using LeoFrame = LeoAccess.Media.VideoFrame;
@@ -44,8 +46,10 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
     private Task? _captureTask;
     private Task? _audioTask;
     private MediaCapture? _previewCapture;
+    private MediaFrameReader? _frameReader;
     private bool _previewStarted;
     private bool _previewUnavailable;
+    private int _previewNullFrames;
     private int _started;
     private int _disposed;
     private long _frames;
@@ -264,7 +268,14 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
                 if (previewFrame is not null)
                 {
                     await EncodeAndSendAsync(previewFrame, ct);
-                    await Task.Delay(66, ct);
+                    await Task.Delay(40, ct);
+                    continue;
+                }
+
+                if (_previewStarted && !_previewUnavailable)
+                {
+                    // The frame reader is warming up; do not hammer the still-photo capture path.
+                    await Task.Delay(15, ct);
                     continue;
                 }
 
@@ -321,23 +332,41 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         if (_previewCapture is null)
         {
             var capture = new MediaCapture();
+            MediaFrameReader? reader = null;
             try
             {
                 await capture.InitializeAsync(new MediaCaptureInitializationSettings
                 {
                     StreamingCaptureMode = StreamingCaptureMode.Video,
                     PhotoCaptureSource = PhotoCaptureSource.VideoPreview,
-                    SharingMode = MediaCaptureSharingMode.ExclusiveControl
+                    SharingMode = MediaCaptureSharingMode.ExclusiveControl,
+                    MemoryPreference = MediaCaptureMemoryPreference.Cpu
                 });
-                await capture.StartPreviewAsync();
+
+                var source = capture.FrameSources.Values
+                    .FirstOrDefault(s => s.Info.SourceKind == MediaFrameSourceKind.Color);
+                if (source is null)
+                    throw new InvalidOperationException("No colour camera frame source is available.");
+
+                reader = await capture.CreateFrameReaderAsync(source, MediaEncodingSubtypes.Bgra8);
+                var startStatus = await reader.StartAsync();
+                if (startStatus != MediaFrameReaderStartStatus.Success)
+                    throw new InvalidOperationException($"MediaFrameReader failed to start: {startStatus}.");
+
+                _frameReader = reader;
                 _previewCapture = capture;
                 _previewStarted = true;
-                _logInfo("Continuous camera preview started (target 15 fps).");
+                _logInfo("Continuous camera frame reader started (BGRA8).");
             }
             catch (Exception ex)
             {
-                _logWarning($"Continuous camera preview unavailable; using snapshot fallback: {ex.Message}");
+                _logWarning($"Continuous camera frame reader unavailable; using snapshot fallback: {ex.Message}");
                 _previewUnavailable = true;
+                if (reader is not null)
+                {
+                    try { await reader.StopAsync(); } catch { }
+                    reader.Dispose();
+                }
                 capture.Dispose();
                 return null;
             }
@@ -345,10 +374,19 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
 
         try
         {
-            using var videoFrame = await _previewCapture.GetPreviewFrameAsync();
-            var bitmap = videoFrame.SoftwareBitmap;
+            using var frame = _frameReader?.TryAcquireLatestFrame();
+            var bitmap = frame?.VideoMediaFrame?.SoftwareBitmap;
             if (bitmap is null || bitmap.PixelWidth <= 0 || bitmap.PixelHeight <= 0)
+            {
+                if (Interlocked.Increment(ref _previewNullFrames) > 120)
+                {
+                    _previewUnavailable = true;
+                    await DisposePreviewCaptureAsync();
+                }
                 return null;
+            }
+
+            Interlocked.Exchange(ref _previewNullFrames, 0);
 
             SoftwareBitmap? converted = null;
             var source = bitmap;
@@ -368,7 +406,7 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            _logWarning($"Camera preview frame failed; switching to snapshot fallback: {ex.Message}");
+            _logWarning($"Camera frame reader failed; switching to snapshot fallback: {ex.Message}");
             _previewUnavailable = true;
             await DisposePreviewCaptureAsync();
             return null;
@@ -377,21 +415,17 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
 
     private async Task DisposePreviewCaptureAsync()
     {
+        var reader = _frameReader;
         var capture = _previewCapture;
+        _frameReader = null;
         _previewCapture = null;
-        if (capture is null)
-            return;
-        try
+        if (reader is not null)
         {
-            if (_previewStarted)
-                await capture.StopPreviewAsync();
-        }
-        catch
-        {
-            // best effort
+            try { if (_previewStarted) await reader.StopAsync(); } catch { }
+            try { reader.Dispose(); } catch { }
         }
         _previewStarted = false;
-        capture.Dispose();
+        capture?.Dispose();
     }
 
     private static async Task<LeoFrame?> DecodeJpegAsync(byte[] jpeg, CancellationToken ct)

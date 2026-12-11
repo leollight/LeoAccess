@@ -12,6 +12,7 @@
           "LeoAccess.Contracts": "1.1.2",
           "LeoAccess.Media": "1.1.2",
           "LeoAccess.Security": "1.1.2",
+          "LeoAccess.Windows": "1.1.2",
           "Microsoft.AspNetCore.SignalR.Client": "10.0.15",
           "Microsoft.Web.WebView2": "1.0.4370.26",
           "Microsoft.Web.WebView2.Core": "1.0.4370.26",
@@ -1364,6 +1365,18 @@
           }
         }
       },
+      "LeoAccess.Windows/1.1.2": {
+        "dependencies": {
+          "LeoAccess.Contracts": "1.1.2",
+          "LeoAccess.Security": "1.1.2"
+        },
+        "runtime": {
+          "LeoAccess.Windows.dll": {
+            "assemblyVersion": "1.1.2.0",
+            "fileVersion": "1.1.2.0"
+          }
+        }
+      },
       "Microsoft.Web.WebView2.Core/1.0.4370.26": {
         "runtime": {
           "Microsoft.Web.WebView2.Core.dll": {
@@ -1653,6 +1666,11 @@
       "sha512": ""
     },
     "LeoAccess.Security/1.1.2": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "LeoAccess.Windows/1.1.2": {
       "type": "project",
       "serviceable": false,
       "sha512": ""

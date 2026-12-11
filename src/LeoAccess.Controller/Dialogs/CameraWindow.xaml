@@ -44,14 +44,14 @@
         <DockPanel Grid.Row="1" Margin="0,0,0,10">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <Ellipse x:Name="CameraActivityDot" Width="8" Height="8" Fill="#64748B" Margin="0,0,5,0"/>
-                <TextBlock x:Name="CameraActivityText" Text="Camera: connecting" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,14,0" VerticalAlignment="Center"/>
+                <TextBlock x:Name="CameraActivityText" AutomationProperties.AutomationId="CameraActivityText" Text="Camera: connecting" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,14,0" VerticalAlignment="Center"/>
                 <Ellipse x:Name="MicrophoneActivityDot" Width="8" Height="8" Fill="#64748B" Margin="0,0,5,0"/>
-                <TextBlock x:Name="MicrophoneActivityText" Text="Microphone: connecting" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
+                <TextBlock x:Name="MicrophoneActivityText" AutomationProperties.AutomationId="MicrophoneActivityText" Text="Microphone: connecting" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal">
-                <Button x:Name="PhotoModeButton" Content="PHOTO" Style="{StaticResource PrimaryButtonStyle}" Padding="22,8" Margin="0,0,8,0" Click="PhotoModeButton_Click"/>
-                <Button x:Name="VideoModeButton" Content="VIDEO" Style="{StaticResource SecondaryButtonStyle}" Padding="22,8" Margin="0,0,8,0" Click="VideoModeButton_Click"/>
-                <Button x:Name="GalleryModeButton" Content="GALLERY" Style="{StaticResource SecondaryButtonStyle}" Padding="22,8" Click="GalleryModeButton_Click"/>
+                <Button x:Name="PhotoModeButton" Content="PHOTO" AutomationProperties.Name="Photo mode" Style="{StaticResource PrimaryButtonStyle}" Padding="22,8" Margin="0,0,8,0" Click="PhotoModeButton_Click"/>
+                <Button x:Name="VideoModeButton" Content="VIDEO" AutomationProperties.Name="Video mode" Style="{StaticResource SecondaryButtonStyle}" Padding="22,8" Margin="0,0,8,0" Click="VideoModeButton_Click"/>
+                <Button x:Name="GalleryModeButton" Content="GALLERY" AutomationProperties.Name="Gallery" Style="{StaticResource SecondaryButtonStyle}" Padding="22,8" Click="GalleryModeButton_Click"/>
             </StackPanel>
         </DockPanel>
 
@@ -64,17 +64,18 @@
                 <Image x:Name="SnapshotImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" Visibility="Collapsed"/>
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,16">
                     <Button x:Name="CaptureButton" Content="●" FontSize="34" Width="78" Height="78" Padding="0"
+                            AutomationProperties.AutomationId="CameraCaptureButton" AutomationProperties.Name="Capture"
                             Style="{StaticResource DangerButtonStyle}" Visibility="Collapsed" Click="CaptureButton_Click"/>
                     <TextBlock x:Name="TimerText" Foreground="White" FontFamily="Consolas" FontSize="20" FontWeight="Bold"
                                HorizontalAlignment="Center" Margin="0,8,0,0" Visibility="Collapsed"/>
                 </StackPanel>
                 <Border x:Name="RecordingBadge" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10"
                         Background="#CC7F1D1D" CornerRadius="6" Padding="10,4" Visibility="Collapsed">
-                    <TextBlock Text="● REC" Foreground="White" FontWeight="Bold" FontSize="12"/>
+                    <TextBlock Text="● REC" AutomationProperties.AutomationId="CameraRecordingBadge" AutomationProperties.Name="Recording" Foreground="White" FontWeight="Bold" FontSize="12"/>
                 </Border>
             </Grid>
         </Border>
 
-        <TextBlock Grid.Row="3" x:Name="StatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="2,8,0,0" TextWrapping="Wrap"/>
+        <TextBlock Grid.Row="3" x:Name="StatusText" AutomationProperties.AutomationId="CameraStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="2,8,0,0" TextWrapping="Wrap"/>
     </Grid>
 </Window>

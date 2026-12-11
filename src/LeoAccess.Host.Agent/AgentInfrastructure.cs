@@ -69,6 +69,16 @@ public sealed class AgentConfigStore
 
     public AgentConfigStore()
     {
+        // Allows the Controller's built-in Test Remote Control host to run an isolated real agent
+        // without touching the user's normal Host installation/config.
+        var overrideRoot = Environment.GetEnvironmentVariable("LEOACCESS_AGENT_ROOT");
+        if (!string.IsNullOrWhiteSpace(overrideRoot))
+        {
+            RootDir = Path.GetFullPath(overrideRoot.Trim());
+            ProgramDir = Path.Combine(RootDir, "Programs");
+            return;
+        }
+
         RootDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "LeoAccess");

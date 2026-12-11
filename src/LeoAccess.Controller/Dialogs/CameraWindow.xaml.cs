@@ -1,7 +1,9 @@
 ﻿using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Permissions;
@@ -19,10 +21,13 @@ public partial class CameraWindow : Window
     private readonly ControllerAdminViewModel _adminVm;
     private readonly SessionClient _sessionClient;
     private readonly DeviceDto _device;
+    private readonly bool _playLiveAudio;
     private readonly LocalGalleryService _gallery = new();
     private readonly DispatcherTimer _liveTimer;
     private readonly DispatcherTimer _activityTimer;
+    private readonly DispatcherTimer _recordTimer;
     private WebRtcControllerMediaSession? _livePeer;
+    private RecordingAudioPlaybackSink? _audioSink;
     private long _liveFrameCount;
     private DateTime? _cameraFirstFrameAt;
     private bool _usingLiveTrack;
@@ -30,16 +35,21 @@ public partial class CameraWindow : Window
     private bool _polling;
     private bool _videoMode;
     private bool _recording;
+    private bool _finalizingRecording;
+    private DateTimeOffset _statusHoldUntil;
     private DateTimeOffset _recordStartedAt;
+    private DateTimeOffset _lastRecordedFrameAt;
+    private DateTime _lastLiveStatusAt = DateTime.MinValue;
     private LocalVideoRecorder? _recorder;
-    
 
-    public CameraWindow(ControllerAdminViewModel adminVm, DeviceDto device)
+    public CameraWindow(ControllerAdminViewModel adminVm, DeviceDto device, bool enableLiveAudio = true)
     {
         InitializeComponent();
+        CaptureExclusion.Exclude(this);
         _adminVm = adminVm;
         _sessionClient = adminVm.Client;
         _device = device;
+        _playLiveAudio = enableLiveAudio;
         DeviceNameText.Text = $"{device.DisplayName} · {device.ActivityDisplay} · {device.Status}";
         _liveTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
         {
@@ -51,6 +61,15 @@ public partial class CameraWindow : Window
             Interval = TimeSpan.FromSeconds(1)
         };
         _activityTimer.Tick += (_, _) => UpdateActivityIndicators();
+        _recordTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(250)
+        };
+        _recordTimer.Tick += (_, _) =>
+        {
+            if (_recording)
+                TimerText.Text = (DateTimeOffset.Now - _recordStartedAt).ToString(@"hh\:mm\:ss");
+        };
         _sessionClient.CameraAnswerReceived += OnCameraAnswerReceived;
         _sessionClient.CameraIceCandidateReceived += OnCameraIceCandidateReceived;
         _sessionClient.CameraRevoked += OnCameraRevoked;
@@ -69,11 +88,13 @@ public partial class CameraWindow : Window
         {
             _liveTimer.Stop();
             _activityTimer.Stop();
+            _recordTimer.Stop();
             _sessionClient.CameraAnswerReceived -= OnCameraAnswerReceived;
             _sessionClient.CameraIceCandidateReceived -= OnCameraIceCandidateReceived;
             _sessionClient.CameraRevoked -= OnCameraRevoked;
-            await StopLiveCameraTrackAsync();
+            // Finalise any active recording while the audio sink still owns the WAV file.
             await StopRecordingIfNeededAsync();
+            await StopLiveCameraTrackAsync();
         };
     }
 
@@ -93,6 +114,7 @@ public partial class CameraWindow : Window
             var policy = string.Equals(ice.IceTransportPolicy, "relay", StringComparison.OrdinalIgnoreCase)
                 ? IceTransportPolicy.RelayOnly
                 : IceTransportPolicy.All;
+            _audioSink = new RecordingAudioPlaybackSink(_playLiveAudio ? new WasapiAudioPlaybackSink() : null);
             _livePeer = new WebRtcControllerMediaSession(
                 sessionId,
                 ice,
@@ -102,7 +124,7 @@ public partial class CameraWindow : Window
                 reportControllerAckAsync: (_, _) => Task.CompletedTask,
                 reportStateAsync: (_, _) => Task.CompletedTask,
                 onDecodedFrame: HandleLiveCameraFrame,
-                audioPlaybackSink: new WasapiAudioPlaybackSink(),
+                audioPlaybackSink: _audioSink,
                 enableAudioReceive: true);
 
             await _sessionClient.StartCameraStreamAsync(sessionId);
@@ -171,12 +193,27 @@ public partial class CameraWindow : Window
             _lastJpeg = EncodeJpeg(bitmap);
             if (_recording && _lastJpeg is not null)
                 AppendRecordingFrame(_lastJpeg);
-            StatusText.Text = $"Live camera (WebRTC) · frame {Volatile.Read(ref _liveFrameCount)}";
+            if (!_recording && !_finalizingRecording
+                && DateTimeOffset.UtcNow > _statusHoldUntil
+                && (_lastLiveStatusAt == DateTime.MinValue || DateTime.UtcNow - _lastLiveStatusAt > TimeSpan.FromMilliseconds(600)))
+            {
+                _lastLiveStatusAt = DateTime.UtcNow;
+                StatusText.Text = $"Live camera (WebRTC) · frame {Volatile.Read(ref _liveFrameCount)}";
+            }
         });
     }
 
     private void UpdateActivityIndicators()
     {
+        if (_recording)
+        {
+            CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+            CameraActivityText.Text = "Camera: recording";
+            MicrophoneActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+            MicrophoneActivityText.Text = _audioSink is not null ? "Microphone: recording" : "Microphone: no live audio";
+            return;
+        }
+
         var peer = _livePeer;
         if (peer is null || peer.IsDisposed)
         {
@@ -262,12 +299,16 @@ public partial class CameraWindow : Window
 
     private async Task StopLiveCameraTrackAsync()
     {
+        if (_recording)
+            await StopRecordingIfNeededAsync();
+
         var peer = _livePeer;
         _livePeer = null;
         if (peer is not null)
         {
             try { await peer.DisposeAsync(); } catch { }
         }
+        _audioSink = null;
         if (_sessionClient.ActiveSessionId is Guid sessionId)
         {
             try { await _sessionClient.StopCameraStreamAsync(sessionId); } catch { }
@@ -312,9 +353,10 @@ public partial class CameraWindow : Window
             ShowImage(bytes);
             if (_recording)
                 AppendRecordingFrame(bytes);
-            StatusText.Text = _recording
-                ? "Recording live camera to local storage…"
-                : $"Live camera · {DateTimeOffset.Now:HH:mm:ss}";
+            if (_recording)
+                StatusText.Text = "Recording live camera to local storage…";
+            else if (!_finalizingRecording && DateTimeOffset.UtcNow > _statusHoldUntil)
+                StatusText.Text = $"Live camera · {DateTimeOffset.Now:HH:mm:ss}";
         }
         catch (Exception ex)
         {
@@ -333,14 +375,58 @@ public partial class CameraWindow : Window
         VideoModeButton.Style = (Style)FindResource(photo ? "SecondaryButtonStyle" : "PrimaryButtonStyle");
         GalleryModeButton.Style = (Style)FindResource("SecondaryButtonStyle");
         CaptureButton.Visibility = Visibility.Visible;
-        if (!_recording)
-        {
-            CaptureButton.Content = "●";
-            CaptureButton.Width = 78;
-            CaptureButton.Height = 78;
-            CaptureButton.FontSize = 34;
-        }
+        UpdateCaptureButtonVisual();
         TimerText.Visibility = _recording ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateCaptureButtonVisual()
+    {
+        CaptureButton.Style = (Style)FindResource("SecondaryButtonStyle");
+        CaptureButton.Width = 78;
+        CaptureButton.Height = 78;
+        CaptureButton.ToolTip = _videoMode
+            ? (_recording ? "Stop and save the recording" : "Start recording")
+            : "Capture a photo";
+
+        if (_videoMode && _recording)
+        {
+            CaptureButton.Content = new Viewbox
+            {
+                Width = 34,
+                Height = 34,
+                Child = new Rectangle
+                {
+                    Width = 22,
+                    Height = 22,
+                    RadiusX = 3,
+                    RadiusY = 3,
+                    Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x3B, 0x30))
+                }
+            };
+            return;
+        }
+
+        var path = new System.Windows.Shapes.Path
+        {
+            Stretch = Stretch.Uniform,
+            Fill = new SolidColorBrush(_videoMode
+                ? Color.FromRgb(0xFF, 0x3B, 0x30)
+                : Colors.White)
+        };
+
+        if (_videoMode)
+        {
+            path.Data = Geometry.Parse("M 2,6 H 16 V 20 H 2 Z M 17,10 L 23,6 V 20 L 17,16 Z");
+        }
+        else
+        {
+            var group = new GeometryGroup { FillRule = FillRule.EvenOdd };
+            group.Children.Add(Geometry.Parse("M 2,7 H 7 L 9,4 H 15 L 17,7 H 22 V 21 H 2 Z"));
+            group.Children.Add(Geometry.Parse("M 12,9 A 4,4 0 1 0 12,17 A 4,4 0 1 0 12,9 Z"));
+            path.Data = group;
+        }
+
+        CaptureButton.Content = new Viewbox { Width = 40, Height = 40, Child = path };
     }
 
     private async void PhotoModeButton_Click(object sender, RoutedEventArgs e)
@@ -348,7 +434,7 @@ public partial class CameraWindow : Window
         if (_recording)
             await StopRecordingIfNeededAsync();
         SetMode(photo: true);
-        StatusText.Text = "PHOTO mode. The red button captures one image.";
+        StatusText.Text = "PHOTO mode. The white shutter captures one image.";
     }
 
     private void VideoModeButton_Click(object sender, RoutedEventArgs e)
@@ -367,12 +453,6 @@ public partial class CameraWindow : Window
 
     private async void CaptureButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_lastJpeg is null)
-        {
-            StatusText.Text = "No camera frame is available yet.";
-            return;
-        }
-
         if (_videoMode)
         {
             if (_recording)
@@ -382,41 +462,109 @@ public partial class CameraWindow : Window
             return;
         }
 
-        var item = _gallery.SavePhoto(_device.DisplayName, _lastJpeg);
-        StatusText.Text = $"Photo saved locally to {item.FilePath}";
+        await CapturePhotoAsync();
     }
 
-    private void StartRecording(byte[] firstJpeg)
+    private async Task CapturePhotoAsync()
     {
+        if (CaptureButton.IsEnabled)
+            CaptureButton.IsEnabled = false;
+
         try
         {
-            _recorder = new LocalVideoRecorder(
-                _device.DisplayName,
-                _usingLiveTrack ? TimeSpan.FromMilliseconds(250) : TimeSpan.FromSeconds(1));
-            _recorder.AddFrame(firstJpeg);
+            StatusText.Text = "Capturing photograph…";
+            var jpeg = _lastJpeg;
+
+            // Ask the Host camera for a fresh full-resolution still. Fall back to the newest live
+            // frame only if the snapshot request cannot be completed.
+            try
+            {
+                await _adminVm.RequestCameraSnapshotAsync(_device.Id);
+                await Task.Delay(250);
+                var fresh = await _adminVm.GetLatestCameraSnapshotAsync(_device.Id);
+                if (fresh.Length > 0)
+                    jpeg = fresh;
+            }
+            catch
+            {
+                // Live frame fallback below.
+            }
+
+            if (jpeg is null || jpeg.Length == 0)
+            {
+                StatusText.Text = "No camera frame is available yet.";
+                return;
+            }
+
+            var item = _gallery.SavePhoto(_device.DisplayName, jpeg);
+            ControllerSounds.Play(ControllerSound.PhotoShutter);
+            _statusHoldUntil = DateTimeOffset.UtcNow.AddSeconds(6);
+            StatusText.Text = $"Photo saved locally to {item.FilePath}";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Could not save the photo: {ex.Message}";
+        }
+        finally
+        {
+            CaptureButton.IsEnabled = true;
+        }
+    }
+
+    private void StartRecording(byte[]? firstJpeg)
+    {
+        if (firstJpeg is null || firstJpeg.Length == 0)
+        {
+            StatusText.Text = "No camera frame is available yet.";
+            return;
+        }
+
+        try
+        {
+            _recorder = new LocalVideoRecorder(_device.DisplayName);
+            _recorder.AddFrame(firstJpeg, DateTimeOffset.Now);
+            _audioSink?.StartRecording();
             _recording = true;
+            _finalizingRecording = false;
+            _statusHoldUntil = default;
             _recordStartedAt = DateTimeOffset.Now;
+            _lastRecordedFrameAt = _recordStartedAt;
             RecordingBadge.Visibility = Visibility.Visible;
             TimerText.Visibility = Visibility.Visible;
-            CaptureButton.Content = "■";
-            CaptureButton.FontSize = 28;
+            TimerText.Text = "00:00:00";
+            _recordTimer.Start();
+            UpdateCaptureButtonVisual();
             StatusText.Text = "Recording continuously. Press the red button again to stop and render an MP4.";
+            ControllerSounds.Play(ControllerSound.RecordingStart);
         }
         catch (Exception ex)
         {
             _recorder = null;
             _recording = false;
+            RecordingBadge.Visibility = Visibility.Collapsed;
+            TimerText.Visibility = Visibility.Collapsed;
+            _recordTimer.Stop();
+            UpdateCaptureButtonVisual();
             StatusText.Text = $"Could not start local recording: {ex.Message}";
         }
     }
 
     private void AppendRecordingFrame(byte[] jpeg)
     {
+        if (!_recording)
+            return;
+
+        // 5 fps is enough for a smooth camera clip and avoids writing hundreds of JPEGs while the
+        // live WebRTC stream is also decoding. The recorder uses real timestamps, so the duration
+        // remains exactly the wall-clock recording time regardless of frame count.
+        var now = DateTimeOffset.Now;
+        if (now - _lastRecordedFrameAt < TimeSpan.FromMilliseconds(200))
+            return;
+        _lastRecordedFrameAt = now;
+
         try
         {
-            _recorder?.AddFrame(jpeg);
-            var elapsed = DateTimeOffset.Now - _recordStartedAt;
-            TimerText.Text = elapsed.ToString(@"hh\:mm\:ss");
+            _recorder?.AddFrame(jpeg, now);
         }
         catch (Exception ex)
         {
@@ -428,26 +576,56 @@ public partial class CameraWindow : Window
     {
         if (!_recording)
             return;
+
         _recording = false;
+        _finalizingRecording = true;
+        _recordTimer.Stop();
         RecordingBadge.Visibility = Visibility.Collapsed;
         TimerText.Visibility = Visibility.Collapsed;
-        CaptureButton.Content = "●";
-        CaptureButton.FontSize = 34;
+        UpdateCaptureButtonVisual();
+
         var recorder = _recorder;
         _recorder = null;
         if (recorder is null)
+        {
+            _finalizingRecording = false;
             return;
+        }
+
+        string? audioPath = null;
         try
         {
-            StatusText.Text = "Rendering the recording to MP4…";
-            var item = await recorder.StopAndRenderAsync(_gallery);
-            StatusText.Text = item is null
-                ? "No camera frames were captured."
-                : $"Video saved locally to {item.FilePath}";
+            if (_audioSink is not null)
+                audioPath = await _audioSink.StopRecordingAsync();
+        }
+        catch
+        {
+            audioPath = null;
+        }
+
+        try
+        {
+            StatusText.Text = "Finalising the recording to MP4…";
+            var item = await recorder.StopAndRenderAsync(_gallery, audioPath);
+            if (item is null)
+            {
+                StatusText.Text = "No camera frames were captured.";
+                return;
+            }
+
+            ControllerSounds.Play(ControllerSound.RecordingStop);
+            StatusText.Text = item.HasAudio
+                ? $"Video saved locally to {item.FilePath} (with audio)."
+                : $"Video saved locally to {item.FilePath}.";
         }
         catch (Exception ex)
         {
             StatusText.Text = $"Could not render the MP4: {ex.Message}";
+        }
+        finally
+        {
+            _finalizingRecording = false;
+            _statusHoldUntil = DateTimeOffset.UtcNow.AddSeconds(6);
         }
     }
 

@@ -12,12 +12,14 @@ public sealed class GalleryItem
     public string HostName { get; init; } = string.Empty;
     public DateTimeOffset CapturedAt { get; init; }
     public double? DurationSeconds { get; init; }
+    public bool HasAudio { get; init; }
     public BitmapSource? Thumbnail { get; init; }
     public string DisplayDate => CapturedAt.ToString("dd/MM/yyyy");
     public string DisplayTime => CapturedAt.ToString("HH:mm:ss");
     public string DurationDisplay => DurationSeconds is double s
         ? TimeSpan.FromSeconds(s).ToString(@"hh\:mm\:ss")
         : "—";
+    public string AudioDisplay => MediaType == "Video" ? (HasAudio ? "Audio" : "No audio") : "—";
 }
 
 /// <summary>
@@ -83,7 +85,7 @@ public sealed class LocalGalleryService
         return Path.Combine(folder, $"{DateTimeOffset.Now:yyyyMMdd_HHmmss}_{Sanitize(hostName)}_video.mp4");
     }
 
-    public GalleryItem AddVideo(string hostName, string path, DateTimeOffset capturedAt, double durationSeconds)
+    public GalleryItem AddVideo(string hostName, string path, DateTimeOffset capturedAt, double durationSeconds, bool hasAudio = false)
     {
         var record = new GalleryRecord
         {
@@ -91,7 +93,8 @@ public sealed class LocalGalleryService
             HostName = hostName,
             MediaType = "Video",
             CapturedAt = capturedAt,
-            DurationSeconds = durationSeconds
+            DurationSeconds = durationSeconds,
+            HasAudio = hasAudio
         };
         AddRecord(record);
         return ToItem(record);
@@ -199,6 +202,7 @@ public sealed class LocalGalleryService
             HostName = record.HostName,
             CapturedAt = record.CapturedAt,
             DurationSeconds = record.DurationSeconds,
+            HasAudio = record.HasAudio,
             Thumbnail = thumb
         };
     }
@@ -217,163 +221,6 @@ public sealed class LocalGalleryService
         public string MediaType { get; set; } = "Photo";
         public DateTimeOffset CapturedAt { get; set; }
         public double? DurationSeconds { get; set; }
-    }
-}
-
-/// <summary>
-/// Small dependency-free MJPEG AVI writer used for local camera recordings. The recording
-/// continues until the user stops it; there is no 10-second limit.
-/// </summary>
-public sealed class MjpegAviWriter : IDisposable
-{
-    private readonly FileStream _stream;
-    private readonly BinaryWriter _writer;
-    private readonly List<(long Offset, int Size)> _index = new();
-    private long _riffSizePos;
-    private long _moviSizePos;
-    private long _moviStart;
-    private long _totalFramesPos;
-    private long _streamLengthPos;
-    private int _frames;
-    private readonly int _width;
-    private readonly int _height;
-    private readonly int _fps;
-    private bool _finished;
-
-    public MjpegAviWriter(string path, byte[] firstJpeg, int fps = 2)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        _stream = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.Read);
-        _writer = new BinaryWriter(_stream);
-        _fps = Math.Clamp(fps, 1, 30);
-        var frame = BitmapFrame.Create(new MemoryStream(firstJpeg), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-        _width = Math.Max(2, frame.PixelWidth);
-        _height = Math.Max(2, frame.PixelHeight);
-        WriteHeaders();
-        AddFrame(firstJpeg);
-    }
-
-    public void AddFrame(byte[] jpeg)
-    {
-        if (_finished || jpeg.Length == 0)
-            return;
-        var offset = _stream.Position - _moviStart;
-        _writer.Write(System.Text.Encoding.ASCII.GetBytes("00dc"));
-        _writer.Write(jpeg.Length);
-        _writer.Write(jpeg);
-        if ((jpeg.Length & 1) != 0)
-            _writer.Write((byte)0);
-        _index.Add((offset, jpeg.Length));
-        _frames++;
-    }
-
-    private void WriteHeaders()
-    {
-        _writer.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
-        _riffSizePos = _stream.Position;
-        _writer.Write(0);
-        _writer.Write(System.Text.Encoding.ASCII.GetBytes("AVI "));
-
-        _writer.Write(System.Text.Encoding.ASCII.GetBytes("LIST"));
-        var hdrlSizePos = _stream.Position;
-        _writer.Write(0);
-        _writer.Write(System.Text.Encoding.ASCII.GetBytes("hdrl"));
-
-        _writer.Write(System.Text.Encoding.ASCII.GetBytes("avih"));
-        _writer.Write(56);
-        _writer.Write(1_000_000 / _fps);
-        _writer.Write(0);
-        _writer.Write(0);
-        _writer.Write(0x10);
-        _totalFramesPos = _stream.Position;
-        _writer.Write(0);
-        _writer.Write(0);
-        _writer.Write(1);
-        _writer.Write(_width * _height * 3);
-        _writer.Write(_width);
-        _writer.Write(_height);
-        for (var i = 0; i < 4; i++) _writer.Write(0);
-
-        _writer.Write(System.Text.Encoding.ASCII.GetBytes("LIST"));
-        var strlSizePos = _stream.Position;
-        _writer.Write(0);
-        _writer.Write(System.Text.Encoding.ASCII.GetBytes("strl"));
-
-        _writer.Write(System.Text.Encoding.ASCII.GetBytes("strh"));
-        _writer.Write(56);
-        _writer.Write(System.Text.Encoding.ASCII.GetBytes("vids"));
-        _writer.Write(System.Text.Encoding.ASCII.GetBytes("MJPG"));
-        _writer.Write(0);
-        _writer.Write((short)0);
-        _writer.Write((short)0);
-        _writer.Write(0);
-        _writer.Write(1);
-        _writer.Write(_fps);
-        _writer.Write(0);
-        _streamLengthPos = _stream.Position;
-        _writer.Write(0);
-        _writer.Write(_width * _height * 3);
-        _writer.Write(0xFFFFFFFF);
-        _writer.Write(0);
-        _writer.Write((short)0);
-        _writer.Write((short)0);
-        _writer.Write((short)_width);
-        _writer.Write((short)_height);
-
-        _writer.Write(System.Text.Encoding.ASCII.GetBytes("strf"));
-        _writer.Write(40);
-        _writer.Write(40);
-        _writer.Write(_width);
-        _writer.Write(_height);
-        _writer.Write((short)1);
-        _writer.Write((short)24);
-        _writer.Write(System.Text.Encoding.ASCII.GetBytes("MJPG"));
-        _writer.Write(_width * _height * 3);
-        _writer.Write(0);
-        _writer.Write(0);
-        _writer.Write(0);
-        _writer.Write(0);
-        PatchSize(strlSizePos, _stream.Position - strlSizePos - 4);
-        PatchSize(hdrlSizePos, _stream.Position - hdrlSizePos - 4);
-
-        _writer.Write(System.Text.Encoding.ASCII.GetBytes("LIST"));
-        _moviSizePos = _stream.Position;
-        _writer.Write(0);
-        _writer.Write(System.Text.Encoding.ASCII.GetBytes("movi"));
-        _moviStart = _stream.Position;
-    }
-
-    private void PatchSize(long position, long value)
-    {
-        var current = _stream.Position;
-        _stream.Position = position;
-        _writer.Write((int)value);
-        _stream.Position = current;
-    }
-
-    public void Dispose()
-    {
-        if (_finished)
-        {
-            _writer.Dispose();
-            return;
-        }
-        _finished = true;
-        var moviSize = _stream.Position - _moviSizePos - 4;
-        PatchSize(_moviSizePos, moviSize);
-        _writer.Write(System.Text.Encoding.ASCII.GetBytes("idx1"));
-        _writer.Write(_index.Count * 16);
-        foreach (var (offset, size) in _index)
-        {
-            _writer.Write(System.Text.Encoding.ASCII.GetBytes("00dc"));
-            _writer.Write(0x10);
-            _writer.Write((int)offset);
-            _writer.Write(size);
-        }
-        PatchSize(_riffSizePos, _stream.Position - _riffSizePos - 4);
-        PatchSize(_totalFramesPos, _frames);
-        PatchSize(_streamLengthPos, _frames);
-        _writer.Flush();
-        _stream.Dispose();
+        public bool HasAudio { get; set; }
     }
 }

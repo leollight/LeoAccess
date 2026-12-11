@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net.Http.Json;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text.Json;
 using System.Windows.Media;
@@ -27,6 +28,26 @@ public sealed class Stage2B5ResilienceIntegrationTests
     private readonly ITestOutputHelper _output;
 
     public Stage2B5ResilienceIntegrationTests(ITestOutputHelper output) => _output = output;
+
+    [Fact]
+    [Trait("Category", "Stage2B5Resilience")]
+    public void CameraRecorder_FrameTimestampsPreserveWallClockDuration()
+    {
+        var start = DateTimeOffset.UtcNow;
+        // Twelve frames over 25 seconds is exactly the old failure case: a fixed 250 ms duration
+        // used to produce a 3-second video.
+        var timestamps = Enumerable.Range(0, 12)
+            .Select(i => start.AddSeconds(i * 25.0 / 12.0))
+            .ToList();
+        var endedAt = start.AddSeconds(25);
+
+        var durations = LocalVideoRecorder.ComputeFrameDurations(timestamps, endedAt);
+        var total = durations.Aggregate(TimeSpan.Zero, (sum, d) => sum + d);
+
+        Assert.Equal(12, durations.Count);
+        Assert.All(durations, d => Assert.True(d > TimeSpan.Zero));
+        Assert.InRange(total.TotalSeconds, 24.9, 25.1);
+    }
 
     [Fact]
     [Trait("Category", "Stage2B5Resilience")]
@@ -105,6 +126,106 @@ public sealed class Stage2B5ResilienceIntegrationTests
         static DecodedBgr24Frame CreateFrame(Guid sessionId, long sequence) =>
             new(sessionId, sequence, 4, 4, 12, new byte[48], sequence * 100, sequence * 100);
     }
+
+    [Fact]
+    [Trait("Category", "Stage2B5Resilience")]
+    public async Task InjectedInputMonitor_FlagsSyntheticMouseInputForLoopbackTesting()
+    {
+        Assert.True(InjectedInputMonitor.HasInjectedMouseFlag(0x00000001));
+        Assert.False(InjectedInputMonitor.HasInjectedMouseFlag(0x00000000));
+        Assert.True(InjectedInputMonitor.HasInjectedKeyboardFlag(0x00000010));
+        Assert.False(InjectedInputMonitor.HasInjectedKeyboardFlag(0x00000001));
+
+        InjectedInputMonitor? monitor = null;
+        Dispatcher? dispatcher = null;
+        using var ready = new ManualResetEventSlim(false);
+        var thread = new Thread(() =>
+        {
+            dispatcher = Dispatcher.CurrentDispatcher;
+            monitor = new InjectedInputMonitor();
+            ready.Set();
+            Dispatcher.Run();
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+        thread.Start();
+
+        Assert.True(ready.Wait(TimeSpan.FromSeconds(5)), "Hook thread did not start.");
+        Assert.NotNull(monitor);
+        var activeMonitor = monitor!;
+        var activeDispatcher = dispatcher!;
+
+        GetCursorPos(out var original);
+
+        try
+        {
+            Assert.True(activeMonitor.MouseHookInstalled, "WH_MOUSE_LL hook failed to install.");
+
+            var inputs = new[]
+            {
+                new MOUSE_INPUT
+                {
+                    type = 0,
+                    mi = new MOUSEINPUT { dx = 2, dy = 0, dwFlags = 0x0001 }
+                }
+            };
+            Assert.Equal(1u, SendInput(1, inputs, Marshal.SizeOf<MOUSE_INPUT>()));
+
+            var detected = false;
+            for (var i = 0; i < 100; i++)
+            {
+                if (activeMonitor.IsInjectedMouse())
+                {
+                    detected = true;
+                    break;
+                }
+                await Task.Delay(10);
+            }
+
+            Assert.True(detected, "Synthetic mouse input was not flagged as injected.");
+        }
+        finally
+        {
+            SetCursorPos(original.X, original.Y);
+            activeMonitor.Dispose();
+            activeDispatcher.InvokeShutdown();
+            thread.Join(TimeSpan.FromSeconds(2));
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MOUSEINPUT
+    {
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MOUSE_INPUT
+    {
+        public uint type;
+        public MOUSEINPUT mi;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern uint SendInput(uint nInputs, MOUSE_INPUT[] pInputs, int cbSize);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out POINT point);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetCursorPos(int x, int y);
 
     [Fact]
     [Trait("Category", "Stage2B5Resilience")]

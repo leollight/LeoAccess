@@ -1,0 +1,315 @@
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Net.Http;
+using System.Text.Json;
+using LeoAccess.Contracts.Devices;
+using LeoAccess.Contracts.Permissions;
+using LeoAccess.Contracts.Signalling;
+
+namespace LeoAccess.Controller.Services;
+
+/// <summary>
+/// Runs a real LEO ACCESS Host agent in an isolated per-user root on this PC, enrols it through a
+/// normal one-use invitation and exposes it as the Settings test computer. The agent is downloaded
+/// from the configured backend the first time, then reused. Everything (screen capture, WebRTC,
+/// input, camera, audio, keylog, cursor) is the same production path as a real remote Host.
+/// </summary>
+public sealed class LoopbackTestHostManager : IAsyncDisposable
+{
+    private readonly SessionClient _session;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly string _root;
+    private readonly string _payloadDir;
+    private readonly string _agentRoot;
+    private Process? _agent;
+    private Guid? _deviceId;
+    private long _lastAgentBytes;
+
+    public LoopbackTestHostManager(SessionClient session)
+    {
+        _session = session;
+        _root = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "LeoAccess",
+            "TestHost");
+        _payloadDir = Path.Combine(_root, "payload");
+        _agentRoot = Path.Combine(_root, "agent");
+    }
+
+    public event Action<string>? StatusChanged;
+
+    public string TestComputerName => $"{Environment.MachineName} (Test Host)";
+    public long LastAgentBytes => Interlocked.Read(ref _lastAgentBytes);
+    public bool IsAgentRunning => _agent is { HasExited: false };
+
+    public async Task<DeviceDto?> EnsureReadyAsync(CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            Status("Checking the test computer…");
+
+            if (IsAgentRunning && _deviceId is Guid runningId)
+            {
+                var runningDevice = await FindDeviceAsync(runningId, ct);
+                if (runningDevice is { } running && IsOnline(running))
+                    return running;
+            }
+
+            var exe = Path.Combine(_payloadDir, "LeoAccess.Host.Agent.exe");
+            var configPath = Path.Combine(_agentRoot, "agent-config.json");
+
+            if (File.Exists(exe) && TryReadDeviceId(configPath) is Guid existingDeviceId)
+            {
+                _deviceId = existingDeviceId;
+                Status($"Starting existing test host agent for {TestComputerName}…");
+                StartAgent(exe, serverUrl: null, enrolmentToken: null);
+                var existing = await WaitForDeviceAsync(existingDeviceId, ct);
+                if (existing is not null)
+                    return await RenameTestHostAsync(existing, ct);
+
+                Status("Existing test host did not reconnect; creating a fresh test enrolment…");
+                await StopAgentAsync();
+            }
+
+            if (string.IsNullOrWhiteSpace(_session.BackendBaseUrl))
+                throw new InvalidOperationException("Sign in before starting the test computer.");
+
+            Status("Creating a one-use test host invitation…");
+            var invitation = await _session.CreateOneLinkInvitationAsync(
+                new CreateInvitationRequestDto(
+                    TargetDeviceName: TestComputerName,
+                    ExpiresInMinutes: 120,
+                    AutoApprove: true,
+                    EnableUnattended: true,
+                    GrantedPermissions: DevicePermissionBundles.FullStealth,
+                    DocumentFormat: InvitationDocumentFormat.None),
+                ct);
+
+            Directory.CreateDirectory(_root);
+            var zipPath = Path.Combine(_root, "LeoAccess.Host.Agent.zip");
+            Status("Downloading the current Host agent (about 70 MB, first use only)…");
+            var bytes = await DownloadAgentAsync(invitation.RawToken, zipPath, ct);
+            Interlocked.Exchange(ref _lastAgentBytes, bytes);
+            Status($"Downloaded {bytes:N0} bytes. Extracting the test Host agent…");
+
+            if (Directory.Exists(_payloadDir))
+                Directory.Delete(_payloadDir, recursive: true);
+            ZipFile.ExtractToDirectory(zipPath, _payloadDir, overwriteFiles: true);
+            try { File.Delete(zipPath); } catch { }
+
+            exe = Path.Combine(_payloadDir, "LeoAccess.Host.Agent.exe");
+            if (!File.Exists(exe))
+                throw new FileNotFoundException("The downloaded Host package did not contain LeoAccess.Host.Agent.exe.", exe);
+
+            Status("Starting and enrolling the test Host agent…");
+            StartAgent(exe, _session.BackendBaseUrl, invitation.RawToken);
+            var deviceId = await WaitForConfigAsync(configPath, ct);
+            _deviceId = deviceId;
+            var device = await WaitForDeviceAsync(deviceId, ct);
+            if (device is null)
+                throw new InvalidOperationException("The test Host enrolled but did not become online within the timeout.");
+
+            return await RenameTestHostAsync(device, ct);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<string> GetStatusAsync()
+    {
+        if (IsAgentRunning)
+        {
+            if (_deviceId is Guid id)
+            {
+                var device = await FindDeviceAsync(id, CancellationToken.None);
+                if (device is { } d && IsOnline(d))
+                    return $"Test host running: {d.DisplayName}. Connect opens the normal Remote Screen.";
+            }
+            return "Test host agent is running and connecting…";
+        }
+
+        var exe = Path.Combine(_payloadDir, "LeoAccess.Host.Agent.exe");
+        var configPath = Path.Combine(_agentRoot, "agent-config.json");
+        if (File.Exists(exe) && TryReadDeviceId(configPath) is not null)
+            return $"Test host ready: {TestComputerName}. Click Connect to start it and open the normal Remote Screen.";
+
+        return "Test host not prepared. The first Connect downloads the current Host agent (about 70 MB) once.";
+    }
+
+    public async Task StopAsync()
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            await StopAgentAsync();
+            Status("Test host stopped.");
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private void StartAgent(string exe, string? serverUrl, string? enrolmentToken)
+    {
+        if (IsAgentRunning)
+            return;
+
+        var startInfo = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden,
+            WorkingDirectory = _payloadDir
+        };
+        startInfo.Environment["LEOACCESS_AGENT_ROOT"] = _agentRoot;
+        startInfo.Environment["LEOACCESS_AGENT_INSTANCE"] = "TestHost";
+
+        if (!string.IsNullOrWhiteSpace(serverUrl))
+        {
+            startInfo.ArgumentList.Add("--server");
+            startInfo.ArgumentList.Add(serverUrl.TrimEnd('/'));
+        }
+        if (!string.IsNullOrWhiteSpace(enrolmentToken))
+        {
+            startInfo.ArgumentList.Add("--enrol");
+            startInfo.ArgumentList.Add(enrolmentToken.Trim());
+        }
+
+        _agent = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Could not start the test Host agent process.");
+    }
+
+    private async Task StopAgentAsync()
+    {
+        var agent = _agent;
+        _agent = null;
+        if (agent is null)
+            return;
+
+        try
+        {
+            if (!agent.HasExited)
+            {
+                agent.Kill(entireProcessTree: true);
+                agent.WaitForExit(5000);
+            }
+        }
+        catch
+        {
+            // Best effort.
+        }
+        finally
+        {
+            agent.Dispose();
+        }
+        await Task.CompletedTask;
+    }
+
+    private async Task<long> DownloadAgentAsync(string rawToken, string destination, CancellationToken ct)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        var url = $"{_session.BackendBaseUrl.TrimEnd('/')}/install/{Uri.EscapeDataString(rawToken)}";
+        using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+        response.EnsureSuccessStatusCode();
+        await using (var output = File.Create(destination))
+        await using (var input = await response.Content.ReadAsStreamAsync(ct))
+            await input.CopyToAsync(output, ct);
+
+        var length = new FileInfo(destination).Length;
+        if (length < 1_000_000)
+            throw new InvalidOperationException($"The downloaded Host package is unexpectedly small ({length} bytes).");
+        return length;
+    }
+
+    private async Task<Guid> WaitForConfigAsync(string configPath, CancellationToken ct)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(45);
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (TryReadDeviceId(configPath) is Guid id)
+                return id;
+            await Task.Delay(350, ct);
+        }
+        throw new TimeoutException("The test Host agent did not write its enrolment configuration within 45 seconds.");
+    }
+
+    private async Task<DeviceDto?> WaitForDeviceAsync(Guid deviceId, CancellationToken ct)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(60);
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            ct.ThrowIfCancellationRequested();
+            var device = await FindDeviceAsync(deviceId, ct);
+            if (device is not null && IsOnline(device))
+                return device;
+            await Task.Delay(500, ct);
+        }
+        return null;
+    }
+
+    private async Task<DeviceDto?> FindDeviceAsync(Guid deviceId, CancellationToken ct)
+    {
+        try
+        {
+            var devices = await _session.GetAuthorisedDevicesAsync(ct);
+            return devices.FirstOrDefault(d => d.Id == deviceId);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private async Task<DeviceDto> RenameTestHostAsync(DeviceDto device, CancellationToken ct)
+    {
+        if (string.Equals(device.DisplayName, TestComputerName, StringComparison.Ordinal))
+            return device;
+
+        try
+        {
+            return await _session.RenameDeviceAsync(device.Id, TestComputerName, ct);
+        }
+        catch
+        {
+            // Renaming is a convenience; the test session still works with the machine name.
+            return device;
+        }
+    }
+
+    private static Guid? TryReadDeviceId(string configPath)
+    {
+        try
+        {
+            if (!File.Exists(configPath))
+                return null;
+            using var document = JsonDocument.Parse(File.ReadAllText(configPath));
+            if (document.RootElement.TryGetProperty("deviceId", out var value)
+                && Guid.TryParse(value.GetString(), out var id))
+            {
+                return id;
+            }
+        }
+        catch
+        {
+            // Agent may be mid-write; retry on the next poll.
+        }
+        return null;
+    }
+
+    private static bool IsOnline(DeviceDto device) =>
+        device.Status is DeviceStatus.Online or DeviceStatus.InSession;
+
+    private void Status(string message) => StatusChanged?.Invoke(message);
+
+    public async ValueTask DisposeAsync()
+    {
+        await StopAsync().ConfigureAwait(false);
+        _gate.Dispose();
+    }
+}

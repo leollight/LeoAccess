@@ -94,6 +94,9 @@ public sealed class SessionClient : IAsyncDisposable
     private CancellationTokenSource? _webRtcSignalWorkerCts;
     private CancellationTokenSource? _activeSessionRecoveryCts;
     private WebRtcControllerMediaSession? _activeWebRtcSession;
+    private int _connectedReported;
+    private int _connectedReportInFlight;
+    private long _lastConnectedReportTicks;
     private HubConnection? _hubConnection;
     private LoginResponseDto? _auth;
     private string _backendBaseUrl = string.Empty;
@@ -2521,6 +2524,7 @@ public sealed class SessionClient : IAsyncDisposable
 
         await EnsureControlHubConnectedAsync(ct);
         await StopWebRtcMediaSessionAsync();
+        ResetConnectedReporting();
 
         var iceConfig = await GetSessionIceConfigAsync(sessionId, ct);
         var serverPolicy = string.Equals(iceConfig.IceTransportPolicy, "relay", StringComparison.OrdinalIgnoreCase)
@@ -2712,7 +2716,113 @@ public sealed class SessionClient : IAsyncDisposable
     public void NotifyWebRtcFrameRendered(Guid sessionId, long frameSequence, int width, int height)
     {
         if (_activeWebRtcSession is { IsDisposed: false } session && session.SessionId == sessionId)
+        {
             session.NotifyFrameRendered(sessionId, frameSequence, width, height);
+            _ = TryReportMediaConnectedAsync(sessionId);
+        }
+    }
+
+    private void ResetConnectedReporting()
+    {
+        Interlocked.Exchange(ref _connectedReported, 0);
+        Interlocked.Exchange(ref _connectedReportInFlight, 0);
+        Interlocked.Exchange(ref _lastConnectedReportTicks, 0);
+    }
+
+    /// <summary>
+    /// Moves the backend session from Authorised/RelayConnecting to Connected once the Controller has
+    /// actually decoded and rendered a WebRTC frame. Without this the backend's stale-session cleanup
+    /// keeps seeing a pre-media session and terminates live sessions after the signalling timeout
+    /// (default five minutes) even though video is flowing.
+    /// </summary>
+    private async Task TryReportMediaConnectedAsync(Guid sessionId)
+    {
+        if (Volatile.Read(ref _connectedReported) != 0)
+            return;
+        if (Environment.TickCount64 - Interlocked.Read(ref _lastConnectedReportTicks) < 2000)
+            return;
+
+        var snapshot = ActiveWebRtcSession?.GetDiagnosticsSnapshot();
+        if (snapshot is null
+            || snapshot.SessionId != sessionId
+            || !snapshot.EndToEndMediaVerified
+            || string.IsNullOrWhiteSpace(snapshot.SelectedLocalCandidateType)
+            || string.IsNullOrWhiteSpace(snapshot.SelectedRemoteCandidateType))
+        {
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _connectedReportInFlight, 1, 0) != 0)
+            return;
+
+        Interlocked.Exchange(ref _lastConnectedReportTicks, Environment.TickCount64);
+        try
+        {
+            EnsureAuthenticated();
+            var pair = new SelectedCandidatePairDto(
+                sessionId,
+                snapshot.SelectedLocalCandidateType!,
+                snapshot.SelectedRemoteCandidateType!,
+                string.IsNullOrWhiteSpace(snapshot.SelectedTransportProtocol) ? "udp" : snapshot.SelectedTransportProtocol!,
+                snapshot.SelectedRelayServerAddress ?? string.Empty,
+                "succeeded");
+
+            // The backend state machine requires Authorised -> RelayConnecting -> Connected.
+            // Send the intermediate state first; a conflict means it has already advanced.
+            using (var relayReq = CreateTransitionRequest(
+                       sessionId,
+                       new TransitionSessionRequestDto(
+                           SessionState.RelayConnecting,
+                           null,
+                           "WebRTC negotiation started")))
+            using (await _httpClient.SendAsync(relayReq).ConfigureAwait(false))
+            {
+                // Best-effort: the Connected transition below reports the authoritative result.
+            }
+
+            using var req = CreateTransitionRequest(
+                sessionId,
+                new TransitionSessionRequestDto(
+                    SessionState.Connected,
+                    pair,
+                    "WebRTC media verified by Controller"));
+            using var res = await _httpClient.SendAsync(req).ConfigureAwait(false);
+            var body = res.IsSuccessStatusCode
+                ? string.Empty
+                : await res.Content.ReadAsStringAsync().ConfigureAwait(false);
+
+            if (res.IsSuccessStatusCode
+                || ((int)res.StatusCode == 409 && !body.Contains("Authorised -> Connected", StringComparison.Ordinal)))
+            {
+                Interlocked.Exchange(ref _connectedReported, 1);
+                if (res.IsSuccessStatusCode)
+                {
+                    var updated = await res.Content.ReadFromJsonAsync<SessionDto>(JsonOptions).ConfigureAwait(false);
+                    if (updated is not null)
+                        SessionUpdated?.Invoke(updated);
+                }
+            }
+        }
+        catch
+        {
+            // Retry on a later rendered frame (throttled to once every two seconds).
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _connectedReportInFlight, 0);
+        }
+    }
+
+    private HttpRequestMessage CreateTransitionRequest(Guid sessionId, TransitionSessionRequestDto payload)
+    {
+        var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            $"{_backendBaseUrl}/api/sessions/{sessionId}/transition")
+        {
+            Content = JsonContent.Create(payload, options: JsonOptions)
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+        return request;
     }
 
     public void RecordWebRtcPreRenderDrop(Guid sessionId)
@@ -2736,6 +2846,8 @@ public sealed class SessionClient : IAsyncDisposable
 
         if (sessionToDispose is not null)
             await sessionToDispose.DisposeAsync();
+
+        ResetConnectedReporting();
     }
 
     private void EnsureWebRtcSignalWorkerStarted()

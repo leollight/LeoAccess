@@ -15,13 +15,17 @@ public sealed record DecodedVideoFrame(
 public sealed class Vp8VideoEncoderAdapter : LeoAccess.Media.IVideoEncoder
 {
     private readonly object _sync = new();
-    private readonly VP8Codec _codec = new();
+    private VP8Codec _codec = new();
+    private readonly int _keyframeIntervalFrames;
+    private int _codecWidth;
+    private int _codecHeight;
     private byte[] _i420Scratch = Array.Empty<byte>();
     private int _currentQuantizerIndex = 36;
     private int _disposed;
 
     public Vp8VideoEncoderAdapter(int keyframeIntervalFrames = 60)
     {
+        _keyframeIntervalFrames = keyframeIntervalFrames;
         if (keyframeIntervalFrames > 0)
             _codec.KeyframeIntervalFrames = keyframeIntervalFrames;
     }
@@ -69,6 +73,7 @@ public sealed class Vp8VideoEncoderAdapter : LeoAccess.Media.IVideoEncoder
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+            EnsureCodecSize(width, height);
             ApplyQualityTuning(targetBitrateKbps);
             return _codec.EncodeVideo(width, height, i420Buffer, VideoPixelFormatsEnum.I420, VideoCodecsEnum.VP8);
         }
@@ -106,9 +111,30 @@ public sealed class Vp8VideoEncoderAdapter : LeoAccess.Media.IVideoEncoder
                 ? _i420Scratch
                 : _i420Scratch.AsSpan(0, requiredBytes).ToArray();
 
+            EnsureCodecSize(targetW, targetH);
             ApplyQualityTuning(targetBitrateKbps, quantizerIndex);
             return _codec.EncodeVideo(targetW, targetH, encodeInput, VideoPixelFormatsEnum.I420, VideoCodecsEnum.VP8);
         }
+    }
+
+    /// <summary>
+    /// Vpx.Net caches Y/U/V plane arrays and only grows them. When adaptive quality lowers the
+    /// encoding resolution the cached planes stay larger, so the frame encoder throws
+    /// "srcY size mismatch" and Host video dies until the session is restarted. Recreate the codec
+    /// whenever the target dimensions change; the new codec also starts with a keyframe.
+    /// </summary>
+    private void EnsureCodecSize(int width, int height)
+    {
+        if (_codecWidth == width && _codecHeight == height)
+            return;
+
+        _codec.Dispose();
+        _codec = new VP8Codec();
+        if (_keyframeIntervalFrames > 0)
+            _codec.KeyframeIntervalFrames = _keyframeIntervalFrames;
+
+        _codecWidth = width;
+        _codecHeight = height;
     }
 
     private void ApplyQualityTuning(int targetBitrateKbps, int? quantizerOverride = null)

@@ -32,6 +32,7 @@ using LeoAccess.Media;
 using LeoAccess.Media.Input;
 using LeoAccess.Media.WebRtc;
 using LeoAccess.Security;
+using LeoAccess.Windows;
 
 namespace LeoAccess.Controller;
 
@@ -56,6 +57,7 @@ public partial class MainWindow : Window
     private DateTime _lastRenderedFrameUtc = DateTime.MinValue;
     private bool _previewFallbackActive;
     private DateTime _videoResumeSinceUtc = DateTime.MinValue;
+    private string _lastBannerKey = string.Empty;
     private long _pendingMoveSeq;
     private double _pendingMoveX;
     private double _pendingMoveY;
@@ -64,6 +66,8 @@ public partial class MainWindow : Window
     private DevicePermission _invitePermissionCeiling = DevicePermissionBundles.FullStealth;
     private bool _hudVisible;
     private bool _remoteControlActive;
+    private bool _loopbackSession;
+    private bool _loopbackAudioPlaybackMuted;
     private byte[]? _inviteDocumentUploadBytes;
     private string? _inviteDocumentUploadName;
     private bool _remoteAudioEnabled = true;
@@ -81,7 +85,9 @@ public partial class MainWindow : Window
     private RemoteOverlayWindow? _remoteFloatingWindow;
     private RemoteOverlayWindow? _remoteFullScreenWindow;
     private CameraWindow? _activeCameraWindow;
+    private readonly LoopbackTestHostManager _testHostManager;
     private readonly LocalGalleryService _galleryService = new();
+    private readonly InjectedInputMonitor _injectedInput = new();
     private bool _isPasswordVisible;
     private bool _isAuthRegPasswordVisible;
     private bool _isAuthRegConfirmPasswordVisible;
@@ -141,6 +147,7 @@ public partial class MainWindow : Window
         IStepUpAuthPrompt? stepUpAuthPrompt)
     {
         InitializeComponent();
+        CaptureExclusion.Exclude(this);
 
         AddHandler(UIElement.PreviewMouseDownEvent, new MouseButtonEventHandler(OnGlobalPreviewMouseDownForActivationKey), true);
 
@@ -150,29 +157,50 @@ public partial class MainWindow : Window
         _confirmationService = confirmationService ?? new WpfConfirmationService();
         _stepUpPrompt = stepUpAuthPrompt ?? new WpfStepUpAuthPrompt(() => this);
         _adminVm = new ControllerAdminViewModel(_sessionClient, _clipboardService, _confirmationService, _stepUpPrompt, BeginUi);
+        _adminVm.HostBecameAvailable += name =>
+        {
+            ControllerSounds.Play(ControllerSound.ComputerAvailable);
+            ActivityStatusText.Text = $"{name} is now available.";
+        };
 
         _videoRenderer = new RemoteVideoRenderer(
             RemoteVideoImage,
             onFrameRendered: (sessionId, frameSequence, width, height) =>
             {
+                var firstRenderedFrame = !_hasRenderedWebRtcFrame;
                 _hasRenderedWebRtcFrame = true;
                 _lastWebRtcFrameUtc = DateTime.UtcNow;
                 _sessionClient.NotifyWebRtcFrameRendered(sessionId, frameSequence, width, height);
-                if (_activeSessionId == sessionId)
+                if (firstRenderedFrame && _activeSessionId == sessionId)
                 {
                     UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(
                         FriendlyConnectionState.Connected, _activeHostDisplayName));
                     UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
+                    ControllerSounds.Play(ControllerSound.HostConnected);
                 }
             },
             onFrameDropped: sessionId => _sessionClient.RecordWebRtcPreRenderDrop(sessionId));
 
+        _testHostManager = new LoopbackTestHostManager(_sessionClient);
+        _testHostManager.StatusChanged += status => BeginUi(() => SettingsTestComputerStatusText.Text = status);
+        SettingsTestComputerNameText.Text = _testHostManager.TestComputerName;
+
         InitializeUiBindings();
         WireSessionClientEvents();
-        Loaded += (_, _) => PopulateRememberedCredentials();
+        Loaded += (_, _) =>
+        {
+            _ = RefreshTestComputerStatusAsync();
+            PopulateRememberedCredentials();
+        };
         StateChanged += MainWindow_StateChanged;
 
-        Deactivated += (_, _) => _ = StopRemoteControlAsync(sendReleaseAll: true, "LEO ACCESS window deactivated");
+        Deactivated += (_, _) =>
+        {
+            // Keep remote input alive while the detached viewer is the active window.
+            if (_remoteFloatingWindow is { IsVisible: true } || _remoteFullScreenWindow is { IsVisible: true })
+                return;
+            _ = StopRemoteControlAsync(sendReleaseAll: true, "LEO ACCESS window deactivated");
+        };
         Closing += async (_, _) =>
         {
             _isClosing = true;
@@ -181,7 +209,9 @@ public partial class MainWindow : Window
             _remoteFloatingWindow?.Close();
             _remoteFullScreenWindow?.Close();
             await StopRemoteControlAsync(sendReleaseAll: true, "LEO ACCESS window closing");
+            await _testHostManager.DisposeAsync();
             _videoRenderer.Dispose();
+            _injectedInput.Dispose();
             await _sessionClient.DisposeAsync();
         };
 
@@ -311,12 +341,22 @@ public partial class MainWindow : Window
             }
         });
         _sessionClient.WebRtcDiagnosticsUpdated += snapshot => BeginUi(() => UpdateDiagnosticsHud(snapshot));
-        _sessionClient.HostCursorReceived += cursor => BeginUi(() => ApplyHostCursor(cursor));
-        _sessionClient.RemoteInputDiagnosticsReceived += diag => BeginUi(() =>
+        _sessionClient.WebRtcNegotiationStateReceived += state => BeginUi(() =>
         {
-            _lastInputDiag = diag;
-            RefreshPermissionAudioStatusBar();
+            if (state.SessionId != _activeSessionId)
+                return;
+            var lostMedia = DateTime.UtcNow - _lastWebRtcFrameUtc > TimeSpan.FromSeconds(2);
+            if (state.Phase is "Failed" or "Disconnected"
+                || (state.Phase is "Connecting" or "Reconnecting" && lostMedia))
+            {
+                // A re-established connection must trigger the connected sound and first-frame UI
+                // refresh again, and the banner must be allowed to re-render.
+                _hasRenderedWebRtcFrame = false;
+                _lastBannerKey = string.Empty;
+            }
         });
+        _sessionClient.HostCursorReceived += cursor => BeginUi(() => ApplyHostCursor(cursor));
+        _sessionClient.RemoteInputDiagnosticsReceived += diag => BeginUi(() => _lastInputDiag = diag);
 
         _sessionClient.RecoveryProgressChanged += progress => BeginUi(() =>
         {
@@ -337,6 +377,8 @@ public partial class MainWindow : Window
         _sessionClient.SessionEnded += reason => BeginUi(() =>
         {
             _remoteControlActive = false;
+            _loopbackSession = false;
+            _loopbackAudioPlaybackMuted = false;
             _activeSessionId = null;
             _hasRenderedWebRtcFrame = false;
             _lastInputDiag = null;
@@ -418,6 +460,12 @@ public partial class MainWindow : Window
         // hysteresis state or mark the current session as having produced video.
         if (_activeSessionId is not Guid activeId || frame.SessionId != activeId)
             return;
+
+        if (_loopbackSession && !_loopbackAudioPlaybackMuted)
+        {
+            _loopbackAudioPlaybackMuted = true;
+            _sessionClient.ActiveWebRtcSession?.SetAudioPlaybackEnabled(false);
+        }
 
         var nowUtc = DateTime.UtcNow;
         _lastWebRtcFrameUtc = nowUtc;
@@ -521,6 +569,8 @@ public partial class MainWindow : Window
         EmailNotificationsView.Visibility = section == AdminNavSection.EmailNotifications ? Visibility.Visible : Visibility.Collapsed;
         EmailConfigurationView.Visibility = section == AdminNavSection.EmailConfiguration ? Visibility.Visible : Visibility.Collapsed;
         SettingsView.Visibility = section == AdminNavSection.Settings ? Visibility.Visible : Visibility.Collapsed;
+        if (section == AdminNavSection.Settings)
+            _ = RefreshTestComputerStatusAsync();
         HelpView.Visibility = section == AdminNavSection.Help ? Visibility.Visible : Visibility.Collapsed;
         ProfileView.Visibility = section == AdminNavSection.Profile ? Visibility.Visible : Visibility.Collapsed;
 
@@ -1399,8 +1449,7 @@ public partial class MainWindow : Window
     {
         NavSignOutButton.IsEnabled = true;
         RefreshAllButton.IsEnabled = true;
-        ConnectUnattendedButton.IsEnabled = true;
-        ConfigStatusText.Text = $"Signed in as {AccountIdentity.DisplayEmail(_sessionClient.SignedInEmail)}";
+                ConfigStatusText.Text = $"Signed in as {AccountIdentity.DisplayEmail(_sessionClient.SignedInEmail)}";
         AuthActivationPanel.Visibility = Visibility.Collapsed;
         _adminVm.NotifyAuthChanged();
         await _adminVm.RefreshAllAsync();
@@ -1428,37 +1477,6 @@ public partial class MainWindow : Window
     {
         if (RememberMeCheckBox.IsChecked != true)
             _configStore.ClearRememberedSession();
-    }
-
-    private async Task TryAutoRestoreRememberedSessionAsync()
-    {
-        if (_sessionClient.IsSignedIn)
-            return;
-        var cfg = _configStore.Load();
-        if (!cfg.RememberMeEnabled)
-            return;
-
-        try
-        {
-            var restored = await _sessionClient.TryRestoreRememberedSessionAsync();
-            if (restored is not null)
-            {
-                BackendUrlBox.Text = _sessionClient.BackendBaseUrl;
-                EmailBox.Text = restored.Email;
-                NavSignOutButton.IsEnabled = true;
-                RefreshAllButton.IsEnabled = true;
-                ConnectUnattendedButton.IsEnabled = true;
-                ConfigStatusText.Text = $"Signed in as {AccountIdentity.DisplayEmail(_sessionClient.SignedInEmail)}";
-                _adminVm.NotifyAuthChanged();
-                await _adminVm.RefreshAllAsync();
-                SyncProfileFields();
-                SyncChromeFromViewModel();
-            }
-        }
-        catch
-        {
-            // Fall back to sign-in screen cleanly if server is unreachable or token expired.
-        }
     }
 
     private void AuthShellGrid_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -1521,8 +1539,7 @@ public partial class MainWindow : Window
             VisiblePasswordBox.Clear();
             NavSignOutButton.IsEnabled = true;
             RefreshAllButton.IsEnabled = true;
-            ConnectUnattendedButton.IsEnabled = true;
-            ConfigStatusText.Text = $"Signed in as {AccountIdentity.DisplayEmail(_sessionClient.SignedInEmail)}";
+                        ConfigStatusText.Text = $"Signed in as {AccountIdentity.DisplayEmail(_sessionClient.SignedInEmail)}";
             _adminVm.NotifyAuthChanged();
             await _adminVm.RefreshAllAsync();
             SyncProfileFields();
@@ -1828,8 +1845,7 @@ public partial class MainWindow : Window
 
             RefreshAllButton.IsEnabled = true;
 
-            ConnectUnattendedButton.IsEnabled = true;
-
+            
             _adminVm.NotifyAuthChanged();
 
             _ = _adminVm.RefreshAllAsync();
@@ -3984,8 +4000,7 @@ public partial class MainWindow : Window
         SignInButton.IsEnabled = true;
         NavSignOutButton.IsEnabled = false;
         RefreshAllButton.IsEnabled = false;
-        ConnectUnattendedButton.IsEnabled = false;
-        UpdateSessionControlButtons(isConnected: false, DevicePermission.None);
+                UpdateSessionControlButtons(isConnected: false, DevicePermission.None);
         ResetDiagnosticsHud("Signed out");
         NavigateToSection(AdminNavSection.Overview);
         SyncChromeFromViewModel();
@@ -5649,30 +5664,18 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void ConnectUnattendedButton_Click(object sender, RoutedEventArgs e)
-    {
-        var selected = DevicesList.SelectedItem as DeviceDto
-            ?? OverviewOnlineDevicesList.SelectedItem as DeviceDto
-            ?? _activeRemoteHost;
-        if (selected is null)
-        {
-            ActivityStatusText.Text = "Select an authorised online device from Devices or Overview first.";
-            return;
-        }
-
-        await StartRemoteSessionAsync(selected);
-    }
-
-    private async Task StartRemoteSessionAsync(DeviceDto selected)
+    private async Task StartRemoteSessionAsync(DeviceDto selected, bool navigateToRemoteScreen = true)
     {
         try
         {
             _activeHostDisplayName = selected.DisplayName;
             _activeRemoteHost = selected;
             ConnectionHostIpText.Text = $"Host IP: {selected.ObservedPublicIp ?? selected.ReportedPrivateIp ?? "-"}";
-            CameraPanelOverlay.Visibility = Visibility.Collapsed;
             ToggleCameraButton.Content = "Camera: Closed";
-            NavigateToSection(AdminNavSection.LeoAccess);
+            if (navigateToRemoteScreen)
+                NavigateToSection(AdminNavSection.LeoAccess);
+            _loopbackSession = IsLoopbackHost(selected);
+            _loopbackAudioPlaybackMuted = false;
             _hasRenderedWebRtcFrame = false;
             _lastWebRtcFrameUtc = DateTime.MinValue;
             _lastRenderedFrameUtc = DateTime.MinValue;
@@ -5690,7 +5693,8 @@ public partial class MainWindow : Window
             var (session, detail) = await _sessionClient.ConnectToDeviceAsync(selected, unattended: selected.UnattendedAccessEnabled);
             _activeSessionId = session.Id;
             _remoteControlActive = false;
-            _remoteAudioEnabled = _sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.AudioAccess);
+            _remoteAudioEnabled = !_loopbackSession
+                && _sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.AudioAccess);
             _lastInputDiag = null;
             _lastHostCursor = null;
             HideRemoteCursor();
@@ -5700,6 +5704,26 @@ public partial class MainWindow : Window
             ActivityStatusText.Text = detail;
 
             await _sessionClient.StartWebRtcMediaSessionAsync(session.Id);
+            if (_loopbackSession)
+            {
+                // Host and Controller are on the same PC: playing the Host's system audio through the
+                // local speakers creates a feedback loop. Mute playback for the whole loopback session.
+                _remoteAudioEnabled = false;
+                _loopbackAudioPlaybackMuted = true;
+                _sessionClient.ActiveWebRtcSession?.SetAudioPlaybackEnabled(false);
+                try
+                {
+                    await _sessionClient.SetRemoteAudioEnabledAsync(session.Id, enabled: false, _remoteControlActive);
+                }
+                catch
+                {
+                    // Best-effort: local playback is already muted.
+                }
+
+                UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
+                ActivityStatusText.Text =
+                    "Loopback test mode: Controller hidden from capture; remote audio muted. Keep a test app visible beside the Controller window.";
+            }
         }
         catch (Exception ex)
         {
@@ -5711,8 +5735,31 @@ public partial class MainWindow : Window
         }
     }
 
+    private static bool IsLoopbackHost(DeviceDto device)
+    {
+        if (string.IsNullOrWhiteSpace(device.MachineHardwareId))
+            return false;
+
+        try
+        {
+            return string.Equals(
+                device.MachineHardwareId.Trim(),
+                WindowsAclSecurity.GetHashedMachineHardwareId(),
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private void UpdateFriendlyConnectionBanner(FriendlyConnectionStatus status)
     {
+        var bannerKey = $"{status.Headline}|{status.Detail}|{_hasRenderedWebRtcFrame}";
+        if (string.Equals(bannerKey, _lastBannerKey, StringComparison.Ordinal))
+            return;
+        _lastBannerKey = bannerKey;
+
         ConnectionStatusHeadlineText.Text = status.Headline;
         ConnectionStatusDetailText.Text = status.Detail;
 
@@ -5762,10 +5809,11 @@ public partial class MainWindow : Window
                 return;
             if (_remoteFloatingWindow is null || !_remoteFloatingWindow.IsVisible)
             {
-                _ = StopRemoteControlAsync(sendReleaseAll: true, "LEO ACCESS minimized");
                 _remoteFloatingWindow = new RemoteOverlayWindow(_videoRenderer, this, fullScreen: false);
                 WireRemoteOverlayInput(_remoteFloatingWindow);
                 _remoteFloatingWindow.Show();
+                UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
+                _remoteFloatingWindow.FocusContent();
             }
         }
         else if (_remoteFloatingWindow is not null)
@@ -5816,6 +5864,8 @@ public partial class MainWindow : Window
         WireRemoteOverlayInput(_remoteFullScreenWindow);
         _remoteFullScreenWindow.Show();
         _remoteFullScreenWindow.Activate();
+        UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
+        _remoteFullScreenWindow.FocusContent();
     }
 
     private void ViewportExitButton_Click(object sender, RoutedEventArgs e)
@@ -5854,6 +5904,9 @@ public partial class MainWindow : Window
         RemoteCursorTransform.X = x - 1;
         RemoteCursorTransform.Y = y - 1;
         RemoteCursorOverlay.Visibility = Visibility.Visible;
+
+        _remoteFloatingWindow?.ApplyHostCursor(cursor, _remoteVideoWidth, _remoteVideoHeight);
+        _remoteFullScreenWindow?.ApplyHostCursor(cursor, _remoteVideoWidth, _remoteVideoHeight);
     }
 
     private void RepositionHostCursor()
@@ -5866,6 +5919,8 @@ public partial class MainWindow : Window
     {
         if (RemoteCursorOverlay is not null)
             RemoteCursorOverlay.Visibility = Visibility.Collapsed;
+        _remoteFloatingWindow?.HideHostCursor();
+        _remoteFullScreenWindow?.HideHostCursor();
     }
 
     private void RemoteVideoImage_SizeChanged(object sender, SizeChangedEventArgs e) => RepositionHostCursor();
@@ -5924,7 +5979,6 @@ public partial class MainWindow : Window
         PreviewMetaText.Text = string.IsNullOrWhiteSpace(safeLastError)
             ? $"WebRTC VP8/Opus | {resText} | Rendered {snapshot.FramesRendered} frames | Path: {candDisplay}"
             : $"WebRTC Warning: {safeLastError}";
-        RefreshPermissionAudioStatusBar(snapshot.AudioStatus);
     }
 
     private void ResetDiagnosticsHud(string status)
@@ -5935,8 +5989,7 @@ public partial class MainWindow : Window
         HudFrameCountersText.Text = "Frames (Recv/Dec/Rend/Drop): 0 / 0 / 0 / 0 | Decode: Unmeasured | E2E Latency: Unmeasured";
         HudAdaptationText.Text = "Adaptive Target: Unavailable | Measured RTT: Unavailable | Loss: Unavailable | Restarts/Reconnects: 0/0";
         HudAudioControlText.Text = "Audio (Opus): Disabled (0/0) | Control: Off | Desktop Input: Unchecked";
-        RefreshPermissionAudioStatusBar(status);
-    }
+            }
 
     private async void IceRestartButton_Click(object sender, RoutedEventArgs e)
     {
@@ -6005,6 +6058,9 @@ public partial class MainWindow : Window
         }
     }
 
+    internal void ToggleRemoteControlFromOverlay() =>
+        ToggleControlButton_Click(this, new RoutedEventArgs());
+
     private async void ToggleControlButton_Click(object sender, RoutedEventArgs e)
     {
         if (_activeSessionId is not Guid sid)
@@ -6012,7 +6068,7 @@ public partial class MainWindow : Window
 
         if (_remoteControlActive)
         {
-            await StopRemoteControlAsync(sendReleaseAll: true, "Stopped by User");
+            await StopRemoteControlAsync(sendReleaseAll: true, "Stopped by User", playSound: true);
             return;
         }
 
@@ -6025,10 +6081,16 @@ public partial class MainWindow : Window
 
         _remoteControlActive = true;
         UpdateSessionControlButtons(isConnected: true, perms);
-        ViewportBorder.Focus();
+        if (_remoteFullScreenWindow is { IsVisible: true } fullScreenOverlay)
+            fullScreenOverlay.FocusContent();
+        else if (_remoteFloatingWindow is { IsVisible: true } floatingOverlay)
+            floatingOverlay.FocusContent();
+        else
+            ViewportBorder.Focus();
         try
         {
             await _sessionClient.ReportRemoteControlStateAsync(sid, controlActive: true, _remoteAudioEnabled);
+            ControllerSounds.Play(ControllerSound.InputStart);
             ActivityStatusText.Text = "Remote input ACTIVE. Press Ctrl+Alt+Pause or click Stop Input to release.";
         }
         catch (Exception ex)
@@ -6040,7 +6102,7 @@ public partial class MainWindow : Window
     }
 
     private async void StopControlNowButton_Click(object sender, RoutedEventArgs e) =>
-        await StopRemoteControlAsync(sendReleaseAll: true, "Immediate Stop Input activated");
+        await StopRemoteControlAsync(sendReleaseAll: true, "Immediate Stop Input activated", playSound: true);
 
     private void ToggleCameraButton_Click(object sender, RoutedEventArgs e)
     {
@@ -6050,142 +6112,72 @@ public partial class MainWindow : Window
             return;
         }
 
-        var camera = new CameraWindow(_adminVm, host) { Owner = this };
+        OpenCameraWindow(host);
+    }
+
+    private void OpenCameraWindow(DeviceDto host)
+    {
+        var camera = new CameraWindow(_adminVm, host, enableLiveAudio: !_loopbackSession) { Owner = this };
         _activeCameraWindow = camera;
         camera.Closed += (_, _) =>
         {
             if (ReferenceEquals(_activeCameraWindow, camera))
                 _activeCameraWindow = null;
-            CameraPanelOverlay.Visibility = Visibility.Collapsed;
             ToggleCameraButton.Content = "Camera: Closed";
         };
-        CameraPanelOverlay.Visibility = Visibility.Collapsed;
         ToggleCameraButton.Content = "Camera: Open";
         camera.Show();
     }
 
-    private void CameraPanelCloseButton_Click(object sender, RoutedEventArgs e)
+    private async void SettingsTestComputerConnectButton_Click(object sender, RoutedEventArgs e)
     {
-        CameraPanelOverlay.Visibility = Visibility.Collapsed;
-        ToggleCameraButton.Content = "Camera: Closed";
-    }
-
-    private async Task LoadLatestCameraPanelAsync()
-    {
-        if (_activeRemoteHost is not { } host)
-            return;
-
+        SettingsTestComputerConnectButton.IsEnabled = false;
+        SettingsTestComputerStatusText.Text = "Preparing the test computer. First use downloads the current Host agent once…";
         try
         {
-            var bytes = await _adminVm.GetLatestCameraSnapshotAsync(host.Id);
-            ShowCameraPanelImage(bytes);
-            CameraPanelStatusText.Text = "Latest stored photo. Take Photo for a fresh capture.";
-        }
-        catch
-        {
-            CameraPanelImage.Source = null;
-            CameraPanelStatusText.Text = "No photo stored yet. Take Photo to request a fresh capture.";
-        }
-    }
+            var device = await _testHostManager.EnsureReadyAsync();
+            if (device is null)
+            {
+                SettingsTestComputerStatusText.Text = "The test computer is not available. Check the status and try again.";
+                return;
+            }
 
-    private void ShowCameraPanelImage(byte[] bytes)
-    {
-        using var stream = new MemoryStream(bytes);
-        var image = new BitmapImage();
-        image.BeginInit();
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.StreamSource = stream;
-        image.EndInit();
-        image.Freeze();
-        CameraPanelImage.Source = image;
-    }
-
-    private async void CameraPanelPhotoButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_activeRemoteHost is not { } host)
-            return;
-        if (!IsDeviceLive(host))
-        {
-            CameraPanelStatusText.Text = "The Host must be online to capture a fresh photo.";
-            return;
-        }
-        if (!host.ConsentedPermissions.HasFlag(DevicePermission.CameraAccess))
-        {
-            CameraPanelStatusText.Text = "CameraAccess is not granted for this Host.";
-            return;
-        }
-
-        CameraPanelPhotoButton.IsEnabled = false;
-        try
-        {
-            await _adminVm.RequestCameraSnapshotAsync(host.Id);
-            var bytes = await _adminVm.GetLatestCameraSnapshotAsync(host.Id);
-            ShowCameraPanelImage(bytes);
-            CameraPanelStatusText.Text = $"Fresh photo captured ({bytes.Length / 1024} KB).";
+            SettingsTestComputerNameText.Text = _testHostManager.TestComputerName;
+            SettingsTestComputerStatusText.Text = $"Test host ready: {device.DisplayName}. Opening the normal Remote Screen…";
+            await _adminVm.RefreshDevicesOnlyAsync();
+            await StartRemoteSessionAsync(device, navigateToRemoteScreen: true);
         }
         catch (Exception ex)
         {
-            CameraPanelStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            SettingsTestComputerStatusText.Text = $"Test computer failed: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
         }
         finally
         {
-            CameraPanelPhotoButton.IsEnabled = true;
+            SettingsTestComputerConnectButton.IsEnabled = true;
         }
     }
 
-    private async void CameraPanelVideoButton_Click(object sender, RoutedEventArgs e)
+    private async void SettingsTestComputerStopButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_activeRemoteHost is not { } host)
-            return;
-        if (!IsDeviceLive(host))
-        {
-            CameraPanelStatusText.Text = "The Host must be online to record a clip.";
-            return;
-        }
-        if (!host.ConsentedPermissions.HasFlag(DevicePermission.CameraAccess))
-        {
-            CameraPanelStatusText.Text = "CameraAccess is not granted for this Host.";
-            return;
-        }
-
-        CameraPanelVideoButton.IsEnabled = false;
+        SettingsTestComputerStopButton.IsEnabled = false;
         try
         {
-            CameraPanelStatusText.Text = "Recording a 10-second clip on the Host...";
-            await _adminVm.RecordCameraClipAsync(host.Id, 10);
-            await OpenLatestCameraVideoAsync(host.Id);
-            CameraPanelStatusText.Text = "Camera clip recorded, downloaded and opened.";
-        }
-        catch (Exception ex)
-        {
-            CameraPanelStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            await _testHostManager.StopAsync();
+            SettingsTestComputerStatusText.Text = "Test host stopped. The next Connect restarts the isolated agent.";
         }
         finally
         {
-            CameraPanelVideoButton.IsEnabled = true;
+            SettingsTestComputerStopButton.IsEnabled = true;
         }
     }
 
-    private async void CameraPanelOpenVideoButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_activeRemoteHost is not { } host)
-            return;
-        try
-        {
-            await OpenLatestCameraVideoAsync(host.Id);
-        }
-        catch (Exception ex)
-        {
-            CameraPanelStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
-        }
-    }
+    private async void SettingsTestComputerRefreshButton_Click(object sender, RoutedEventArgs e) =>
+        await RefreshTestComputerStatusAsync();
 
-    private async Task OpenLatestCameraVideoAsync(Guid hostId)
+    private async Task RefreshTestComputerStatusAsync()
     {
-        var bytes = await _adminVm.GetLatestCameraVideoAsync(hostId);
-        var path = Path.Combine(Path.GetTempPath(), $"leoaccess-camera-{hostId:N}.mp4");
-        await File.WriteAllBytesAsync(path, bytes);
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+        SettingsTestComputerNameText.Text = _testHostManager.TestComputerName;
+        SettingsTestComputerStatusText.Text = await _testHostManager.GetStatusAsync();
     }
 
     private async void ToggleAudioButton_Click(object sender, RoutedEventArgs e)
@@ -6214,7 +6206,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task StopRemoteControlAsync(bool sendReleaseAll, string reason)
+    private async Task StopRemoteControlAsync(bool sendReleaseAll, string reason, bool playSound = false)
     {
         var wasActive = _remoteControlActive;
         _remoteControlActive = false;
@@ -6243,15 +6235,19 @@ public partial class MainWindow : Window
 
         if (wasActive)
         {
+            var stateReported = false;
             try
             {
                 await _sessionClient.ReportRemoteControlStateAsync(sid, controlActive: false, _remoteAudioEnabled);
+                stateReported = true;
             }
             catch
             {
                 // Ignore best-effort state report errors on teardown.
             }
             ActivityStatusText.Text = $"Remote control released ({reason}).";
+            if (playSound && stateReported)
+                ControllerSounds.Play(ControllerSound.InputStop);
         }
     }
 
@@ -6268,6 +6264,8 @@ public partial class MainWindow : Window
 
         ToggleControlButton.IsEnabled = canControl;
         ToggleControlButton.Content = _remoteControlActive ? "Stop Input" : "Start Input";
+        _remoteFloatingWindow?.SetInputState(canControl, _remoteControlActive);
+        _remoteFullScreenWindow?.SetInputState(canControl, _remoteControlActive);
         ToggleControlButton.Style = (Style)FindResource(_remoteControlActive ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
         StopControlNowButton.IsEnabled = _remoteControlActive;
         ToggleAudioButton.IsEnabled = canAudio;
@@ -6276,42 +6274,30 @@ public partial class MainWindow : Window
         ToggleCameraButton.IsEnabled = canCamera;
         if (!canCamera)
         {
-            CameraPanelOverlay.Visibility = Visibility.Collapsed;
             ToggleCameraButton.Content = "Camera: Closed";
         }
         WakeRemoteHostButton.IsEnabled = _activeRemoteHost is { } wakeHost
             && wakeHost.ConsentedPermissions.HasFlag(DevicePermission.WakeOnLan)
-            && wakeHost.Status is DeviceStatus.Offline or DeviceStatus.Sleeping or DeviceStatus.Unreachable;
+            && (wakeHost.HostState == HostState.Hibernating || wakeHost.Status == DeviceStatus.Sleeping);
         UnlockRemoteHostButton.IsEnabled = _activeRemoteHost is { } unlockHost
             && IsDeviceLive(unlockHost)
+            && unlockHost.IsInteractiveSessionLocked
             && unlockHost.ConsentedPermissions.HasFlag(DevicePermission.RemoteUnlock);
         RemoteControlWarningBanner.Visibility = _remoteControlActive ? Visibility.Visible : Visibility.Collapsed;
-
-        RefreshPermissionAudioStatusBar();
-    }
-
-    private void RefreshPermissionAudioStatusBar(string? audioStateOverride = null)
-    {
-        var perms = _sessionClient.ActiveSessionPermissions;
-        var audioText = !perms.HasFlag(DevicePermission.AudioAccess)
-            ? "Denied (No AudioAccess)"
-            : audioStateOverride ?? (_remoteAudioEnabled ? "Enabled" : "Muted");
-        var ctrlText = _remoteControlActive
-            ? "ACTIVE (Mouse/Keys forwarded)"
-            : (perms.HasFlag(DevicePermission.ControlMouse) || perms.HasFlag(DevicePermission.ControlKeyboard) ? "Ready (Stopped)" : "Denied");
-
-        PermissionAudioStateText.Text =
-            $"Permissions: {(perms == DevicePermission.None ? "None" : perms)} | Control: {ctrlText} | System Audio: {audioText}";
-    }
+            }
 
     private void ViewportBorder_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
-        if (_remoteControlActive)
-            _ = StopRemoteControlAsync(sendReleaseAll: true, "Viewport lost keyboard focus");
+        // Do not release remote input merely because focus moved to the toolbar's Start/Stop button
+        // (or to a detached viewer). The click handler owns the state transition; otherwise clicking
+        // Stop auto-stops first and the same click immediately re-starts input. Window deactivation
+        // and session teardown still release held keys/buttons.
     }
 
     private void ViewportBorder_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
+        if (_injectedInput.IsInjectedMouse())
+            return;
         if (!_remoteControlActive || _activeSessionId is not Guid sid || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
             return;
 
@@ -6322,8 +6308,13 @@ public partial class MainWindow : Window
 
         // Coalesce moves: always keep the latest pointer position and never let a slow hub round trip
         // build a backlog. At most a few sends are in flight; intermediate positions are dropped.
-        _pendingMoveX = mapped.NormalizedX;
-        _pendingMoveY = mapped.NormalizedY;
+        QueueCoalescedMove(sid, mapped.NormalizedX, mapped.NormalizedY);
+    }
+
+    private void QueueCoalescedMove(Guid sid, double normalizedX, double normalizedY)
+    {
+        _pendingMoveX = normalizedX;
+        _pendingMoveY = normalizedY;
         Interlocked.Increment(ref _pendingMoveSeq);
 
         var now = Environment.TickCount64;
@@ -6394,6 +6385,8 @@ public partial class MainWindow : Window
 
     private async void ViewportBorder_MouseDown(object sender, MouseButtonEventArgs e)
     {
+        if (_injectedInput.IsInjectedMouse())
+            return;
         if (!_remoteControlActive || _activeSessionId is not Guid sid || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
             return;
 
@@ -6417,6 +6410,8 @@ public partial class MainWindow : Window
 
     private async void ViewportBorder_MouseUp(object sender, MouseButtonEventArgs e)
     {
+        if (_injectedInput.IsInjectedMouse())
+            return;
         if (!_remoteControlActive || _activeSessionId is not Guid sid || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
             return;
 
@@ -6439,6 +6434,8 @@ public partial class MainWindow : Window
 
     private async void ViewportBorder_MouseWheel(object sender, MouseWheelEventArgs e)
     {
+        if (_injectedInput.IsInjectedMouse())
+            return;
         if (!_remoteControlActive || _activeSessionId is not Guid sid || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
             return;
 
@@ -6454,6 +6451,8 @@ public partial class MainWindow : Window
 
     private async void ViewportBorder_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        if (_injectedInput.IsInjectedKeyboard())
+            return;
         if (!_remoteControlActive || _activeSessionId is not Guid sid || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlKeyboard))
             return;
 
@@ -6483,6 +6482,8 @@ public partial class MainWindow : Window
 
     private async void ViewportBorder_PreviewKeyUp(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        if (_injectedInput.IsInjectedKeyboard())
+            return;
         if (!_remoteControlActive || _activeSessionId is not Guid sid || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlKeyboard))
             return;
 
@@ -6516,10 +6517,18 @@ public partial class MainWindow : Window
 
     private void WireRemoteOverlayInput(RemoteOverlayWindow overlay)
     {
-        overlay.PointerMoved += (point, size) => _ = SendOverlayPointerMoveAsync(point, size);
+        overlay.PointerMoved += SendOverlayPointerMove;
         overlay.MouseButtonChanged += (point, size, button, down) => _ = SendOverlayMouseButtonAsync(point, size, button, down);
         overlay.WheelChanged += delta => _ = SendOverlayWheelAsync(delta);
         overlay.KeyChanged += (key, down) => _ = SendOverlayKeyAsync(key, down);
+        overlay.ToggleInputRequested += () =>
+        {
+            ToggleRemoteControlFromOverlay();
+            overlay.FocusContent();
+        };
+
+        if (_lastHostCursor is { } hostCursor)
+            overlay.ApplyHostCursor(hostCursor, _remoteVideoWidth, _remoteVideoHeight);
     }
 
     private ViewportPointMappingResult MapOverlayPoint(Point point, Size size)
@@ -6535,26 +6544,23 @@ public partial class MainWindow : Window
             mon);
     }
 
-    private async Task SendOverlayPointerMoveAsync(Point point, Size size)
+    private void SendOverlayPointerMove(Point point, Size size)
     {
+        if (_injectedInput.IsInjectedMouse())
+            return;
         if (!_remoteControlActive || _activeSessionId is not Guid sid
             || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
             return;
         var mapped = MapOverlayPoint(point, size);
         if (!mapped.IsInsideVideoArea)
             return;
-        await DispatchInputSafeAsync(new RemoteInputEventDto(
-            sid,
-            _sessionClient.AllocateNextInputSequence(),
-            RemoteInputEventKind.MouseMoveAbsolute,
-            NormalizedX: mapped.NormalizedX,
-            NormalizedY: mapped.NormalizedY,
-            Modifiers: ReadCurrentModifiers(),
-            SentAtUtc: DateTimeOffset.UtcNow));
+        QueueCoalescedMove(sid, mapped.NormalizedX, mapped.NormalizedY);
     }
 
     private async Task SendOverlayMouseButtonAsync(Point point, Size size, MouseButton button, bool down)
     {
+        if (_injectedInput.IsInjectedMouse())
+            return;
         if (!_remoteControlActive || _activeSessionId is not Guid sid
             || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
             return;
@@ -6575,6 +6581,8 @@ public partial class MainWindow : Window
 
     private async Task SendOverlayWheelAsync(int delta)
     {
+        if (_injectedInput.IsInjectedMouse())
+            return;
         if (!_remoteControlActive || _activeSessionId is not Guid sid
             || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
             return;
@@ -6589,6 +6597,8 @@ public partial class MainWindow : Window
 
     private async Task SendOverlayKeyAsync(Key key, bool down)
     {
+        if (_injectedInput.IsInjectedKeyboard())
+            return;
         if (!_remoteControlActive || _activeSessionId is not Guid sid
             || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlKeyboard))
             return;

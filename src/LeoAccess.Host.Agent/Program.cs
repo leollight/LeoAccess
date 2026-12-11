@@ -24,7 +24,7 @@ internal static class Program
 
         using var mutex = new Mutex(
             initiallyOwned: true,
-            name: @"Local\LeoAccess.Host.Agent.SingleInstance",
+            name: BuildInstanceMutexName(),
             createdNew: out var createdNew);
 
         if (!createdNew)
@@ -53,5 +53,17 @@ internal static class Program
                 // Already released.
             }
         }
+    }
+
+    private static string BuildInstanceMutexName()
+    {
+        var instance = Environment.GetEnvironmentVariable("LEOACCESS_AGENT_INSTANCE");
+        if (string.IsNullOrWhiteSpace(instance))
+            return @"Local\LeoAccess.Host.Agent.SingleInstance";
+
+        var safe = new string(instance.Where(char.IsLetterOrDigit).ToArray());
+        return string.IsNullOrEmpty(safe)
+            ? @"Local\LeoAccess.Host.Agent.SingleInstance"
+            : $@"Local\LeoAccess.Host.Agent.SingleInstance.{safe}";
     }
 }

@@ -194,6 +194,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private readonly SessionClient _sessionClient;
 
     public SessionClient Client => _sessionClient;
+    public event Action<string>? HostBecameAvailable;
     private readonly IClipboardService _clipboard;
     private readonly IConfirmationService _confirm;
     private readonly IStepUpAuthPrompt _stepUpPrompt;
@@ -214,6 +215,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private readonly List<NetworkHistoryEntryDto> _allNetworkHistory = new();
     private readonly List<HostCreditTransactionDto> _creditTransactions = new();
     private readonly List<CreditCodeSummaryDto> _creditCodes = new();
+    private readonly Dictionary<string, bool> _availabilityWatches = new(StringComparer.OrdinalIgnoreCase);
     private int _unreadNotificationCount;
 
     private int _hostCreditBalance;
@@ -1022,6 +1024,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             LatestInvitationLink = created.InvitationUrl;
             LatestInvitationMaskedPreview = inv.MaskedPreview;
             LatestInvitationExpiresAt = inv.ExpiresAt;
+            WatchForAvailability(inv.TargetDeviceName);
 
             var maskedRecord = new EnrolmentTokenDto(
                 inv.Id,
@@ -2191,7 +2194,58 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             OnlineDevices.Add(d);
 
         OnPropertyChanged(nameof(DevicesEmptyMessage));
+        EvaluateAvailabilityWatches();
     }
+
+    private void WatchForAvailability(string? targetDeviceName)
+    {
+        var key = string.IsNullOrWhiteSpace(targetDeviceName) ? "*" : targetDeviceName.Trim();
+        lock (_collectionSync)
+        {
+            // An already-available host is not a new availability event. The watch re-arms when the
+            // matching host goes offline and later returns.
+            var alreadyOnline = _allDevices.Any(d => IsAvailabilityMatch(d, key) && IsDeviceOnline(d));
+            _availabilityWatches[key] = alreadyOnline;
+        }
+    }
+
+    private void EvaluateAvailabilityWatches()
+    {
+        if (_availabilityWatches.Count == 0)
+            return;
+
+        var notifications = new List<string>();
+        lock (_collectionSync)
+        {
+            foreach (var key in _availabilityWatches.Keys.ToList())
+            {
+                var matches = _allDevices.Where(d => IsAvailabilityMatch(d, key)).ToList();
+                if (matches.Count == 0)
+                    continue;
+
+                var online = matches.FirstOrDefault(IsDeviceOnline);
+                if (!_availabilityWatches[key] && online is not null)
+                {
+                    _availabilityWatches[key] = true;
+                    notifications.Add(online.DisplayName);
+                }
+                else if (_availabilityWatches[key] && !matches.Any(IsDeviceOnline))
+                {
+                    _availabilityWatches[key] = false;
+                }
+            }
+        }
+
+        foreach (var name in notifications)
+            HostBecameAvailable?.Invoke(name);
+    }
+
+    private static bool IsAvailabilityMatch(DeviceDto device, string key) =>
+        !device.IsRevoked && device.IsApproved &&
+        (key == "*" || device.DisplayName.Contains(key, StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsDeviceOnline(DeviceDto device) =>
+        device.Status is DeviceStatus.Online or DeviceStatus.InSession;
 
     private void ApplyInvitationFilters()
     {

@@ -3,7 +3,10 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+using LeoAccess.Contracts.Signalling;
 using LeoAccess.Controller.Rendering;
+using LeoAccess.Controller.Services;
 
 namespace LeoAccess.Controller.Dialogs;
 
@@ -24,6 +27,64 @@ public sealed class RemoteOverlayWindow : Window
     public event Action<Point, Size, MouseButton, bool>? MouseButtonChanged;
     public event Action<int>? WheelChanged;
     public event Action<Key, bool>? KeyChanged;
+    public event Action? ToggleInputRequested;
+
+    private readonly Button _inputButton;
+    private readonly Path _hostCursor;
+    private readonly TranslateTransform _hostCursorTransform;
+    private HostCursorPositionDto? _lastHostCursor;
+    private int _videoWidth = 1920;
+    private int _videoHeight = 1080;
+
+    public void SetInputState(bool available, bool active)
+    {
+        _inputButton.IsEnabled = available;
+        _inputButton.Content = active ? "Stop Input" : "Start Input";
+    }
+
+    public void FocusContent() => _image.Focus();
+
+    public void ApplyHostCursor(HostCursorPositionDto cursor, int videoWidth, int videoHeight)
+    {
+        _lastHostCursor = cursor;
+        _videoWidth = Math.Max(1, videoWidth);
+        _videoHeight = Math.Max(1, videoHeight);
+        UpdateHostCursorPosition();
+    }
+
+    public void HideHostCursor()
+    {
+        _lastHostCursor = null;
+        _hostCursor.Visibility = Visibility.Collapsed;
+    }
+
+    private void UpdateHostCursorPosition()
+    {
+        var cursor = _lastHostCursor;
+        if (cursor is null || !cursor.Visible)
+        {
+            _hostCursor.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (!RemoteCursorMapper.TryMap(
+                cursor.NormalizedX,
+                cursor.NormalizedY,
+                _videoWidth,
+                _videoHeight,
+                _image.ActualWidth,
+                _image.ActualHeight,
+                out var x,
+                out var y))
+        {
+            _hostCursor.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        _hostCursorTransform.X = x - 1;
+        _hostCursorTransform.Y = y - 1;
+        _hostCursor.Visibility = Visibility.Visible;
+    }
 
     public RemoteOverlayWindow(RemoteVideoRenderer renderer, Window owner, bool fullScreen)
     {
@@ -56,42 +117,79 @@ public sealed class RemoteOverlayWindow : Window
         RenderOptions.SetBitmapScalingMode(_image, BitmapScalingMode.Linear);
         renderer.BitmapChanged += OnBitmapChanged;
 
+        _hostCursorTransform = new TranslateTransform();
+        _hostCursor = new Path
+        {
+            Visibility = Visibility.Collapsed,
+            Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x2D, 0x2D)),
+            Stroke = Brushes.White,
+            StrokeThickness = 1.4,
+            Width = 18,
+            Height = 24,
+            Stretch = Stretch.Fill,
+            Data = Geometry.Parse("M 1,1 L 1,21 L 6,16 L 10,24 L 14,22 L 10,14 L 17,14 Z"),
+            IsHitTestVisible = false,
+            RenderTransform = _hostCursorTransform
+        };
+
+        var cursorCanvas = new Canvas { IsHitTestVisible = false };
+        cursorCanvas.Children.Add(_hostCursor);
+
         _closeButton = new Button
         {
             Content = fullScreen ? "Exit Full Screen" : "Return to LEO ACCESS",
             Padding = new Thickness(12, 5, 12, 5),
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(12),
             Opacity = 0.9
         };
         _closeButton.Click += (_, _) => Close();
 
+        _inputButton = new Button
+        {
+            Content = "Start Input",
+            Padding = new Thickness(12, 5, 12, 5),
+            Opacity = 0.9,
+            Margin = new Thickness(0, 0, 8, 0)
+        };
+        _inputButton.Click += (_, _) => ToggleInputRequested?.Invoke();
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(12)
+        };
+        actions.Children.Add(_inputButton);
+        actions.Children.Add(_closeButton);
+
         var grid = new Grid();
         grid.Children.Add(_image);
-        grid.Children.Add(_closeButton);
+        grid.Children.Add(cursorCanvas);
+        grid.Children.Add(actions);
         Content = grid;
+
+        _image.SizeChanged += (_, _) => UpdateHostCursorPosition();
 
         _image.Focusable = true;
         _image.MouseMove += (_, e) =>
         {
-            if (_closeButton.IsMouseOver) return;
+            if (_closeButton.IsMouseOver || _inputButton.IsMouseOver) return;
             PointerMoved?.Invoke(e.GetPosition(_image), new Size(_image.ActualWidth, _image.ActualHeight));
         };
         _image.MouseDown += (_, e) =>
         {
-            if (_closeButton.IsMouseOver) return;
+            if (_closeButton.IsMouseOver || _inputButton.IsMouseOver) return;
             _image.Focus();
             MouseButtonChanged?.Invoke(e.GetPosition(_image), new Size(_image.ActualWidth, _image.ActualHeight), e.ChangedButton, true);
         };
         _image.MouseUp += (_, e) =>
         {
-            if (_closeButton.IsMouseOver) return;
+            if (_closeButton.IsMouseOver || _inputButton.IsMouseOver) return;
             MouseButtonChanged?.Invoke(e.GetPosition(_image), new Size(_image.ActualWidth, _image.ActualHeight), e.ChangedButton, false);
         };
         _image.MouseWheel += (_, e) =>
         {
-            if (_closeButton.IsMouseOver) return;
+            if (_closeButton.IsMouseOver || _inputButton.IsMouseOver) return;
             WheelChanged?.Invoke(e.Delta);
         };
         PreviewKeyDown += (_, e) =>
@@ -101,6 +199,16 @@ public sealed class RemoteOverlayWindow : Window
                 Close();
                 return;
             }
+
+            if (e.Key == Key.Pause
+                && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)
+                && Keyboard.Modifiers.HasFlag(ModifierKeys.Alt))
+            {
+                e.Handled = true;
+                ToggleInputRequested?.Invoke();
+                return;
+            }
+
             KeyChanged?.Invoke(e.Key == Key.System ? e.SystemKey : e.Key, true);
         };
         PreviewKeyUp += (_, e) => KeyChanged?.Invoke(e.Key == Key.System ? e.SystemKey : e.Key, false);
@@ -123,6 +231,8 @@ public sealed class RemoteOverlayWindow : Window
                 _owner.Activate();
             }
         };
+
+        CaptureExclusion.Exclude(this);
     }
 
     private void OnBitmapChanged(BitmapSource? bitmap)

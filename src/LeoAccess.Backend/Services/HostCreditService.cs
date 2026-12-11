@@ -238,6 +238,67 @@ public sealed class HostCreditService
             ToDto(tx)));
     }
 
+    public async Task<(int StatusCode, string? Error, HostCreditTransactionDto? Result)> ReverseAdminFundingAsync(
+        Guid originalTransactionId,
+        Guid adminUserId,
+        string adminEmail,
+        CancellationToken ct = default)
+    {
+        await WalletLock.WaitAsync(ct);
+        try
+        {
+            var original = await _db.HostCreditTransactions
+                .FirstOrDefaultAsync(t => t.Id == originalTransactionId
+                    && t.TransactionType == HostCreditTransactionType.AdminIssuance, ct);
+            if (original is null)
+                return (StatusCodes.Status404NotFound, "Funding transaction was not found.", null);
+
+            var reversalKey = $"admin-reversal:{original.Id}";
+            var existingReversal = await _db.HostCreditTransactions
+                .AsNoTracking()
+                .FirstOrDefaultAsync(t => t.IdempotencyKey == reversalKey, ct);
+            if (existingReversal is not null)
+                return (StatusCodes.Status409Conflict, "This funding transaction has already been reversed.", null);
+
+            var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == original.UserId, ct);
+            if (user is null)
+                return (StatusCodes.Status404NotFound, "Recipient account was not found.", null);
+
+            var now = DateTimeOffset.UtcNow;
+            // Reversals are allowed to take the wallet negative; the original transaction remains intact.
+            user.HostCreditBalance -= original.Delta;
+            var reversal = new HostCreditTransactionEntity
+            {
+                Id = Guid.NewGuid(),
+                UserId = user.Id,
+                Delta = -original.Delta,
+                BalanceAfter = user.HostCreditBalance,
+                TransactionType = HostCreditTransactionType.AdminReversal,
+                IdempotencyKey = reversalKey,
+                Reason = $"Reversed funding transaction {original.Id}. Original amount: {original.Delta} Leon.",
+                ActorUserId = adminUserId == Guid.Empty ? null : adminUserId,
+                ActorEmail = adminEmail,
+                CreatedAt = now
+            };
+            _db.HostCreditTransactions.Add(reversal);
+            _db.AuditEvents.Add(new AuditEventEntity
+            {
+                Id = Guid.NewGuid(),
+                EventType = "HostCreditsReversed",
+                ActorUserId = adminUserId == Guid.Empty ? null : adminUserId,
+                ActorEmail = adminEmail,
+                Summary = $"Reversed {original.Delta} Leon for {user.Email} (NewBalance={user.HostCreditBalance}, OriginalTransaction={original.Id}).",
+                OccurredAt = now
+            });
+            await _db.SaveChangesAsync(ct);
+            return (StatusCodes.Status200OK, null, ToDto(reversal));
+        }
+        finally
+        {
+            WalletLock.Release();
+        }
+    }
+
     public async Task<bool> SendAccountFundedNotificationAsync(
         UserEntity user,
         int credits,

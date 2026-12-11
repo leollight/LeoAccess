@@ -869,7 +869,8 @@ public sealed class AuthController : ControllerBase
                 ActivatedAt: user.ActivatedAt ?? user.CreatedAt,
                 HostCreditBalance: user.HostCreditBalance,
                 EmailTwoFactorEnabled: user.EmailTwoFactorEnabled,
-                IsPrimaryAdministrator: true));
+                IsPrimaryAdministrator: true,
+                AccountId: user.AccountCode));
         }
         finally
         {
@@ -1567,7 +1568,8 @@ public sealed class AuthController : ControllerBase
                 Username: createdUser.Username,
                 ActivatedAt: createdUser.ActivatedAt,
                 HostCreditBalance: createdUser.HostCreditBalance,
-                EmailTwoFactorEnabled: createdUser.EmailTwoFactorEnabled));
+                EmailTwoFactorEnabled: createdUser.EmailTwoFactorEnabled,
+            AccountId: createdUser.AccountCode));
         }
 
         var (rawRefresh, refreshHash, refreshExpiresAt) = _tokenService.IssueRefreshToken();
@@ -1597,7 +1599,8 @@ public sealed class AuthController : ControllerBase
             Username: createdUser.Username,
             ActivatedAt: createdUser.ActivatedAt ?? createdUser.CreatedAt,
             HostCreditBalance: createdUser.HostCreditBalance,
-            EmailTwoFactorEnabled: createdUser.EmailTwoFactorEnabled));
+            EmailTwoFactorEnabled: createdUser.EmailTwoFactorEnabled,
+            AccountId: createdUser.AccountCode));
     }
 
     [HttpPost("mfa/enrol")]
@@ -1947,7 +1950,8 @@ public sealed class AuthController : ControllerBase
             ActivatedAt: existing.User.ActivatedAt ?? existing.User.CreatedAt,
             HostCreditBalance: existing.User.HostCreditBalance,
             EmailTwoFactorEnabled: existing.User.EmailTwoFactorEnabled,
-            IsPrimaryAdministrator: refreshIsPrimary));
+            IsPrimaryAdministrator: refreshIsPrimary,
+            AccountId: existing.User.AccountCode));
     }
 
     [HttpPost("logout")]
@@ -2310,7 +2314,8 @@ public sealed class AuthController : ControllerBase
             Username: changedPwUsername,
             ActivatedAt: user.ActivatedAt ?? user.CreatedAt,
             HostCreditBalance: user.HostCreditBalance,
-            EmailTwoFactorEnabled: user.EmailTwoFactorEnabled));
+            EmailTwoFactorEnabled: user.EmailTwoFactorEnabled,
+            AccountId: user.AccountCode));
     }
 
     [HttpPost("profile/email/request-change")]
@@ -2884,7 +2889,8 @@ public sealed class AuthController : ControllerBase
             ActivatedAt: user.ActivatedAt ?? user.CreatedAt,
             HostCreditBalance: user.HostCreditBalance,
             EmailTwoFactorEnabled: user.EmailTwoFactorEnabled,
-            IsPrimaryAdministrator: isPrimaryAdministrator));
+            IsPrimaryAdministrator: isPrimaryAdministrator,
+            AccountId: user.AccountCode));
     }
 
     private async Task<(bool Passed, ActionResult<LoginResponseDto>? FailureResponse)> EvaluateEmailTwoFactorOnLoginAsync(

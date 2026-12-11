@@ -1124,6 +1124,7 @@ public static class EntityMappers
             entity.Notes,
             entity.DocumentFormat,
             entity.DocumentFileName,
-            entity.DocumentBytes?.Length ?? 0);
+            entity.DocumentBytes?.Length ?? 0,
+            enrolledDevice?.DisplayName);
     }
 }

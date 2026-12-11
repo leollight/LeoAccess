@@ -184,6 +184,7 @@ public partial class MainWindow : Window
             ? initialConfig.LastControlMode
             : ControlMode.Shared;
         _controlMode = _preferredControlMode;
+        _privacyScreenEnabled = _controlMode == ControlMode.Exclusive && !_loopbackSession;
         _shortcutMonitor = new RemoteShortcutMonitor(
             initialConfig.ControlModeShortcut,
             initialConfig.EmergencyReleaseShortcut);
@@ -318,6 +319,10 @@ public partial class MainWindow : Window
         var currentVer = GetCurrentAppVersion();
         UpdateCurrentVersionText.Text = $"Installed version: {currentVer}";
         UpdateFeedUrlBox.Text = cfg.UpdateManifestUrl;
+        if (ControlModeShortcutBox is not null)
+            ControlModeShortcutBox.Text = cfg.ControlModeShortcut;
+        if (EmergencyReleaseShortcutBox is not null)
+            EmergencyReleaseShortcutBox.Text = cfg.EmergencyReleaseShortcut;
 
 
 
@@ -325,8 +330,9 @@ public partial class MainWindow : Window
         ToggleHudButton.Content = "Diagnostics: Off";
         _preferredControlMode = Enum.IsDefined(cfg.LastControlMode) ? cfg.LastControlMode : ControlMode.Shared;
         _controlMode = _preferredControlMode;
+        _privacyScreenEnabled = _controlMode == ControlMode.Exclusive && !_loopbackSession;
         SetControlModeSelection(_controlMode);
-        SetPrivacySelection(false);
+        SetPrivacySelection(_privacyScreenEnabled);
         UpdateSessionControlButtons(isConnected: false, DevicePermission.None);
         UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.Idle));
         HelpDiagnosticsOutputBox.Text = _adminVm.BuildRedactedDiagnosticsReport(currentVer);
@@ -334,14 +340,15 @@ public partial class MainWindow : Window
         DevicesList.ItemsSource = _adminVm.FilteredDevices;
         OverviewOnlineDevicesList.ItemsSource = _adminVm.OnlineDevices;
         OverviewPendingList.ItemsSource = _adminVm.PendingApprovalDevices;
-        InvitationsList.ItemsSource = _adminVm.FilteredInvitations;
+        InvitationsList.ItemsSource = _adminVm.SentInvitations;
+        InvitationLinksGrid.ItemsSource = _adminVm.InvitationLinks;
         PendingDevicesQueueList.ItemsSource = _adminVm.PendingApprovalDevices;
         UsersList.ItemsSource = _adminVm.FilteredUsers;
         OverviewInvitationsList.ItemsSource = _adminVm.OverviewRecentInvitations;
         SelectedUserHostsList.ItemsSource = _adminVm.SelectedAccountHosts;
         ControllerCreditHistoryList.ItemsSource = _adminVm.CreditTransactions;
         SelectedAccountCreditHistoryList.ItemsSource = _adminVm.SelectedAccountCreditHistory;
-        NotificationsList.ItemsSource = _adminVm.Notifications;
+        NotificationsList.ItemsSource = _adminVm.NotificationsView;
         AdminFundingAuditGrid.ItemsSource = _adminVm.AdminFundingAuditRows;
         AccountPermissionEditor.ClearTarget("Select an account from the Accounts list to manage global permissions.");
         HostPermissionEditor.ClearTarget("Select a Host from the Host Devices list to manage its permissions.");
@@ -854,6 +861,9 @@ public partial class MainWindow : Window
             ? "-"
             : AccountIdentity.DisplayUsername(username);
         ProfileSummaryEmailText.Text = string.IsNullOrWhiteSpace(email) ? "-" : AccountIdentity.DisplayEmail(email);
+        ProfileSummaryAccountIdText.Text = string.IsNullOrWhiteSpace(_sessionClient.SignedInAccountId)
+            ? "-"
+            : _sessionClient.SignedInAccountId;
         ProfileSummaryRoleText.Text = _sessionClient.SignedInIsPrimaryAdministrator
             ? "PRIMARY ADMINISTRATOR"
             : (string.IsNullOrWhiteSpace(role) ? "Signed Out" : $"Role: {role}");
@@ -877,6 +887,8 @@ public partial class MainWindow : Window
             AdminFundingAuditStatusText.Text = _adminVm.AdminFundingAuditRows.Count == 0
                 ? "No administrator funding operations have been recorded yet."
                 : $"{_adminVm.AdminFundingAuditRows.Count} funding operation(s) loaded from persistent transaction records.";
+            AdminFundingAuditGrid.SelectedItem = null;
+            QueryFundingButton.IsEnabled = false;
         }
         catch (Exception ex)
         {
@@ -886,6 +898,52 @@ public partial class MainWindow : Window
 
     private async void RefreshFundingAuditButton_Click(object sender, RoutedEventArgs e)
         => await LoadAdminFundingAuditAsync();
+
+    private void AdminFundingAuditGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        QueryFundingButton.IsEnabled = _adminVm.IsPrimaryAdministrator
+            && AdminFundingAuditGrid.SelectedItem is AdminFundingAuditDto { IsReversed: false };
+    }
+
+    private async void QueryFundingButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_adminVm.IsPrimaryAdministrator)
+        {
+            SetActivityStatus("Query is available to the Primary Administrator only.");
+            return;
+        }
+
+        if (AdminFundingAuditGrid.SelectedItem is not AdminFundingAuditDto funding)
+        {
+            SetActivityStatus("Select a funding transaction to query.");
+            return;
+        }
+
+        if (funding.IsReversed)
+        {
+            SetActivityStatus("This funding transaction has already been reversed.");
+            return;
+        }
+
+        if (!_confirmationService.Confirm(
+                "Query Funding Transaction",
+                $"Query and reverse {funding.Amount} Leon credited to '{funding.RecipientDisplay}'?\n\nThe amount will be deducted from the recipient balance. The balance may become negative. The original funding record remains and an auditable reversal record will be created.",
+                isDestructive: true))
+            return;
+
+        try
+        {
+            QueryFundingButton.IsEnabled = false;
+            var reversal = await _adminVm.ReverseFundingAsync(funding.Id);
+            AdminFundingAuditStatusText.Text = $"Reversal completed: {reversal.Delta} Leon for {funding.RecipientDisplay}. Original record retained.";
+            SetActivityStatus($"Funding transaction reversed for {funding.RecipientDisplay}.");
+        }
+        catch (Exception ex)
+        {
+            AdminFundingAuditStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            QueryFundingButton.IsEnabled = true;
+        }
+    }
 
     private void SyncChromeFromViewModel()
     {
@@ -933,6 +991,12 @@ public partial class MainWindow : Window
         NavUsersButton.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         NavHelpButton.Visibility = isAdmin ? Visibility.Collapsed : Visibility.Visible;
         AdminFundingAuditCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
+        QueryFundingPanel.Visibility = isAdmin && _adminVm.IsPrimaryAdministrator
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        FundingAuditDescriptionText.Text = _adminVm.IsPrimaryAdministrator
+            ? "All administrator funding transactions, including the administrator and recipient account."
+            : "Funding transactions performed by your administrator account.";
         ServerMigrationCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         if (isAdmin && _adminVm.ServerMigrationStatus is { } mig)
         {
@@ -2041,6 +2105,48 @@ public partial class MainWindow : Window
         HeaderSunIcon.Visibility = dark ? Visibility.Visible : Visibility.Collapsed;
         HeaderMoonIcon.Visibility = dark ? Visibility.Collapsed : Visibility.Visible;
         HeaderThemeToggleButton.ToolTip = dark ? "Switch to light mode" : "Switch to dark mode";
+    }
+
+    private void SaveShortcutsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!RemoteShortcutMonitor.TryValidateShortcut(ControlModeShortcutBox.Text, out var modeShortcut, out var modeError))
+        {
+            ShortcutSettingsStatusText.Foreground = (Brush)FindResource("DangerBrush");
+            ShortcutSettingsStatusText.Text = $"Control-mode shortcut: {modeError}";
+            return;
+        }
+
+        if (!RemoteShortcutMonitor.TryValidateShortcut(EmergencyReleaseShortcutBox.Text, out var emergencyShortcut, out var emergencyError))
+        {
+            ShortcutSettingsStatusText.Foreground = (Brush)FindResource("DangerBrush");
+            ShortcutSettingsStatusText.Text = $"Release shortcut: {emergencyError}";
+            return;
+        }
+
+        if (string.Equals(modeShortcut, emergencyShortcut, StringComparison.OrdinalIgnoreCase))
+        {
+            ShortcutSettingsStatusText.Foreground = (Brush)FindResource("DangerBrush");
+            ShortcutSettingsStatusText.Text = "The two shortcuts must be different.";
+            return;
+        }
+
+        try
+        {
+            var config = _configStore.Load();
+            config.ControlModeShortcut = modeShortcut;
+            config.EmergencyReleaseShortcut = emergencyShortcut;
+            _configStore.Save(config);
+            _shortcutMonitor?.UpdateShortcuts(modeShortcut, emergencyShortcut);
+            ControlModeShortcutBox.Text = modeShortcut;
+            EmergencyReleaseShortcutBox.Text = emergencyShortcut;
+            ShortcutSettingsStatusText.Foreground = (Brush)FindResource("SuccessBrush");
+            ShortcutSettingsStatusText.Text = $"Saved. Mode switch: {modeShortcut}; release: {emergencyShortcut}.";
+        }
+        catch (Exception ex)
+        {
+            ShortcutSettingsStatusText.Foreground = (Brush)FindResource("DangerBrush");
+            ShortcutSettingsStatusText.Text = $"Could not save shortcuts: {AuditSecretRedactor.Sanitize(ex.Message)}";
+        }
     }
 
     private void ThemeToggleSwitch_Changed(object sender, RoutedEventArgs e)
@@ -3705,7 +3811,6 @@ public partial class MainWindow : Window
         _refreshingGallery = true;
         try
         {
-        var selectedHost = GalleryHostFilterCombo?.SelectedItem as string;
         var authorizedHosts = _adminVm.AllDevices
             .Select(d => d.DisplayName)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -3714,30 +3819,9 @@ public partial class MainWindow : Window
                 || authorizedHosts.Contains(i.HostName)
                 || string.Equals(i.HostName, "Unknown Host", StringComparison.OrdinalIgnoreCase))
             .ToList();
-        var hostNames = allItems
-            .Select(i => i.HostName)
-            .Where(n => !string.IsNullOrWhiteSpace(n))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
-            .ToList();
 
-        if (GalleryHostFilterCombo is not null)
-        {
-            var choices = new List<string> { "All Hosts" };
-            choices.AddRange(hostNames);
-            GalleryHostFilterCombo.ItemsSource = choices;
-            GalleryHostFilterCombo.SelectedItem =
-                selectedHost is not null && choices.Contains(selectedHost, StringComparer.OrdinalIgnoreCase)
-                    ? choices.First(c => string.Equals(c, selectedHost, StringComparison.OrdinalIgnoreCase))
-                    : "All Hosts";
-        }
-
-        var hostFilter = GalleryHostFilterCombo?.SelectedItem as string;
         var search = GallerySearchBox?.Text?.Trim();
         var items = allItems
-            .Where(i => string.IsNullOrWhiteSpace(hostFilter)
-                || hostFilter == "All Hosts"
-                || string.Equals(i.HostName, hostFilter, StringComparison.OrdinalIgnoreCase))
             .Where(i => string.IsNullOrWhiteSpace(search)
                 || i.FileName.Contains(search, StringComparison.OrdinalIgnoreCase)
                 || i.HostName.Contains(search, StringComparison.OrdinalIgnoreCase)
@@ -3758,12 +3842,9 @@ public partial class MainWindow : Window
 
     private void GallerySearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshGallery();
 
-    private void GalleryHostFilterChanged(object sender, SelectionChangedEventArgs e) => RefreshGallery();
-
     private void GalleryOpenFolderButton_Click(object sender, RoutedEventArgs e)
     {
-        var host = GalleryHostFilterCombo?.SelectedItem as string;
-        var folder = _galleryService.OpenFolder(host is null or "All Hosts" ? null : host);
+        var folder = _galleryService.OpenFolder(null);
         Directory.CreateDirectory(folder);
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder) { UseShellExecute = true });
     }
@@ -3843,74 +3924,60 @@ public partial class MainWindow : Window
 
         if (showKeylogs)
         {
-            LoadKeylogHosts(preferredHost);
+            if (preferredHost is not null && KeylogsSearchBox is not null)
+                KeylogsSearchBox.Text = preferredHost.DisplayName;
             _ = LoadKeylogsAsync();
         }
         else
         {
-            if (preferredHost is not null && GalleryHostFilterCombo is not null)
-            {
-                RefreshGallery();
-                var item = GalleryHostFilterCombo.Items
-                    .OfType<string>()
-                    .FirstOrDefault(h => string.Equals(h, preferredHost.DisplayName, StringComparison.OrdinalIgnoreCase));
-                if (item is not null)
-                    GalleryHostFilterCombo.SelectedItem = item;
-            }
+            if (preferredHost is not null && GallerySearchBox is not null)
+                GallerySearchBox.Text = preferredHost.DisplayName;
             RefreshGallery();
         }
     }
 
-    private void LoadKeylogHosts(DeviceDto? preferredHost = null)
-    {
-        if (KeylogsHostCombo is null)
-            return;
-        var selectedId = preferredHost?.Id
-            ?? (KeylogsHostCombo.SelectedItem as DeviceDto)?.Id;
-        var hosts = _adminVm.AllDevices
-            .Where(d => d.IsApproved && !d.IsRevoked
-                && d.EffectivePermissions.HasFlag(DevicePermission.KeylogAccess))
-            .OrderBy(d => d.DisplayName, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        KeylogsHostCombo.ItemsSource = hosts;
-        KeylogsHostCombo.SelectedItem = selectedId is Guid id
-            ? hosts.FirstOrDefault(h => h.Id == id)
-            : hosts.FirstOrDefault();
-    }
+    private List<LoginActivityRow> _allKeylogRows = new();
 
-    private async void KeylogsHostCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        => await LoadKeylogsAsync();
+    private void KeylogsSearchBox_TextChanged(object sender, TextChangedEventArgs e) => ApplyKeylogFilter();
+
+    private void ApplyKeylogFilter()
+    {
+        var term = KeylogsSearchBox?.Text?.Trim();
+        var rows = string.IsNullOrWhiteSpace(term)
+            ? _allKeylogRows
+            : _allKeylogRows.Where(row =>
+                row.Host.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || row.Window.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || row.Username.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || row.Password.Contains(term, StringComparison.OrdinalIgnoreCase)).ToList();
+        KeylogGrid.ItemsSource = rows;
+        KeylogsStatusText.Text = rows.Count == 0
+            ? "No key-log records match the current search."
+            : $"{rows.Count} key-log record(s), newest first.";
+        DeleteLoginEventsButton.IsEnabled = false;
+        LoginActivitySelectionText.Text = "Select one or more key-log records to delete.";
+    }
 
     private async void KeylogsRefreshButton_Click(object sender, RoutedEventArgs e)
         => await LoadKeylogsAsync();
 
     private async Task LoadKeylogsAsync()
     {
-        if (KeylogsHostCombo?.SelectedItem is not DeviceDto host)
-        {
-            KeylogGrid.ItemsSource = null;
-            KeylogsStatusText.Text = "No authorised Host is available for keylogs.";
-            return;
-        }
-
-        KeylogsStatusText.Text = $"Loading login activity for {host.DisplayName}...";
+        KeylogsStatusText.Text = "Loading key-log records...";
         try
         {
-            var entries = await _sessionClient.GetKeystrokesAsync(host.Id);
-            var rows = entries
+            var entries = await _sessionClient.GetAllKeylogsAsync();
+            _allKeylogRows = entries
                 .Select(LoginActivityRow.TryCreate)
                 .Where(row => row is not null)
                 .Select(row => row!)
+                .OrderByDescending(row => row.At)
                 .ToList();
-            KeylogGrid.ItemsSource = rows;
-            KeylogsStatusText.Text = rows.Count == 0
-                ? $"No login activity records are stored for {host.DisplayName}."
-                : $"{rows.Count} login record(s) for {host.DisplayName}.";
-            DeleteLoginEventsButton.IsEnabled = false;
-            LoginActivitySelectionText.Text = "Select one or more login records to delete.";
+            ApplyKeylogFilter();
         }
         catch (Exception ex)
         {
+            _allKeylogRows = new List<LoginActivityRow>();
             KeylogGrid.ItemsSource = null;
             DeleteLoginEventsButton.IsEnabled = false;
             KeylogsStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
@@ -3923,9 +3990,9 @@ public partial class MainWindow : Window
         DeleteLoginEventsButton.IsEnabled = count > 0 && _sessionClient.IsSignedIn;
         LoginActivitySelectionText.Text = count switch
         {
-            0 => "Select one or more login records to delete.",
-            1 => "1 login record selected.",
-            _ => $"{count} login records selected."
+            0 => "Select one or more key-log records to delete.",
+            1 => "1 key-log record selected.",
+            _ => $"{count} key-log records selected."
         };
     }
 
@@ -3933,23 +4000,17 @@ public partial class MainWindow : Window
     {
         if (!_sessionClient.IsSignedIn)
         {
-            KeylogsStatusText.Text = "Sign in before deleting login activity.";
-            return;
-        }
-
-        if (KeylogsHostCombo?.SelectedItem is not DeviceDto host)
-        {
-            KeylogsStatusText.Text = "Select a Host first.";
+            KeylogsStatusText.Text = "Sign in before deleting key-log records.";
             return;
         }
 
         var selected = KeylogGrid.SelectedItems
             .OfType<LoginActivityRow>()
-            .Where(row => row.Id != Guid.Empty)
+            .Where(row => row.Id != Guid.Empty && row.HostDeviceId != Guid.Empty)
             .ToList();
         if (selected.Count == 0)
         {
-            KeylogsStatusText.Text = "Select one or more login records to delete.";
+            KeylogsStatusText.Text = "Select one or more key-log records to delete.";
             return;
         }
 
@@ -3959,8 +4020,8 @@ public partial class MainWindow : Window
 
         var confirmed = ConfirmDeleteDialog.Show(
             this,
-            "Delete Login Activity",
-            $"Permanently delete {selected.Count} selected login record(s) from LEO Access? This cannot be undone.",
+            "Delete Key-Log Records",
+            $"Permanently delete {selected.Count} selected key-log record(s) from LEO Access? This cannot be undone.",
             preview);
         if (!confirmed)
             return;
@@ -3968,8 +4029,14 @@ public partial class MainWindow : Window
         try
         {
             DeleteLoginEventsButton.IsEnabled = false;
-            var deleted = await _adminVm.DeleteLoginEventsAsync(host.Id, selected.Select(row => row.Id).ToList());
-            KeylogsStatusText.Text = $"Permanently deleted {deleted} login activity record(s).";
+            var deleted = 0;
+            foreach (var group in selected.GroupBy(row => row.HostDeviceId))
+            {
+                deleted += await _adminVm.DeleteLoginEventsAsync(
+                    group.Key,
+                    group.Select(row => row.Id).ToList());
+            }
+            KeylogsStatusText.Text = $"Permanently deleted {deleted} key-log record(s).";
             await LoadKeylogsAsync();
         }
         catch (Exception ex)
@@ -5368,73 +5435,149 @@ public partial class MainWindow : Window
         ShowInlineFeedback(InvitationLinkStatusText, $"{label} copied.", InlineFeedbackKind.Copied);
     }
 
-    private void InvitationFilterCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void InvitationLinkFilterCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_adminVm is not null && InvitationFilterCombo?.SelectedItem is ComboBoxItem item && item.Content is string text)
-            _adminVm.InvitationStatusFilter = text;
+        if (_adminVm is not null
+            && InvitationLinkFilterCombo?.SelectedItem is ComboBoxItem item
+            && item.Content is string text)
+            _adminVm.InvitationLinkFilter = text;
     }
 
-    private async void InvitationsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void OverviewInvitationsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (InvitationsList.SelectedItem is not InvitationViewItem inv)
+        if (OverviewInvitationsList.SelectedItem is InvitationViewItem inv)
+        {
+            _selectedInvitationId = inv.Id;
+            OverviewRevokeInviteButton.IsEnabled = !string.Equals(inv.Status, "Revoked", StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private void SentInvitationsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (InvitationsList.SelectedItem is InvitationViewItem inv)
+        {
+            _selectedInvitationId = inv.Id;
+            SentRevokeInviteButton.IsEnabled = !string.Equals(inv.Status, "Revoked", StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private async void InvitationLinksGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (InvitationLinksGrid.SelectedItem is not InvitationViewItem link)
             return;
 
-        _selectedInvitationId = inv.Id;
+        _selectedInvitationId = link.Id;
         GeneratedInviteLinkBox.Text = string.Empty;
-        GeneratedInviteMetaText.Text = "Loading the saved invitation link...";
         CopyDocmLinkButton.IsEnabled = false;
         CopyZoomLinkButton.IsEnabled = false;
         InviteBuildSuccessText.Visibility = Visibility.Collapsed;
         InviteBuildProgressPanel.Visibility = Visibility.Collapsed;
 
-        if (!inv.CanRevoke)
+        if (link.IsExpired || string.Equals(link.Status, "Revoked", StringComparison.OrdinalIgnoreCase))
         {
-            GeneratedInviteMetaText.Text = inv.Status switch
-            {
-                "Expired" => "This invitation has expired. Its link can no longer be used.",
-                "Consumed" => "This invitation has already been consumed. Its link can no longer be used.",
-                _ => "This invitation has been revoked. Its link can no longer be used."
-            };
-            DownloadDocmFileNameText.Text = inv.DocumentFileName ?? "Invitation.docm";
-            DownloadDocmMetaText.Text = $"Format: DOCM • Expires: {DisplayTime.Format(inv.ExpiresAt)}";
-            DownloadDocmPanel.Visibility = inv.HasDocument ? Visibility.Visible : Visibility.Collapsed;
+            GeneratedInviteMetaText.Text = "This invitation link has expired or been revoked and cannot be used for a new connection.";
+            DownloadDocmPanel.Visibility = link.HasDocument ? Visibility.Visible : Visibility.Collapsed;
+            DownloadDocmFileNameText.Text = link.DocumentFileName ?? "Invitation.docm";
+            DownloadDocmMetaText.Text = "Expired";
             return;
         }
 
         try
         {
-            var link = await _adminVm.GetInvitationLinkAsync(inv.Id);
-            GeneratedInviteLinkBox.Text = link.InvitationUrl;
-            CopyDocmLinkButton.IsEnabled = link.HasDocument;
+            var saved = await _adminVm.GetInvitationLinkAsync(link.Id);
+            GeneratedInviteLinkBox.Text = saved.InvitationUrl;
+            CopyDocmLinkButton.IsEnabled = saved.HasDocument;
             CopyZoomLinkButton.IsEnabled = true;
-            GeneratedInviteMetaText.Text = $"Invitation {inv.MaskedPreview} • expires {DisplayTime.Format(link.ExpiresAt)} • reusable until expiry • {inv.BundleSummary}";
-            DownloadDocmFileNameText.Text = inv.DocumentFileName ?? "Invitation.docm";
-            DownloadDocmMetaText.Text = $"Format: DOCM • Expires: {DisplayTime.Format(link.ExpiresAt)}";
-            DownloadDocmPanel.Visibility = link.HasDocument ? Visibility.Visible : Visibility.Collapsed;
+            GeneratedInviteMetaText.Text = $"Link {link.MaskedPreview} expires {DisplayTime.Format(saved.ExpiresAt)} - {link.BundleSummary}";
+            DownloadDocmPanel.Visibility = saved.HasDocument ? Visibility.Visible : Visibility.Collapsed;
+            DownloadDocmFileNameText.Text = link.DocumentFileName ?? "Invitation.docm";
+            DownloadDocmMetaText.Text = $"Format: DOCM - Expires: {DisplayTime.Format(saved.ExpiresAt)}";
         }
         catch (Exception ex)
         {
             GeneratedInviteMetaText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
-            DownloadDocmFileNameText.Text = "Invitation.docm";
-            DownloadDocmMetaText.Text = $"Format: DOCM • Expires: {DisplayTime.Format(inv.ExpiresAt)}";
-            DownloadDocmPanel.Visibility = inv.HasDocument ? Visibility.Visible : Visibility.Collapsed;
         }
     }
 
-    private async void InvitationRowRevokeButton_Click(object sender, RoutedEventArgs e)
+    private async void OverviewConnectInviteButton_Click(object sender, RoutedEventArgs e)
+        => await ConnectInvitationAsync(OverviewInvitationsList.SelectedItem as InvitationViewItem);
+
+    private async void SentConnectInviteButton_Click(object sender, RoutedEventArgs e)
+        => await ConnectInvitationAsync(InvitationsList.SelectedItem as InvitationViewItem);
+
+    private async Task ConnectInvitationAsync(InvitationViewItem? invitation)
     {
-        if ((sender as FrameworkElement)?.DataContext is not InvitationViewItem inv)
+        if (invitation is null)
+        {
+            SetActivityStatus("Select a computer from the invitation list first.");
             return;
+        }
+
+        if (!string.Equals(invitation.Status, "Active", StringComparison.OrdinalIgnoreCase))
+        {
+            SetActivityStatus("Connect is available only when the selected computer status is Active.");
+            return;
+        }
+
+        if (invitation.EnrolledDeviceId is not Guid deviceId)
+        {
+            SetActivityStatus("This invitation has no enrolled computer to connect to.");
+            return;
+        }
+
+        var device = _adminVm.AllDevices.FirstOrDefault(d => d.Id == deviceId);
+        if (device is null)
+        {
+            SetActivityStatus("The enrolled computer is no longer available.");
+            return;
+        }
+
+        if (_activeSessionId is not null)
+        {
+            if (_activeRemoteHost?.Id == device.Id)
+            {
+                NavigateToSection(AdminNavSection.LeoAccess);
+                return;
+            }
+
+            SetActivityStatus("Disconnect the active Host before connecting another computer.");
+            return;
+        }
+
+        NavigateToSection(AdminNavSection.LeoAccess);
+        await StartRemoteSessionAsync(device);
+    }
+
+    private async void OverviewRevokeInviteButton_Click(object sender, RoutedEventArgs e)
+        => await RevokeInvitationAsync(OverviewInvitationsList.SelectedItem as InvitationViewItem);
+
+    private async void SentRevokeInviteButton_Click(object sender, RoutedEventArgs e)
+        => await RevokeInvitationAsync(InvitationsList.SelectedItem as InvitationViewItem);
+
+    private async Task RevokeInvitationAsync(InvitationViewItem? invitation)
+    {
+        if (invitation is null)
+        {
+            SetActivityStatus("Select an invitation first.");
+            return;
+        }
+
+        if (string.Equals(invitation.Status, "Revoked", StringComparison.OrdinalIgnoreCase))
+        {
+            SetActivityStatus("This invitation has already been revoked.");
+            return;
+        }
+
         if (!_confirmationService.Confirm(
-                "Revoke Invitation",
-                $"Revoke the invitation for '{inv.TargetDeviceName}'?\n\nThe link will stop accepting new Host enrolments immediately. The invitation record and DOCM document remain available until deleted.",
+                "Revoke Host",
+                $"Permanently revoke the host '{invitation.ComputerDisplay}'?\n\nIts active connection will be terminated, and it will not be able to reconnect with this invitation or its existing authorisation.",
                 isDestructive: true))
             return;
 
         try
         {
-            await _adminVm.RevokeInvitationAsync(inv.Id);
-            SetActivityStatus($"Revoked invitation for '{inv.TargetDeviceName}'.");
+            await _adminVm.RevokeInvitationAsync(invitation.Id);
+            SetActivityStatus($"Host '{invitation.ComputerDisplay}' revoked permanently.");
         }
         catch (Exception ex)
         {
@@ -5442,27 +5585,48 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void InvitationRowDeleteButton_Click(object sender, RoutedEventArgs e)
+    private async void OverviewDeleteInviteButton_Click(object sender, RoutedEventArgs e)
+        => await DeleteInvitationAsync(OverviewInvitationsList.SelectedItem as InvitationViewItem);
+
+    private async void SentDeleteInviteButton_Click(object sender, RoutedEventArgs e)
+        => await DeleteInvitationAsync(InvitationsList.SelectedItem as InvitationViewItem);
+
+    private async Task DeleteInvitationAsync(InvitationViewItem? invitation)
     {
-        if ((sender as FrameworkElement)?.DataContext is not InvitationViewItem inv)
+        if (invitation is null)
+        {
+            SetActivityStatus("Select an invitation first.");
             return;
+        }
+
+        if (!string.Equals(invitation.Status, "Revoked", StringComparison.OrdinalIgnoreCase))
+        {
+            MessageBox.Show(
+                this,
+                "This invitation must be revoked before it can be deleted. Revoke the host first, then delete the record.",
+                "Delete Unavailable",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
         if (!_confirmationService.Confirm(
                 "Delete Invitation",
-                $"Permanently delete the invitation for '{inv.TargetDeviceName}'?\n\nThe link, DOCM document, and invitation record will be removed. This cannot be undone.",
+                $"Permanently delete the revoked invitation for '{invitation.ComputerDisplay}'? This cannot be undone.",
                 isDestructive: true))
             return;
 
         try
         {
-            await _adminVm.DeleteInvitationAsync(inv.Id);
-            if (_selectedInvitationId == inv.Id)
+            await _adminVm.DeleteInvitationAsync(invitation.Id);
+            if (_selectedInvitationId == invitation.Id)
             {
                 _selectedInvitationId = null;
                 GeneratedInviteLinkBox.Text = string.Empty;
                 GeneratedInviteMetaText.Text = string.Empty;
                 DownloadDocmPanel.Visibility = Visibility.Collapsed;
             }
-            SetActivityStatus($"Deleted invitation for '{inv.TargetDeviceName}'.");
+            SetActivityStatus($"Deleted the invitation record for '{invitation.ComputerDisplay}'.");
         }
         catch (Exception ex)
         {
@@ -5470,27 +5634,40 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OverviewRevokeInviteButton_Click(object sender, RoutedEventArgs e)
+    private async void DeleteInvitationLinkButton_Click(object sender, RoutedEventArgs e)
     {
-        if (OverviewInvitationsList.SelectedItem is not InvitationViewItem inv)
+        if (InvitationLinksGrid.SelectedItem is not InvitationViewItem link)
+        {
+            SetActivityStatus("Select an invitation link first.");
             return;
+        }
 
         if (!_confirmationService.Confirm(
-                "Revoke Invitation",
-                $"Revoke the invitation for '{inv.DocumentNameDisplay}'?\n\nThe invitation links will no longer be valid and no new Host can enrol with them.",
+                "Delete Invitation Link",
+                $"Permanently delete the invitation link '{link.LinkNameDisplay}'? Existing established connections are not affected.",
                 isDestructive: true))
             return;
 
         try
         {
-            await _adminVm.RevokeInvitationAsync(inv.Id);
-            SetActivityStatus($"Invitation '{inv.DocumentNameDisplay}' revoked. Its links are no longer valid.");
+            await _adminVm.DeleteInvitationLinkAsync(link.Id);
+            if (_selectedInvitationId == link.Id)
+            {
+                _selectedInvitationId = null;
+                GeneratedInviteLinkBox.Text = string.Empty;
+                GeneratedInviteMetaText.Text = string.Empty;
+                CopyDocmLinkButton.IsEnabled = false;
+                CopyZoomLinkButton.IsEnabled = false;
+                DownloadDocmPanel.Visibility = Visibility.Collapsed;
+            }
+            SetActivityStatus($"Deleted invitation link '{link.LinkNameDisplay}'.");
         }
         catch (Exception ex)
         {
             ShowTemporaryGlobalError(AuditSecretRedactor.Sanitize(ex.Message));
         }
     }
+
 
     private async void ApprovePendingQueueButton_Click(object sender, RoutedEventArgs e)
     {
@@ -6041,10 +6218,10 @@ public partial class MainWindow : Window
             _remoteControlActive = false;
             _inputPaused = false;
             _inputPauseReason = string.Empty;
-            _privacyScreenEnabled = false;
             _controlMode = _loopbackSession ? ControlMode.Shared : _preferredControlMode;
+            _privacyScreenEnabled = _controlMode == ControlMode.Exclusive && !_loopbackSession;
             SetControlModeSelection(_controlMode);
-            SetPrivacySelection(false);
+            SetPrivacySelection(_privacyScreenEnabled);
             _remoteAudioEnabled = !_loopbackSession
                 && _sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.AudioAccess);
             _lastInputDiag = null;
@@ -6755,7 +6932,7 @@ public partial class MainWindow : Window
         _remoteFullScreenWindow?.SetInputState(canControl, _remoteControlActive);
         _remoteFloatingWindow?.SetControlMode(_controlMode, _privacyScreenEnabled);
         _remoteFullScreenWindow?.SetControlMode(_controlMode, _privacyScreenEnabled);
-        ToggleControlButton.Style = (Style)FindResource(_remoteControlActive ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
+        ToggleControlButton.Style = (Style)FindResource(_remoteControlActive ? "WarningButtonStyle" : "SuccessButtonStyle");
         RemoteInputActivePanel.Visibility = _remoteControlActive ? Visibility.Visible : Visibility.Collapsed;
         RemoteInputActivePanel.ToolTip = _remoteControlActive
             ? _loopbackSession
@@ -6892,6 +7069,14 @@ public partial class MainWindow : Window
             SetControlModeSelection(ControlMode.Shared);
             SetActivityStatus("Exclusive Control requires a remote Host. The built-in test host shares this PC's mouse and keyboard.");
             return;
+        }
+
+        if (selected == ControlMode.Exclusive && !_loopbackSession)
+        {
+            // Choosing Exclusive Control is an explicit request to hide the Host display.
+            // Privacy remains on until the user turns this toggle off.
+            _privacyScreenEnabled = true;
+            SetPrivacySelection(true);
         }
 
         if (_remoteControlActive)
@@ -7062,6 +7247,12 @@ public partial class MainWindow : Window
         {
             SetActivityStatus("Exclusive Control requires a remote Host. The built-in test host shares this PC's mouse and keyboard.");
             return;
+        }
+
+        if (next == ControlMode.Exclusive && !_loopbackSession)
+        {
+            _privacyScreenEnabled = true;
+            SetPrivacySelection(true);
         }
 
         if (_remoteControlActive)

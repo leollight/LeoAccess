@@ -233,7 +233,8 @@ public sealed record InvitationSummaryDto(
     string? Notes = null,
     InvitationDocumentFormat DocumentFormat = InvitationDocumentFormat.None,
     string? DocumentFileName = null,
-    int DocumentSizeBytes = 0)
+    int DocumentSizeBytes = 0,
+    string? EnrolledDeviceName = null)
 {
     public bool HasDocument => DocumentFormat != InvitationDocumentFormat.None;
 

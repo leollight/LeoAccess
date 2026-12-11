@@ -22,4 +22,15 @@ public sealed class AccountIdentityFormattingTests
     {
         Assert.Equal(expected, AccountIdentity.DisplayEmail(input));
     }
+
+    [Fact]
+    public void AccountCode_IsSevenUppercaseAlphanumericCharacters()
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            var code = AccountCodePolicy.Generate();
+            Assert.Equal(7, code.Length);
+            Assert.True(AccountCodePolicy.IsValid(code));
+        }
+    }
 }

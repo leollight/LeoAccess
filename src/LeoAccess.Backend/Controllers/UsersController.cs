@@ -114,7 +114,8 @@ public sealed class UsersController : ControllerBase
             IsPrimaryAdministrator: primary is not null && IsPrimaryAdministrator(u, primary),
             LastKnownIp: u.LastKnownIp,
             PermissionCeiling: DevicePermissionGroups.Normalize((DevicePermission)u.PermissionCeiling),
-            PermissionSelection: DevicePermissionGroups.Normalize((DevicePermission)u.PermissionSelection));
+            PermissionSelection: DevicePermissionGroups.Normalize((DevicePermission)u.PermissionSelection),
+            AccountCode: u.AccountCode);
 
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<UserDto>>> ListUsers(CancellationToken cancellationToken)
@@ -139,10 +140,14 @@ public sealed class UsersController : ControllerBase
     {
         limit = Math.Clamp(limit, 1, 2000);
         var actorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? string.Empty;
+        Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value, out var callerId);
+        var primary = await GetPrimaryAdministratorAsync(cancellationToken);
+        var isPrimary = (primary.UserId is Guid primaryId && primaryId == callerId)
+            || string.Equals(actorEmail, primary.Email, StringComparison.OrdinalIgnoreCase);
 
         var query = _db.HostCreditTransactions.AsNoTracking()
             .Where(t => t.TransactionType == HostCreditTransactionType.AdminIssuance);
-        if (!string.IsNullOrWhiteSpace(actorEmail))
+        if (!isPrimary && !string.IsNullOrWhiteSpace(actorEmail))
             query = query.Where(t => t.ActorEmail == actorEmail);
 
         var rows = await query
@@ -158,10 +163,77 @@ public sealed class UsersController : ControllerBase
                     u.Email,
                     u.Username,
                     t.Delta,
-                    t.CreatedAt))
+                    t.CreatedAt,
+                    t.ActorEmail,
+                    null,
+                    false,
+                    null,
+                    null,
+                    null,
+                    null,
+                    t.Reason))
             .ToListAsync(cancellationToken);
 
-        return Ok(rows);
+        var reversalKeys = rows.Select(r => $"admin-reversal:{r.Id}").ToList();
+        var reversals = await _db.HostCreditTransactions.AsNoTracking()
+            .Where(t => t.TransactionType == HostCreditTransactionType.AdminReversal
+                && reversalKeys.Contains(t.IdempotencyKey))
+            .ToListAsync(cancellationToken);
+        var reversalByOriginal = reversals
+            .GroupBy(r => r.IdempotencyKey)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(r => r.CreatedAt).First());
+
+        var actorEmails = rows
+            .Select(r => r.ActorEmail)
+            .Concat(reversals.Select(r => r.ActorEmail))
+            .Where(e => !string.IsNullOrWhiteSpace(e))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var actorNames = actorEmails.Count == 0
+            ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            : await _db.Users.AsNoTracking()
+                .Where(u => actorEmails.Contains(u.Email))
+                .ToDictionaryAsync(u => u.Email, u => u.Username, StringComparer.OrdinalIgnoreCase, cancellationToken);
+
+        var enriched = rows.Select(row =>
+        {
+            reversalByOriginal.TryGetValue($"admin-reversal:{row.Id}", out var reversal);
+            return row with
+            {
+                ActorUsername = row.ActorEmail is null ? null : actorNames.GetValueOrDefault(row.ActorEmail),
+                IsReversed = reversal is not null,
+                ReversalTransactionId = reversal?.Id,
+                ReversedByEmail = reversal?.ActorEmail,
+                ReversedByUsername = reversal?.ActorEmail is null ? null : actorNames.GetValueOrDefault(reversal.ActorEmail),
+                ReversedAt = reversal?.CreatedAt
+            };
+        }).ToList();
+
+        return Ok(enriched);
+    }
+
+    [HttpPost("funding-history/{id:guid}/reverse")]
+    [Authorize(Policy = "AdminOnly")]
+    public async Task<ActionResult<HostCreditTransactionDto>> ReverseFunding(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var actorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? string.Empty;
+        Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value, out var adminId);
+        var primary = await GetPrimaryAdministratorAsync(cancellationToken);
+        if (!((primary.UserId is Guid primaryId && primaryId == adminId)
+            || string.Equals(actorEmail, primary.Email, StringComparison.OrdinalIgnoreCase)))
+            return Forbid();
+
+        var (statusCode, error, result) = await _creditService.ReverseAdminFundingAsync(
+            id,
+            adminId,
+            actorEmail,
+            cancellationToken);
+        if (result is null)
+            return StatusCode(statusCode, new { error });
+
+        return Ok(result);
     }
 
     [HttpPost]

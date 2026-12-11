@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Ipc;
+using LeoAccess.Contracts.Notifications;
 using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Sessions;
 using LeoAccess.Contracts.Signalling;
@@ -13,6 +14,21 @@ namespace LeoAccess.Contracts.Tests;
 
 public sealed class ContractTests
 {
+    [Fact]
+    public void NotificationDateGroups_UseRelativeDaysThenCalendarDate()
+    {
+        var now = DateTimeOffset.Now.ToOffset(TimeSpan.FromHours(1));
+        var today = new UserNotificationDto(Guid.NewGuid(), "login", "Today", "m", null, now, null);
+        var yesterday = new UserNotificationDto(Guid.NewGuid(), "login", "Yesterday", "m", null, now.AddDays(-1), null);
+        var threeDays = new UserNotificationDto(Guid.NewGuid(), "login", "Older", "m", null, now.AddDays(-3), null);
+        var older = new UserNotificationDto(Guid.NewGuid(), "login", "Calendar", "m", null, now.AddDays(-8), null);
+
+        Assert.Equal("Today", today.DateGroup);
+        Assert.Equal("Yesterday", yesterday.DateGroup);
+        Assert.Equal("3 days ago", threeDays.DateGroup);
+        Assert.Equal(now.AddDays(-8).ToString("dd/MM/yyyy"), older.DateGroup);
+    }
+
     [Fact]
     public void SessionStateTransitions_EnforceLifecycle()
     {

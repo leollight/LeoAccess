@@ -12,7 +12,8 @@ public enum HostCreditTransactionType
     CodeRedemption = 2,
     ConnectionConsumption = 3,
     ConnectionReservation = 4,
-    ConnectionReservationReleased = 5
+    ConnectionReservationReleased = 5,
+    AdminReversal = 6
 }
 
 public sealed record HostCreditTransactionDto(
@@ -49,7 +50,15 @@ public sealed record AdminFundingAuditDto(
     string Email,
     string? Username,
     int Amount,
-    DateTimeOffset CreatedAt)
+    DateTimeOffset CreatedAt,
+    string? ActorEmail = null,
+    string? ActorUsername = null,
+    bool IsReversed = false,
+    Guid? ReversalTransactionId = null,
+    string? ReversedByEmail = null,
+    string? ReversedByUsername = null,
+    DateTimeOffset? ReversedAt = null,
+    string? Reason = null)
 {
     private DateTimeOffset DisplayStamp => CreatedAt.ToOffset(TimeSpan.FromHours(1));
 
@@ -60,6 +69,14 @@ public sealed record AdminFundingAuditDto(
     public string UsernameDisplay => AccountIdentity.DisplayUsername(Username ?? Email);
 
     [JsonIgnore]
+    public string RecipientDisplay => UsernameDisplay;
+
+    [JsonIgnore]
+    public string AdminDisplay => string.IsNullOrWhiteSpace(ActorUsername ?? ActorEmail)
+        ? "SYSTEM"
+        : AccountIdentity.DisplayAccountLabel(ActorUsername ?? ActorEmail);
+
+    [JsonIgnore]
     public string AmountDisplay => $"{Amount} Leon";
 
     [JsonIgnore]
@@ -67,6 +84,13 @@ public sealed record AdminFundingAuditDto(
 
     [JsonIgnore]
     public string TimeDisplay => DisplayStamp.ToString("HH:mm:ss");
+
+    [JsonIgnore]
+    public string StatusDisplay => IsReversed
+        ? (string.IsNullOrWhiteSpace(ReversedByUsername ?? ReversedByEmail)
+            ? "Reversed"
+            : $"Reversed by {AccountIdentity.DisplayAccountLabel(ReversedByUsername ?? ReversedByEmail)}")
+        : "Completed";
 }
 
 public sealed record HostCreditWalletDto(

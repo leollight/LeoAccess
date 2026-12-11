@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Net.Http;
+using System.Windows.Data;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
@@ -62,12 +63,35 @@ public sealed record InvitationViewItem(
     string IssuedByDisplayName = "Leo Access Support",
     string UsageLimitText = "Single-use (0/1)",
     string? DocumentFileName = null,
-    bool HasDocument = false)
+    bool HasDocument = false,
+    Guid? EnrolledDeviceId = null,
+    string? EnrolledDeviceName = null,
+    DateTimeOffset? InstallationActivityAt = null,
+    string LinkType = "Other")
 {
     public string DocumentNameDisplay =>
         HasDocument && !string.IsNullOrWhiteSpace(DocumentFileName)
             ? System.IO.Path.GetFileNameWithoutExtension(DocumentFileName)
             : "No document";
+
+    public string LinkNameDisplay => !string.IsNullOrWhiteSpace(DocumentFileName)
+        ? System.IO.Path.GetFileNameWithoutExtension(DocumentFileName)
+        : (!string.IsNullOrWhiteSpace(TargetDeviceName) ? TargetDeviceName : MaskedPreview);
+
+    public string ComputerDisplay => !string.IsNullOrWhiteSpace(EnrolledDeviceName)
+        ? EnrolledDeviceName
+        : (!string.IsNullOrWhiteSpace(TargetDeviceName) ? TargetDeviceName : "Unknown computer");
+
+    public string ExpiryDisplay => ExpiresAt <= DateTimeOffset.UtcNow
+        ? "Expired"
+        : ExpiresAt.ToOffset(TimeSpan.FromHours(1)).ToString("dd/MM/yyyy HH:mm");
+
+    public bool IsExpired => ExpiresAt <= DateTimeOffset.UtcNow;
+    public bool HasResponded => InstallationActivityAt is not null;
+    public bool CanConnect => string.Equals(Status, "Active", StringComparison.OrdinalIgnoreCase)
+        && EnrolledDeviceId is not null;
+    public bool CanDelete => string.Equals(Status, "Revoked", StringComparison.OrdinalIgnoreCase);
+    public string LinkTypeDisplay => string.IsNullOrWhiteSpace(LinkType) ? "Other" : LinkType;
 
     public string IssuedByEmailDisplay => AccountIdentity.DisplayEmail(IssuedByEmail);
 }
@@ -227,6 +251,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public ObservableCollection<HostCreditTransactionDto> CreditTransactions { get; } = new();
     public ObservableCollection<AdminFundingAuditDto> AdminFundingAuditRows { get; } = new();
     public ObservableCollection<UserNotificationDto> Notifications { get; } = new();
+    public ICollectionView NotificationsView { get; }
     public ObservableCollection<CreditCodeSummaryDto> CreditCodes { get; } = new();
     public ObservableCollection<DeviceDto> SelectedAccountHosts { get; } = new();
     public ObservableCollection<HostCreditTransactionDto> SelectedAccountCreditHistory { get; } = new();
@@ -334,6 +359,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             ? (action => dispatchUi(() => { lock (_collectionSync) action(); }))
             : (action => { lock (_collectionSync) action(); });
 
+        NotificationsView = CollectionViewSource.GetDefaultView(Notifications);
+        NotificationsView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(UserNotificationDto.DateGroup)));
+
         _sessionClient.DeviceUpdated += d => _dispatchUi(() => UpsertDevice(d));
         _sessionClient.SessionUpdated += s => _dispatchUi(() => UpsertSession(s));
         _sessionClient.PermissionUpdated += p => _dispatchUi(() => UpsertPermission(p));
@@ -364,7 +392,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public ObservableCollection<DeviceDto> PendingApprovalDevices { get; } = new();
     public ObservableCollection<DeviceDto> OnlineDevices { get; } = new();
     public ObservableCollection<InvitationViewItem> FilteredInvitations { get; } = new();
+    public ObservableCollection<InvitationViewItem> SentInvitations { get; } = new();
     public ObservableCollection<InvitationViewItem> OverviewRecentInvitations { get; } = new();
+    public ObservableCollection<InvitationViewItem> InvitationLinks { get; } = new();
     public ObservableCollection<SessionViewItem> FilteredSessions { get; } = new();
     public ObservableCollection<UserDto> FilteredUsers { get; } = new();
     public ObservableCollection<UserDto> AllUsers { get; } = new();
@@ -604,8 +634,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         ? (FilteredDevices.Count == 0 ? "No devices match the active search/filter criteria." : string.Empty)
         : "Sign in to view registered devices.";
 
-    public string InvitationsEmptyMessage => FilteredInvitations.Count == 0
-        ? "No invitations found. Generate an invitation to enrol a Windows Host."
+    public string InvitationsEmptyMessage => SentInvitations.Count == 0
+        ? "No responding computers yet. A computer appears here after it starts installation or returns connection information."
         : string.Empty;
 
     public string SessionsEmptyMessage => FilteredSessions.Count == 0
@@ -718,6 +748,14 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     {
         get => _invitationStatusFilter;
         set { if (SetField(ref _invitationStatusFilter, value)) ApplyInvitationFilters(); }
+    }
+
+    private string _invitationLinkFilter = "All";
+
+    public string InvitationLinkFilter
+    {
+        get => _invitationLinkFilter;
+        set { if (SetField(ref _invitationLinkFilter, value)) ApplyInvitationFilters(); }
     }
 
     public string SessionFilter
@@ -1362,6 +1400,20 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         StatusBannerText = "Invitation permanently deleted.";
     }
 
+    public async Task DeleteInvitationLinkAsync(Guid invitationId, CancellationToken ct = default)
+    {
+        EnsureCanInviteRole();
+        await _sessionClient.DeleteInvitationLinkAsync(invitationId, ct);
+        lock (_collectionSync)
+        {
+            _allTokens.RemoveAll(t => t.Id == invitationId);
+            _allInvitationSummaries.RemoveAll(s => s.Id == invitationId);
+            ApplyInvitationFilters();
+            RaiseDashboardCountProperties();
+        }
+        StatusBannerText = "Invitation link permanently deleted.";
+    }
+
     public async Task RevokeInvitationAsync(Guid tokenId, CancellationToken ct = default)
     {
         EnsureCanInviteRole();
@@ -1628,6 +1680,25 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             foreach (var tx in detail.CreditHistory) SelectedAccountCreditHistory.Add(tx);
         });
         return detail;
+    }
+
+    public async Task<HostCreditTransactionDto> ReverseFundingAsync(Guid transactionId, CancellationToken ct = default)
+    {
+        EnsureAdminRole();
+        if (!IsPrimaryAdministrator)
+            throw new UnauthorizedAccessException("Only the Primary Administrator can query a funding transaction.");
+
+        var result = await _sessionClient.ReverseFundingAsync(transactionId, ct);
+        StatusBannerText = $"Funding transaction reversed ({result.Delta} Leon); the original record is retained.";
+        await LoadAdminFundingAuditAsync(ct);
+        var wallet = await _sessionClient.GetCreditWalletAsync(ct);
+        HostCreditBalance = wallet.Balance;
+        _dispatchUi(() =>
+        {
+            CreditTransactions.Clear();
+            foreach (var tx in wallet.Transactions) CreditTransactions.Add(tx);
+        });
+        return result;
     }
 
     public async Task LoadAdminFundingAuditAsync(CancellationToken ct = default)
@@ -2260,111 +2331,157 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
     private void ApplyInvitationFilters()
     {
-        var now = DateTimeOffset.UtcNow;
-        var summaryById = _allInvitationSummaries.ToDictionary(s => s.Id);
-        var mapped = _allTokens.Select(t =>
-        {
-            summaryById.TryGetValue(t.Id, out var summary);
-            var isRevoked = t.Revoked || summary?.RevokedAt is not null || summary?.LifecycleState == InvitationLifecycleState.Revoked;
-            var isUsed = t.Used || summary?.UsedAt is not null;
-            var isExpired = t.ExpiresAt <= now || summary?.LifecycleState == InvitationLifecycleState.Expired;
+        var summaryIds = _allInvitationSummaries.Select(s => s.Id).ToHashSet();
+        var mapped = new List<InvitationViewItem>();
+        mapped.AddRange(_allInvitationSummaries.Select(MapInvitationSummary));
+        mapped.AddRange(_allTokens
+            .Where(t => !summaryIds.Contains(t.Id))
+            .Select(MapInvitationToken));
 
-            var status = isRevoked
-                ? "Revoked"
-                : isUsed
-                    ? "Consumed"
-                    : isExpired
-                        ? "Expired"
-                        : "Active";
+        // Sent/Recent Invitations only include computers that have started installation or
+        // returned enrolment/connection information. Merely-created links live in the Links table.
+        var allInvitations = mapped
+            .OrderByDescending(i => i.InstallationActivityAt ?? i.ExpiresAt)
+            .ThenByDescending(i => i.Id)
+            .ToList();
+        var responded = allInvitations.Where(i => i.HasResponded).ToList();
 
-            var lifecycle = summary?.LifecycleState ?? (isRevoked
-                ? InvitationLifecycleState.Revoked
-                : isUsed
-                    ? InvitationLifecycleState.Consumed
-                    : isExpired
-                        ? InvitationLifecycleState.Expired
-                        : InvitationLifecycleState.Created);
-
-            var downloadCount = summary?.DownloadCount ?? 0;
-            var downloadText = downloadCount > 0
-                ? $"Downloaded ({downloadCount}x)"
-                : (summary?.OpenedAt is not null ? "Opened (not downloaded)" : "Not opened yet");
-
-            var hostStatusText = summary?.EnrolledDeviceStatus switch
-            {
-                DeviceStatus.PendingApproval => "Enrolled (awaiting approval)",
-                DeviceStatus.Online => "Online (ready)",
-                DeviceStatus.InSession => "Connected in session",
-                DeviceStatus.Sleeping => "Sleeping (lid closed / standby)",
-                DeviceStatus.Unreachable => "Unreachable / disconnected",
-                DeviceStatus.Reconnecting => "Reconnecting...",
-                DeviceStatus.Offline => summary?.LifecycleState == InvitationLifecycleState.Approved ? "Approved (offline)" : "Offline",
-                DeviceStatus.Revoked => "Revoked",
-                _ => InvitationLifecycleTransitions.FormatFriendlyState(lifecycle)
-            };
-
-            var connectionText = summary?.EnrolledDeviceStatus switch
-            {
-                DeviceStatus.Online or DeviceStatus.InSession => "Online",
-                DeviceStatus.Sleeping => "Host sleeping — waiting for wake",
-                DeviceStatus.Unreachable => "Host unreachable — waiting for network",
-                DeviceStatus.Reconnecting => "Host reconnecting...",
-                DeviceStatus.Offline when summary.LifecycleState == InvitationLifecycleState.Approved => "Approved — Waiting to come online",
-                DeviceStatus.PendingApproval => "Needs Approve click",
-                _ => isRevoked || isExpired || lifecycle == InvitationLifecycleState.Failed ? "Unavailable" : "Pending setup"
-            };
-
-            var inviterDisplay = !string.IsNullOrWhiteSpace(summary?.IssuedByDisplayName) && !summary.IssuedByDisplayName.Contains('@')
-                ? summary.IssuedByDisplayName
-                : (!string.IsNullOrWhiteSpace(_sessionClient.SignedInDisplayName) && !_sessionClient.SignedInDisplayName.Contains('@')
-                    ? _sessionClient.SignedInDisplayName
-                    : "Leo Access Support");
-
-            var usageLimitText = summary is not null
-                ? (summary.IsReusable && summary.MaxUses >= int.MaxValue - 1
-                    ? "Reusable until expiry"
-                    : summary.IsReusable
-                        ? $"Reusable ({summary.UsedCount} used)"
-                        : $"Single-use ({summary.UsedCount}/1)")
-                : "Reusable until expiry";
-
-            return new InvitationViewItem(
-                t.Id,
-                AuditSecretRedactor.MaskTokenPreview(t.Token),
-                t.IssuedByEmail,
-                string.IsNullOrWhiteSpace(t.TargetDeviceName) ? "(Any Windows PC)" : t.TargetDeviceName!,
-                FormatPermissionsShort(t.GrantedPermissions),
-                t.GrantedPermissions,
-                t.EnableUnattended,
-                t.AutoApprove,
-                t.ExpiresAt,
-                status,
-                CanRevoke: !isRevoked && !isExpired && (!isUsed || (summary?.IsReusable ?? false)),
-                lifecycle,
-                InvitationLifecycleTransitions.FormatFriendlyState(lifecycle),
-                downloadCount,
-                downloadText,
-                hostStatusText,
-                connectionText,
-                inviterDisplay,
-                usageLimitText,
-                summary?.DocumentFileName,
-                summary?.HasDocument ?? false);
-        });
-
-        if (!string.IsNullOrWhiteSpace(InvitationStatusFilter) && !string.Equals(InvitationStatusFilter, "All", StringComparison.OrdinalIgnoreCase))
-            mapped = mapped.Where(i => string.Equals(i.Status, InvitationStatusFilter, StringComparison.OrdinalIgnoreCase));
-
+        // FilteredInvitations remains the complete administration view (used by lifecycle
+        // diagnostics and compatibility); SentInvitations is the responded-only UI list.
         FilteredInvitations.Clear();
-        foreach (var item in mapped)
+        foreach (var item in allInvitations)
             FilteredInvitations.Add(item);
 
+        SentInvitations.Clear();
+        foreach (var item in responded)
+            SentInvitations.Add(item);
+
         OverviewRecentInvitations.Clear();
-        foreach (var item in mapped.Take(10))
+        foreach (var item in responded.Take(10))
             OverviewRecentInvitations.Add(item);
+
+        var now = DateTimeOffset.UtcNow;
+        var allLinks = mapped
+            .OrderByDescending(i => i.ExpiresAt)
+            .ThenByDescending(i => i.Id)
+            .ToList();
+        var links = InvitationLinkFilter switch
+        {
+            "Active" => allLinks.Where(i => i.ExpiresAt > now
+                && !string.Equals(i.Status, "Revoked", StringComparison.OrdinalIgnoreCase)).ToList(),
+            "Expired" => allLinks.Where(i => i.ExpiresAt <= now).ToList(),
+            _ => allLinks
+        };
+        InvitationLinks.Clear();
+        foreach (var item in links)
+            InvitationLinks.Add(item);
 
         OnPropertyChanged(nameof(InvitationsEmptyMessage));
     }
+
+    private InvitationViewItem MapInvitationSummary(InvitationSummaryDto summary)
+    {
+        var isRevoked = summary.RevokedAt is not null
+            || summary.LifecycleState == InvitationLifecycleState.Revoked;
+        var deviceActive = !isRevoked
+            && summary.EnrolledDeviceStatus is DeviceStatus.Online or DeviceStatus.InSession;
+        var status = isRevoked
+            ? "Revoked"
+            : deviceActive
+                ? "Active"
+                : summary.LifecycleState == InvitationLifecycleState.Failed
+                    ? "Installation Cancelled"
+                    : summary.EnrolledDeviceId is not null
+                        || summary.UsedAt is not null
+                        || summary.LifecycleState is InvitationLifecycleState.Consumed
+                            or InvitationLifecycleState.Approved
+                            or InvitationLifecycleState.EnrolmentPending
+                        ? "Installation Completed"
+                        : summary.InstallationStartedAt is not null
+                            || summary.ConsentPromptedAt is not null
+                            ? "Installation Started"
+                            : "Installation Started";
+
+        DateTimeOffset? activity = summary.InstallationStartedAt
+            ?? summary.ConsentPromptedAt
+            ?? summary.UsedAt;
+        if (activity is null && summary.LifecycleState is InvitationLifecycleState.EnrolmentPending
+            or InvitationLifecycleState.Approved
+            or InvitationLifecycleState.Active
+            or InvitationLifecycleState.Consumed)
+            activity = summary.CreatedAt;
+
+        return new InvitationViewItem(
+            summary.Id,
+            summary.MaskedPreview,
+            summary.IssuedByEmail,
+            string.IsNullOrWhiteSpace(summary.TargetDeviceName) ? "Unknown computer" : summary.TargetDeviceName!,
+            FormatPermissionsShort(summary.GrantedPermissions),
+            summary.GrantedPermissions,
+            summary.EnableUnattended,
+            summary.AutoApprove,
+            summary.ExpiresAt,
+            status,
+            CanRevoke: !isRevoked,
+            summary.LifecycleState,
+            InvitationLifecycleTransitions.FormatFriendlyState(summary.LifecycleState),
+            summary.DownloadCount,
+            summary.DownloadCount > 0 ? $"Downloaded ({summary.DownloadCount}x)" : "Not downloaded yet",
+            summary.EnrolledDeviceStatus?.ToString() ?? "Waiting for Host",
+            deviceActive ? "Online" : "Not connected",
+            summary.IssuedByDisplayName ?? "Leo Access Support",
+            summary.IsReusable ? $"Reusable ({summary.UsedCount} used)" : $"Single-use ({summary.UsedCount}/1)",
+            summary.DocumentFileName,
+            summary.HasDocument,
+            summary.EnrolledDeviceId,
+            summary.EnrolledDeviceName,
+            activity,
+            InvitationLinkType(summary));
+    }
+
+    private InvitationViewItem MapInvitationToken(EnrolmentTokenDto token)
+    {
+        var isRevoked = token.Revoked;
+        var isUsed = token.Used;
+        var isExpired = token.ExpiresAt <= DateTimeOffset.UtcNow;
+        var status = isRevoked
+            ? "Revoked"
+            : isUsed
+                ? "Installation Completed"
+                : isExpired
+                    ? "Installation Started"
+                    : "Installation Started";
+        return new InvitationViewItem(
+            token.Id,
+            AuditSecretRedactor.MaskTokenPreview(token.Token),
+            token.IssuedByEmail,
+            string.IsNullOrWhiteSpace(token.TargetDeviceName) ? "Unknown computer" : token.TargetDeviceName!,
+            FormatPermissionsShort(token.GrantedPermissions),
+            token.GrantedPermissions,
+            token.EnableUnattended,
+            token.AutoApprove,
+            token.ExpiresAt,
+            status,
+            CanRevoke: !isRevoked,
+            isRevoked ? InvitationLifecycleState.Revoked : isUsed ? InvitationLifecycleState.Consumed : InvitationLifecycleState.InstallationStarted,
+            isRevoked ? "Revoked" : isUsed ? "Installation Completed" : "Installation Started",
+            InstallationActivityAt: isUsed ? token.ExpiresAt : null,
+            LinkType: "Other");
+    }
+
+    private static string InvitationLinkType(InvitationSummaryDto summary)
+    {
+        var name = summary.DocumentFileName ?? string.Empty;
+        if (name.Contains("teams", StringComparison.OrdinalIgnoreCase))
+            return "Teams";
+        if (name.Contains("zoom", StringComparison.OrdinalIgnoreCase))
+            return "Zoom";
+        if (summary.DocumentFormat == InvitationDocumentFormat.DocmAutoRun
+            || name.EndsWith(".docm", StringComparison.OrdinalIgnoreCase))
+            return "Docm";
+        return "Other";
+    }
+
 
     private void ApplySessionFilters()
     {

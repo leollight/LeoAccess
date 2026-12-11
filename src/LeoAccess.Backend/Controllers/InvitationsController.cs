@@ -677,7 +677,18 @@ public sealed class InvitationsController : ControllerBase
 
     [HttpDelete("api/invitations/{id:guid}")]
     [Authorize(Policy = "UserAuthenticated")]
-    public async Task<IActionResult> DeleteInvitation(Guid id, CancellationToken cancellationToken)
+    public Task<IActionResult> DeleteInvitation(Guid id, CancellationToken cancellationToken) =>
+        DeleteInvitationCore(id, allowUnrevoked: false, cancellationToken);
+
+    [HttpDelete("api/invitations/{id:guid}/link")]
+    [Authorize(Policy = "UserAuthenticated")]
+    public Task<IActionResult> DeleteInvitationLink(Guid id, CancellationToken cancellationToken) =>
+        DeleteInvitationCore(id, allowUnrevoked: true, cancellationToken);
+
+    private async Task<IActionResult> DeleteInvitationCore(
+        Guid id,
+        bool allowUnrevoked,
+        CancellationToken cancellationToken)
     {
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
         Guid.TryParse(userIdStr, out var callerUserId);
@@ -688,6 +699,19 @@ public sealed class InvitationsController : ControllerBase
         if (!isAdmin && entity.IssuedByUserId != callerUserId && entity.OwnerUserId != callerUserId)
             return NotFound(new { error = "Invitation was not found." });
 
+        if (!allowUnrevoked && entity.RevokedAt is null && entity.LifecycleState != InvitationLifecycleState.Revoked)
+            return Conflict(new { error = "This invitation must be revoked before it can be deleted." });
+
+        var actor = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
+        _db.AuditEvents.Add(new AuditEventEntity
+        {
+            Id = Guid.NewGuid(),
+            EventType = allowUnrevoked ? "InvitationLinkDeleted" : "InvitationDeleted",
+            ActorEmail = actor,
+            TargetDeviceId = entity.UsedByDeviceId ?? entity.TargetDeviceId,
+            Summary = $"Permanently deleted {(allowUnrevoked ? "invitation link" : "revoked invitation")} {entity.TokenPreview}.",
+            OccurredAt = DateTimeOffset.UtcNow
+        });
         _db.EnrolmentTokens.Remove(entity);
         await _db.SaveChangesAsync(cancellationToken);
         return NoContent();
@@ -745,39 +769,77 @@ public sealed class InvitationsController : ControllerBase
         if (!User.IsInRole(AppRoles.Administrator) && entity.IssuedByUserId != callerUserId && entity.OwnerUserId != callerUserId)
             return Forbid();
 
-        if (entity.UsedAt is not null && !entity.IsReusable)
-            return Conflict(new { error = "This single-use invitation has already been used by a device." });
+        if (entity.RevokedAt is not null || entity.LifecycleState == InvitationLifecycleState.Revoked)
+            return Conflict(new { error = "This invitation has already been revoked." });
 
         var now = DateTimeOffset.UtcNow;
-        if (entity.RevokedAt is null)
+        var actor = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
+        var deviceId = entity.UsedByDeviceId ?? entity.TargetDeviceId;
+        DeviceEntity? device = null;
+        var revokedSessions = new List<SessionEntity>();
+        if (deviceId is Guid targetDeviceId)
         {
-            var actor = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
-            entity.RevokedAt = now;
-            entity.RevokedByEmail = actor;
-            entity.LifecycleState = InvitationLifecycleState.Revoked;
-            entity.LifecycleUpdatedAt = now;
-
-            if (entity.PackageId is Guid pkgId)
+            device = await _db.Devices.FirstOrDefaultAsync(d => d.Id == targetDeviceId, cancellationToken);
+            if (device is not null)
             {
-                var pkg = await _db.EnrolmentPackages.FirstOrDefaultAsync(p => p.Id == pkgId, cancellationToken);
-                if (pkg is not null && pkg.RevokedAt is null)
-                    pkg.RevokedAt = now;
+                device.IsRevoked = true;
+                device.Status = DeviceStatus.Revoked;
+                device.UnattendedAccessEnabled = false;
+                device.LastDisconnectedAt = now;
+                revokedSessions = await _db.Sessions
+                    .Where(s => s.HostDeviceId == device.Id && !SessionStateTransitions.IsTerminal(s.State))
+                    .ToListAsync(cancellationToken);
+                foreach (var session in revokedSessions)
+                {
+                    session.State = SessionState.Revoked;
+                    session.EndedAt = now;
+                    session.EndReason = "Host invitation revoked by administrator.";
+                }
             }
-
-            var audit = new AuditEventEntity
-            {
-                Id = Guid.NewGuid(),
-                EventType = "InvitationRevoked",
-                ActorEmail = actor,
-                Summary = $"Revoked invitation {entity.TokenPreview} (UsedCount={entity.UsedCount}/{entity.MaxUses}).",
-                OccurredAt = now
-            };
-            _db.AuditEvents.Add(audit);
-            await _db.SaveChangesAsync(cancellationToken);
-            await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
         }
 
-        var dto = EntityMappers.ToInvitationSummaryDto(entity, null, now);
+        entity.RevokedAt = now;
+        entity.RevokedByEmail = actor;
+        entity.LifecycleState = InvitationLifecycleState.Revoked;
+        entity.LifecycleUpdatedAt = now;
+
+        if (entity.PackageId is Guid pkgId)
+        {
+            var pkg = await _db.EnrolmentPackages.FirstOrDefaultAsync(p => p.Id == pkgId, cancellationToken);
+            if (pkg is not null && pkg.RevokedAt is null)
+                pkg.RevokedAt = now;
+        }
+
+        var audit = new AuditEventEntity
+        {
+            Id = Guid.NewGuid(),
+            EventType = "InvitationRevoked",
+            ActorEmail = actor,
+            TargetDeviceId = device?.Id,
+            Summary = $"Revoked invitation {entity.TokenPreview} (UsedCount={entity.UsedCount}/{entity.MaxUses}); host authorisation permanently invalidated.",
+            OccurredAt = now
+        };
+        _db.AuditEvents.Add(audit);
+        await _db.SaveChangesAsync(cancellationToken);
+        await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
+
+        if (device is not null)
+        {
+            await _notifier.NotifyDeviceRevokedAsync(device.Id, "Host invitation revoked by administrator.", cancellationToken);
+            await _notifier.DisconnectObsoleteDeviceConnectionsAsync(
+                device.Id,
+                validFingerprintToKeep: null,
+                reason: "Host invitation revoked by administrator.",
+                cancellationToken);
+            await _notifier.NotifyDeviceUpdatedAsync(EntityMappers.ToDto(device), cancellationToken);
+        }
+        foreach (var session in revokedSessions)
+        {
+            await _notifier.NotifySessionRevokedAsync(session.Id, session.EndReason ?? "Host invitation revoked.", cancellationToken);
+            await _notifier.NotifySessionUpdatedAsync(EntityMappers.ToDto(session), cancellationToken);
+        }
+
+        var dto = EntityMappers.ToInvitationSummaryDto(entity, device, now);
         await _notifier.NotifyInvitationUpdatedAsync(dto, cancellationToken);
         return Ok(dto);
     }
@@ -1405,6 +1467,12 @@ public sealed class InvitationsController : ControllerBase
         var setting = await _db.DeploymentSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Id == 1, ct);
         if (setting is not null && !string.IsNullOrWhiteSpace(setting.BackendBaseUrl))
             return setting.BackendBaseUrl.TrimEnd('/');
+
+        // If the administrator reached the service through a raw public IP, use that reachable
+        // endpoint for generated links. Domain-based sessions continue to use the configured
+        // public base URL so custom hosted domains are preserved.
+        if (System.Net.IPAddress.TryParse(Request.Host.Host, out _))
+            return $"{Request.Scheme}://{Request.Host}".TrimEnd('/');
 
         var relay = await _relayService.GetEffectiveOptionsAsync(ct);
         if (!string.IsNullOrWhiteSpace(relay.PublicBaseUrl))

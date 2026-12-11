@@ -1899,6 +1899,11 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("AccountCode")
+                        .IsRequired()
+                        .HasMaxLength(7)
+                        .HasColumnType("character varying(7)");
+
                     b.Property<DateTimeOffset?>("ActivatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -1998,6 +2003,9 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AccountCode")
+                        .IsUnique();
+
                     b.HasIndex("Email")
                         .IsUnique();
 
@@ -2008,7 +2016,7 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
 
                     b.ToTable("users", null, t =>
                         {
-                            t.HasCheckConstraint("CK_users_Balance_NonNegative", "\"HostCreditBalance\" >= 0");
+                            t.HasCheckConstraint("CK_users_AccountCode_Format", "\"AccountCode\" ~ '^[A-Z0-9]{7}$'");
 
                             t.HasCheckConstraint("CK_users_Role_Valid", "\"Role\" IN ('Administrator', 'User')");
 

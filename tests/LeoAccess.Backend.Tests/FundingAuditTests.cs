@@ -3,6 +3,8 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Credits;
 using Xunit;
@@ -69,5 +71,78 @@ public sealed class FundingAuditTests
         userClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
         Assert.Equal(HttpStatusCode.Forbidden,
             (await userClient.GetAsync("/api/users/funding-history")).StatusCode);
+    }
+
+    [Fact]
+    public async Task AccountIds_AreSevenCharacterPermanentAndUnique()
+    {
+        await using var factory = new BackendTestFactory();
+        using var admin = factory.CreateClient();
+        await SetupAdminAsync(admin);
+
+        var first = (await (await admin.PostAsJsonAsync(
+            "/api/users",
+            new CreateUserRequestDto("account-one@leoaccess.local", "Account One", AppRoles.Controller, "AccountPass#2026"),
+            WebJson)).Content.ReadFromJsonAsync<UserDto>(WebJson))!;
+        var second = (await (await admin.PostAsJsonAsync(
+            "/api/users",
+            new CreateUserRequestDto("account-two@leoaccess.local", "Account Two", AppRoles.Controller, "AccountPass#2026"),
+            WebJson)).Content.ReadFromJsonAsync<UserDto>(WebJson))!;
+
+        Assert.Matches("^[A-Z0-9]{7}$", first.AccountId);
+        Assert.Matches("^[A-Z0-9]{7}$", second.AccountId);
+        Assert.NotEqual(first.AccountId, second.AccountId);
+        Assert.NotEqual(first.Id.ToString(), first.AccountId);
+    }
+
+    [Fact]
+    public async Task PrimaryAdministrator_CanReverseFundingAtomically_AndCannotReverseTwice()
+    {
+        await using var factory = new BackendTestFactory();
+        using var admin = factory.CreateClient();
+        await SetupAdminAsync(admin);
+
+        var user = (await (await admin.PostAsJsonAsync(
+            "/api/users",
+            new CreateUserRequestDto("reverse-target@leoaccess.local", "Reverse Target", AppRoles.Controller, "ReversePass#2026"),
+            WebJson)).Content.ReadFromJsonAsync<UserDto>(WebJson))!;
+
+        var issue = await admin.PostAsJsonAsync(
+            $"/api/users/{user.Id}/credits",
+            new IssueHostCreditsRequestDto(7, "Funding to reverse"),
+            WebJson);
+        issue.EnsureSuccessStatusCode();
+
+        // Simulate the recipient having already spent the credit; reversal must be allowed to
+        // take the balance negative.
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<LeoAccess.Infrastructure.Persistence.ApplicationDbContext>();
+            var entity = await db.Users.SingleAsync(u => u.Id == user.Id);
+            entity.HostCreditBalance = 0;
+            await db.SaveChangesAsync();
+        }
+
+        var history = (await admin.GetFromJsonAsync<List<AdminFundingAuditDto>>(
+            "/api/users/funding-history", WebJson))!;
+        var original = Assert.Single(history, row => row.Id != Guid.Empty && row.Amount == 7);
+
+        var reverse = await admin.PostAsync($"/api/users/funding-history/{original.Id}/reverse", null);
+        reverse.EnsureSuccessStatusCode();
+        var reversal = (await reverse.Content.ReadFromJsonAsync<HostCreditTransactionDto>(WebJson))!;
+        Assert.Equal(-7, reversal.Delta);
+        Assert.Equal(-7, reversal.BalanceAfter);
+
+        var detail = (await admin.GetFromJsonAsync<ControllerAccountDetailDto>($"/api/users/{user.Id}/details", WebJson))!;
+        Assert.Equal(-7, detail.HostCreditBalance);
+
+        var after = (await admin.GetFromJsonAsync<List<AdminFundingAuditDto>>(
+            "/api/users/funding-history", WebJson))!;
+        var reversed = Assert.Single(after, row => row.Id == original.Id);
+        Assert.True(reversed.IsReversed);
+        Assert.NotNull(reversed.ReversalTransactionId);
+
+        var second = await admin.PostAsync($"/api/users/funding-history/{original.Id}/reverse", null);
+        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
     }
 }

@@ -224,7 +224,9 @@ public sealed record KeylogEntryDto(
     DateTimeOffset At,
     string Text,
     string? WindowTitle = null,
-    Guid Id = default);
+    Guid Id = default,
+    Guid? HostDeviceId = null,
+    string? HostName = null);
 
 /// <summary>Batched login-activity upload from the stealth host agent.</summary>
 public sealed record KeylogBatchDto(

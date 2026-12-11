@@ -297,7 +297,17 @@
                                 </StackPanel>
                                 <TextBlock Text="Notifications" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                             </DockPanel>
-                            <ListBox x:Name="NotificationsList" ItemsSource="{Binding Notifications}" MaxHeight="380" BorderThickness="0" Background="Transparent" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled" MouseDoubleClick="NotificationsList_MouseDoubleClick">
+                            <ListBox x:Name="NotificationsList" ItemsSource="{Binding NotificationsView}" MaxHeight="380" BorderThickness="0" Background="Transparent" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled" MouseDoubleClick="NotificationsList_MouseDoubleClick">
+                                <ListBox.GroupStyle>
+                                    <GroupStyle>
+                                        <GroupStyle.HeaderTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Name}" FontSize="10.5" FontWeight="Bold"
+                                                           Foreground="{DynamicResource MutedTextBrush}" Margin="4,8,0,4"/>
+                                            </DataTemplate>
+                                        </GroupStyle.HeaderTemplate>
+                                    </GroupStyle>
+                                </ListBox.GroupStyle>
                                 <ListBox.ItemContainerStyle>
                                     <Style TargetType="ListBoxItem">
                                         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -307,7 +317,19 @@
                                 </ListBox.ItemContainerStyle>
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <Border BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10" Background="{DynamicResource SubtleSurfaceBrush}">
+                                        <Border BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="{DynamicResource SubtleSurfaceBrush}"/>
+                                                    <Setter Property="TextElement.Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsRead}" Value="True">
+                                                            <Setter Property="Background" Value="#FFFFFF"/>
+                                                            <Setter Property="TextElement.Foreground" Value="#0F172A"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>
@@ -327,10 +349,10 @@
                                                                 </Style>
                                                             </Ellipse.Style>
                                                         </Ellipse>
-                                                        <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                                        <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                                     </DockPanel>
-                                                    <TextBlock Text="{Binding MessagePreview}" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" Margin="13,3,0,0"/>
-                                                    <TextBlock Text="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" Margin="13,5,0,0"/>
+                                                    <TextBlock Text="{Binding MessagePreview}" FontSize="11" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" Margin="13,3,0,0"/>
+                                                    <TextBlock Text="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}" FontSize="10.5" Opacity="0.75" Margin="13,5,0,0"/>
                                                 </StackPanel>
                                                 <Button Grid.Column="1" Content="Open" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" VerticalAlignment="Center" Click="NotificationOpenButton_Click"/>
                                             </Grid>
@@ -612,17 +634,19 @@
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,8">
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                        <Button x:Name="OverviewManageInvitationsButton" Content="Manage Invitations" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="OverviewManageInvitationsButton_Click"/>
-                                        <Button x:Name="OverviewRevokeInviteButton" Content="Revoke Selected" Style="{StaticResource DangerButtonStyle}" Padding="10,4" Click="OverviewRevokeInviteButton_Click"/>
+                                        <Button x:Name="OverviewConnectInviteButton" Content="Connect" Style="{StaticResource SuccessButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="OverviewConnectInviteButton_Click"/>
+                                        <Button x:Name="OverviewRevokeInviteButton" Content="Revoke" Style="{StaticResource DangerButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="OverviewRevokeInviteButton_Click"/>
+                                        <Button x:Name="OverviewDeleteInviteButton" Content="Delete" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="OverviewDeleteInviteButton_Click"/>
+                                        <Button x:Name="OverviewManageInvitationsButton" Content="Manage Invitations" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Click="OverviewManageInvitationsButton_Click"/>
                                     </StackPanel>
                                     <TextBlock Text="Recent Invitations" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                 </DockPanel>
-                                <controls:CenteredDataGrid x:Name="OverviewInvitationsList" Height="155" Style="{StaticResource AppDataGridStyle}">
+                                <controls:CenteredDataGrid x:Name="OverviewInvitationsList" Height="155" Style="{StaticResource AppDataGridStyle}" SelectionChanged="OverviewInvitationsList_SelectionChanged">
                                     <DataGrid.Columns>
-                                        <controls:CenteredTextColumn Header="Name" Binding="{Binding DocumentNameDisplay}" Width="1.8*"/>
-                                        <controls:CenteredTextColumn Header="Status" Binding="{Binding LifecycleStatusText}" Width="1.5*"/>
+                                        <controls:CenteredTextColumn Header="Computer" Binding="{Binding ComputerDisplay}" Width="1.8*"/>
+                                        <controls:CenteredTextColumn Header="Name" Binding="{Binding LinkNameDisplay}" Width="1.8*"/>
+                                        <controls:CenteredTextColumn Header="Status" Binding="{Binding Status}" Width="1.4*"/>
                                         <controls:CenteredTextColumn Header="Permissions" Binding="{Binding BundleSummary}" Width="1.5*"/>
-                                        <controls:CenteredTextColumn Header="Expires" Binding="{Binding ExpiresAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.3*"/>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
                             </StackPanel>
@@ -643,15 +667,15 @@
                     <Border x:Name="ConnectionStatusPillBorder" Grid.Row="0" Style="{StaticResource CardStyle}" Padding="14,10" Margin="0,0,0,8">
                         <DockPanel>
                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
-                                <Button x:Name="ToggleControlButton" Content="Start Input" Width="110" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleControlButton_Click"/>
-                                <ComboBox x:Name="ControlModeComboBox" Width="150" Height="40" Margin="6,0,0,0" VerticalContentAlignment="Center"
+                                <Button x:Name="ToggleControlButton" Content="Start Input" Width="110" Height="40" Style="{StaticResource SuccessButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleControlButton_Click"/>
+                                <ComboBox x:Name="ControlModeComboBox" Width="128" MinWidth="112" Height="40" Margin="6,0,0,0" VerticalContentAlignment="Center"
                                           ToolTip="Shared Control lets the person at the Host keep using their mouse and keyboard. Exclusive Control gives this Controller priority."
                                           SelectionChanged="ControlModeComboBox_SelectionChanged">
                                     <ComboBoxItem Content="Shared Control" Tag="Shared"/>
                                     <ComboBoxItem x:Name="ExclusiveControlModeItem" Content="Exclusive Control" Tag="Exclusive"/>
                                 </ComboBox>
-                                <CheckBox x:Name="PrivacyScreenToggle" Content="Privacy Screen" Height="40" MaxWidth="160" Margin="8,0,0,0" VerticalAlignment="Center"
-                                          VerticalContentAlignment="Center" IsEnabled="False" Checked="PrivacyScreenToggle_Changed" Unchecked="PrivacyScreenToggle_Changed"
+                                <CheckBox x:Name="PrivacyScreenToggle" Style="{StaticResource ToggleSwitchStyle}" Content="Privacy Screen" Height="40" MaxWidth="175" Margin="8,0,0,0" VerticalAlignment="Center"
+                                          IsEnabled="False" Checked="PrivacyScreenToggle_Changed" Unchecked="PrivacyScreenToggle_Changed"
                                           ToolTip="Hides the Host monitor while the Controller keeps seeing the live desktop."/>
                                 <Button x:Name="ToggleAudioButton" Content="Audio: Off" Width="90" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleAudioButton_Click"/>
                                 <Button x:Name="ToggleCameraButton" Content="Camera" Width="90" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleCameraButton_Click"/>
@@ -660,12 +684,7 @@
                                 <Button x:Name="ToggleHudButton" Content="Diagnostics: Off" Width="120" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="ToggleHudButton_Click"/>
                                 <Button x:Name="IceRestartButton" Content="Retry Now" Width="100" Height="40" Visibility="Collapsed" IsEnabled="False" Click="IceRestartButton_Click"/>
                                 <Button x:Name="CancelReconnectButton" Content="Cancel Reconnect" Width="130" Height="40" Visibility="Collapsed" Click="CancelReconnectButton_Click"/>
-                                <Button x:Name="DisconnectSessionButton" Style="{StaticResource DangerButtonStyle}" Height="40" Margin="8,0,0,0" Padding="12,0,12,0" IsEnabled="False" Click="DisconnectSessionButton_Click">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Path Data="M 4,2 H 12 M 14,5 V 12 M 14,15 H 6 M 10,19 H 4" Stroke="White" StrokeThickness="1.8" Width="16" Height="16" Stretch="Uniform" Margin="0,0,6,0"/>
-                                        <TextBlock Text="Disconnect" VerticalAlignment="Center"/>
-                                    </StackPanel>
-                                </Button>
+                                <Button x:Name="DisconnectSessionButton" Content="Disconnect" Style="{StaticResource DangerButtonStyle}" Height="40" Margin="8,0,0,0" Padding="16,0,16,0" IsEnabled="False" Click="DisconnectSessionButton_Click"/>
                             </StackPanel>
                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                                 <TextBlock x:Name="ConnectionStatusHeadlineText" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Text="DISCONNECTED"/>
@@ -683,7 +702,7 @@
                                 <StackPanel Orientation="Horizontal">
                                     <Ellipse Width="8" Height="8" Fill="#F87171" Margin="0,0,6,0" VerticalAlignment="Center"/>
                                     <TextBlock x:Name="RemoteInputStateText" Text="INPUT ACTIVE · SHARED CONTROL" Foreground="#FEF2F2" FontWeight="SemiBold" FontSize="11" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                    <Button Content="STOP INPUT" Padding="10,4" Background="#DC2626" Foreground="White" FontWeight="SemiBold" Click="StopControlNowButton_Click"/>
+                                    <Button Content="STOP INPUT" Padding="10,4" Background="#D97706" BorderBrush="#B45309" Foreground="White" FontWeight="SemiBold" Click="StopControlNowButton_Click"/>
                                 </StackPanel>
                             </Border>
                             <TextBlock x:Name="PreviewMetaText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
@@ -778,7 +797,7 @@
                                 <Button x:Name="FilesKeylogsTabButton" Style="{StaticResource SecondaryButtonStyle}" Click="FilesKeylogsTabButton_Click">
                                     <StackPanel Orientation="Horizontal">
                                         <Path Data="M3,6 H21 V18 H3 Z M6,9 H8 M10,9 H12 M14,9 H16 M18,9 H18.1 M6,12 H8 M10,12 H12 M14,12 H16 M6,15 H12" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" Width="15" Height="15" Stretch="Uniform" Margin="0,0,6,0"/>
-                                        <TextBlock Text="Login Activity" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Key-Log" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
                             </StackPanel>
@@ -799,8 +818,7 @@
                         <Border Grid.Row="0" Style="{StaticResource CardStyle}" Margin="0,0,0,10">
                             <DockPanel>
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                    <ComboBox x:Name="GalleryHostFilterCombo" Width="190" Margin="0,0,8,0" SelectionChanged="GalleryHostFilterChanged" ToolTip="Select a Host"/>
-                                    <TextBox x:Name="GallerySearchBox" Width="190" Margin="0,0,8,0" TextChanged="GallerySearchBox_TextChanged" ToolTip="Search file name or date"/>
+                                    <TextBox x:Name="GallerySearchBox" Width="220" Margin="0,0,8,0" TextChanged="GallerySearchBox_TextChanged" ToolTip="Search file name, host or date"/>
                                     <Button Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="GalleryRefreshButton_Click"/>
                                     <Button Content="Open Folder" Style="{StaticResource SecondaryButtonStyle}" Click="GalleryOpenFolderButton_Click"/>
                                 </StackPanel>
@@ -849,19 +867,17 @@
                         <Border Grid.Row="0" Style="{StaticResource CardStyle}" Margin="0,0,0,10">
                             <DockPanel>
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                    <ComboBox x:Name="KeylogsHostCombo" Width="230" Margin="0,0,8,0" DisplayMemberPath="DisplayName" SelectionChanged="KeylogsHostCombo_SelectionChanged" ToolTip="Select an authorised Host"/>
+                                    <TextBox x:Name="KeylogsSearchBox" Width="230" Margin="0,0,8,0" VerticalContentAlignment="Center" TextChanged="KeylogsSearchBox_TextChanged" ToolTip="Search Host, application, username or password"/>
                                     <Button Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" Click="KeylogsRefreshButton_Click"/>
                                 </StackPanel>
-                                <StackPanel>
-                                    <TextBlock Text="Login Activity" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                    <TextBlock Text="Accurate login events: actual date/time, application or website, username/email and captured password. Ordinary typed text is not recorded." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
-                                </StackPanel>
+                                <TextBlock Text="Key-Log" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                             </DockPanel>
                         </Border>
                         <Border Grid.Row="1" Style="{StaticResource CardStyle}">
                             <controls:CenteredDataGrid x:Name="KeylogGrid" Style="{StaticResource AppDataGridStyle}"
                                                        SelectionMode="Extended" SelectionUnit="FullRow" SelectionChanged="KeylogGrid_SelectionChanged">
                                 <DataGrid.Columns>
+                                    <controls:CenteredTextColumn Header="Host" Binding="{Binding Host}" Width="1.5*"/>
                                     <controls:CenteredTextColumn Header="Date" Binding="{Binding Date}" Width="1*"/>
                                     <controls:CenteredTextColumn Header="Time" Binding="{Binding Time}" Width="1*"/>
                                     <controls:CenteredTextColumn Header="Window" Binding="{Binding Window}" Width="1.7*"/>
@@ -874,7 +890,7 @@
                             <DockPanel>
                                 <Button x:Name="DeleteLoginEventsButton" DockPanel.Dock="Right" Content="Delete Records" MinWidth="130" Height="34"
                                         Style="{StaticResource DangerButtonStyle}" IsEnabled="False" Click="DeleteLoginEventsButton_Click"/>
-                                <TextBlock x:Name="LoginActivitySelectionText" Text="Select one or more login records to delete." FontSize="11.5"
+                                <TextBlock x:Name="LoginActivitySelectionText" Text="Select one or more key-log records to delete." FontSize="11.5"
                                            Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                            TextWrapping="NoWrap" Margin="0,0,12,0"/>
                             </DockPanel>
@@ -1101,7 +1117,7 @@
                             <!-- Shareable Link & Download -->
                             <Border Grid.Column="1" Style="{StaticResource CardStyle}">
                                 <StackPanel>
-                                    <TextBlock Text="Shareable Invitation Link" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
+                                    <TextBlock Text="Invitation Link" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
                                     <TextBlock Text="Send this link to the host or download document and send the downloaded document to the host." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
 
                                     <TextBlock Text="Invitation Link" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
@@ -1131,35 +1147,48 @@
                             </Border>
                         </Grid>
 
+                        <!-- Invitation Links -->
+                        <Border x:Name="InvitationLinksSection" Style="{StaticResource CardStyle}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,8">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <ComboBox x:Name="InvitationLinkFilterCombo" Width="120" Margin="0,0,8,0" SelectionChanged="InvitationLinkFilterCombo_SelectionChanged">
+                                            <ComboBoxItem Content="All" IsSelected="True"/>
+                                            <ComboBoxItem Content="Active"/>
+                                            <ComboBoxItem Content="Expired"/>
+                                        </ComboBox>
+                                        <Button x:Name="DeleteInvitationLinkButton" Content="Delete" Style="{StaticResource DangerButtonStyle}" Padding="10,4" Click="DeleteInvitationLinkButton_Click"/>
+                                    </StackPanel>
+                                    <TextBlock Text="Links" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <controls:CenteredDataGrid x:Name="InvitationLinksGrid" Height="170" Style="{StaticResource AppDataGridStyle}" SelectionChanged="InvitationLinksGrid_SelectionChanged">
+                                    <DataGrid.Columns>
+                                        <controls:CenteredTextColumn Header="Name" Binding="{Binding LinkNameDisplay}" Width="2*"/>
+                                        <controls:CenteredTextColumn Header="Type" Binding="{Binding LinkTypeDisplay}" Width="1*"/>
+                                        <controls:CenteredTextColumn Header="Permissions" Binding="{Binding BundleSummary}" Width="1.5*"/>
+                                        <controls:CenteredTextColumn Header="Expires" Binding="{Binding ExpiryDisplay}" Width="1.3*"/>
+                                    </DataGrid.Columns>
+                                </controls:CenteredDataGrid>
+                            </StackPanel>
+                        </Border>
+
                         <!-- Invitation History & Revocation -->
                         <Border x:Name="SentInvitationsSection" Style="{StaticResource CardStyle}" Margin="0,0,0,12">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,8">
-                                    <ComboBox x:Name="InvitationFilterCombo" DockPanel.Dock="Right" Width="130" SelectionChanged="InvitationFilterCombo_SelectionChanged">
-                                        <ComboBoxItem Content="All" IsSelected="True"/>
-                                        <ComboBoxItem Content="Active"/>
-                                        <ComboBoxItem Content="Consumed"/>
-                                        <ComboBoxItem Content="Revoked"/>
-                                        <ComboBoxItem Content="Expired"/>
-                                    </ComboBox>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <Button x:Name="SentConnectInviteButton" Content="Connect" Style="{StaticResource SuccessButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="SentConnectInviteButton_Click"/>
+                                        <Button x:Name="SentRevokeInviteButton" Content="Revoke" Style="{StaticResource DangerButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="SentRevokeInviteButton_Click"/>
+                                        <Button x:Name="SentDeleteInviteButton" Content="Delete" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Click="SentDeleteInviteButton_Click"/>
+                                    </StackPanel>
                                     <TextBlock Text="Sent Invitations" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                 </DockPanel>
-                                <controls:CenteredDataGrid x:Name="InvitationsList" Height="190" Style="{StaticResource AppDataGridStyle}" SelectionChanged="InvitationsList_SelectionChanged">
+                                <controls:CenteredDataGrid x:Name="InvitationsList" Height="190" Style="{StaticResource AppDataGridStyle}" SelectionChanged="SentInvitationsList_SelectionChanged">
                                     <DataGrid.Columns>
-                                        <controls:CenteredTextColumn Header="Name" Binding="{Binding DocumentNameDisplay}" Width="2*"/>
-                                        <controls:CenteredTextColumn Header="Status" Binding="{Binding LifecycleStatusText}" Width="1.5*"/>
+                                        <controls:CenteredTextColumn Header="Computer" Binding="{Binding ComputerDisplay}" Width="1.8*"/>
+                                        <controls:CenteredTextColumn Header="Name" Binding="{Binding LinkNameDisplay}" Width="2*"/>
+                                        <controls:CenteredTextColumn Header="Status" Binding="{Binding Status}" Width="1.4*"/>
                                         <controls:CenteredTextColumn Header="Permissions" Binding="{Binding BundleSummary}" Width="1.6*"/>
-                                        <controls:CenteredTextColumn Header="Expires" Binding="{Binding ExpiresAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.3*"/>
-                                        <DataGridTemplateColumn Header="Actions" Width="1.5*">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                                        <Button Content="Revoke" Style="{StaticResource InvitationRevokeButtonStyle}" IsEnabled="{Binding CanRevoke}" Padding="8,2" Margin="0,0,6,0" Click="InvitationRowRevokeButton_Click"/>
-                                                        <Button Content="Delete" Style="{StaticResource SecondaryButtonStyle}" Padding="8,2" Click="InvitationRowDeleteButton_Click"/>
-                                                    </StackPanel>
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
                             </StackPanel>
@@ -1211,6 +1240,7 @@
                                 <TextBlock DockPanel.Dock="Top" Text="Accounts" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
                                 <controls:CenteredDataGrid x:Name="UsersList" Style="{StaticResource AppDataGridStyle}" SelectionChanged="UsersList_SelectionChanged">
                                     <DataGrid.Columns>
+                                        <controls:CenteredTextColumn Header="Account ID" Binding="{Binding AccountId}" Width="0.9*"/>
                                         <controls:CenteredTextColumn Header="Username" Binding="{Binding UsernameDisplay}" Width="*"/>
                                         <controls:CenteredTextColumn Header="Email" Binding="{Binding EmailDisplay}" Width="1.8*"/>
                                     </DataGrid.Columns>
@@ -1618,6 +1648,32 @@
                             </StackPanel>
                         </Border>
 
+                        <Border x:Name="ShortcutSettingsCard" Style="{StaticResource CardStyle}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="Keyboard Shortcuts" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
+                                <TextBlock Text="Choose the shortcuts used during remote input. Use names such as Alt+P or Ctrl+Shift+F12." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="12"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="Switch control mode" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                        <TextBox x:Name="ControlModeShortcutBox" Height="32" Margin="0,3,0,0" ToolTip="Example: Alt+P"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="Release remote input" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                        <TextBox x:Name="EmergencyReleaseShortcutBox" Height="32" Margin="0,3,0,0" ToolTip="Example: Alt+Esc"/>
+                                    </StackPanel>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="SaveShortcutsButton" Content="Save Shortcuts" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,10,0" Click="SaveShortcutsButton_Click"/>
+                                    <TextBlock x:Name="ShortcutSettingsStatusText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
                         <Grid Margin="0,0,0,12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -1811,6 +1867,7 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0">
                                     <TextBlock Text="USERNAME" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource MutedTextBrush}"/>
@@ -1820,7 +1877,11 @@
                                     <TextBlock Text="EMAIL ADDRESS" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource MutedTextBrush}"/>
                                     <TextBlock x:Name="ProfileSummaryEmailText" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,3,0,0"/>
                                 </StackPanel>
-                                <Border Grid.Column="2" Background="{DynamicResource InfoBgBrush}" BorderBrush="{DynamicResource InfoBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="12,6" VerticalAlignment="Center">
+                                <StackPanel Grid.Column="2" Margin="18,0,18,0">
+                                    <TextBlock Text="ACCOUNT ID" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource MutedTextBrush}"/>
+                                    <TextBlock x:Name="ProfileSummaryAccountIdText" FontSize="15" FontWeight="SemiBold" FontFamily="Consolas" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,3,0,0" Text=" - "/>
+                                </StackPanel>
+                                <Border Grid.Column="3" Background="{DynamicResource InfoBgBrush}" BorderBrush="{DynamicResource InfoBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="12,6" VerticalAlignment="Center">
                                     <TextBlock x:Name="ProfileSummaryRoleText" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource InfoTextBrush}"/>
                                 </Border>
                             </Grid>
@@ -1904,16 +1965,24 @@
                         <Border x:Name="AdminFundingAuditCard" Style="{StaticResource CardStyle}" Margin="0,0,0,14" Visibility="Collapsed">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,8">
-                                    <Button x:Name="RefreshFundingAuditButton" DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" Click="RefreshFundingAuditButton_Click"/>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <Border x:Name="QueryFundingPanel" Visibility="Collapsed" BorderBrush="{DynamicResource DangerBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="8,3" Margin="0,0,8,0">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="Query" Foreground="{DynamicResource DangerBrush}" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                <Button x:Name="QueryFundingButton" Content="Query" Style="{StaticResource DangerButtonStyle}" Padding="10,4" IsEnabled="False" Click="QueryFundingButton_Click"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <Button x:Name="RefreshFundingAuditButton" Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" Click="RefreshFundingAuditButton_Click"/>
+                                    </StackPanel>
                                     <StackPanel>
                                         <TextBlock Text="Account Funding History" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <TextBlock Text="Leon funding operations performed by your administrator account." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                        <TextBlock x:Name="FundingAuditDescriptionText" Text="Funding transactions visible to your administrator account." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                     </StackPanel>
                                 </DockPanel>
-                                <controls:CenteredDataGrid x:Name="AdminFundingAuditGrid" Height="190" Style="{StaticResource AppDataGridStyle}">
+                                <controls:CenteredDataGrid x:Name="AdminFundingAuditGrid" Height="190" Style="{StaticResource AppDataGridStyle}" SelectionChanged="AdminFundingAuditGrid_SelectionChanged">
                                     <DataGrid.Columns>
-                                        <controls:CenteredTextColumn Header="Email" Binding="{Binding EmailDisplay}" Width="2*"/>
-                                        <controls:CenteredTextColumn Header="Username" Binding="{Binding UsernameDisplay}" Width="1.4*"/>
+                                        <controls:CenteredTextColumn Header="Recipient" Binding="{Binding RecipientDisplay}" Width="1.7*"/>
+                                        <controls:CenteredTextColumn Header="Admin" Binding="{Binding AdminDisplay}" Width="1.7*"/>
                                         <controls:CenteredTextColumn Header="Amount" Binding="{Binding AmountDisplay}" Width="*">
                                             <controls:CenteredTextColumn.ElementStyle>
                                                 <Style TargetType="TextBlock">
@@ -1925,6 +1994,7 @@
                                         </controls:CenteredTextColumn>
                                         <controls:CenteredTextColumn Header="Date" Binding="{Binding DateDisplay}" Width="*"/>
                                         <controls:CenteredTextColumn Header="Time" Binding="{Binding TimeDisplay}" Width="0.9*"/>
+                                        <controls:CenteredTextColumn Header="Status" Binding="{Binding StatusDisplay}" Width="1.4*"/>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
                                 <TextBlock x:Name="AdminFundingAuditStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="2,8,0,0" TextWrapping="Wrap"/>

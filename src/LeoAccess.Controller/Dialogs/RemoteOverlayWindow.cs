@@ -63,6 +63,11 @@ public sealed class RemoteOverlayWindow : Window
         _inputActive = active;
         _inputButton.IsEnabled = available;
         _inputButton.Content = active ? "Stop Input" : "Start Input";
+        _inputButton.Background = new SolidColorBrush(active
+            ? Color.FromRgb(0xD9, 0x77, 0x06)
+            : Color.FromRgb(0x0E, 0x9F, 0x76));
+        _inputButton.Foreground = Brushes.White;
+        _inputButton.FontWeight = FontWeights.SemiBold;
         _modeButton.IsEnabled = available;
         _activePanel.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         _disconnectButton.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
@@ -281,7 +286,7 @@ public sealed class RemoteOverlayWindow : Window
         {
             Content = "STOP INPUT",
             Padding = new Thickness(9, 3, 9, 3),
-            Background = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26)),
+            Background = new SolidColorBrush(Color.FromRgb(0xD9, 0x77, 0x06)),
             Foreground = Brushes.White,
             FontWeight = FontWeights.SemiBold,
             Margin = new Thickness(10, 0, 0, 0)

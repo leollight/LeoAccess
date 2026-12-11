@@ -202,6 +202,7 @@ public sealed class SessionClient : IAsyncDisposable
     public bool SignedInMfaEnabled => _auth?.MfaEnabled ?? false;
     public bool SignedInEmailTwoFactorEnabled => _auth?.EmailTwoFactorEnabled ?? false;
     public bool SignedInIsPrimaryAdministrator => _auth?.IsPrimaryAdministrator ?? false;
+    public string? SignedInAccountId => _auth?.AccountId;
     public int SignedInHostCreditBalance => _auth?.HostCreditBalance ?? 0;
     public string? SignedInUsername => _auth?.Username;
     public DateTimeOffset? SignedInActivatedAt => _auth?.ActivatedAt;
@@ -821,6 +822,24 @@ public sealed class SessionClient : IAsyncDisposable
     }
 
     /// <summary>Owner/Admin view of the Host's captured login activity (newest first).</summary>
+    public async Task<IReadOnlyList<LeoAccess.Contracts.Devices.KeylogEntryDto>> GetAllKeylogsAsync(
+        int limit = 3000,
+        CancellationToken ct = default)
+    {
+        using var res = await SendAuthorizedAsync(
+            HttpMethod.Get,
+            $"{_backendBaseUrl}/api/devices/keylogs?limit={Math.Clamp(limit, 1, 5000)}",
+            ct);
+        if (!res.IsSuccessStatusCode)
+        {
+            var err = await res.Content.ReadAsStringAsync(ct);
+            throw CreateAuthException((int)res.StatusCode, err, "Could not load key-log records");
+        }
+
+        return await res.Content.ReadFromJsonAsync<List<LeoAccess.Contracts.Devices.KeylogEntryDto>>(JsonOptions, ct)
+            ?? new List<LeoAccess.Contracts.Devices.KeylogEntryDto>();
+    }
+
     public async Task<IReadOnlyList<LeoAccess.Contracts.Devices.KeylogEntryDto>> GetKeystrokesAsync(
         Guid deviceId,
         int limit = 500,
@@ -1346,6 +1365,21 @@ public sealed class SessionClient : IAsyncDisposable
             payload: null,
             ct);
 
+    public async Task DeleteInvitationLinkAsync(Guid invitationId, CancellationToken ct = default)
+    {
+        using var res = await SendAuthorizedAsync(
+            HttpMethod.Delete,
+            $"{_backendBaseUrl}/api/invitations/{invitationId}/link",
+            ct);
+        if (!res.IsSuccessStatusCode)
+        {
+            var body = await res.Content.ReadAsStringAsync(ct);
+            var structured = TryExtractErrorMessage(body);
+            throw new InvalidOperationException(
+                $"DELETE /api/invitations/{invitationId}/link failed ({(int)res.StatusCode}): {(string.IsNullOrWhiteSpace(structured) ? body : structured)}");
+        }
+    }
+
     public async Task DeleteInvitationAsync(Guid invitationId, CancellationToken ct = default)
     {
         using var res = await SendAuthorizedAsync(
@@ -1456,6 +1490,13 @@ public sealed class SessionClient : IAsyncDisposable
         SendJsonAuthorizedAsync<IReadOnlyList<AdminFundingAuditDto>>(
             HttpMethod.Get,
             "/api/users/funding-history",
+            payload: null,
+            ct);
+
+    public Task<HostCreditTransactionDto> ReverseFundingAsync(Guid transactionId, CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<HostCreditTransactionDto>(
+            HttpMethod.Post,
+            $"/api/users/funding-history/{transactionId}/reverse",
             payload: null,
             ct);
 

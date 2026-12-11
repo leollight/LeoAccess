@@ -11,6 +11,8 @@ namespace LeoAccess.Controller.Services;
 public sealed record LoginActivityRow(
     Guid Id,
     DateTimeOffset At,
+    string Host,
+    Guid HostDeviceId,
     string Date,
     string Time,
     string Window,
@@ -35,6 +37,8 @@ public sealed record LoginActivityRow(
             return new LoginActivityRow(
                 entry.Id,
                 entry.At,
+                string.IsNullOrWhiteSpace(entry.HostName) ? "Unknown Host" : entry.HostName,
+                entry.HostDeviceId ?? Guid.Empty,
                 local.ToString("dd/MM/yyyy"),
                 local.ToString("HH:mm:ss"),
                 string.IsNullOrWhiteSpace(entry.WindowTitle) ? "Unknown application" : entry.WindowTitle,

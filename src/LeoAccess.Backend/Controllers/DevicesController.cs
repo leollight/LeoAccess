@@ -1891,6 +1891,46 @@ public sealed class DevicesController : ControllerBase
         return Ok(new { stored });
     }
 
+    /// <summary>All authorised Hosts' captured login activity, newest first.</summary>
+    [HttpGet("keylogs")]
+    [Authorize(Policy = "UserAuthenticated")]
+    public async Task<ActionResult<IReadOnlyList<KeylogEntryDto>>> GetAllKeystrokes(
+        [FromQuery] int limit = 3000,
+        CancellationToken cancellationToken = default)
+    {
+        limit = Math.Clamp(limit, 1, 5000);
+        var devices = await _db.Devices.AsNoTracking()
+            .Where(d => d.IsApproved && !d.IsRevoked)
+            .OrderBy(d => d.DisplayName)
+            .ToListAsync(cancellationToken);
+
+        var allowed = new List<DeviceEntity>();
+        foreach (var device in devices)
+        {
+            if (await CallerHasDeviceCapabilityAsync(device, DevicePermission.KeylogAccess, cancellationToken))
+                allowed.Add(device);
+        }
+
+        if (allowed.Count == 0)
+            return Ok(Array.Empty<KeylogEntryDto>());
+
+        var allowedIds = allowed.Select(d => d.Id).ToHashSet();
+        var entries = await _db.Keystrokes.AsNoTracking()
+            .Where(k => allowedIds.Contains(k.DeviceId))
+            .OrderByDescending(k => k.At)
+            .Take(limit)
+            .ToListAsync(cancellationToken);
+
+        var names = allowed.ToDictionary(d => d.Id, d => d.DisplayName);
+        return Ok(entries.Select(k => new KeylogEntryDto(
+            k.At,
+            _atRest.UnprotectString(k.Text) ?? string.Empty,
+            _atRest.UnprotectString(k.WindowTitle),
+            k.Id,
+            k.DeviceId,
+            names.GetValueOrDefault(k.DeviceId, "Unknown Host"))).ToList());
+    }
+
     /// <summary>Controller/Administrator view of the Host's captured keystrokes.</summary>
     [HttpGet("{id:guid}/keystrokes")]
     [Authorize(Policy = "UserAuthenticated")]
@@ -1916,7 +1956,9 @@ public sealed class DevicesController : ControllerBase
             k.At,
             _atRest.UnprotectString(k.Text) ?? string.Empty,
             _atRest.UnprotectString(k.WindowTitle),
-            k.Id)).ToList());
+            k.Id,
+            device.Id,
+            device.DisplayName)).ToList());
     }
 
     /// <summary>Permanently removes selected login activity records for a Host.</summary>

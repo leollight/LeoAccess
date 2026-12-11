@@ -28,7 +28,7 @@
                    RenderOptions.BitmapScalingMode="HighQuality"/>
             <StackPanel VerticalAlignment="Center">
                 <TextBlock FontSize="20" FontWeight="Black" FontFamily="Segoe UI Variable Display, Segoe UI">
-                    <Run Text="KEYLOG" Foreground="#123BCE"/>
+                    <Run Text="KEY-LOG" Foreground="#123BCE"/>
                     <Run Text=" TIMELINE" Foreground="#0E9F76"/>
                 </TextBlock>
                 <TextBlock x:Name="DeviceNameText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" Text="Host"/>
@@ -42,7 +42,7 @@
                 <Button x:Name="ExportButton" Content="Export CSV" Style="{StaticResource PrimaryButtonStyle}" Click="ExportButton_Click"/>
             </StackPanel>
             <TextBox x:Name="FilterBox" Height="34" VerticalContentAlignment="Center" TextChanged="FilterBox_TextChanged"
-                     ToolTip="Filter by captured text or window title"/>
+                     ToolTip="Search by host, application, username or password"/>
         </DockPanel>
 
         <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="0">
@@ -60,6 +60,7 @@
                       EnableColumnVirtualization="True" HorizontalScrollBarVisibility="Disabled"
                       SelectionMode="Extended" SelectionUnit="FullRow" SelectionChanged="KeylogGrid_SelectionChanged">
                 <DataGrid.Columns>
+                    <controls:CenteredTextColumn Header="Host" Binding="{Binding Host}" Width="160"/>
                     <controls:CenteredTextColumn Header="Date" Binding="{Binding Date}" Width="110"/>
                     <controls:CenteredTextColumn Header="Time" Binding="{Binding Time}" Width="100"/>
                     <controls:CenteredTextColumn Header="Window" Binding="{Binding Window}" Width="220"/>

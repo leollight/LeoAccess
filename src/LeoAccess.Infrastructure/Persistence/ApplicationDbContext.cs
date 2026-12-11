@@ -10,6 +10,10 @@ namespace LeoAccess.Infrastructure.Persistence;
 public sealed class UserEntity
 {
     public Guid Id { get; set; }
+
+    /// <summary>Permanent seven-character, uppercase account identifier.</summary>
+    public string AccountCode { get; set; } = AccountCodePolicy.Generate();
+
     public string Email { get; set; } = string.Empty;
     public string Username { get; set; } = string.Empty;
 
@@ -785,9 +789,11 @@ public sealed class ApplicationDbContext : DbContext
             {
                 t.HasCheckConstraint("CK_users_Role_Valid", "\"Role\" IN ('Administrator', 'User')");
                 t.HasCheckConstraint("CK_users_Username_Lowercase", "\"Username\" = LOWER(\"Username\")");
-                t.HasCheckConstraint("CK_users_Balance_NonNegative", "\"HostCreditBalance\" >= 0");
+                t.HasCheckConstraint("CK_users_AccountCode_Format", "\"AccountCode\" ~ '^[A-Z0-9]{7}$'");
             });
             e.HasKey(x => x.Id);
+            e.Property(x => x.AccountCode).HasMaxLength(7).IsRequired();
+            e.HasIndex(x => x.AccountCode).IsUnique();
             e.Property(x => x.Email).HasMaxLength(256).IsRequired();
             e.Property(x => x.Username).HasMaxLength(64).IsRequired().HasDefaultValue(string.Empty);
             e.Property(x => x.PasswordHash).HasMaxLength(512).IsRequired();

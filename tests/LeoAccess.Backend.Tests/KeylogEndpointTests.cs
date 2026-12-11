@@ -111,6 +111,28 @@ public sealed class KeylogEndpointTests
     }
 
     [Fact]
+    public async Task AggregateKeylogs_IncludeHostNameAndDevice()
+    {
+        await using var factory = new BackendTestFactory();
+        using var adminClient = factory.CreateClient();
+        await SetupAdminAsync(adminClient);
+
+        await CreateAndLoginAsync(adminClient, "keylog-aggregate@leoaccess.local", "OwnerPass#2026");
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var ownerEntity = await db.Users.AsNoTracking().FirstAsync(u => u.Email == "keylog-aggregate@leoaccess.local");
+            await SeedDeviceWithKeystrokesAsync(factory, ownerEntity.Id);
+        }
+
+        var aggregate = await adminClient.GetFromJsonAsync<List<KeylogEntryDto>>("/api/devices/keylogs", WebJson);
+        Assert.NotNull(aggregate);
+        var entry = Assert.Single(aggregate!);
+        Assert.Equal("KEYLOG-PC", entry.HostName);
+        Assert.NotNull(entry.HostDeviceId);
+    }
+
+    [Fact]
     public async Task KeystrokeUpload_RejectsNonDeviceCallers()
     {
         await using var factory = new BackendTestFactory();

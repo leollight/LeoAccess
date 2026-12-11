@@ -24,8 +24,8 @@ public sealed class RemoteShortcutMonitor : IDisposable
     private const int VK_SHIFT = 0x10;
 
     private readonly LowLevelKeyboardProc _keyboardProc;
-    private readonly string _modeShortcutText;
-    private readonly string _emergencyShortcutText;
+    private volatile string _modeShortcutText;
+    private volatile string _emergencyShortcutText;
     private readonly ManualResetEventSlim _ready = new(false);
     private Thread? _thread;
     private IntPtr _hook;
@@ -46,6 +46,31 @@ public sealed class RemoteShortcutMonitor : IDisposable
     public event Action? EmergencyStopRequested;
 
     public bool IsRunning => _thread is { IsAlive: true } && _hook != IntPtr.Zero;
+
+    public void UpdateShortcuts(string modeShortcut, string emergencyShortcut)
+    {
+        _modeShortcutText = string.IsNullOrWhiteSpace(modeShortcut) ? "Alt+P" : modeShortcut.Trim();
+        _emergencyShortcutText = string.IsNullOrWhiteSpace(emergencyShortcut) ? "Alt+Esc" : emergencyShortcut.Trim();
+    }
+
+    public static bool TryValidateShortcut(string? shortcut, out string normalized, out string error)
+    {
+        normalized = (shortcut ?? string.Empty).Trim();
+        error = string.Empty;
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            error = "Enter a shortcut such as Alt+P.";
+            return false;
+        }
+
+        if (!TryParse(normalized, out _, out _, out _, out _))
+        {
+            error = "Use Alt, Ctrl or Shift with a letter, number, function key, Esc, Pause, Space or Tab.";
+            return false;
+        }
+
+        return true;
+    }
 
     public void SetEnabled(bool enabled)
     {

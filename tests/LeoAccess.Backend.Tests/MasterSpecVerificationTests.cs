@@ -387,6 +387,14 @@ public sealed class MasterSpecVerificationTests
             new InvitationHandoffVerifyRequestDto(reusable.RawToken), WebJson);
         Assert.Equal(HttpStatusCode.Forbidden, verifyRevoked.StatusCode);
 
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var revokedDevice = await db.Devices.SingleAsync(d => d.Id == host1.Id);
+            Assert.True(revokedDevice.IsRevoked);
+            Assert.Equal(DeviceStatus.Revoked, revokedDevice.Status);
+        }
+
         // Expired invitation rejected cleanly
         var expInv = (await (await admin.PostAsJsonAsync("/api/invitations",
             new CreateInvitationRequestDto(TargetDeviceName: "EXP-PC", ExpiresInMinutes: 5), WebJson))
@@ -408,6 +416,9 @@ public sealed class MasterSpecVerificationTests
         {
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var dev = await db.Devices.SingleAsync(d => d.Id == host1.Id);
+            // The stale-heartbeat availability sweep applies to an active Host; reuse the same row
+            // after clearing the revocation applied by the earlier invitation-revocation check.
+            dev.IsRevoked = false;
             dev.Status = DeviceStatus.Online;
             dev.LastConnectedAt = staleTimestamp;
             dev.LastOnlineAt = staleTimestamp;

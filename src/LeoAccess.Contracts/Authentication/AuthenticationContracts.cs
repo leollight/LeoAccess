@@ -45,6 +45,25 @@ public sealed record AuthStatusDto(
     bool EmailDeliveryConfigured = false,
     bool TwoFactorEnforcedOnLogin = false);
 
+public static class AccountCodePolicy
+{
+    public const int Length = 7;
+    private const string Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+    public static string Generate()
+    {
+        Span<char> code = stackalloc char[Length];
+        for (var i = 0; i < code.Length; i++)
+            code[i] = Alphabet[System.Security.Cryptography.RandomNumberGenerator.GetInt32(Alphabet.Length)];
+        return new string(code);
+    }
+
+    public static bool IsValid(string? value) =>
+        !string.IsNullOrWhiteSpace(value)
+        && value.Length == Length
+        && value.All(c => c is >= 'A' and <= 'Z' or >= '0' and <= '9');
+}
+
 public static class AccountIdentity
 {
     /// <summary>
@@ -198,9 +217,10 @@ public sealed record UserDto(
     bool IsPrimaryAdministrator = false,
     string? LastKnownIp = null,
     DevicePermission PermissionCeiling = DevicePermissionBundles.FullStealth,
-    DevicePermission PermissionSelection = DevicePermissionBundles.FullStealth)
+    DevicePermission PermissionSelection = DevicePermissionBundles.FullStealth,
+    string? AccountCode = null)
 {
-    public string AccountId => Id.ToString();
+    public string AccountId => string.IsNullOrWhiteSpace(AccountCode) ? Id.ToString() : AccountCode;
     public string DisplayName => AccountIdentity.DisplayUsername(Username ?? Email);
     public string UsernameDisplay => AccountIdentity.DisplayUsername(Username ?? Email);
     public string EmailDisplay => AccountIdentity.DisplayEmail(Email);
@@ -332,7 +352,8 @@ public sealed record LoginResponseDto(
     bool EmailTwoFactorEnabled = false,
     bool EmailTwoFactorRequired = false,
     Guid? EmailTwoFactorChallengeId = null,
-    bool IsPrimaryAdministrator = false)
+    bool IsPrimaryAdministrator = false,
+    string? AccountId = null)
 {
     public string DisplayName => AccountIdentity.DisplayUsername(Username);
 }

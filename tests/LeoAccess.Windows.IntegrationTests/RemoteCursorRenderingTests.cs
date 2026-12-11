@@ -104,6 +104,45 @@ public sealed class RemoteCursorRenderingTests
         });
     }
 
+    [Fact]
+    public async Task RemoteScreenHeading_ShowsModeAndPrivacyWithoutLoopbackSuffix_AndKeepsDisconnectVisible()
+    {
+        await RunOnStaAsync(() =>
+        {
+            var temp = Path.Combine(Path.GetTempPath(), $"leoaccess-heading-{Guid.NewGuid():N}.json");
+            var store = new ControllerConfigStore(temp);
+            var client = new SessionClient(store);
+            var window = new MainWindow(client, store, new NoopClipboard(), new AlwaysConfirm(), new StubStepUp());
+            try
+            {
+                SetField(window, "_loopbackSession", true);
+                SetField(window, "_activeSessionId", (Guid?)Guid.NewGuid());
+                var update = typeof(MainWindow).GetMethod("UpdateSessionControlButtons", BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new InvalidOperationException("UpdateSessionControlButtons not found.");
+                update.Invoke(window, [true, LeoAccess.Contracts.Permissions.DevicePermissionBundles.FullStealth]);
+
+                var exclusiveItem = (System.Windows.Controls.ComboBoxItem)GetField(window, "ExclusiveControlModeItem")!;
+                var privacy = (System.Windows.Controls.CheckBox)GetField(window, "PrivacyScreenToggle")!;
+                var disconnect = (System.Windows.Controls.Button)GetField(window, "DisconnectSessionButton")!;
+
+                Assert.Equal("Exclusive Control", exclusiveItem.Content);
+                Assert.Equal("Privacy Screen", privacy.Content);
+                Assert.False(exclusiveItem.IsEnabled);
+                Assert.False(privacy.IsEnabled);
+                Assert.Equal(Visibility.Visible, disconnect.Visibility);
+                Assert.True(disconnect.IsEnabled);
+            }
+            finally
+            {
+                window.Close();
+                try { File.Delete(temp); } catch { }
+                try { File.Delete(temp + ".key.dat"); } catch { }
+            }
+
+            return Task.CompletedTask;
+        });
+    }
+
     private static object? GetField(object instance, string name) =>
         instance.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)?.GetValue(instance);
 
@@ -161,4 +200,5 @@ public sealed class RemoteCursorRenderingTests
             Task.FromResult(new StepUpPromptResult(true, "LeoWpfAdmin#2026!"));
     }
 }
+
 

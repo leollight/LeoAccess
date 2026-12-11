@@ -72,7 +72,7 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
             {
                 Status("Refreshing the test host agent to match the backend Host package…");
                 await StopAgentAsync();
-                try { Directory.Delete(_payloadDir, recursive: true); } catch { }
+                TryDeleteDirectory(_payloadDir);
                 try { File.Delete(_versionStampPath); } catch { }
             }
 
@@ -113,8 +113,7 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
             Interlocked.Exchange(ref _lastAgentBytes, bytes);
             Status($"Downloaded {bytes:N0} bytes. Extracting the test Host agent…");
 
-            if (Directory.Exists(_payloadDir))
-                Directory.Delete(_payloadDir, recursive: true);
+            TryDeleteDirectory(_payloadDir);
             var zipHash = ComputeFileSha256(zipPath);
             ZipFile.ExtractToDirectory(zipPath, _payloadDir, overwriteFiles: true);
             try { File.Delete(zipPath); } catch { }
@@ -232,26 +231,74 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
     {
         var agent = _agent;
         _agent = null;
-        if (agent is null)
-            return;
-
-        try
+        if (agent is not null)
         {
-            if (!agent.HasExited)
+            try
             {
-                agent.Kill(entireProcessTree: true);
-                agent.WaitForExit(5000);
+                if (!agent.HasExited)
+                {
+                    agent.Kill(entireProcessTree: true);
+                    agent.WaitForExit(5000);
+                }
+            }
+            catch
+            {
+                // Best effort.
+            }
+            finally
+            {
+                agent.Dispose();
             }
         }
-        catch
+
+        // A previous Controller instance may have started the test Host agent. Its process still
+        // holds the payload EXE open, so a version refresh must terminate it before deleting files.
+        foreach (var process in Process.GetProcessesByName("LeoAccess.Host.Agent"))
         {
-            // Best effort.
+            try
+            {
+                var path = process.MainModule?.FileName;
+                if (string.IsNullOrWhiteSpace(path)
+                    || !path.StartsWith(_payloadDir, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                    process.WaitForExit(5000);
+                }
+            }
+            catch
+            {
+                // Best effort; the payload may already be gone.
+            }
+            finally
+            {
+                process.Dispose();
+            }
         }
-        finally
-        {
-            agent.Dispose();
-        }
+
         await Task.CompletedTask;
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            try
+            {
+                if (!Directory.Exists(path))
+                    return;
+                Directory.Delete(path, recursive: true);
+                return;
+            }
+            catch when (attempt < 3)
+            {
+                Thread.Sleep(400);
+            }
+        }
     }
 
     private async Task<long> DownloadAgentAsync(string rawToken, string destination, CancellationToken ct)

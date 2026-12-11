@@ -6402,7 +6402,6 @@ public partial class MainWindow : Window
     private void UpdateSessionControlButtons(bool isConnected, DevicePermission perms)
     {
         DisconnectSessionButton.IsEnabled = isConnected;
-        DisconnectSessionButton.Visibility = isConnected ? Visibility.Visible : Visibility.Collapsed;
         IceRestartButton.IsEnabled = isConnected;
 
         var frameReady = isConnected
@@ -6445,17 +6444,16 @@ public partial class MainWindow : Window
 
         ControlModeComboBox.IsEnabled = canChangeMode;
         ExclusiveControlModeItem.IsEnabled = !_loopbackSession;
-        ExclusiveControlModeItem.Content = _loopbackSession
-            ? "Exclusive Control — Requires a remote Host"
-            : "Exclusive Control";
-        PrivacyScreenToggle.Content = _loopbackSession
-            ? "Privacy: Requires remote Host"
-            : "Privacy Screen";
+        ExclusiveControlModeItem.Content = "Exclusive Control";
+        ExclusiveControlModeItem.ToolTip = _loopbackSession
+            ? "Requires a remote Host. The built-in test host shares this PC's mouse and keyboard."
+            : null;
+        PrivacyScreenToggle.Content = "Privacy Screen";
         PrivacyScreenToggle.IsEnabled = canChangeMode
             && _controlMode == ControlMode.Exclusive
             && !_loopbackSession;
         PrivacyScreenToggle.ToolTip = _loopbackSession
-            ? "Privacy Screen requires a remote Host. The controller and test host share one physical display and mouse."
+            ? "Requires a remote Host. The controller and test host share one physical display and mouse."
             : _controlMode == ControlMode.Exclusive
                 ? "Hides the Host monitor while you keep seeing the live desktop."
                 : "Select Exclusive Control first.";

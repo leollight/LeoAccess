@@ -652,7 +652,7 @@
                                 </ComboBox>
                                 <CheckBox x:Name="PrivacyScreenToggle" Content="Privacy Screen" Height="40" MaxWidth="190" Margin="8,0,0,0" VerticalAlignment="Center"
                                           VerticalContentAlignment="Center" IsEnabled="False" Checked="PrivacyScreenToggle_Changed" Unchecked="PrivacyScreenToggle_Changed"
-                                          ToolTip="Hides the Host monitor while the Controller keeps seeing the live desktop. Requires Exclusive Control on a remote Host."/>
+                                          ToolTip="Hides the Host monitor while the Controller keeps seeing the live desktop."/>
                                 <Button x:Name="ToggleAudioButton" Content="Audio: On" Width="100" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleAudioButton_Click"/>
                                 <Button x:Name="ToggleCameraButton" Content="Camera: Closed" Width="135" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleCameraButton_Click"/>
                                 <Button x:Name="WakeRemoteHostButton" Content="Wake" Width="80" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="WakeRemoteHostButton_Click"/>

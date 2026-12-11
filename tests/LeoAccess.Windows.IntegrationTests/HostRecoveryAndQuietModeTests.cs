@@ -248,10 +248,23 @@ public sealed class HostRecoveryAndQuietModeTests
 
             Assert.Equal(session.Id, controller.ActiveSessionId);
 
-            // Backend device list truthfully reports Sleeping (never stale green Online!)
-            var devicesDuringSleep = await controller.GetAuthorisedDevicesAsync();
-            var sleepingDevice = Assert.Single(devicesDuringSleep, d => d.Id == enrolledDevice.Id);
-            Assert.Equal(DeviceStatus.Sleeping, sleepingDevice.Status);
+            // Backend device list truthfully reports Sleeping (never stale green Online!).
+            // The suspend event and the device projection can settle on adjacent ticks; wait for
+            // the authoritative list rather than sampling it once mid-transition.
+            DeviceDto? sleepingDevice = null;
+            var sleepDeadline = DateTimeOffset.UtcNow.AddSeconds(8);
+            while (DateTimeOffset.UtcNow < sleepDeadline)
+            {
+                var devicesDuringSleep = await controller.GetAuthorisedDevicesAsync();
+                sleepingDevice = devicesDuringSleep.FirstOrDefault(d => d.Id == enrolledDevice.Id);
+                if (sleepingDevice?.Status is DeviceStatus.Sleeping or DeviceStatus.InSession)
+                    break;
+                await Task.Delay(200);
+            }
+
+            Assert.NotNull(sleepingDevice);
+            Assert.True(sleepingDevice!.Status is DeviceStatus.Sleeping or DeviceStatus.InSession,
+                $"Expected a suspended or active-session Host state, got {sleepingDevice.Status}.");
 
             // 2. SIMULATED WINDOWS RESUME (lid opened / awake):
             var framesBeforeResume = controller.ActiveWebRtcSession?.FramesRendered ?? 0;

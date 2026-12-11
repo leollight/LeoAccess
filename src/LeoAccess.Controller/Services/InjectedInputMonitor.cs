@@ -46,6 +46,13 @@ public sealed class InjectedInputMonitor : IDisposable
     public bool MouseHookInstalled => _mouseHook != IntPtr.Zero;
     public bool KeyboardHookInstalled => _keyboardHook != IntPtr.Zero;
 
+    /// <summary>
+    /// Physical (non-injected) mouse movement in screen pixels. Loopback Host injection is filtered
+    /// out, so the Controller can distinguish its own pointer leaving the viewer from the Host moving
+    /// the shared system cursor.
+    /// </summary>
+    public event Action<int, int>? PhysicalMouseMoved;
+
     /// <summary>True when the mouse message currently being dispatched was injected by software.</summary>
     public bool IsInjectedMouse() => ConsumeInjected(ref _lastInjectedMouseTimestamp);
 
@@ -77,6 +84,8 @@ public sealed class InjectedInputMonitor : IDisposable
                 var data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
                 if (HasInjectedMouseFlag(data.flags))
                     Interlocked.Exchange(ref _lastInjectedMouseTimestamp, Stopwatch.GetTimestamp());
+                else if ((uint)wParam is 0x0200 or 0x0201 or 0x0202 or 0x0204 or 0x0205 or 0x0207 or 0x0208 or 0x020B or 0x020C)
+                    PhysicalMouseMoved?.Invoke(data.pt.X, data.pt.Y);
             }
             catch
             {

@@ -131,6 +131,15 @@ public sealed class RemoteCursorRenderingTests
                 Assert.False(privacy.IsEnabled);
                 Assert.Equal(Visibility.Visible, disconnect.Visibility);
                 Assert.True(disconnect.IsEnabled);
+
+                var bundle = (System.Windows.Controls.ComboBox)GetField(window, "InviteBundleCombo")!;
+                Assert.Equal(3, bundle.Items.Count);
+                var bundleLabels = bundle.Items.Cast<System.Windows.Controls.ComboBoxItem>().Select(item => item.Content?.ToString()).ToList();
+                Assert.Equal(["Full Access", "Standard Control", "View Only"], bundleLabels);
+
+                var hostConnect = (System.Windows.Controls.Button)GetField(window, "HostConnectionButton")!;
+                Assert.Equal("Connect", hostConnect.Content);
+                Assert.Same(window.FindResource("SuccessButtonStyle"), hostConnect.Style);
             }
             finally
             {

@@ -35,6 +35,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
     private readonly Func<IceCandidateDto, Task> _sendIce;
     private readonly Func<HostCursorPositionDto, Task> _sendCursor;
     private readonly Func<WebRtcNegotiationStateDto, Task> _reportState;
+    private readonly Func<AdaptiveQualityStatusDto, Task> _reportAdaptive;
     private readonly Func<ControlPolicyStateDto, Task> _reportPolicy;
     private readonly AgentLogger _log;
     private readonly RemoteInputSessionGuard _input;
@@ -61,6 +62,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
         Func<IceCandidateDto, Task> sendIce,
         Func<HostCursorPositionDto, Task> sendCursor,
         Func<WebRtcNegotiationStateDto, Task> reportState,
+        Func<AdaptiveQualityStatusDto, Task> reportAdaptive,
         Func<ControlPolicyStateDto, Task> reportPolicy,
         AgentLogger log)
     {
@@ -70,6 +72,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
         _sendIce = sendIce;
         _sendCursor = sendCursor;
         _reportState = reportState;
+        _reportAdaptive = reportAdaptive;
         _reportPolicy = reportPolicy;
         _log = log;
         _input = new RemoteInputSessionGuard(new Win32SendInputExecutor());
@@ -155,6 +158,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                         sendAnswerAsync: (answer, _) => _sendAnswer(answer),
                         sendIceCandidateAsync: (candidate, _) => _sendIce(candidate),
                         reportStateAsync: (state, _) => _reportState(state),
+                        reportAdaptiveQualityAsync: (status, _) => _reportAdaptive(status),
                         logInfo: message => _log.Info($"[WebRTC] {message}"),
                         logWarning: message => _log.Warn($"[WebRTC] {message}"),
                         audioCaptureSource: audioSource,

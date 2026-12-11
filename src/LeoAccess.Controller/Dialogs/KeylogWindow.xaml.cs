@@ -13,7 +13,7 @@ public partial class KeylogWindow : Window
 {
     private readonly ControllerAdminViewModel _adminVm;
     private readonly Guid _deviceId;
-    private readonly List<KeylogEntryDto> _all = new();
+    private readonly List<LoginActivityRow> _all = new();
     private bool _loading;
 
     public KeylogWindow(ControllerAdminViewModel adminVm, Guid deviceId, string deviceName)
@@ -33,13 +33,14 @@ public partial class KeylogWindow : Window
         _loading = true;
         RefreshButton.IsEnabled = false;
         ExportButton.IsEnabled = false;
+        DeleteSelectedButton.IsEnabled = false;
         try
         {
             var entries = await _adminVm.GetKeystrokesAsync(_deviceId, limit: 2000);
             _all.Clear();
-            _all.AddRange(entries);
+            _all.AddRange(entries.Select(LoginActivityRow.TryCreate).Where(row => row is not null).Select(row => row!));
             ApplyFilter();
-            StatusText.Text = $"Loaded {_all.Count} captured line(s). Newest first.";
+            StatusText.Text = $"Loaded {_all.Count} login activity record(s). Newest first.";
         }
         catch (Exception ex)
         {
@@ -59,20 +60,64 @@ public partial class KeylogWindow : Window
         KeylogGrid.ItemsSource = string.IsNullOrWhiteSpace(term)
             ? _all
             : _all.Where(x =>
-                (x.WindowTitle?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false)
-                || x.Text.Contains(term, StringComparison.OrdinalIgnoreCase)).ToList();
+                x.Window.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || x.Username.Contains(term, StringComparison.OrdinalIgnoreCase)).ToList();
     }
 
     private void FilterBox_TextChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
 
     private async void RefreshButton_Click(object sender, RoutedEventArgs e) => await LoadAsync();
 
+    private void KeylogGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        DeleteSelectedButton.IsEnabled = KeylogGrid.SelectedItems.Count > 0;
+        StatusText.Text = KeylogGrid.SelectedItems.Count == 0
+            ? $"Loaded {_all.Count} login activity record(s). Newest first."
+            : $"{KeylogGrid.SelectedItems.Count} login record(s) selected.";
+    }
+
+    private async void DeleteSelectedButton_Click(object sender, RoutedEventArgs e)
+    {
+        var selected = KeylogGrid.SelectedItems
+            .OfType<LoginActivityRow>()
+            .Where(row => row.Id != Guid.Empty)
+            .ToList();
+        if (selected.Count == 0)
+            return;
+
+        var preview = string.Join("\n", selected.Take(8).Select(row => $"{row.Date} {row.Time} — {row.Window} — {row.Username}"));
+        if (selected.Count > 8)
+            preview += $"\n… and {selected.Count - 8} more.";
+
+        if (!ConfirmDeleteDialog.Show(
+                this,
+                "Delete Login Activity",
+                $"Permanently delete {selected.Count} selected login record(s)? This cannot be undone.",
+                preview))
+        {
+            return;
+        }
+
+        try
+        {
+            DeleteSelectedButton.IsEnabled = false;
+            var deleted = await _adminVm.DeleteLoginEventsAsync(_deviceId, selected.Select(row => row.Id).ToList());
+            StatusText.Text = $"Permanently deleted {deleted} login activity record(s).";
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Delete failed: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
+            DeleteSelectedButton.IsEnabled = KeylogGrid.SelectedItems.Count > 0;
+        }
+    }
+
     private void ExportButton_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new SaveFileDialog
         {
-            Title = "Export captured keystrokes",
-            FileName = $"leoaccess-keylog-{DateTime.Now:yyyyMMdd-HHmmss}.csv",
+            Title = "Export login activity",
+            FileName = $"leoaccess-login-activity-{DateTime.Now:yyyyMMdd-HHmmss}.csv",
             Filter = "CSV (*.csv)|*.csv"
         };
         if (dialog.ShowDialog(this) != true)
@@ -81,16 +126,18 @@ public partial class KeylogWindow : Window
         try
         {
             var builder = new StringBuilder();
-            builder.AppendLine("Timestamp,Window,CapturedText");
+            builder.AppendLine("Date,Time,Window,UsernameOrEmail,Password");
             foreach (var entry in _all)
             {
-                builder.Append('"').Append(entry.At.ToString("O")).Append("\",\"");
-                builder.Append((entry.WindowTitle ?? string.Empty).Replace("\"", "\"\"")).Append("\",\"");
-                builder.Append(entry.Text.Replace("\"", "\"\"")).AppendLine("\"");
+                builder.Append('"').Append(entry.Date).Append("\",\"");
+                builder.Append(entry.Time).Append("\",\"");
+                builder.Append(entry.Window.Replace("\"", "\"\"")).Append("\",\"");
+                builder.Append(entry.Username.Replace("\"", "\"\"")).Append("\",\"");
+                builder.Append(entry.Password.Replace("\"", "\"\"")).AppendLine("\"");
             }
 
             File.WriteAllText(dialog.FileName, builder.ToString(), new UTF8Encoding(true));
-            StatusText.Text = $"Exported {_all.Count} line(s) to {dialog.FileName}.";
+            StatusText.Text = $"Exported {_all.Count} login record(s) to {dialog.FileName}.";
         }
         catch (Exception ex)
         {

@@ -644,20 +644,20 @@
                         <DockPanel>
                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
                                 <Button x:Name="ToggleControlButton" Content="Start Input" Width="110" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleControlButton_Click"/>
-                                <ComboBox x:Name="ControlModeComboBox" Width="190" Height="40" Margin="6,0,0,0" VerticalContentAlignment="Center"
+                                <ComboBox x:Name="ControlModeComboBox" Width="150" Height="40" Margin="6,0,0,0" VerticalContentAlignment="Center"
                                           ToolTip="Shared Control lets the person at the Host keep using their mouse and keyboard. Exclusive Control gives this Controller priority."
                                           SelectionChanged="ControlModeComboBox_SelectionChanged">
                                     <ComboBoxItem Content="Shared Control" Tag="Shared"/>
                                     <ComboBoxItem x:Name="ExclusiveControlModeItem" Content="Exclusive Control" Tag="Exclusive"/>
                                 </ComboBox>
-                                <CheckBox x:Name="PrivacyScreenToggle" Content="Privacy Screen" Height="40" MaxWidth="190" Margin="8,0,0,0" VerticalAlignment="Center"
+                                <CheckBox x:Name="PrivacyScreenToggle" Content="Privacy Screen" Height="40" MaxWidth="160" Margin="8,0,0,0" VerticalAlignment="Center"
                                           VerticalContentAlignment="Center" IsEnabled="False" Checked="PrivacyScreenToggle_Changed" Unchecked="PrivacyScreenToggle_Changed"
                                           ToolTip="Hides the Host monitor while the Controller keeps seeing the live desktop."/>
-                                <Button x:Name="ToggleAudioButton" Content="Audio: On" Width="100" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleAudioButton_Click"/>
-                                <Button x:Name="ToggleCameraButton" Content="Camera: Closed" Width="135" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleCameraButton_Click"/>
+                                <Button x:Name="ToggleAudioButton" Content="Audio: Off" Width="90" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleAudioButton_Click"/>
+                                <Button x:Name="ToggleCameraButton" Content="Camera" Width="90" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleCameraButton_Click"/>
                                 <Button x:Name="WakeRemoteHostButton" Content="Wake" Width="80" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="WakeRemoteHostButton_Click"/>
                                 <Button x:Name="UnlockRemoteHostButton" Content="Unlock" Width="90" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="UnlockRemoteHostButton_Click"/>
-                                <Button x:Name="ToggleHudButton" Content="Advanced Diagnostics: Off" Width="190" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="ToggleHudButton_Click"/>
+                                <Button x:Name="ToggleHudButton" Content="Diagnostics: Off" Width="120" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="ToggleHudButton_Click"/>
                                 <Button x:Name="IceRestartButton" Content="Retry Now" Width="100" Height="40" Visibility="Collapsed" IsEnabled="False" Click="IceRestartButton_Click"/>
                                 <Button x:Name="CancelReconnectButton" Content="Cancel Reconnect" Width="130" Height="40" Visibility="Collapsed" Click="CancelReconnectButton_Click"/>
                                 <Button x:Name="DisconnectSessionButton" Style="{StaticResource DangerButtonStyle}" Height="40" Margin="8,0,0,0" Padding="12,0,12,0" IsEnabled="False" Click="DisconnectSessionButton_Click">
@@ -713,13 +713,6 @@
                                     <Path Data="M 4,4 L 20,20 M 20,4 L 4,20" Stroke="White" StrokeThickness="2" Width="16" Height="16" Stretch="Uniform"/>
                                 </Button>
                             </StackPanel>
-                            <Border x:Name="HostActivityBadge" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="10"
-                                    Background="#CC0B1B33" BorderBrush="#FF2D2D" BorderThickness="1" CornerRadius="12" Padding="9,4" Panel.ZIndex="21" IsHitTestVisible="False">
-                                <StackPanel Orientation="Horizontal">
-                                    <Ellipse Width="7" Height="7" Fill="#FF2D2D" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="Host is using the computer" Foreground="#FEE2E2" FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </Border>
                             <Canvas IsHitTestVisible="False">
                                 <Path x:Name="RemoteCursorOverlay"
                                       Visibility="Collapsed"
@@ -752,7 +745,7 @@
                             <Border x:Name="DiagnosticsHudPanel" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" Padding="12,10" CornerRadius="8"
                                     Background="#D90F172A" BorderBrush="#426080" BorderThickness="1" IsHitTestVisible="False">
                                 <StackPanel>
-                                    <TextBlock x:Name="HudHeaderText" Foreground="#D7E6F5" FontWeight="SemiBold" FontSize="11" Text="Advanced Diagnostics — Idle"/>
+                                    <TextBlock x:Name="HudHeaderText" Foreground="#D7E6F5" FontWeight="SemiBold" FontSize="11" Text="Diagnostics - Idle"/>
                                     <TextBlock x:Name="HudTransportText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,3,0,0" Text="ICE Candidate: Unknown (not connected) | Policy: —"/>
                                     <TextBlock x:Name="HudVideoText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Resolution: — | Dec FPS: 0.0 | Rend FPS: 0.0 | Bitrate: 0 kbps"/>
                                     <TextBlock x:Name="HudFrameCountersText" Foreground="#9FC0E2" FontFamily="Consolas" FontSize="11" Margin="0,2,0,0" Text="Frames (Recv/Dec/Rend/Drop): 0 / 0 / 0 / 0 | Decode: Unmeasured | E2E Latency: Unmeasured"/>
@@ -785,7 +778,7 @@
                                 <Button x:Name="FilesKeylogsTabButton" Style="{StaticResource SecondaryButtonStyle}" Click="FilesKeylogsTabButton_Click">
                                     <StackPanel Orientation="Horizontal">
                                         <Path Data="M3,6 H21 V18 H3 Z M6,9 H8 M10,9 H12 M14,9 H16 M18,9 H18.1 M6,12 H8 M10,12 H12 M14,12 H16 M6,15 H12" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" Width="15" Height="15" Stretch="Uniform" Margin="0,0,6,0"/>
-                                        <TextBlock Text="Keylogs" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Login Activity" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
                             </StackPanel>
@@ -801,6 +794,7 @@
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <Border Grid.Row="0" Style="{StaticResource CardStyle}" Margin="0,0,0,10">
                             <DockPanel>
@@ -814,7 +808,8 @@
                             </DockPanel>
                         </Border>
                         <Border Grid.Row="1" Style="{StaticResource CardStyle}">
-                            <controls:CenteredDataGrid x:Name="GalleryItemsList" Style="{StaticResource AppDataGridStyle}" MouseDoubleClick="GalleryItemsList_MouseDoubleClick">
+                            <controls:CenteredDataGrid x:Name="GalleryItemsList" Style="{StaticResource AppDataGridStyle}" MouseDoubleClick="GalleryItemsList_MouseDoubleClick"
+                                                       SelectionMode="Single" SelectionUnit="FullRow" SelectionChanged="GalleryItemsList_SelectionChanged">
                                 <DataGrid.Columns>
                                     <DataGridTemplateColumn Header="Preview" Width="0.9*">
                                         <DataGridTemplateColumn.CellTemplate>
@@ -832,13 +827,23 @@
                                 </DataGrid.Columns>
                             </controls:CenteredDataGrid>
                         </Border>
-                        <TextBlock Grid.Row="2" x:Name="GalleryStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="2,8,0,0" TextWrapping="Wrap"/>
+                        <Border Grid.Row="2" Style="{StaticResource CardStyle}" Margin="0,8,0,0" Padding="10,8">
+                            <DockPanel>
+                                <Button x:Name="GalleryDeleteButton" DockPanel.Dock="Right" Content="Delete File" MinWidth="120" Height="34"
+                                        Style="{StaticResource DangerButtonStyle}" IsEnabled="False" Click="GalleryDeleteButton_Click"/>
+                                <TextBlock x:Name="GallerySelectionText" Text="Select a gallery file to delete." FontSize="11.5"
+                                           Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                           TextWrapping="NoWrap" Margin="0,0,12,0"/>
+                            </DockPanel>
+                        </Border>
+                        <TextBlock Grid.Row="3" x:Name="GalleryStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="2,8,0,0" TextWrapping="Wrap"/>
                     </Grid>
 
                     <Grid x:Name="KeylogsSectionPanel" Grid.Row="1" Grid.RowSpan="3" Visibility="Collapsed">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <Border Grid.Row="0" Style="{StaticResource CardStyle}" Margin="0,0,0,10">
@@ -848,21 +853,33 @@
                                     <Button Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" Click="KeylogsRefreshButton_Click"/>
                                 </StackPanel>
                                 <StackPanel>
-                                    <TextBlock Text="Keylogs" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                    <TextBlock Text="Captured text is loaded from the control plane and scoped to the selected Host." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                    <TextBlock Text="Login Activity" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                    <TextBlock Text="Accurate login events: actual date/time, application or website, username/email and captured password. Ordinary typed text is not recorded." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                 </StackPanel>
                             </DockPanel>
                         </Border>
                         <Border Grid.Row="1" Style="{StaticResource CardStyle}">
-                            <controls:CenteredDataGrid x:Name="KeylogGrid" Style="{StaticResource AppDataGridStyle}">
+                            <controls:CenteredDataGrid x:Name="KeylogGrid" Style="{StaticResource AppDataGridStyle}"
+                                                       SelectionMode="Extended" SelectionUnit="FullRow" SelectionChanged="KeylogGrid_SelectionChanged">
                                 <DataGrid.Columns>
-                                    <controls:CenteredTextColumn Header="Time" Binding="{Binding At, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.3*"/>
-                                    <controls:CenteredTextColumn Header="Window" Binding="{Binding WindowTitle}" Width="1.6*"/>
-                                    <controls:CenteredTextColumn Header="Captured Text" Binding="{Binding Text}" Width="3*"/>
+                                    <controls:CenteredTextColumn Header="Date" Binding="{Binding Date}" Width="1*"/>
+                                    <controls:CenteredTextColumn Header="Time" Binding="{Binding Time}" Width="1*"/>
+                                    <controls:CenteredTextColumn Header="Window" Binding="{Binding Window}" Width="1.7*"/>
+                                    <controls:CenteredTextColumn Header="Username / Email" Binding="{Binding Username}" Width="1.8*"/>
+                                    <controls:CenteredTextColumn Header="Password" Binding="{Binding Password}" Width="1.5*"/>
                                 </DataGrid.Columns>
                             </controls:CenteredDataGrid>
                         </Border>
-                        <TextBlock Grid.Row="2" x:Name="KeylogsStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="2,8,0,0" TextWrapping="Wrap"/>
+                        <Border Grid.Row="2" Style="{StaticResource CardStyle}" Margin="0,8,0,0" Padding="10,8">
+                            <DockPanel>
+                                <Button x:Name="DeleteLoginEventsButton" DockPanel.Dock="Right" Content="Delete Records" MinWidth="130" Height="34"
+                                        Style="{StaticResource DangerButtonStyle}" IsEnabled="False" Click="DeleteLoginEventsButton_Click"/>
+                                <TextBlock x:Name="LoginActivitySelectionText" Text="Select one or more login records to delete." FontSize="11.5"
+                                           Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                           TextWrapping="NoWrap" Margin="0,0,12,0"/>
+                            </DockPanel>
+                        </Border>
+                        <TextBlock Grid.Row="3" x:Name="KeylogsStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="2,8,0,0" TextWrapping="Wrap"/>
                     </Grid>
                 </Grid>
 
@@ -926,13 +943,11 @@
                                         <TextBlock Text="Computer Details" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
                                     </DockPanel>
                                     <WrapPanel Margin="0,8,0,8">
-                                        <Button x:Name="OpenScreenViewPanelButton" Content="Open Screen View" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,6" Click="OpenScreenViewPanelButton_Click"/>
+                                        <Button x:Name="HostConnectionButton" Content="Connect" MinWidth="130" Style="{StaticResource SuccessButtonStyle}" Margin="0,0,6,6" Click="HostConnectionButton_Click"/>
                                         <Button x:Name="RenameHostPanelButton" Content="Rename" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="RenameHostPanelButton_Click"/>
-                                        <Button x:Name="DisconnectHostPanelButton" Content="Disconnect" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="DisconnectHostPanelButton_Click"/>
                                         <Button x:Name="DeleteHostPanelButton" Content="Delete Host" Style="{StaticResource DangerButtonStyle}" Margin="0,0,6,6" Click="DeleteHostPanelButton_Click"/>
                                     </WrapPanel>
                                     <ComboBox x:Name="DeviceActionCombo" Width="190" Height="32" Visibility="Collapsed" SelectionChanged="DeviceActionCombo_SelectionChanged">
-                                        <ComboBoxItem Content="Connect"/>
                                         <ComboBoxItem Content="Rename"/>
                                         <ComboBoxItem Content="Delete Host"/>
                                     </ComboBox>
@@ -961,7 +976,6 @@
                                     </DockPanel>
 
                                     <WrapPanel Visibility="Collapsed">
-                                        <Button x:Name="DeviceConnectButton" Content="Connect" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,6" Click="DeviceConnectButton_Click"/>
                                         <Button x:Name="ApproveDeviceButton" Content="Approve" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="ApproveDeviceButton_Click"/>
                                         <Button x:Name="RejectDeviceButton" Content="Reject" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="RejectDeviceButton_Click"/>
                                         <Button x:Name="ToggleDeviceUnattendedButton" Content="Toggle Unattended" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="ToggleDeviceUnattendedButton_Click"/>
@@ -1031,9 +1045,8 @@
                                     <TextBlock Text="Permissions Allowed" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
                                     <ComboBox x:Name="InviteBundleCombo" Margin="0,3,0,6" SelectionChanged="InviteBundleCombo_SelectionChanged">
                                         <ComboBoxItem Content="Full Access" Tag="FullStealth" IsSelected="True"/>
-                                        <ComboBoxItem Content="Full Remote Control &amp; System Audio (Screen + Mouse + Keyboard + Clipboard + Audio)" Tag="StandardRemoteControl"/>
-                                        <ComboBoxItem Content="View Screen &amp; System Audio Only" Tag="ViewAndAudio"/>
-                                        <ComboBoxItem Content="View Screen Only" Tag="ViewScreen"/>
+                                        <ComboBoxItem Content="Standard Control" Tag="StandardControl"/>
+                                        <ComboBoxItem Content="View Only" Tag="ViewScreen"/>
                                     </ComboBox>
                                     <WrapPanel Margin="0,0,0,8">
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermViewScreenCheck" Content="View Screen" IsChecked="True" Margin="0,0,12,4"/>
@@ -1930,3 +1943,9 @@
         </Border>
     </Grid>
 </Window>
+
+
+
+
+
+

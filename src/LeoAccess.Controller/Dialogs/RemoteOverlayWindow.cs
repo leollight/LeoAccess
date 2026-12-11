@@ -32,7 +32,6 @@ public sealed class RemoteOverlayWindow : Window
     private readonly TextBlock _activeModeText;
     private readonly TextBlock _pauseText;
     private readonly Border _pausePanel;
-    private readonly Border _hostActivityBadge;
 
     private readonly Path _hostCursor;
     private readonly TranslateTransform _hostCursorTransform;
@@ -88,11 +87,6 @@ public sealed class RemoteOverlayWindow : Window
         _privacyActive = privacyActive;
         _modeButton.Content = mode == ControlMode.Exclusive ? "Exclusive" : "Shared";
         UpdateActivePanelText();
-    }
-
-    public void SetHostActivity(bool active)
-    {
-        _hostActivityBadge.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public void FocusContent() => _image.Focus();
@@ -334,45 +328,12 @@ public sealed class RemoteOverlayWindow : Window
         };
         _pausePanel = pausePanel;
 
-        _hostActivityBadge = new Border
-        {
-            Visibility = Visibility.Collapsed,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(12, 0, 0, 0),
-            Padding = new Thickness(9, 4, 9, 4),
-            Background = new SolidColorBrush(Color.FromArgb(0xCC, 0x0B, 0x1B, 0x33)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0x2D, 0x2D)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(12),
-            IsHitTestVisible = false
-        };
-        var activityRow = new StackPanel { Orientation = Orientation.Horizontal };
-        activityRow.Children.Add(new Ellipse
-        {
-            Width = 7,
-            Height = 7,
-            Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x2D, 0x2D)),
-            Margin = new Thickness(0, 0, 6, 0),
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        activityRow.Children.Add(new TextBlock
-        {
-            Text = "Host is using the computer",
-            Foreground = new SolidColorBrush(Color.FromRgb(0xFE, 0xE2, 0xE2)),
-            FontSize = 10.5,
-            FontWeight = FontWeights.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        _hostActivityBadge.Child = activityRow;
-
         var grid = new Grid();
         grid.Children.Add(_image);
         grid.Children.Add(cursorCanvas);
         grid.Children.Add(actions);
         grid.Children.Add(_activePanel);
         grid.Children.Add(pausePanel);
-        grid.Children.Add(_hostActivityBadge);
         Content = grid;
 
         _image.SizeChanged += (_, _) => UpdateHostCursorPosition();
@@ -435,12 +396,6 @@ public sealed class RemoteOverlayWindow : Window
             if (_inputActive && IsVisible)
                 InputPauseRequested?.Invoke();
         };
-        MouseLeave += (_, _) =>
-        {
-            if (_inputActive)
-                InputPauseRequested?.Invoke();
-        };
-
         Closed += (_, _) =>
         {
             renderer.BitmapChanged -= OnBitmapChanged;
@@ -474,3 +429,4 @@ public sealed class RemoteOverlayWindow : Window
             Dispatcher.BeginInvoke(() => _image.Source = bitmap);
     }
 }
+

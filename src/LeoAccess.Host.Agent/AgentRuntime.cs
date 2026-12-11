@@ -428,6 +428,11 @@ public sealed class AgentRuntime
                 if (_hub is not null)
                     await _hub.InvokeAsync("ReportWebRtcNegotiationState", state);
             },
+            reportAdaptive: async status =>
+            {
+                if (_hub is not null)
+                    await _hub.InvokeAsync("ReportAdaptiveQualityStatus", status);
+            },
             reportPolicy: async policy =>
             {
                 if (_hub is not null)

@@ -80,7 +80,8 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
             {
                 _deviceId = existingDeviceId;
                 Status($"Starting existing test host agent for {TestComputerName}…");
-                StartAgent(exe, serverUrl: null, enrolmentToken: null);
+                await StopAgentAsync();
+                StartAgent(exe, _session.BackendBaseUrl, enrolmentToken: null);
                 var existing = await WaitForDeviceAsync(existingDeviceId, ct);
                 if (existing is not null)
                 {

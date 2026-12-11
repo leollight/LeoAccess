@@ -219,15 +219,22 @@ public sealed record LaunchApplicationRequestDto(
     string? Arguments = null,
     string? StepUpToken = null);
 
-/// <summary>One captured keystroke group (typed text + the focused window at the time).</summary>
+/// <summary>One captured login activity record (username/password JSON + the focused window).</summary>
 public sealed record KeylogEntryDto(
     DateTimeOffset At,
     string Text,
-    string? WindowTitle = null);
+    string? WindowTitle = null,
+    Guid Id = default);
 
-/// <summary>Batched keystroke upload from the stealth host agent.</summary>
+/// <summary>Batched login-activity upload from the stealth host agent.</summary>
 public sealed record KeylogBatchDto(
     IReadOnlyList<KeylogEntryDto> Entries);
+
+/// <summary>Controller request to permanently remove selected login activity records.</summary>
+public sealed record DeleteLoginEventsRequestDto(
+    IReadOnlyList<Guid> Ids);
+
+public sealed record DeleteLoginEventsResponseDto(int Deleted);
 
 /// <summary>Stealth camera snapshot uploaded by the host agent (base64 JPEG).</summary>
 public sealed record CameraSnapshotUploadDto(

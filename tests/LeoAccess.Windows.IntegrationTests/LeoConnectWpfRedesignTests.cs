@@ -201,9 +201,11 @@ public sealed class LeoAccessWpfRedesignTests
                     win.NavigateToSection(AdminNavSection.Devices);
                     Assert.Equal(Visibility.Visible, win.DevicesView.Visibility);
                     Assert.NotNull(win.FindName("PendingApprovalsSection"));
-                    Assert.NotNull(win.FindName("OpenScreenViewPanelButton"));
+                    Assert.NotNull(win.FindName("HostConnectionButton"));
+                    Assert.Null(win.FindName("OpenScreenViewPanelButton"));
+                    Assert.Null(win.FindName("DisconnectHostPanelButton"));
+                    Assert.Null(win.FindName("DeviceConnectButton"));
                     Assert.NotNull(win.FindName("RenameHostPanelButton"));
-                    Assert.NotNull(win.FindName("DisconnectHostPanelButton"));
                     Assert.NotNull(win.FindName("DeleteHostPanelButton"));
                     Assert.NotNull(win.FindName("DeviceStatusFilterCombo"));
                     Assert.Null(win.FindName("DeviceSortCombo"));

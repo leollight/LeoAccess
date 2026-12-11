@@ -22,6 +22,8 @@ public sealed class GalleryItem
     public string AudioDisplay => MediaType == "Video" ? (HasAudio ? "Audio" : "No audio") : "—";
 }
 
+public sealed record GalleryDeleteResult(bool Success, bool FileExisted, string? Error);
+
 /// <summary>
 /// Persistent local media store. Files live under the user's Pictures folder (never under the
 /// install or temp directories); metadata is kept under LocalAppData so it survives updates.
@@ -111,6 +113,79 @@ public sealed class LocalGalleryService
                 query = query.Where(r => r.FilePath.Contains(search, StringComparison.OrdinalIgnoreCase)
                     || r.HostName.Contains(search, StringComparison.OrdinalIgnoreCase));
             return query.OrderByDescending(r => r.CapturedAt).Select(ToItem).ToList();
+        }
+    }
+
+    /// <summary>
+    /// Permanently deletes one gallery file and its index record. The path must resolve inside the
+    /// authorised gallery root; a failure to delete the physical file preserves the record.
+    /// </summary>
+    public GalleryDeleteResult Delete(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+            return new GalleryDeleteResult(false, false, "No file was selected.");
+
+        lock (_sync)
+        {
+            string fullPath;
+            try
+            {
+                fullPath = Path.GetFullPath(filePath);
+            }
+            catch (Exception ex)
+            {
+                return new GalleryDeleteResult(false, false, $"The file path is invalid: {ex.Message}");
+            }
+
+            var rootPrefix = Path.GetFullPath(_root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!fullPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                return new GalleryDeleteResult(false, File.Exists(fullPath), "The selected file is outside the authorised gallery storage.");
+
+            var record = _records.FirstOrDefault(r => string.Equals(Path.GetFullPath(r.FilePath), fullPath, StringComparison.OrdinalIgnoreCase));
+            var existed = File.Exists(fullPath);
+            if (existed)
+            {
+                try
+                {
+                    File.Delete(fullPath);
+                }
+                catch (Exception ex)
+                {
+                    WriteDeletionLog(fullPath, record?.HostName, "Failed", ex.Message);
+                    return new GalleryDeleteResult(false, true, $"The file could not be deleted from storage: {ex.Message}");
+                }
+            }
+
+            if (record is not null)
+            {
+                _records.Remove(record);
+                SaveIndex();
+            }
+
+            WriteDeletionLog(fullPath, record?.HostName, existed ? "Deleted" : "AlreadyMissing", null);
+            return new GalleryDeleteResult(true, existed, existed ? null : "The file was already missing; its gallery record was removed.");
+        }
+    }
+
+    private void WriteDeletionLog(string filePath, string? hostName, string outcome, string? error)
+    {
+        try
+        {
+            var logPath = Path.Combine(Path.GetDirectoryName(_indexPath)!, "deletions.jsonl");
+            Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+            var entry = JsonSerializer.Serialize(new
+            {
+                timestampUtc = DateTimeOffset.UtcNow,
+                fileName = Path.GetFileName(filePath),
+                hostName,
+                outcome,
+                error
+            });
+            File.AppendAllText(logPath, entry + Environment.NewLine);
+        }
+        catch
+        {
+            // Deletion audit logging is best-effort and must never restore a deleted file.
         }
     }
 

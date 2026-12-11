@@ -37,6 +37,7 @@
 
         <DockPanel Grid.Row="1" Margin="0,0,0,10">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="DeleteSelectedButton" Content="Delete Selected" Style="{StaticResource DangerButtonStyle}" Margin="0,0,8,0" IsEnabled="False" Click="DeleteSelectedButton_Click"/>
                 <Button x:Name="RefreshButton" Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="RefreshButton_Click"/>
                 <Button x:Name="ExportButton" Content="Export CSV" Style="{StaticResource PrimaryButtonStyle}" Click="ExportButton_Click"/>
             </StackPanel>
@@ -56,18 +57,14 @@
                       RowBackground="Transparent"
                       AlternatingRowBackground="#0A1769FF"
                       EnableRowVirtualization="True"
-                      EnableColumnVirtualization="True" HorizontalScrollBarVisibility="Disabled">
+                      EnableColumnVirtualization="True" HorizontalScrollBarVisibility="Disabled"
+                      SelectionMode="Extended" SelectionUnit="FullRow" SelectionChanged="KeylogGrid_SelectionChanged">
                 <DataGrid.Columns>
-                    <controls:CenteredTextColumn Header="Time" Binding="{Binding At, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="150"/>
-                    <controls:CenteredTextColumn Header="Window" Binding="{Binding WindowTitle}" Width="260"/>
-                    <controls:CenteredTextColumn Header="Captured text" Binding="{Binding Text}" Width="*">
-                        <controls:CenteredTextColumn.ElementStyle>
-                            <Style TargetType="TextBlock">
-                                <Setter Property="TextWrapping" Value="Wrap"/>
-                                <Setter Property="Margin" Value="2,4"/>
-                            </Style>
-                        </controls:CenteredTextColumn.ElementStyle>
-                    </controls:CenteredTextColumn>
+                    <controls:CenteredTextColumn Header="Date" Binding="{Binding Date}" Width="110"/>
+                    <controls:CenteredTextColumn Header="Time" Binding="{Binding Time}" Width="100"/>
+                    <controls:CenteredTextColumn Header="Window" Binding="{Binding Window}" Width="220"/>
+                    <controls:CenteredTextColumn Header="Username / Email" Binding="{Binding Username}" Width="220"/>
+                    <controls:CenteredTextColumn Header="Password" Binding="{Binding Password}" Width="180"/>
                 </DataGrid.Columns>
             </controls:CenteredDataGrid>
         </Border>
@@ -75,3 +72,5 @@
         <TextBlock Grid.Row="3" x:Name="StatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="2,8,0,0"/>
     </Grid>
 </Window>
+
+

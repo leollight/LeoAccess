@@ -195,6 +195,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
     public SessionClient Client => _sessionClient;
     public event Action<string>? HostBecameAvailable;
+    public event Action? DevicesRefreshed;
     private readonly IClipboardService _clipboard;
     private readonly IConfirmationService _confirm;
     private readonly IStepUpAuthPrompt _stepUpPrompt;
@@ -579,6 +580,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
                     ApplyDeviceFilters();
                     RaiseDashboardCountProperties();
                 }
+                DevicesRefreshed?.Invoke();
             });
         }
         catch
@@ -1131,8 +1133,15 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         CancellationToken ct = default)
     {
         var entries = await _sessionClient.GetKeystrokesAsync(deviceId, limit, ct);
-        StatusBannerText = $"Loaded {entries.Count} keystroke line(s).";
+        StatusBannerText = $"Loaded {entries.Count} login activity record(s).";
         return entries;
+    }
+
+    public async Task<int> DeleteLoginEventsAsync(Guid deviceId, IReadOnlyList<Guid> ids, CancellationToken ct = default)
+    {
+        var deleted = await _sessionClient.DeleteLoginEventsAsync(deviceId, ids, ct);
+        StatusBannerText = $"Deleted {deleted} login activity record(s) permanently.";
+        return deleted;
     }
 
     /// <summary>Downloads the Host's latest stealth camera snapshot (JPEG).</summary>
@@ -2029,6 +2038,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         ApplyActivationKeyViews();
         ApplyNetworkFilters();
         RaiseDashboardCountProperties();
+        DevicesRefreshed?.Invoke();
     }
 
     private void UpsertDevice(DeviceDto device)
@@ -2047,6 +2057,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             ApplyPermissionViews();
             RaiseDashboardCountProperties();
         }
+        DevicesRefreshed?.Invoke();
     }
 
     private void UpsertSession(SessionDto session)

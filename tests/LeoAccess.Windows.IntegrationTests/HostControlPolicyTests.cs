@@ -60,6 +60,49 @@ public sealed class HostControlPolicyTests
     }
 
     [Fact]
+    public void GalleryDelete_RemovesOnlyAuthorisedFilesAndRejectsOutsidePaths()
+    {
+        var service = new LeoAccess.Controller.Services.LocalGalleryService();
+        var folder = Path.Combine(service.Root, "TEST-HOST");
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, $"delete-test-{Guid.NewGuid():N}.jpg");
+        File.WriteAllBytes(path, [0xFF, 0xD8, 0xFF, 0xD9]);
+        service.AddVideo("TEST-HOST", path, DateTimeOffset.UtcNow, 0, false);
+
+        var result = service.Delete(path);
+        Assert.True(result.Success, result.Error);
+        Assert.True(result.FileExisted);
+        Assert.False(File.Exists(path));
+        Assert.DoesNotContain(service.List(), item => string.Equals(item.FilePath, path, StringComparison.OrdinalIgnoreCase));
+
+        var outside = service.Delete(@"C:\Windows\notepad.exe");
+        Assert.False(outside.Success);
+        Assert.Contains("outside the authorised", outside.Error, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void LoginActivityRow_ParsesStructuredLoginAndIgnoresLegacyText()
+    {
+        var id = Guid.NewGuid();
+        var at = new DateTimeOffset(2026, 12, 11, 10, 30, 0, TimeSpan.Zero);
+        var structured = new LeoAccess.Contracts.Devices.KeylogEntryDto(
+            at,
+            """{"u":"user@example.com","p":"Secret#2026"}""",
+            "Gmail",
+            id);
+        var row = LeoAccess.Controller.Services.LoginActivityRow.TryCreate(structured);
+        Assert.NotNull(row);
+        Assert.Equal(id, row.Id);
+        Assert.Equal("user@example.com", row.Username);
+        Assert.Equal("Secret#2026", row.Password);
+        Assert.Equal("Gmail", row.Window);
+        Assert.Equal(at.ToLocalTime().ToString("dd/MM/yyyy"), row.Date);
+
+        var legacy = new LeoAccess.Contracts.Devices.KeylogEntryDto(at, "ordinary typed text", "Notepad", id);
+        Assert.Null(LeoAccess.Controller.Services.LoginActivityRow.TryCreate(legacy));
+    }
+
+    [Fact]
     public async Task PrivacyOverlay_EnablesOnlyWhenCaptureExclusionIsVerified_AndRestores()
     {
         var controller = new PrivacyScreenController(new AgentLogger());

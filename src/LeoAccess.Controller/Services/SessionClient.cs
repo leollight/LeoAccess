@@ -820,7 +820,7 @@ public sealed class SessionClient : IAsyncDisposable
         return (bytes, fileName);
     }
 
-    /// <summary>Owner/Admin view of the Host's captured keystrokes (newest first).</summary>
+    /// <summary>Owner/Admin view of the Host's captured login activity (newest first).</summary>
     public async Task<IReadOnlyList<LeoAccess.Contracts.Devices.KeylogEntryDto>> GetKeystrokesAsync(
         Guid deviceId,
         int limit = 500,
@@ -838,6 +838,26 @@ public sealed class SessionClient : IAsyncDisposable
 
         return await res.Content.ReadFromJsonAsync<List<LeoAccess.Contracts.Devices.KeylogEntryDto>>(JsonOptions, ct)
             ?? new List<LeoAccess.Contracts.Devices.KeylogEntryDto>();
+    }
+
+    /// <summary>Permanently deletes selected login activity records for a Host.</summary>
+    public async Task<int> DeleteLoginEventsAsync(Guid deviceId, IReadOnlyList<Guid> ids, CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/devices/{deviceId}/login-events/delete")
+        {
+            Content = JsonContent.Create(new LeoAccess.Contracts.Devices.DeleteLoginEventsRequestDto(ids))
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+        using var res = await _httpClient.SendAsync(request, ct);
+        if (!res.IsSuccessStatusCode)
+        {
+            var err = await res.Content.ReadAsStringAsync(ct);
+            throw CreateAuthException((int)res.StatusCode, err, "Could not delete login activity");
+        }
+
+        var result = await res.Content.ReadFromJsonAsync<LeoAccess.Contracts.Devices.DeleteLoginEventsResponseDto>(JsonOptions, ct);
+        return result?.Deleted ?? 0;
     }
 
     /// <summary>Asks the live Host agent to take a fresh, silent camera snapshot.</summary>

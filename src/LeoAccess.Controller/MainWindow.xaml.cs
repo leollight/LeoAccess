@@ -1,6 +1,8 @@
 using System.IO;
 using System.Net.Http;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Authentication;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -8,6 +10,7 @@ using System.Windows;
 using Microsoft.Web.WebView2.Core;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -81,10 +84,11 @@ public partial class MainWindow : Window
     private bool _pendingPolicyActive;
     private DispatcherTimer? _inputHeartbeatTimer;
     private RemoteShortcutMonitor? _shortcutMonitor;
-    private DispatcherTimer? _hostActivityTimer;
-    private DateTime _lastHostPhysicalActivityUtc = DateTime.MinValue;
     private int _controlHeartbeatFailures;
     private bool _controlModeChanging;
+    private bool _hostConnectionBusy;
+    private DispatcherTimer? _pointerClipTimer;
+    private bool _pointerConfinementActive;
     private byte[]? _inviteDocumentUploadBytes;
     private string? _inviteDocumentUploadName;
     private bool _remoteAudioEnabled = true;
@@ -99,6 +103,7 @@ public partial class MainWindow : Window
     private bool _startupUpdateCheckDone;
     private long _lastMouseMoveSentTicks;
     private RemoteInputDiagnosticsDto? _lastInputDiag;
+    private CaptureDiagnosticsDto? _lastCaptureDiag;
     private bool _isClosing;
     private RemoteOverlayWindow? _remoteFloatingWindow;
     private RemoteOverlayWindow? _remoteFullScreenWindow;
@@ -190,6 +195,7 @@ public partial class MainWindow : Window
             ControllerSounds.Play(ControllerSound.ComputerAvailable);
             ActivityStatusText.Text = $"{name} is now available.";
         };
+        _adminVm.DevicesRefreshed += () => BeginUi(RestoreDeviceSelection);
 
         _videoRenderer = new RemoteVideoRenderer(
             RemoteVideoImage,
@@ -221,6 +227,8 @@ public partial class MainWindow : Window
             PopulateRememberedCredentials();
         };
         StateChanged += MainWindow_StateChanged;
+        LocationChanged += (_, _) => ApplyPointerConfinement();
+        SizeChanged += (_, _) => ApplyPointerConfinement();
 
         Deactivated += (_, _) =>
         {
@@ -228,11 +236,6 @@ public partial class MainWindow : Window
             if (_remoteFloatingWindow is { IsVisible: true } || _remoteFullScreenWindow is { IsVisible: true })
                 return;
             _ = PauseRemoteControlAsync("LEO ACCESS window lost focus");
-        };
-        MouseLeave += (_, _) =>
-        {
-            if (_remoteControlActive && !ControlModeComboBox.IsDropDownOpen)
-                _ = PauseRemoteControlAsync("Pointer left the controller window");
         };
         Closing += async (_, _) =>
         {
@@ -319,7 +322,7 @@ public partial class MainWindow : Window
 
 
         DiagnosticsHudPanel.Visibility = Visibility.Collapsed;
-        ToggleHudButton.Content = "Advanced Diagnostics: Off";
+        ToggleHudButton.Content = "Diagnostics: Off";
         _preferredControlMode = Enum.IsDefined(cfg.LastControlMode) ? cfg.LastControlMode : ControlMode.Shared;
         _controlMode = _preferredControlMode;
         SetControlModeSelection(_controlMode);
@@ -376,7 +379,7 @@ public partial class MainWindow : Window
             {
                 _activeCameraWindow?.Close();
                 _activeCameraWindow = null;
-                ToggleCameraButton.Content = "Camera: Closed";
+                ToggleCameraButton.Content = "Camera";
                 ActivityStatusText.Text = $"Camera access revoked: {reason}";
             }
         });
@@ -396,6 +399,7 @@ public partial class MainWindow : Window
             }
         });
         _sessionClient.HostCursorReceived += cursor => BeginUi(() => ApplyHostCursor(cursor));
+        _sessionClient.CaptureDiagnosticsReceived += diag => BeginUi(() => _lastCaptureDiag = diag);
         _sessionClient.ControlPolicyStateReceived += policy => BeginUi(() => OnControlPolicyStateReceived(policy));
         _sessionClient.RemoteInputDiagnosticsReceived += diag => BeginUi(() => _lastInputDiag = diag);
 
@@ -423,6 +427,7 @@ public partial class MainWindow : Window
             _activeSessionId = null;
             _hasRenderedWebRtcFrame = false;
             _lastInputDiag = null;
+            _lastCaptureDiag = null;
             _videoRenderer.ClearSession();
             _lastHostCursor = null;
             HideRemoteCursor();
@@ -1564,15 +1569,15 @@ public partial class MainWindow : Window
             ResendVerificationBannerButton.Visibility = Visibility.Collapsed;
             ShowTemporaryGlobalError(null);
             BackendUrlBox.Text = backendUrl;
-            await _sessionClient.SignInAsync(
+            await SignInWithEndpointFallbackAsync(
                 backendUrl,
                 email,
                 password,
                 mfaCode,
-                expectedRole: expectedRole,
-                emailTwoFactorCode: emailTwoFactorCode,
-                emailTwoFactorChallengeId: emailTwoFactorChallengeId,
-                rememberMe: rememberMe);
+                expectedRole,
+                emailTwoFactorCode,
+                emailTwoFactorChallengeId,
+                rememberMe);
             PasswordBox.Clear();
             VisiblePasswordBox.Clear();
             NavSignOutButton.IsEnabled = true;
@@ -1618,6 +1623,97 @@ public partial class MainWindow : Window
         {
             _signInInProgress = false;
         }
+    }
+
+    private async Task SignInWithEndpointFallbackAsync(
+        string backendUrl,
+        string email,
+        string password,
+        string? mfaCode,
+        string? expectedRole,
+        string? emailTwoFactorCode,
+        Guid? emailTwoFactorChallengeId,
+        bool rememberMe)
+    {
+        var candidates = new List<string> { backendUrl };
+        if (TryGetAlternateBackendEndpoint(backendUrl) is { } alternate
+            && !string.Equals(alternate, backendUrl, StringComparison.OrdinalIgnoreCase))
+        {
+            candidates.Add(alternate);
+        }
+
+        Exception? lastFailure = null;
+        for (var index = 0; index < candidates.Count; index++)
+        {
+            var candidate = candidates[index];
+            try
+            {
+                await _sessionClient.SignInAsync(
+                    candidate,
+                    email,
+                    password,
+                    mfaCode,
+                    expectedRole: expectedRole,
+                    emailTwoFactorCode: emailTwoFactorCode,
+                    emailTwoFactorChallengeId: emailTwoFactorChallengeId,
+                    rememberMe: rememberMe);
+
+                if (!string.Equals(candidate, backendUrl, StringComparison.OrdinalIgnoreCase))
+                {
+                    BackendUrlBox.Text = candidate;
+                    if (ServerUrlSettingsBox is not null)
+                        ServerUrlSettingsBox.Text = candidate;
+                    var config = _configStore.Load();
+                    config.BackendBaseUrl = candidate;
+                    config.UpdateManifestUrl = $"{candidate.TrimEnd('/')}/api/updates/latest";
+                    _configStore.Save(config);
+                    SetActivityStatus($"The configured server domain was filtered by the network. Signed in using {candidate}.");
+                }
+
+                return;
+            }
+            catch (Exception ex) when (index < candidates.Count - 1 && IsEndpointTransportFailure(ex))
+            {
+                lastFailure = ex;
+            }
+        }
+
+        if (lastFailure is not null)
+            throw lastFailure;
+    }
+
+    private static bool IsEndpointTransportFailure(Exception exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is AuthenticationException)
+                return true;
+            if (current is HttpRequestException)
+                return true;
+            if (current.Message.Contains("SSL", StringComparison.OrdinalIgnoreCase)
+                || current.Message.Contains("certificate", StringComparison.OrdinalIgnoreCase)
+                || current.Message.Contains("trust relationship", StringComparison.OrdinalIgnoreCase)
+                || current.Message.Contains("connection was closed", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string? TryGetAlternateBackendEndpoint(string backendUrl)
+    {
+        if (!Uri.TryCreate(backendUrl, UriKind.Absolute, out var uri)
+            || uri.Scheme != Uri.UriSchemeHttps)
+        {
+            return null;
+        }
+
+        if (uri.Host.EndsWith("leoaccess.online", StringComparison.OrdinalIgnoreCase))
+            return "https://132.145.31.227";
+
+        return null;
     }
 
     private void AuthInput_KeyDown(object sender, KeyEventArgs e)
@@ -3679,6 +3775,56 @@ public partial class MainWindow : Window
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(item.FilePath) { UseShellExecute = true });
     }
 
+    private void GalleryItemsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (GalleryItemsList.SelectedItem is GalleryItem item)
+        {
+            GallerySelectionText.Text = $"Selected: {item.FileName}  ·  Host: {item.HostName}";
+            GalleryDeleteButton.IsEnabled = _sessionClient.IsSignedIn;
+        }
+        else
+        {
+            GallerySelectionText.Text = "Select a gallery file to delete.";
+            GalleryDeleteButton.IsEnabled = false;
+        }
+    }
+
+    private void GalleryDeleteButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_sessionClient.IsSignedIn)
+        {
+            GalleryStatusText.Text = "Sign in before deleting a gallery file.";
+            return;
+        }
+
+        if (GalleryItemsList.SelectedItem is not GalleryItem item)
+        {
+            GalleryStatusText.Text = "Select a gallery file to delete.";
+            return;
+        }
+
+        var confirmed = ConfirmDeleteDialog.Show(
+            this,
+            "Delete Gallery File",
+            "This permanently deletes the selected file from LEO Access and removes it from its storage folder. This action cannot be undone.",
+            $"File: {item.FileName}\nHost: {item.HostName}\nCaptured: {item.DisplayDate} {item.DisplayTime}");
+
+        if (!confirmed)
+            return;
+
+        var result = _galleryService.Delete(item.FilePath);
+        if (result.Success)
+        {
+            GalleryStatusText.Text = result.Error ?? $"Deleted '{item.FileName}' permanently from storage.";
+            RefreshGallery();
+            GalleryDeleteButton.IsEnabled = false;
+        }
+        else
+        {
+            GalleryStatusText.Text = result.Error ?? $"Could not delete '{item.FileName}'.";
+        }
+    }
+
     private void FilesGalleryTabButton_Click(object sender, RoutedEventArgs e) =>
         ShowFilesSection(showKeylogs: false);
 
@@ -3747,19 +3893,89 @@ public partial class MainWindow : Window
             return;
         }
 
-        KeylogsStatusText.Text = $"Loading keylogs for {host.DisplayName}...";
+        KeylogsStatusText.Text = $"Loading login activity for {host.DisplayName}...";
         try
         {
             var entries = await _sessionClient.GetKeystrokesAsync(host.Id);
-            KeylogGrid.ItemsSource = entries;
-            KeylogsStatusText.Text = entries.Count == 0
-                ? $"No keylog records are stored for {host.DisplayName}."
-                : $"{entries.Count} record(s) for {host.DisplayName}.";
+            var rows = entries
+                .Select(LoginActivityRow.TryCreate)
+                .Where(row => row is not null)
+                .Select(row => row!)
+                .ToList();
+            KeylogGrid.ItemsSource = rows;
+            KeylogsStatusText.Text = rows.Count == 0
+                ? $"No login activity records are stored for {host.DisplayName}."
+                : $"{rows.Count} login record(s) for {host.DisplayName}.";
+            DeleteLoginEventsButton.IsEnabled = false;
+            LoginActivitySelectionText.Text = "Select one or more login records to delete.";
         }
         catch (Exception ex)
         {
             KeylogGrid.ItemsSource = null;
+            DeleteLoginEventsButton.IsEnabled = false;
             KeylogsStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+    }
+
+    private void KeylogGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var count = KeylogGrid.SelectedItems.Count;
+        DeleteLoginEventsButton.IsEnabled = count > 0 && _sessionClient.IsSignedIn;
+        LoginActivitySelectionText.Text = count switch
+        {
+            0 => "Select one or more login records to delete.",
+            1 => "1 login record selected.",
+            _ => $"{count} login records selected."
+        };
+    }
+
+    private async void DeleteLoginEventsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_sessionClient.IsSignedIn)
+        {
+            KeylogsStatusText.Text = "Sign in before deleting login activity.";
+            return;
+        }
+
+        if (KeylogsHostCombo?.SelectedItem is not DeviceDto host)
+        {
+            KeylogsStatusText.Text = "Select a Host first.";
+            return;
+        }
+
+        var selected = KeylogGrid.SelectedItems
+            .OfType<LoginActivityRow>()
+            .Where(row => row.Id != Guid.Empty)
+            .ToList();
+        if (selected.Count == 0)
+        {
+            KeylogsStatusText.Text = "Select one or more login records to delete.";
+            return;
+        }
+
+        var preview = string.Join("\n", selected.Take(8).Select(row => $"{row.Date} {row.Time} — {row.Window} — {row.Username}"));
+        if (selected.Count > 8)
+            preview += $"\n… and {selected.Count - 8} more.";
+
+        var confirmed = ConfirmDeleteDialog.Show(
+            this,
+            "Delete Login Activity",
+            $"Permanently delete {selected.Count} selected login record(s) from LEO Access? This cannot be undone.",
+            preview);
+        if (!confirmed)
+            return;
+
+        try
+        {
+            DeleteLoginEventsButton.IsEnabled = false;
+            var deleted = await _adminVm.DeleteLoginEventsAsync(host.Id, selected.Select(row => row.Id).ToList());
+            KeylogsStatusText.Text = $"Permanently deleted {deleted} login activity record(s).";
+            await LoadKeylogsAsync();
+        }
+        catch (Exception ex)
+        {
+            KeylogsStatusText.Text = $"Delete failed: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
+            DeleteLoginEventsButton.IsEnabled = KeylogGrid.SelectedItems.Count > 0;
         }
     }
 
@@ -4089,20 +4305,40 @@ public partial class MainWindow : Window
     {
         if (DevicesList.SelectedItem is DeviceDto selected)
             _selectedDeviceId = selected.Id;
-        else if (DevicesList.Items.Count > 0)
-            _selectedDeviceId = null;
+        // Keep the last selected id when a live refresh temporarily replaces the DataGrid items;
+        // RestoreDeviceSelection re-selects it after the refreshed collection is applied.
         RefreshSelectedDeviceDetails();
     }
 
-    private void RefreshSelectedDeviceDetails()
+    private void RestoreDeviceSelection()
     {
-        if (DevicesList.SelectedItem is not DeviceDto selected)
+        if (_selectedDeviceId is not Guid id)
+            return;
+
+        if (DevicesList.SelectedItem is DeviceDto current && current.Id == id)
+        {
+            RefreshSelectedDeviceDetails();
+            return;
+        }
+
+        var restored = DevicesList.Items
+            .OfType<DeviceDto>()
+            .FirstOrDefault(device => device.Id == id);
+        if (restored is not null)
+            DevicesList.SelectedItem = restored;
+        else
+            UpdateHostConnectionButton(null);
+    }
+
+    private void RefreshSelectedDeviceDetails()
+    {        if (DevicesList.SelectedItem is not DeviceDto selected)
         {
             SelectedDeviceDetailsText.Text = "Select a device to inspect identity, last-seen status, permissions, and lifecycle actions.";
             RenameDeviceBox.Text = string.Empty;
             LoadHostPermissionEditor(null);
             HostFilesGalleryButton.IsEnabled = false;
             HostFilesKeylogsButton.IsEnabled = false;
+            UpdateHostConnectionButton(null);
             return;
         }
 
@@ -4145,6 +4381,7 @@ public partial class MainWindow : Window
         HostFilesGalleryButton.IsEnabled = d.IsApproved && !d.IsRevoked;
         HostFilesKeylogsButton.IsEnabled = d.IsApproved && !d.IsRevoked
             && d.EffectivePermissions.HasFlag(DevicePermission.KeylogAccess);
+        UpdateHostConnectionButton(d);
     }
 
     private static bool HasCapability(DeviceDto device, DevicePermission permission) =>
@@ -4167,14 +4404,131 @@ public partial class MainWindow : Window
         return names.Count == 0 ? "None" : string.Join(", ", names);
     }
 
-    private async void OpenScreenViewPanelButton_Click(object sender, RoutedEventArgs e)
+    private async void HostConnectionButton_Click(object sender, RoutedEventArgs e)
     {
         if (DevicesList.SelectedItem is not DeviceDto device)
         {
             SetActivityStatus("Select a computer first.");
             return;
         }
-        await StartRemoteSessionAsync(device);
+
+        if (_activeSessionId is not null && _activeRemoteHost?.Id == device.Id)
+        {
+            await DisconnectActiveSessionAsync();
+            return;
+        }
+
+        if (_activeSessionId is not null)
+        {
+            SetActivityStatus("Disconnect the active Host before connecting another computer.");
+            return;
+        }
+
+        if (_hostConnectionBusy)
+            return;
+
+        _hostConnectionBusy = true;
+        UpdateHostConnectionButton(device);
+        try
+        {
+            await StartRemoteSessionAsync(device);
+        }
+        finally
+        {
+            _hostConnectionBusy = false;
+            UpdateHostConnectionButton(DevicesList.SelectedItem as DeviceDto);
+        }
+    }
+
+    private void UpdateHostConnectionButton(DeviceDto? device)
+    {
+        if (HostConnectionButton is null)
+            return;
+
+        var connected = device is not null
+            && _activeSessionId is not null
+            && _activeRemoteHost?.Id == device.Id;
+        HostConnectionButton.Content = _hostConnectionBusy
+            ? (connected ? "Disconnecting..." : "Connecting...")
+            : (connected ? "Disconnect" : "Connect");
+        HostConnectionButton.Style = (Style)FindResource(connected ? "DangerButtonStyle" : "SuccessButtonStyle");
+        HostConnectionButton.IsEnabled = device is not null && !_hostConnectionBusy;
+        HostConnectionButton.ToolTip = connected
+            ? "End the active remote session after confirmation."
+            : "Connect to the selected authorized Host and wait for a live media confirmation.";
+    }
+
+    private async Task<bool> WaitForRemoteConnectionAsync(Guid sessionId, TimeSpan timeout)
+    {
+        var deadline = DateTimeOffset.UtcNow + timeout;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            if (_activeSessionId != sessionId)
+                return false;
+            if (_hasRenderedWebRtcFrame)
+                return true;
+
+            try
+            {
+                if (_sessionClient.ActiveWebRtcSession is { EndToEndMediaVerified: true })
+                    return true;
+            }
+            catch
+            {
+                // Media diagnostics can be transient during ICE establishment.
+            }
+
+            await Task.Delay(150);
+        }
+
+        return false;
+    }
+
+    private async Task DisconnectActiveSessionAsync()
+    {
+        if (_activeSessionId is not Guid sid)
+            return;
+
+        var hostName = string.IsNullOrWhiteSpace(_activeHostDisplayName) ? "the remote Host" : _activeHostDisplayName;
+        if (!_confirmationService.Confirm(
+                "Disconnect Remote Session",
+                $"End the remote session with {hostName}? The Host session and remote control will be released.",
+                isDestructive: true))
+        {
+            return;
+        }
+
+        _hostConnectionBusy = true;
+        UpdateHostConnectionButton(DevicesList?.SelectedItem as DeviceDto);
+        try
+        {
+            await StopRemoteControlAsync(sendReleaseAll: true, "Session disconnecting");
+            _activeSessionId = null;
+            _hasRenderedWebRtcFrame = false;
+            _lastInputDiag = null;
+            _lastCaptureDiag = null;
+            _videoRenderer.ClearSession();
+            _lastHostCursor = null;
+            HideRemoteCursor();
+            _privacyScreenEnabled = false;
+            _controlMode = _preferredControlMode;
+            SetControlModeSelection(_controlMode);
+            SetPrivacySelection(false);
+            UpdateSessionControlButtons(isConnected: false, DevicePermission.None);
+            await _sessionClient.TerminateSessionAsync(sid);
+            UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.Idle));
+            ResetDiagnosticsHud("Disconnected");
+            SetActivityStatus("Remote session ended.");
+        }
+        catch (Exception ex)
+        {
+            SetActivityStatus($"Disconnect failed: {AuditSecretRedactor.Sanitize(ex.Message)}");
+        }
+        finally
+        {
+            _hostConnectionBusy = false;
+            UpdateHostConnectionButton(DevicesList?.SelectedItem as DeviceDto);
+        }
     }
 
     private async void RenameHostPanelButton_Click(object sender, RoutedEventArgs e)
@@ -4197,29 +4551,6 @@ public partial class MainWindow : Window
         try
         {
             await _adminVm.RenameDeviceAsync(device.Id, prompt.Value);
-            await _adminVm.RefreshAllAsync();
-        }
-        catch (Exception ex)
-        {
-            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
-        }
-    }
-
-    private async void DisconnectHostPanelButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (DevicesList.SelectedItem is not DeviceDto device)
-        {
-            SetActivityStatus("Select a computer first.");
-            return;
-        }
-        if (!_confirmationService.Confirm(
-                "Disconnect Host",
-                $"Disconnect {device.DisplayName} from LEO ACCESS?\n\nThis ends its active connection but keeps the host registration and associated records.",
-                isDestructive: false))
-            return;
-        try
-        {
-            await _adminVm.DisconnectDeviceAsync(device.Id);
             await _adminVm.RefreshAllAsync();
         }
         catch (Exception ex)
@@ -4273,9 +4604,6 @@ public partial class MainWindow : Window
         {
             switch (action)
             {
-                case "Connect":
-                    await StartRemoteSessionAsync(device);
-                    break;
                 case "Rename":
                     var prompt = new TextPromptDialog(
                         "Rename Host",
@@ -4309,17 +4637,6 @@ public partial class MainWindow : Window
         {
             SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
         }
-    }
-
-    private async void DeviceConnectButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (DevicesList.SelectedItem is not DeviceDto selected)
-        {
-            ActivityStatusText.Text = "Select an authorised online device first.";
-            return;
-        }
-
-        await StartRemoteSessionAsync(selected);
     }
 
     private async void RenameDeviceButton_Click(object sender, RoutedEventArgs e)
@@ -4723,9 +5040,9 @@ public partial class MainWindow : Window
         var perms = tag switch
         {
             "FullStealth" => DevicePermissionBundles.FullStealth,
-            "ViewAndAudio" => DevicePermissionBundles.ViewAndAudio,
+            "StandardControl" => DevicePermissionBundles.StandardControl,
             "ViewScreen" => DevicePermission.ViewScreen,
-            _ => DevicePermissionBundles.StandardRemoteControl | DevicePermission.ClipboardAccess
+            _ => DevicePermissionBundles.StandardControl
         };
         perms = DevicePermissionGroups.Normalize(perms);
         InvitePermViewScreenCheck.IsChecked = perms.HasFlag(DevicePermission.ViewScreen);
@@ -4759,7 +5076,12 @@ public partial class MainWindow : Window
 
         foreach (var (box, permission) in checkboxes)
         {
-            var allowed = _invitePermissionCeiling.HasFlag(permission);
+            var viewOnly = string.Equals(
+                (InviteBundleCombo?.SelectedItem as ComboBoxItem)?.Tag as string,
+                "ViewScreen",
+                StringComparison.Ordinal);
+            var allowed = _invitePermissionCeiling.HasFlag(permission)
+                && !(viewOnly && (permission is DevicePermission.ControlMouse or DevicePermission.ControlKeyboard));
             box.IsEnabled = allowed;
             box.Visibility = allowed ? Visibility.Visible : Visibility.Collapsed;
             if (!allowed)
@@ -5690,16 +6012,14 @@ public partial class MainWindow : Window
             LoadHostPermissionEditor(device, force: true);
     }
 
-    private async Task StartRemoteSessionAsync(DeviceDto selected, bool navigateToRemoteScreen = true)
+    private async Task<bool> StartRemoteSessionAsync(DeviceDto selected, bool navigateToRemoteScreen = true)
     {
         try
         {
             _activeHostDisplayName = selected.DisplayName;
             _activeRemoteHost = selected;
             ConnectionHostIpText.Text = $"Host IP: {selected.ObservedPublicIp ?? selected.ReportedPrivateIp ?? "-"}";
-            ToggleCameraButton.Content = "Camera: Closed";
-            if (navigateToRemoteScreen)
-                NavigateToSection(AdminNavSection.LeoAccess);
+            ToggleCameraButton.Content = "Camera";
             _loopbackSession = IsLoopbackHost(selected);
             _loopbackAudioPlaybackMuted = false;
             _hasRenderedWebRtcFrame = false;
@@ -5728,6 +6048,7 @@ public partial class MainWindow : Window
             _remoteAudioEnabled = !_loopbackSession
                 && _sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.AudioAccess);
             _lastInputDiag = null;
+            _lastCaptureDiag = null;
             _lastHostCursor = null;
             HideRemoteCursor();
             _videoRenderer.BeginSession(session.Id);
@@ -5756,14 +6077,44 @@ public partial class MainWindow : Window
                 ActivityStatusText.Text =
                     "Loopback test mode: Controller hidden from capture; remote audio muted. Keep a test app visible beside the Controller window.";
             }
+
+            if (navigateToRemoteScreen)
+            {
+                var connected = await WaitForRemoteConnectionAsync(session.Id, TimeSpan.FromSeconds(20));
+                if (!connected)
+                {
+                    var failure = "The Host did not confirm a live screen connection. Connect was not completed.";
+                    ActivityStatusText.Text = failure;
+                    UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(
+                        FriendlyConnectionState.ConnectionFailed,
+                        _activeHostDisplayName,
+                        failure));
+                    await StopRemoteControlAsync(sendReleaseAll: false, "Connection not confirmed");
+                    _activeSessionId = null;
+                    _videoRenderer.ClearSession();
+                    UpdateSessionControlButtons(isConnected: false, DevicePermission.None);
+                    try { await _sessionClient.TerminateSessionAsync(session.Id); } catch { }
+                    UpdateHostConnectionButton(DevicesList?.SelectedItem as DeviceDto);
+                    return false;
+                }
+
+                NavigateToSection(AdminNavSection.LeoAccess);
+            }
+
+            UpdateHostConnectionButton(DevicesList?.SelectedItem as DeviceDto);
+            return true;
         }
         catch (Exception ex)
         {
             var friendly = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
             ActivityStatusText.Text = friendly;
             UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.ConnectionFailed, _activeHostDisplayName, friendly));
+            _activeSessionId = null;
+            _videoRenderer.ClearSession();
             UpdateSessionControlButtons(isConnected: false, DevicePermission.None);
             ResetDiagnosticsHud("WebRTC startup failed");
+            UpdateHostConnectionButton(DevicesList?.SelectedItem as DeviceDto);
+            return false;
         }
     }
 
@@ -5884,11 +6235,15 @@ public partial class MainWindow : Window
         WindowState = WindowState.Minimized;
     }
 
-    private void ViewportExpandButton_Click(object sender, RoutedEventArgs e)
+    private void ViewportExpandButton_Click(object sender, RoutedEventArgs e) =>
+        OpenFullScreenRemoteViewer();
+
+    private void OpenFullScreenRemoteViewer()
     {
-        if (_remoteFullScreenWindow is not null)
+        if (_remoteFullScreenWindow is { } existing)
         {
-            _remoteFullScreenWindow.Activate();
+            existing.Activate();
+            existing.FocusContent();
             return;
         }
 
@@ -5946,10 +6301,6 @@ public partial class MainWindow : Window
         RemoteCursorTransform.Y = y - 1;
         RemoteCursorOverlay.Visibility = Visibility.Visible;
 
-        var physicalAt = cursor.LastPhysicalInputUtc == default ? cursor.CapturedAtUtc : cursor.LastPhysicalInputUtc;
-        if (DateTimeOffset.UtcNow - physicalAt < TimeSpan.FromSeconds(2.5))
-            ShowHostActivity();
-
         _remoteFloatingWindow?.ApplyHostCursor(cursor, _remoteVideoWidth, _remoteVideoHeight);
         _remoteFullScreenWindow?.ApplyHostCursor(cursor, _remoteVideoWidth, _remoteVideoHeight);
     }
@@ -6000,7 +6351,7 @@ public partial class MainWindow : Window
             _remoteVideoHeight = snapshot.VideoHeight;
         }
         HudVideoText.Text =
-            $"Resolution: {resText} | Dec FPS: {snapshot.DecodedFps:F1} | Rend FPS: {snapshot.RenderedFps:F1} | Bitrate: {snapshot.EstimatedBitrateKbps:F1} kbps";
+            $"Capture: {(_lastCaptureDiag is { } capture ? $"{capture.Width}x{capture.Height} @ {capture.ActualFps:F1} fps" : "Unmeasured")} | Stream: {resText} | Dec FPS: {snapshot.DecodedFps:F1} | Rend FPS: {snapshot.RenderedFps:F1} | Bitrate: {snapshot.EstimatedBitrateKbps:F1} kbps";
 
         var decodeMsText = snapshot.DecodeProcessingMs is double ms ? $"{ms:F1} ms" : "Unmeasured";
         var latencyText = snapshot.EndToEndLatencyMs is double e2e ? $"{e2e:F1} ms" : "Unmeasured (no synced clock)";
@@ -6079,47 +6430,11 @@ public partial class MainWindow : Window
     {
         _hudVisible = !_hudVisible;
         DiagnosticsHudPanel.Visibility = _hudVisible ? Visibility.Visible : Visibility.Collapsed;
-        ToggleHudButton.Content = _hudVisible ? "Advanced Diagnostics: On" : "Advanced Diagnostics: Off";
+        ToggleHudButton.Content = _hudVisible ? "Diagnostics: On" : "Diagnostics: Off";
     }
 
     private async void DisconnectSessionButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_activeSessionId is not Guid sid)
-            return;
-
-        var hostName = string.IsNullOrWhiteSpace(_activeHostDisplayName) ? "the remote Host" : _activeHostDisplayName;
-        if (!_confirmationService.Confirm(
-                "Disconnect Remote Session",
-                $"End the remote session with {hostName}? The Host session and remote control will be released.",
-                isDestructive: true))
-        {
-            return;
-        }
-
-        try
-        {
-            await StopRemoteControlAsync(sendReleaseAll: true, "Session disconnecting");
-            _activeSessionId = null;
-            _hasRenderedWebRtcFrame = false;
-            _lastInputDiag = null;
-            _videoRenderer.ClearSession();
-            _lastHostCursor = null;
-            HideRemoteCursor();
-            _privacyScreenEnabled = false;
-            _controlMode = _preferredControlMode;
-            SetControlModeSelection(_controlMode);
-            SetPrivacySelection(false);
-            UpdateSessionControlButtons(isConnected: false, DevicePermission.None);
-            await _sessionClient.TerminateSessionAsync(sid);
-            UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.Idle));
-            ResetDiagnosticsHud("Disconnected");
-            SetActivityStatus("Remote session ended.");
-        }
-        catch (Exception ex)
-        {
-            SetActivityStatus($"Disconnect failed: {AuditSecretRedactor.Sanitize(ex.Message)}");
-        }
-    }
+        => await DisconnectActiveSessionAsync();
 
     internal void ToggleRemoteControlFromOverlay() =>
         ToggleControlButton_Click(this, new RoutedEventArgs());
@@ -6192,15 +6507,24 @@ public partial class MainWindow : Window
             }
             else
             {
-                successMessage = requestedMode == ControlMode.Exclusive
-                    ? "Remote input ACTIVE in Exclusive Control. Alt+P switches mode; Alt+Esc releases input."
-                    : "Remote input ACTIVE in Shared Control. Alt+P switches mode; Alt+Esc releases input.";
+                successMessage = _loopbackSession
+                    ? "Remote input ACTIVE in Shared Control (built-in test Host). Alt+P switches mode; Alt+Esc releases input."
+                    : requestedMode == ControlMode.Exclusive
+                        ? "Remote input ACTIVE in Exclusive Control. Pointer locked to LEO ACCESS; Alt+P switches mode; Alt+Esc releases input."
+                        : "Remote input ACTIVE in Shared Control. Pointer locked to LEO ACCESS; Alt+P switches mode; Alt+Esc releases input.";
             }
+
+            // The built-in test Host injects into this same desktop. A small/floating viewer would
+            // let the injected cursor leave the video and break absolute mapping, so switch loopback
+            // input to the 1:1 full-screen surface before activating it.
+            if (_loopbackSession)
+                OpenFullScreenRemoteViewer();
 
             _remoteControlActive = true;
             _inputPaused = false;
             _inputPauseReason = string.Empty;
             UpdateSessionControlButtons(isConnected: true, perms);
+            BeginPointerConfinement();
             StartInputHeartbeat();
             _shortcutMonitor?.SetEnabled(true);
 
@@ -6252,9 +6576,9 @@ public partial class MainWindow : Window
         {
             if (ReferenceEquals(_activeCameraWindow, camera))
                 _activeCameraWindow = null;
-            ToggleCameraButton.Content = "Camera: Closed";
+            ToggleCameraButton.Content = "Camera";
         };
-        ToggleCameraButton.Content = "Camera: Open";
+        ToggleCameraButton.Content = "Camera";
         camera.Show();
     }
 
@@ -6274,7 +6598,8 @@ public partial class MainWindow : Window
             SettingsTestComputerNameText.Text = _testHostManager.TestComputerName;
             SettingsTestComputerStatusText.Text = $"Test host ready: {device.DisplayName}. Opening the normal Remote Screen…";
             await _adminVm.RefreshDevicesOnlyAsync();
-            await StartRemoteSessionAsync(device, navigateToRemoteScreen: true);
+            if (!await StartRemoteSessionAsync(device, navigateToRemoteScreen: true))
+                SettingsTestComputerStatusText.Text = "The test host did not confirm a live screen connection. Check Diagnostics and try again.";
         }
         catch (Exception ex)
         {
@@ -6328,6 +6653,7 @@ public partial class MainWindow : Window
         Interlocked.Exchange(ref _lastMoveSentSeq, 0);
         _shortcutMonitor?.SetEnabled(false);
         StopInputHeartbeat();
+        EndPointerConfinement();
         _privacyScreenEnabled = false;
         HideControllerCursors();
         UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
@@ -6414,25 +6740,38 @@ public partial class MainWindow : Window
 
         ToggleControlButton.IsEnabled = canControl || _remoteControlActive;
         ToggleControlButton.Content = _remoteControlActive ? "Stop Input" : "Start Input";
-        ToggleControlButton.ToolTip = _inputPaused && !_remoteControlActive
-            ? $"Input paused — {_inputPauseReason}. Click Start Input to resume deliberately."
-            : null;
+        ToggleControlButton.ToolTip = _remoteControlActive
+            ? _loopbackSession
+                ? "Stop remote input. The built-in test Host shares this PC's pointer, so it is not confined."
+                : "Stop remote input. The pointer is confined to LEO ACCESS until you stop or press Alt+Esc."
+            : _inputPaused
+                ? $"Input paused - {_inputPauseReason}. Click Start Input to resume deliberately."
+                : null;
+        if (_remoteControlActive)
+            BeginPointerConfinement();
+        else
+            EndPointerConfinement();
         _remoteFloatingWindow?.SetInputState(canControl, _remoteControlActive);
         _remoteFullScreenWindow?.SetInputState(canControl, _remoteControlActive);
         _remoteFloatingWindow?.SetControlMode(_controlMode, _privacyScreenEnabled);
         _remoteFullScreenWindow?.SetControlMode(_controlMode, _privacyScreenEnabled);
         ToggleControlButton.Style = (Style)FindResource(_remoteControlActive ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
         RemoteInputActivePanel.Visibility = _remoteControlActive ? Visibility.Visible : Visibility.Collapsed;
+        RemoteInputActivePanel.ToolTip = _remoteControlActive
+            ? _loopbackSession
+                ? "The built-in test Host shares this PC's pointer. Use Stop Input or Alt+Esc to release input."
+                : "Your pointer is confined to LEO ACCESS. Click Stop Input or press Alt+Esc to release it."
+            : null;
         RemoteInputStateText.Text = _controlMode == ControlMode.Exclusive
             ? (_privacyScreenEnabled ? "INPUT ACTIVE · EXCLUSIVE · PRIVACY" : "INPUT ACTIVE · EXCLUSIVE CONTROL")
             : "INPUT ACTIVE · SHARED CONTROL";
         ToggleAudioButton.IsEnabled = canAudio;
-        ToggleAudioButton.Content = !canAudio ? "Audio: Blocked" : (_remoteAudioEnabled ? "Audio: On" : "Audio: Off");
+        ToggleAudioButton.Content = _remoteAudioEnabled && canAudio ? "Audio: On" : "Audio: Off";
         var canCamera = frameReady && perms.HasFlag(DevicePermission.CameraAccess);
         ToggleCameraButton.IsEnabled = canCamera;
         if (!canCamera)
         {
-            ToggleCameraButton.Content = "Camera: Closed";
+            ToggleCameraButton.Content = "Camera";
         }
         WakeRemoteHostButton.IsEnabled = _activeRemoteHost is { } wakeHost
             && wakeHost.ConsentedPermissions.HasFlag(DevicePermission.WakeOnLan)
@@ -6460,6 +6799,7 @@ public partial class MainWindow : Window
         SetPrivacySelection(_privacyScreenEnabled);
         _remoteFloatingWindow?.SetInputPaused(_inputPaused, _inputPauseReason);
         _remoteFullScreenWindow?.SetInputPaused(_inputPaused, _inputPauseReason);
+        UpdateHostConnectionButton(DevicesList?.SelectedItem as DeviceDto);
     }
 
     private async Task<ControlPolicyStateDto?> SendAndAwaitControlPolicyAsync(
@@ -6832,29 +7172,74 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ShowHostActivity()
+    /// <summary>
+    /// Confines the system pointer to the active LEO ACCESS surface while remote input is active.
+    /// The pointer can still reach the remote toolbar/dashboard, but it cannot wander onto the local
+    /// desktop or activate another local window. Over the remote image the system pointer is hidden
+    /// and replaced by the controller cursor overlay.
+    /// </summary>
+    private void BeginPointerConfinement()
     {
-        HostActivityBadge.Visibility = Visibility.Visible;
-        _remoteFloatingWindow?.SetHostActivity(true);
-        _remoteFullScreenWindow?.SetHostActivity(true);
-
-        if (_hostActivityTimer is null)
+        if (_pointerConfinementActive)
         {
-            _hostActivityTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
-            {
-                Interval = TimeSpan.FromSeconds(2.5)
-            };
-            _hostActivityTimer.Tick += (_, _) =>
-            {
-                _hostActivityTimer?.Stop();
-                HostActivityBadge.Visibility = Visibility.Collapsed;
-                _remoteFloatingWindow?.SetHostActivity(false);
-                _remoteFullScreenWindow?.SetHostActivity(false);
-            };
+            ApplyPointerConfinement();
+            return;
         }
 
-        _hostActivityTimer.Stop();
-        _hostActivityTimer.Start();
+        _pointerConfinementActive = true;
+        if (_pointerClipTimer is null)
+        {
+            _pointerClipTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+            {
+                // Other applications can reset the global clip. Re-assert it while input is active.
+                Interval = TimeSpan.FromMilliseconds(500)
+            };
+            _pointerClipTimer.Tick += (_, _) => ApplyPointerConfinement();
+        }
+
+        _pointerClipTimer.Start();
+        ApplyPointerConfinement();
+    }
+
+    private void EndPointerConfinement()
+    {
+        _pointerConfinementActive = false;
+        _pointerClipTimer?.Stop();
+        ClipCursor(IntPtr.Zero);
+    }
+
+    private void ApplyPointerConfinement()
+    {
+        if (!_pointerConfinementActive || !_remoteControlActive)
+            return;
+
+        // The built-in test Host runs on this desktop and injects the same physical pointer. Clipping
+        // it here would fight that injection: the remote cursor would stick at the viewer edge and
+        // movement would echo/lag. Only confine the pointer for a real remote Host.
+        if (_loopbackSession)
+        {
+            ClipCursor(IntPtr.Zero);
+            return;
+        }
+
+        var surface = GetActiveInputSurface();
+        if (surface is null || !surface.IsVisible || !surface.IsActive)
+            return;
+
+        var handle = new WindowInteropHelper(surface).Handle;
+        if (handle == IntPtr.Zero || !GetWindowRect(handle, out var rect))
+            return;
+
+        ClipCursor(ref rect);
+    }
+
+    private Window? GetActiveInputSurface()
+    {
+        if (_remoteFullScreenWindow is { IsVisible: true } fullScreen)
+            return fullScreen;
+        if (_remoteFloatingWindow is { IsVisible: true } floating)
+            return floating;
+        return this;
     }
 
     private void HideControllerCursors()
@@ -6889,17 +7274,14 @@ public partial class MainWindow : Window
         if (_injectedInput.IsInjectedMouse())
             return;
 
-        var pos = e.GetPosition(ViewportBorder);
+        var pos = e.GetPosition(RemoteVideoImage);
         var mapped = MapViewportToNormalized(pos);
         UpdateControllerCursor(pos, mapped.IsInsideVideoArea);
         if (!_remoteControlActive || _activeSessionId is not Guid sid || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
             return;
 
         if (!mapped.IsInsideVideoArea)
-        {
-            _ = PauseRemoteControlAsync("Pointer left the remote screen");
             return;
-        }
 
         // Coalesce moves: always keep the latest pointer position and never let a slow hub round trip
         // build a backlog. At most a few sends are in flight; intermediate positions are dropped.
@@ -6985,12 +7367,9 @@ public partial class MainWindow : Window
         if (!_remoteControlActive || _activeSessionId is not Guid sid || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
             return;
 
-        var mapped = MapViewportToNormalized(e.GetPosition(ViewportBorder));
+        var mapped = MapViewportToNormalized(e.GetPosition(RemoteVideoImage));
         if (!mapped.IsInsideVideoArea)
-        {
-            _ = PauseRemoteControlAsync("Pointer left the remote screen");
             return;
-        }
 
         ViewportBorder.Focus();
         var btn = MapWpfMouseButton(e.ChangedButton);
@@ -7020,7 +7399,7 @@ public partial class MainWindow : Window
         if (btn == RemoteMouseButton.None)
             return;
 
-        var mapped = MapViewportToNormalized(e.GetPosition(ViewportBorder));
+        var mapped = MapViewportToNormalized(e.GetPosition(RemoteVideoImage));
         if (!mapped.IsInsideVideoArea)
             return;
 
@@ -7043,7 +7422,7 @@ public partial class MainWindow : Window
         if (!_remoteControlActive || _activeSessionId is not Guid sid || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
             return;
 
-        if (!MapViewportToNormalized(e.GetPosition(ViewportBorder)).IsInsideVideoArea)
+        if (!MapViewportToNormalized(e.GetPosition(RemoteVideoImage)).IsInsideVideoArea)
             return;
 
         e.Handled = true;
@@ -7115,8 +7494,8 @@ public partial class MainWindow : Window
         return DesktopCoordinateMapper.MapViewportPoint(
             pos.X,
             pos.Y,
-            ViewportBorder.ActualWidth,
-            ViewportBorder.ActualHeight,
+            Math.Max(1, RemoteVideoImage.ActualWidth),
+            Math.Max(1, RemoteVideoImage.ActualHeight),
             _remoteVideoWidth,
             _remoteVideoHeight,
             mon);
@@ -7171,10 +7550,7 @@ public partial class MainWindow : Window
             return;
         var mapped = MapOverlayPoint(point, size);
         if (!mapped.IsInsideVideoArea)
-        {
-            _ = PauseRemoteControlAsync("Pointer left the remote viewer");
             return;
-        }
         QueueCoalescedMove(sid, mapped.NormalizedX, mapped.NormalizedY);
     }
 
@@ -7261,6 +7637,24 @@ public partial class MainWindow : Window
             MouseButton.XButton2 => RemoteMouseButton.XButton2,
             _ => RemoteMouseButton.None
         };
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool ClipCursor(ref RECT rect);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool ClipCursor(IntPtr rect);
 
     private (string Username, string UserId, string Email) GetMailIdentity()
     {
@@ -7646,3 +8040,7 @@ public partial class MainWindow : Window
         return $"ready:{title}";
     }
 }
+
+
+
+

@@ -1915,7 +1915,53 @@ public sealed class DevicesController : ControllerBase
         return Ok(entries.Select(k => new KeylogEntryDto(
             k.At,
             _atRest.UnprotectString(k.Text) ?? string.Empty,
-            _atRest.UnprotectString(k.WindowTitle))).ToList());
+            _atRest.UnprotectString(k.WindowTitle),
+            k.Id)).ToList());
+    }
+
+    /// <summary>Permanently removes selected login activity records for a Host.</summary>
+    [HttpPost("{id:guid}/login-events/delete")]
+    [Authorize(Policy = "UserAuthenticated")]
+    public async Task<IActionResult> DeleteLoginEvents(
+        Guid id,
+        [FromBody] DeleteLoginEventsRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var device = await _db.Devices.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
+        if (device is null)
+            return NotFound(new { error = "Device not found." });
+        if (!await CallerHasDeviceCapabilityAsync(device, DevicePermission.KeylogAccess, cancellationToken))
+            return Forbid();
+
+        var ids = (request?.Ids ?? Array.Empty<Guid>())
+            .Where(value => value != Guid.Empty)
+            .Distinct()
+            .Take(500)
+            .ToList();
+        if (ids.Count == 0)
+            return Ok(new { deleted = 0 });
+
+        var entries = await _db.Keystrokes
+            .Where(k => k.DeviceId == id && ids.Contains(k.Id))
+            .ToListAsync(cancellationToken);
+        if (entries.Count == 0)
+            return Ok(new { deleted = 0 });
+
+        _db.Keystrokes.RemoveRange(entries);
+        var now = DateTimeOffset.UtcNow;
+        var audit = new AuditEventEntity
+        {
+            Id = Guid.NewGuid(),
+            EventType = "LoginActivityDeleted",
+            ActorEmail = User.Identity?.Name ?? "Controller",
+            TargetDeviceId = device.Id,
+            Summary = $"Permanently deleted {entries.Count} login activity record(s) for {device.DisplayName}; no passwords were retained in the audit entry.",
+            OccurredAt = now
+        };
+        _db.AuditEvents.Add(audit);
+        await _db.SaveChangesAsync(cancellationToken);
+        await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
+        return Ok(new { deleted = entries.Count });
     }
 
     /// <summary>

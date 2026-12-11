@@ -96,6 +96,66 @@ public sealed class FundingAuditTests
     }
 
     [Fact]
+    public async Task NonPrimaryAdministrator_SeesOnlyOwnFundingTransactions()
+    {
+        await using var factory = new BackendTestFactory();
+        using var primary = factory.CreateClient();
+        await SetupAdminAsync(primary);
+
+        var secondary = (await (await primary.PostAsJsonAsync(
+            "/api/users",
+            new CreateUserRequestDto("secondary-admin@leoaccess.local", "Secondary Admin", AppRoles.Controller, "SecondaryPass#2026"),
+            WebJson)).Content.ReadFromJsonAsync<UserDto>(WebJson))!;
+        var promoted = await primary.PatchAsJsonAsync(
+            $"/api/users/{secondary.Id}/role",
+            new UpdateUserRoleDto(AppRoles.Administrator),
+            WebJson);
+        promoted.EnsureSuccessStatusCode();
+        var target = (await (await primary.PostAsJsonAsync(
+            "/api/users",
+            new CreateUserRequestDto("secondary-target@leoaccess.local", "Secondary Target", AppRoles.Controller, "TargetPass#2026"),
+            WebJson)).Content.ReadFromJsonAsync<UserDto>(WebJson))!;
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<LeoAccess.Infrastructure.Persistence.ApplicationDbContext>();
+            var entity = await db.Users.SingleAsync(u => u.Email == "secondary-admin@leoaccess.local");
+            entity.EmailVerified = true;
+            entity.EmailVerifiedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
+        }
+
+        using var secondaryClient = factory.CreateClient();
+        var login = await secondaryClient.PostAsJsonAsync(
+            "/api/auth/login",
+            new LoginRequestDto("secondary-admin@leoaccess.local", "SecondaryPass#2026"),
+            WebJson);
+        login.EnsureSuccessStatusCode();
+        var auth = (await login.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
+        secondaryClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+
+        var issue = await secondaryClient.PostAsJsonAsync(
+            $"/api/users/{target.Id}/credits",
+            new IssueHostCreditsRequestDto(2, "Secondary administrator funding"),
+            WebJson);
+        issue.EnsureSuccessStatusCode();
+
+        var ownHistory = (await secondaryClient.GetFromJsonAsync<List<AdminFundingAuditDto>>(
+            "/api/users/funding-history", WebJson))!;
+        var ownRow = Assert.Single(ownHistory);
+        Assert.Equal("secondary-admin", ownRow.AdminDisplay.ToLowerInvariant());
+        Assert.Equal(target.Email, ownRow.Email);
+
+        var primaryHistory = (await primary.GetFromJsonAsync<List<AdminFundingAuditDto>>(
+            "/api/users/funding-history", WebJson))!;
+        Assert.Contains(primaryHistory, row => row.AdminDisplay.ToLowerInvariant() == "secondary-admin");
+
+        var forbidden = await secondaryClient.PostAsync($"/api/users/funding-history/{ownRow.Id}/reverse", null);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        _ = secondary.Id;
+    }
+
+    [Fact]
     public async Task PrimaryAdministrator_CanReverseFundingAtomically_AndCannotReverseTwice()
     {
         await using var factory = new BackendTestFactory();

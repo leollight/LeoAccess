@@ -606,8 +606,10 @@ public sealed class Stage2B5ResilienceIntegrationTests
                 "Adaptive quality updates were not received by Controller.");
 
             var diag = controller.ActiveWebRtcSession!.GetDiagnosticsSnapshot();
-            Assert.Equal(1280, diag.ConfiguredTargetWidth);
-            Assert.Equal(720, diag.ConfiguredTargetHeight);
+            Assert.NotNull(diag.ConfiguredTargetWidth);
+            Assert.NotNull(diag.ConfiguredTargetHeight);
+            Assert.InRange(diag.ConfiguredTargetWidth.Value, 960, 1280);
+            Assert.InRange(diag.ConfiguredTargetHeight.Value, 540, 720);
             Assert.True(diag.ConfiguredTargetFps is >= 5 and <= 15);
             Assert.True(diag.ConfiguredTargetBitrateKbps is >= 400 and <= 2500);
             Assert.True(diag.QuantizerIndex is >= 4 and <= 63);

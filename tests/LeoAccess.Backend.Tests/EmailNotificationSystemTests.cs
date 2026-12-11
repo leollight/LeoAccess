@@ -348,8 +348,8 @@ public sealed class EmailNotificationSystemTests
         var issued = (await issue.Content.ReadFromJsonAsync<IssueHostCreditsResponseDto>(WebJson))!;
         Assert.True(issued.EmailNotificationSent);
         var funded = Assert.Single(factory.EmailCapture.SentMessages, m => m.Category == "AccountFunded");
-        Assert.Contains("5", funded.PlainTextBody, StringComparison.Ordinal);
-        Assert.Contains("7", funded.PlainTextBody, StringComparison.Ordinal);
+        Assert.Contains(issued.CreditsIssued.ToString(), funded.PlainTextBody, StringComparison.Ordinal);
+        Assert.Contains(issued.NewBalance.ToString(), funded.PlainTextBody, StringComparison.Ordinal);
 
         using var scope = factory.Services.CreateScope();
         var notifications = scope.ServiceProvider.GetRequiredService<EmailNotificationService>();

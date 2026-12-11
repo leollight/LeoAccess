@@ -117,7 +117,8 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.False(win.HostPermissionEditor.HasTarget);
                     Assert.NotNull(win.HostFilesGalleryButton);
                     Assert.NotNull(win.HostFilesKeylogsButton);
-                    Assert.Equal(Visibility.Collapsed, win.AdminServerCheckCard.Visibility);
+                    Assert.Null(win.FindName("AdminServerCheckCard"));
+                    Assert.NotNull(win.AdminDiagnosticsCard);
 
                     // 4. Sidebar audit: "My Profile" is the 2nd menu item, and internal technical / account footer text is absent
                     var navButtons = win.SidebarNavStack.Children.OfType<System.Windows.Controls.Button>().ToList();

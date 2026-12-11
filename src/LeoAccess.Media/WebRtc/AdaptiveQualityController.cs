@@ -38,10 +38,10 @@ public sealed record AdaptiveQualityDecision(
 public sealed class AdaptiveQualityController
 {
     private const double EwmaAlpha = 0.35;
-    private const int DefaultConservativeWidth = 1280;
-    private const int DefaultConservativeHeight = 720;
-    private const int DefaultConservativeFps = 15;
-    private const int DefaultConservativeBitrateKbps = 1500;
+    private const int DefaultConservativeWidth = 1920;
+    private const int DefaultConservativeHeight = 1080;
+    private const int DefaultConservativeFps = 30;
+    private const int DefaultConservativeBitrateKbps = 6000;
 
     private readonly object _sync = new();
     private readonly MediaQualityConfigDto _config;
@@ -98,8 +98,8 @@ public sealed class AdaptiveQualityController
 
         _maxWidth = MakeEven(Math.Clamp(config.MaxWidth, 320, 7680));
         _maxHeight = MakeEven(Math.Clamp(config.MaxHeight, 240, 4320));
-        _minWidth = MakeEven(Math.Min(_maxWidth, 320));
-        _minHeight = MakeEven(Math.Min(_maxHeight, 240));
+        _minWidth = MakeEven(Math.Clamp(config.MinWidth, 320, _maxWidth));
+        _minHeight = MakeEven(Math.Clamp(config.MinHeight, 240, _maxHeight));
         _minFps = Math.Clamp(config.MinFps, 1, 60);
         _maxFps = Math.Clamp(config.TargetFps, _minFps, 60);
         _minBitrateKbps = Math.Clamp(config.MinBitrateKbps, 150, 20_000);
@@ -109,9 +109,7 @@ public sealed class AdaptiveQualityController
         _sourceHeight = Math.Max(2, sourceHeight);
         RebuildResolutionLadder(_sourceWidth, _sourceHeight, resetToDefaultRung: true);
 
-        _currentFps = _maxFps <= DefaultConservativeFps
-            ? _maxFps
-            : Math.Clamp(DefaultConservativeFps, _minFps, _maxFps);
+        _currentFps = _maxFps;
 
         _currentBitrateKbps = Math.Clamp(DefaultConservativeBitrateKbps, _minBitrateKbps, _maxBitrateKbps);
         _currentQuantizerIndex = ComputeQuantizerIndex(_currentBitrateKbps, _minBitrateKbps, _maxBitrateKbps);
@@ -534,14 +532,9 @@ public sealed class AdaptiveQualityController
 
         if (resetToDefaultRung)
         {
-            var conservativeIndex = -1;
-            for (var i = 0; i < _resolutionLadder.Count; i++)
-            {
-                if (_resolutionLadder[i].Width <= DefaultConservativeWidth && _resolutionLadder[i].Height <= DefaultConservativeHeight)
-                    conservativeIndex = i;
-            }
-
-            _currentRungIndex = conservativeIndex >= 0 ? conservativeIndex : 0;
+            // Start at the sharpest rung the source supports and let real telemetry step down.
+            // The old 1280x720 start made every session begin visibly soft before upgrading.
+            _currentRungIndex = _resolutionLadder.Count - 1;
         }
         else
         {
@@ -588,8 +581,9 @@ public sealed class AdaptiveQualityController
             return 28;
 
         var normalized = Math.Clamp((double)(targetBitrateKbps - minBitrateKbps) / (maxBitrateKbps - minBitrateKbps), 0.0, 1.0);
-        // Higher bitrate => finer detail (lower VP8 quantizer); lower bitrate => coarser quantizer (up to 48).
-        return Math.Clamp((int)Math.Round(48.0 - (normalized * 36.0)), 4, 63);
+        // Higher bitrate => finer detail (lower VP8 quantizer); the 44..6 range keeps text crisp
+        // at the 6-8 Mbps ceiling instead of the old conservative ~12-40 range.
+        return Math.Clamp((int)Math.Round(44.0 - (normalized * 38.0)), 4, 63);
     }
 
     private static int MakeEven(int value)

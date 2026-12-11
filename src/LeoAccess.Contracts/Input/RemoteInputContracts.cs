@@ -58,12 +58,38 @@ public sealed record RemoteInputEventDto(
     int MonitorIndex = 0,
     DateTimeOffset SentAtUtc = default);
 
+/// <summary>
+/// Selected remote-control policy. Shared allows the person at the Host to keep using the
+/// physical mouse and keyboard. Exclusive suppresses Host physical input for the duration of
+/// the control session while the Controller keeps injecting mouse and keyboard events.
+/// </summary>
+public enum ControlMode
+{
+    Shared = 0,
+    Exclusive = 1
+}
+
 public sealed record RemoteControlStateDto(
     Guid SessionId,
     bool ControlActive,
     bool AudioEnabled,
     DevicePermission RequestedCapabilities,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    ControlMode Mode = ControlMode.Shared,
+    bool PrivacyScreenEnabled = false);
+
+/// <summary>
+/// Host confirmation of the applied control policy. The Controller must not show "Input ACTIVE"
+/// or play the success sound until this acknowledgement reports ControlActive=true.
+/// </summary>
+public sealed record ControlPolicyStateDto(
+    Guid SessionId,
+    ControlMode Mode,
+    bool ControlActive,
+    bool ExclusiveEnforced,
+    bool PrivacyScreenActive,
+    string? Error,
+    DateTimeOffset AppliedAtUtc);
 
 public sealed record RemoteInputDiagnosticsDto(
     Guid SessionId,

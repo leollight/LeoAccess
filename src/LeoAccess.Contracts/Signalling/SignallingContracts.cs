@@ -44,7 +44,8 @@ public sealed record HostCursorPositionDto(
     double NormalizedX,
     double NormalizedY,
     bool Visible,
-    DateTimeOffset CapturedAtUtc);
+    DateTimeOffset CapturedAtUtc,
+    DateTimeOffset LastPhysicalInputUtc = default);
 
 public sealed record CaptureDiagnosticsDto(
     Guid SessionId,
@@ -75,6 +76,8 @@ public sealed record WebRtcNegotiationStateDto(
 public sealed record MediaQualityConfigDto(
     int MaxWidth = 1920,
     int MaxHeight = 1080,
+    int MinWidth = 320,
+    int MinHeight = 240,
     int MinFps = 5,
     int TargetFps = 30,
     int MinBitrateKbps = 500,

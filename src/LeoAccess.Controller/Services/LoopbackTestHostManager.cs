@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text.Json;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Permissions;
@@ -22,6 +23,7 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
     private readonly string _root;
     private readonly string _payloadDir;
     private readonly string _agentRoot;
+    private readonly string _versionStampPath;
     private Process? _agent;
     private Guid? _deviceId;
     private long _lastAgentBytes;
@@ -35,6 +37,7 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
             "TestHost");
         _payloadDir = Path.Combine(_root, "payload");
         _agentRoot = Path.Combine(_root, "agent");
+        _versionStampPath = Path.Combine(_root, "test-host-agent.version");
     }
 
     public event Action<string>? StatusChanged;
@@ -59,6 +62,19 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
 
             var exe = Path.Combine(_payloadDir, "LeoAccess.Host.Agent.exe");
             var configPath = Path.Combine(_agentRoot, "agent-config.json");
+            var remoteManifest = await _session.GetHostAgentManifestAsync(ct);
+            var remoteSha = remoteManifest?.Sha256;
+
+            if (Directory.Exists(_payloadDir)
+                && File.Exists(exe)
+                && remoteSha is { Length: 64 }
+                && !PayloadStampMatches(remoteSha))
+            {
+                Status("Refreshing the test host agent to match the backend Host package…");
+                await StopAgentAsync();
+                try { Directory.Delete(_payloadDir, recursive: true); } catch { }
+                try { File.Delete(_versionStampPath); } catch { }
+            }
 
             if (File.Exists(exe) && TryReadDeviceId(configPath) is Guid existingDeviceId)
             {
@@ -67,7 +83,10 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
                 StartAgent(exe, serverUrl: null, enrolmentToken: null);
                 var existing = await WaitForDeviceAsync(existingDeviceId, ct);
                 if (existing is not null)
+                {
+                    await WaitForAgentHubReadyAsync(ct);
                     return await RenameTestHostAsync(existing, ct);
+                }
 
                 Status("Existing test host did not reconnect; creating a fresh test enrolment…");
                 await StopAgentAsync();
@@ -96,8 +115,10 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
 
             if (Directory.Exists(_payloadDir))
                 Directory.Delete(_payloadDir, recursive: true);
+            var zipHash = ComputeFileSha256(zipPath);
             ZipFile.ExtractToDirectory(zipPath, _payloadDir, overwriteFiles: true);
             try { File.Delete(zipPath); } catch { }
+            try { File.WriteAllText(_versionStampPath, zipHash); } catch { }
 
             exe = Path.Combine(_payloadDir, "LeoAccess.Host.Agent.exe");
             if (!File.Exists(exe))
@@ -111,6 +132,7 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
             if (device is null)
                 throw new InvalidOperationException("The test Host enrolled but did not become online within the timeout.");
 
+            await WaitForAgentHubReadyAsync(ct);
             return await RenameTestHostAsync(device, ct);
         }
         finally
@@ -151,6 +173,28 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
         finally
         {
             _gate.Release();
+        }
+    }
+
+    private static string ComputeFileSha256(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+    }
+
+    private bool PayloadStampMatches(string remoteSha256)
+    {
+        try
+        {
+            return File.Exists(_versionStampPath)
+                && string.Equals(
+                    File.ReadAllText(_versionStampPath).Trim(),
+                    remoteSha256.Trim(),
+                    StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -237,6 +281,22 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
             await Task.Delay(350, ct);
         }
         throw new TimeoutException("The test Host agent did not write its enrolment configuration within 45 seconds.");
+    }
+
+    private static async Task WaitForAgentHubReadyAsync(CancellationToken ct)
+    {
+        // The agent can report REST "online" a moment before its SignalR connection is registered in
+        // the tracker. Starting a session in that window loses the SessionAuthorised grant because the
+        // backend sends it to the device's active control-plane connection. A short settle avoids the
+        // race without adding delay to normal remote-Host connections.
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2), ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
     }
 
     private async Task<DeviceDto?> WaitForDeviceAsync(Guid deviceId, CancellationToken ct)

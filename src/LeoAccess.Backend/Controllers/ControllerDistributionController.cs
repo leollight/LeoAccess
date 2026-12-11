@@ -115,6 +115,41 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
         return Content(html, "text/html; charset=utf-8");
     }
 
+    [HttpGet("api/downloads/host-agent/manifest")]
+    [AllowAnonymous]
+    [EnableRateLimiting("InvitationEndpoints")]
+    public ActionResult<HostAgentManifestDto> GetHostAgentManifest()
+    {
+        var manifestPath = Path.Combine(ResolveHostInstallerDirectory(), "host-agent-manifest.json");
+        if (!System.IO.File.Exists(manifestPath))
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "The Host agent manifest is not staged." });
+
+        try
+        {
+            using var document = JsonDocument.Parse(System.IO.File.ReadAllText(manifestPath));
+            var root = document.RootElement;
+            var fileName = root.TryGetProperty("fileName", out var fileNameElement)
+                ? fileNameElement.GetString()
+                : null;
+            var sha256 = root.TryGetProperty("sha256", out var shaElement) ? shaElement.GetString() : null;
+            var sizeBytes = root.TryGetProperty("sizeBytes", out var sizeElement) ? sizeElement.GetInt64() : 0;
+            var generatedAt = root.TryGetProperty("generatedAtUtc", out var generatedElement) ? generatedElement.GetString() : null;
+
+            if (string.IsNullOrWhiteSpace(sha256) || sha256.Length != 64 || sizeBytes <= 0)
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "The Host agent manifest is invalid." });
+
+            return Ok(new HostAgentManifestDto(
+                string.IsNullOrWhiteSpace(fileName) ? "LeoAccess.Host.Agent.zip" : fileName,
+                sizeBytes,
+                sha256.ToLowerInvariant(),
+                generatedAt));
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = $"The Host agent manifest could not be read: {ex.Message}" });
+        }
+    }
+
     [HttpGet("api/downloads/controller/manifest")]
     [AllowAnonymous]
     public ActionResult<ControllerPackageManifestDto> GetControllerManifest()
@@ -481,6 +516,15 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
     }
 
     private string ResolveHostPackageDirectory()
+    {
+        var configured = _configuration["HostInstaller:Directory"]
+            ?? Environment.GetEnvironmentVariable("HOST_INSTALLER_PACKAGE_DIR");
+        if (!string.IsNullOrWhiteSpace(configured))
+            return Path.GetFullPath(configured.Trim());
+        return Path.Combine(_environment.ContentRootPath, "App_Data", "HostInstaller");
+    }
+
+    private string ResolveHostInstallerDirectory()
     {
         var configured = _configuration["HostInstaller:Directory"]
             ?? Environment.GetEnvironmentVariable("HOST_INSTALLER_PACKAGE_DIR");

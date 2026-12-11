@@ -142,7 +142,7 @@ public sealed class Vp8VideoEncoderAdapter : LeoAccess.Media.IVideoEncoder
         // Map target bitrate onto VP8 BaseQIndex (lower index = higher visual quality).
         var q = quantizerOverride is int explicitQ
             ? Math.Clamp(explicitQ, 4, 63)
-            : AdaptiveQualityController.ComputeQuantizerIndex(targetBitrateKbps, 300, 6000);
+            : AdaptiveQualityController.ComputeQuantizerIndex(targetBitrateKbps, 500, 4000);
 
         _codec.BaseQIndex = q;
         Volatile.Write(ref _currentQuantizerIndex, q);

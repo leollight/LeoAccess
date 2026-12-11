@@ -644,16 +644,28 @@
                         <DockPanel>
                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
                                 <Button x:Name="ToggleControlButton" Content="Start Input" Width="110" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleControlButton_Click"/>
+                                <ComboBox x:Name="ControlModeComboBox" Width="190" Height="40" Margin="6,0,0,0" VerticalContentAlignment="Center"
+                                          ToolTip="Shared Control lets the person at the Host keep using their mouse and keyboard. Exclusive Control gives this Controller priority."
+                                          SelectionChanged="ControlModeComboBox_SelectionChanged">
+                                    <ComboBoxItem Content="Shared Control" Tag="Shared"/>
+                                    <ComboBoxItem x:Name="ExclusiveControlModeItem" Content="Exclusive Control" Tag="Exclusive"/>
+                                </ComboBox>
+                                <CheckBox x:Name="PrivacyScreenToggle" Content="Privacy Screen" Height="40" MaxWidth="190" Margin="8,0,0,0" VerticalAlignment="Center"
+                                          VerticalContentAlignment="Center" IsEnabled="False" Checked="PrivacyScreenToggle_Changed" Unchecked="PrivacyScreenToggle_Changed"
+                                          ToolTip="Hides the Host monitor while the Controller keeps seeing the live desktop. Requires Exclusive Control on a remote Host."/>
                                 <Button x:Name="ToggleAudioButton" Content="Audio: On" Width="100" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleAudioButton_Click"/>
-                                <Button x:Name="ManageRemotePermissionsButton" Content="Permissions" Width="110" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="ManageRemotePermissionsButton_Click"/>
                                 <Button x:Name="ToggleCameraButton" Content="Camera: Closed" Width="135" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleCameraButton_Click"/>
                                 <Button x:Name="WakeRemoteHostButton" Content="Wake" Width="80" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="WakeRemoteHostButton_Click"/>
                                 <Button x:Name="UnlockRemoteHostButton" Content="Unlock" Width="90" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="UnlockRemoteHostButton_Click"/>
                                 <Button x:Name="ToggleHudButton" Content="Advanced Diagnostics: Off" Width="190" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="ToggleHudButton_Click"/>
-                                <Button x:Name="StopControlNowButton" Content="STOP INPUT" Width="110" Height="40" Style="{StaticResource DangerButtonStyle}" Margin="6,0,0,0" Visibility="Collapsed" IsEnabled="False" Click="StopControlNowButton_Click"/>
                                 <Button x:Name="IceRestartButton" Content="Retry Now" Width="100" Height="40" Visibility="Collapsed" IsEnabled="False" Click="IceRestartButton_Click"/>
                                 <Button x:Name="CancelReconnectButton" Content="Cancel Reconnect" Width="130" Height="40" Visibility="Collapsed" Click="CancelReconnectButton_Click"/>
-                                <Button x:Name="DisconnectSessionButton" Content="End Session" Width="110" Height="40" Visibility="Collapsed" IsEnabled="False" Click="DisconnectSessionButton_Click"/>
+                                <Button x:Name="DisconnectSessionButton" Style="{StaticResource DangerButtonStyle}" Height="40" Margin="8,0,0,0" Padding="12,0,12,0" IsEnabled="False" Click="DisconnectSessionButton_Click">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="M 4,2 H 12 M 14,5 V 12 M 14,15 H 6 M 10,19 H 4" Stroke="White" StrokeThickness="1.8" Width="16" Height="16" Stretch="Uniform" Margin="0,0,6,0"/>
+                                        <TextBlock Text="Disconnect" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
                             </StackPanel>
                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                                 <TextBlock x:Name="ConnectionStatusHeadlineText" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Text="DISCONNECTED"/>
@@ -663,14 +675,21 @@
                         </DockPanel>
                     </Border>
 
-                    <!-- Compact Technical Summary Line -->
-                    <Border Grid.Row="1" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,0,8">
-                        <TextBlock x:Name="PreviewMetaText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
-                                   Text="Idle — select a computer to start viewing."/>
+                    <!-- Compact Technical Summary Line + always-visible red input stop panel -->
+                    <Border Grid.Row="1" MinHeight="46" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,0,8">
+                        <DockPanel>
+                            <Border x:Name="RemoteInputActivePanel" DockPanel.Dock="Right" Visibility="Collapsed"
+                                    Background="#991B1B" BorderBrush="#EF4444" BorderThickness="1" CornerRadius="6" Padding="8,4" Margin="10,0,0,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="8" Height="8" Fill="#F87171" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="RemoteInputStateText" Text="INPUT ACTIVE · SHARED CONTROL" Foreground="#FEF2F2" FontWeight="SemiBold" FontSize="11" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <Button Content="STOP INPUT" Padding="10,4" Background="#DC2626" Foreground="White" FontWeight="SemiBold" Click="StopControlNowButton_Click"/>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock x:Name="PreviewMetaText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                       Text="Idle — select a computer to start viewing."/>
+                        </DockPanel>
                     </Border>
-
-                    <!-- The input-active warning is rendered as an overlay inside the viewport (below) so
-                         starting remote input never changes the layout or hides the remote screen. -->
 
                     <Border x:Name="ViewportBorder" Grid.Row="3" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" Background="#0B1B33" CornerRadius="10" ClipToBounds="True" MinHeight="430"
                             Focusable="True"
@@ -682,18 +701,7 @@
                             PreviewKeyUp="ViewportBorder_PreviewKeyUp"
                             LostKeyboardFocus="ViewportBorder_LostKeyboardFocus">
                         <Grid>
-                            <Image x:Name="RemoteVideoImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="Linear" SizeChanged="RemoteVideoImage_SizeChanged"/>
-                            <Border x:Name="RemoteControlWarningBanner" Visibility="Collapsed"
-                                    VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Margin="8" Padding="12,7"
-                                    Background="#7F1D1D" BorderBrush="#DC2626" BorderThickness="1" CornerRadius="6"
-                                    Panel.ZIndex="25">
-                                <DockPanel>
-                                    <Button DockPanel.Dock="Right" Content="STOP INPUT" Padding="10,4" Background="#DC2626" Foreground="White" FontWeight="SemiBold"
-                                            Click="StopControlNowButton_Click"/>
-                                    <TextBlock Foreground="#FEF2F2" FontWeight="SemiBold" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap"
-                                               Text="Remote input is ACTIVE - keyboard and mouse inside the screen area go to the other PC. Press Ctrl+Alt+Pause or click STOP INPUT to release viewing control."/>
-                                </DockPanel>
-                            </Border>
+                            <Image x:Name="RemoteVideoImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" SizeChanged="RemoteVideoImage_SizeChanged"/>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Panel.ZIndex="20">
                                 <Button x:Name="ViewportMinimizeButton" Width="30" Height="26" Padding="0" ToolTip="Minimise remote viewer" Style="{StaticResource SecondaryButtonStyle}" Click="ViewportMinimizeButton_Click" Margin="0,0,4,0">
                                     <Path Data="M 3,12 H 21" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2" Width="18" Height="16" Stretch="Uniform"/>
@@ -705,6 +713,13 @@
                                     <Path Data="M 4,4 L 20,20 M 20,4 L 4,20" Stroke="White" StrokeThickness="2" Width="16" Height="16" Stretch="Uniform"/>
                                 </Button>
                             </StackPanel>
+                            <Border x:Name="HostActivityBadge" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="10"
+                                    Background="#CC0B1B33" BorderBrush="#FF2D2D" BorderThickness="1" CornerRadius="12" Padding="9,4" Panel.ZIndex="21" IsHitTestVisible="False">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="7" Height="7" Fill="#FF2D2D" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Host is using the computer" Foreground="#FEE2E2" FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
                             <Canvas IsHitTestVisible="False">
                                 <Path x:Name="RemoteCursorOverlay"
                                       Visibility="Collapsed"
@@ -717,6 +732,19 @@
                                       Data="M 1,1 L 1,21 L 6,16 L 10,24 L 14,22 L 10,14 L 17,14 Z">
                                     <Path.RenderTransform>
                                         <TranslateTransform x:Name="RemoteCursorTransform" X="0" Y="0"/>
+                                    </Path.RenderTransform>
+                                </Path>
+                                <Path x:Name="ControllerCursorOverlay"
+                                      Visibility="Collapsed"
+                                      Fill="#FFFFFFFF"
+                                      Stroke="#FF0B1B33"
+                                      StrokeThickness="1.5"
+                                      Width="18"
+                                      Height="24"
+                                      Stretch="Fill"
+                                      Data="M 1,1 L 1,21 L 6,16 L 10,24 L 14,22 L 10,14 L 17,14 Z">
+                                    <Path.RenderTransform>
+                                        <TranslateTransform x:Name="ControllerCursorTransform" X="0" Y="0"/>
                                     </Path.RenderTransform>
                                 </Path>
                             </Canvas>
@@ -1567,14 +1595,12 @@
                         <Border x:Name="SettingsTestComputerCard" Style="{StaticResource CardStyle}" Margin="0,0,0,12">
                             <StackPanel>
                                 <TextBlock Text="Test Remote Control" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
-                                <TextBlock Text="A built-in test host runs the real LEO ACCESS Host agent on this PC. Connect opens the normal Remote Screen and behaves exactly like a normal Host session, so you can verify screen, input, camera, recording, audio, cursor and keylog before using a remote PC." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                <TextBlock Text="A built-in test host runs the real LEO ACCESS Host agent on this PC." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                 <TextBlock Text="Test computer" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}"/>
                                 <TextBlock x:Name="SettingsTestComputerNameText" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,2,0,4" Text="This PC (Test Host)"/>
                                 <TextBlock x:Name="SettingsTestComputerStatusText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8" Text="Test host not started. The first Connect downloads the current Host agent (about 70 MB) once."/>
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="SettingsTestComputerConnectButton" Content="Connect" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,0" Click="SettingsTestComputerConnectButton_Click"/>
-                                    <Button x:Name="SettingsTestComputerStopButton" Content="Stop Test Computer" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="SettingsTestComputerStopButton_Click"/>
-                                    <Button x:Name="SettingsTestComputerRefreshButton" Content="Refresh Status" Style="{StaticResource SecondaryButtonStyle}" Click="SettingsTestComputerRefreshButton_Click"/>
                                 </StackPanel>
                             </StackPanel>
                         </Border>
@@ -1631,16 +1657,6 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-
-                            <!-- Server Check (Administrator only) -->
-                            <Border x:Name="AdminServerCheckCard" Grid.Column="0" Visibility="Collapsed" Style="{StaticResource CardStyle}" Margin="0,0,10,0">
-                                <StackPanel>
-                                    <TextBlock Text="Server Check" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
-                                    <TextBlock x:Name="CurrentControllerIdentityText" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                                    <Button x:Name="TestConnectivityButton" Content="Test Server Connection" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" Margin="0,0,0,8" Click="TestConnectivityButton_Click"/>
-                                    <TextBlock x:Name="ConnectivityResultText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
-                                </StackPanel>
-                            </Border>
 
                             <!-- Account & Security -->
                             <Border x:Name="AccountSecurityCard" Grid.Column="1" Visibility="Collapsed" Style="{StaticResource CardStyle}">
@@ -1724,7 +1740,7 @@
                                 <StackPanel>
                                     <TextBlock Text="Quick Fixes" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
                                     <TextBlock FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" LineHeight="20"
-                                               Text="1. Computer unavailable: check the Host state and that the Windows PC is powered on and online.&#x0a;2. Cannot click or type: choose Start Input on the Remote Screen. Choose Stop Input to release control without ending the view.&#x0a;3. Camera or microphone unavailable: choose Camera and confirm the combined Camera &amp; Audio permission is allowed.&#x0a;4. Top Up: use the Top Up button on Overview and send the prepared email request."/>
+                                               Text="1. Computer unavailable: check the Host state and that the Windows PC is powered on and online.&#x0a;2. Cannot click or type: choose Start Input on the Remote Screen. Alt+P switches Shared/Exclusive Control; Alt+Esc or Stop Input releases control without ending the view.&#x0a;3. Camera or microphone unavailable: choose Camera and confirm the combined Camera &amp; Audio permission is allowed.&#x0a;4. Top Up: use the Top Up button on Overview and send the prepared email request."/>
                                 </StackPanel>
                             </Border>
 

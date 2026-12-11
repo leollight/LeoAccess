@@ -32,8 +32,7 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
     private bool _remoteDescriptionApplied;
     private readonly Guid _sessionId;
     private readonly RTCPeerConnection _peerConnection;
-    private readonly Vp8VideoEncoderAdapter _encoder = new(keyframeIntervalFrames: 30);
-    private readonly CameraCapture _camera;
+    private readonly Vp8VideoEncoderAdapter _encoder = new(keyframeIntervalFrames: 60);
     private readonly Func<AnswerDto, Task> _sendAnswer;
     private readonly Func<IceCandidateDto, Task> _sendIce;
     private readonly Action<string> _logInfo;
@@ -49,6 +48,7 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
     private MediaFrameReader? _frameReader;
     private bool _previewStarted;
     private bool _previewUnavailable;
+    private DateTimeOffset _previewRetryAtUtc = DateTimeOffset.MinValue;
     private int _previewNullFrames;
     private int _started;
     private int _disposed;
@@ -61,7 +61,6 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         Guid sessionId,
         IceServerConfigDto iceConfig,
         IceTransportPolicy icePolicy,
-        CameraCapture camera,
         Func<AnswerDto, Task> sendAnswer,
         Func<IceCandidateDto, Task> sendIce,
         Action<string> logInfo,
@@ -70,7 +69,6 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         DevicePermission grantedPermissions = DevicePermissionGroups.CameraAudio)
     {
         _sessionId = sessionId;
-        _camera = camera;
         _sendAnswer = sendAnswer;
         _sendIce = sendIce;
         _logInfo = logInfo;
@@ -252,46 +250,38 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
 
     private async Task RunCaptureLoopAsync(CancellationToken ct)
     {
+        var nextDueMs = _clock.Elapsed.TotalMilliseconds;
         while (!ct.IsCancellationRequested && Volatile.Read(ref _disposed) == 0)
         {
             try
             {
                 if (_peerConnection.connectionState != RTCPeerConnectionState.connected)
                 {
-                    await Task.Delay(250, ct);
+                    await Task.Delay(200, ct);
                     continue;
                 }
 
-                var previewFrame = _previewUnavailable
-                    ? null
-                    : await TryCapturePreviewFrameAsync(ct);
-                if (previewFrame is not null)
+                LeoFrame? frame = null;
+                if (!_previewUnavailable || DateTimeOffset.UtcNow >= _previewRetryAtUtc)
                 {
-                    await EncodeAndSendAsync(previewFrame, ct);
-                    await Task.Delay(40, ct);
-                    continue;
+                    frame = await TryCapturePreviewFrameAsync(ct);
+                    if (frame is not null)
+                        _previewRetryAtUtc = DateTimeOffset.MinValue;
                 }
 
-                if (_previewStarted && !_previewUnavailable)
-                {
-                    // The frame reader is warming up; do not hammer the still-photo capture path.
-                    await Task.Delay(15, ct);
-                    continue;
-                }
+                if (frame is not null)
+                    await EncodeAndSendAsync(frame, ct);
 
-                var jpeg = await _camera.CaptureJpegBytesAsync();
-                if (jpeg is null)
-                {
-                    await Task.Delay(300, ct);
-                    continue;
-                }
-
-                var frame = await DecodeJpegAsync(jpeg, ct);
-                if (frame is null)
-                    continue;
-
-                await EncodeAndSendAsync(frame, ct);
-                await Task.Delay(250, ct);
+                // Pace against a monotonic deadline instead of adding a fixed delay to the encode
+                // time, which otherwise produced an uneven ~10-15 fps stream on slower cameras.
+                const double framePeriodMs = 1000.0 / 25.0;
+                var nowMs = _clock.Elapsed.TotalMilliseconds;
+                nextDueMs = Math.Max(nowMs - framePeriodMs, nextDueMs + framePeriodMs);
+                var delayMs = nextDueMs - nowMs;
+                if (delayMs > 1)
+                    await Task.Delay(TimeSpan.FromMilliseconds(delayMs), ct);
+                else
+                    await Task.Yield();
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -300,11 +290,10 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
             catch (Exception ex)
             {
                 _logWarning($"Camera stream error: {ex.Message}");
-                if (_previewCapture is not null)
-                {
-                    _previewUnavailable = true;
-                    await DisposePreviewCaptureAsync();
-                }
+                _previewNullFrames = 0;
+                _previewUnavailable = true;
+                _previewRetryAtUtc = DateTimeOffset.UtcNow.AddSeconds(1);
+                await DisposePreviewCaptureAsync();
                 try { await Task.Delay(500, ct); } catch { break; }
             }
         }
@@ -313,7 +302,7 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
     private async Task EncodeAndSendAsync(LeoFrame frame, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var encoded = _encoder.EncodeFrame(frame, targetBitrateKbps: 1200, maxWidth: 1280, maxHeight: 720);
+        var encoded = _encoder.EncodeFrame(frame, targetBitrateKbps: 2000, maxWidth: 1280, maxHeight: 720);
         if (encoded.Length == 0)
             return;
 
@@ -356,12 +345,15 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
                 _frameReader = reader;
                 _previewCapture = capture;
                 _previewStarted = true;
+                _previewUnavailable = false;
+                _previewNullFrames = 0;
                 _logInfo("Continuous camera frame reader started (BGRA8).");
             }
             catch (Exception ex)
             {
-                _logWarning($"Continuous camera frame reader unavailable; using snapshot fallback: {ex.Message}");
+                _logWarning($"Continuous camera frame reader unavailable; will retry without closing the camera: {ex.Message}");
                 _previewUnavailable = true;
+                _previewRetryAtUtc = DateTimeOffset.UtcNow.AddSeconds(1);
                 if (reader is not null)
                 {
                     try { await reader.StopAsync(); } catch { }
@@ -378,9 +370,11 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
             var bitmap = frame?.VideoMediaFrame?.SoftwareBitmap;
             if (bitmap is null || bitmap.PixelWidth <= 0 || bitmap.PixelHeight <= 0)
             {
-                if (Interlocked.Increment(ref _previewNullFrames) > 120)
+                if (Interlocked.Increment(ref _previewNullFrames) > 300)
                 {
+                    _previewNullFrames = 0;
                     _previewUnavailable = true;
+                    _previewRetryAtUtc = DateTimeOffset.UtcNow.AddSeconds(1);
                     await DisposePreviewCaptureAsync();
                 }
                 return null;
@@ -406,10 +400,45 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            _logWarning($"Camera frame reader failed; switching to snapshot fallback: {ex.Message}");
+            _logWarning($"Camera frame reader failed; will recreate without opening a second camera: {ex.Message}");
             _previewUnavailable = true;
+            _previewRetryAtUtc = DateTimeOffset.UtcNow.AddSeconds(1);
             await DisposePreviewCaptureAsync();
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Captures a full-resolution still from the same MediaCapture instance that owns the live
+    /// frame reader. Reusing it keeps the physical camera LED on and prevents the live stream
+    /// from stalling when the Controller takes a photo.
+    /// </summary>
+    public async Task<byte[]?> TryCapturePhotoJpegAsync()
+    {
+        var capture = _previewCapture;
+        if (capture is null)
+            return null;
+
+        await CameraCapture.CameraLock.WaitAsync();
+        try
+        {
+            using var stream = new InMemoryRandomAccessStream();
+            await capture.CapturePhotoToStreamAsync(ImageEncodingProperties.CreateJpeg(), stream);
+            stream.Seek(0);
+            var bytes = new byte[stream.Size];
+            using var reader = new DataReader(stream);
+            await reader.LoadAsync((uint)stream.Size);
+            reader.ReadBytes(bytes);
+            return bytes.Length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 ? bytes : null;
+        }
+        catch (Exception ex)
+        {
+            _logWarning($"Live camera photo capture failed: {ex.Message}");
+            return null;
+        }
+        finally
+        {
+            CameraCapture.CameraLock.Release();
         }
     }
 
@@ -426,31 +455,6 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         }
         _previewStarted = false;
         capture?.Dispose();
-    }
-
-    private static async Task<LeoFrame?> DecodeJpegAsync(byte[] jpeg, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        using var stream = new InMemoryRandomAccessStream();
-        using (var writer = new DataWriter(stream))
-        {
-            writer.WriteBytes(jpeg);
-            await writer.StoreAsync();
-            await writer.FlushAsync();
-            writer.DetachStream();
-        }
-        stream.Seek(0);
-
-        var decoder = await BitmapDecoder.CreateAsync(stream);
-        using var bitmap = await decoder.GetSoftwareBitmapAsync(
-            BitmapPixelFormat.Bgra8,
-            BitmapAlphaMode.Ignore);
-        var width = bitmap.PixelWidth;
-        var height = bitmap.PixelHeight;
-        var stride = width * 4;
-        var pixels = new byte[stride * height];
-        bitmap.CopyToBuffer(pixels.AsBuffer());
-        return new LeoFrame(width, height, Environment.TickCount64, pixels, stride);
     }
 
     private void OnLocalIceCandidate(RTCIceCandidate candidate)

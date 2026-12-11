@@ -1,17 +1,17 @@
 ﻿{
     "requireAuthenticodeSignature":  false,
     "requireTimestamp":  false,
-    "version":  "1.1.2",
+    "version":  "1.1.3",
     "expectedSignerThumbprint":  null,
     "files":  [
                   {
-                      "sizeBytes":  73426926,
-                      "sha256":  "5e8c664b51374e488a56d41698c8c046486b82ab58ecb50f68abc94c2a022e61",
+                      "sizeBytes":  73428929,
+                      "sha256":  "3fe101f412c2edecb9a9dae386c84b0484b9ac51175133cb9385139f84754646",
                       "relativePath":  "LeoAccess.Controller.Installer.exe"
                   },
                   {
                       "sizeBytes":  232960,
-                      "sha256":  "5c4f69f6782ac5f5d119bee5b5a7745b17088c979632552fe2f8380d08c22af3",
+                      "sha256":  "d4873b3c13dd184e5e0b823d190ebb820af4ed1854fa64c8226dc6c4c571b108",
                       "relativePath":  "Payload/LeoAccess.Controller.exe"
                   }
               ],
@@ -19,5 +19,5 @@
     "expectedSignerSubject":  null,
     "runtime":  "win-x64",
     "product":  "LeoAccess.Controller",
-    "generatedAtUtc":  "2026-12-11T04:54:48.6544683+00:00"
+    "generatedAtUtc":  "2026-12-11T12:16:20.0179474+00:00"
 }

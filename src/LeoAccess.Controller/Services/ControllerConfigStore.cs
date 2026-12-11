@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using LeoAccess.Contracts.Configuration;
+using LeoAccess.Contracts.Input;
 using LeoAccess.Security;
 
 namespace LeoAccess.Controller.Services;
@@ -27,6 +28,9 @@ public sealed class ControllerConfiguration
     public string PreferredRole { get; set; } = "ControlOthers";
     public bool RememberMeEnabled { get; set; } = false;
     public string RememberedEmail { get; set; } = string.Empty;
+    public ControlMode LastControlMode { get; set; } = ControlMode.Shared;
+    public string ControlModeShortcut { get; set; } = "Alt+P";
+    public string EmergencyReleaseShortcut { get; set; } = "Alt+Esc";
 }
 
 public sealed record RememberedSessionRecord(
@@ -129,6 +133,24 @@ public sealed class ControllerConfigStore
         if (string.IsNullOrWhiteSpace(config.UpdateManifestUrl))
         {
             config.UpdateManifestUrl = $"{config.BackendBaseUrl.TrimEnd('/')}/api/updates/latest";
+            changed = true;
+        }
+
+        if (!Enum.IsDefined(config.LastControlMode))
+        {
+            config.LastControlMode = ControlMode.Shared;
+            changed = true;
+        }
+
+        if (string.IsNullOrWhiteSpace(config.ControlModeShortcut))
+        {
+            config.ControlModeShortcut = "Alt+P";
+            changed = true;
+        }
+
+        if (string.IsNullOrWhiteSpace(config.EmergencyReleaseShortcut))
+        {
+            config.EmergencyReleaseShortcut = "Alt+Esc";
             changed = true;
         }
 

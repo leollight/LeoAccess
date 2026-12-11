@@ -369,6 +369,21 @@ public sealed class AgentRuntime
             return Task.CompletedTask;
         };
 
+        hub.Closed += ex =>
+        {
+            _log.Warn($"Hub closed: {ex?.Message}. Restoring Host input and display immediately.");
+            try
+            {
+                _media?.OnSignallingDisconnected();
+            }
+            catch (Exception restoreEx)
+            {
+                _log.Warn($"Host input/display restore on hub close failed: {restoreEx.Message}");
+            }
+
+            return Task.CompletedTask;
+        };
+
         hub.Reconnected += async _ =>
         {
             _log.Info("Hub reconnected.");
@@ -412,6 +427,11 @@ public sealed class AgentRuntime
             {
                 if (_hub is not null)
                     await _hub.InvokeAsync("ReportWebRtcNegotiationState", state);
+            },
+            reportPolicy: async policy =>
+            {
+                if (_hub is not null)
+                    await _hub.InvokeAsync("ReportControlPolicyState", policy);
             },
             _log);
 
@@ -477,6 +497,12 @@ public sealed class AgentRuntime
                 await _media.HandleOfferAsync(offer);
         });
 
+        hub.On<RemoteControlStateDto>("ReceiveRemoteControlState", async state =>
+        {
+            if (_media is not null)
+                await _media.ApplyRemoteControlStateAsync(state);
+        });
+
         hub.On<CameraStreamCommandDto>("StartCameraStream", async command =>
         {
             try
@@ -497,7 +523,6 @@ public sealed class AgentRuntime
                     string.Equals(iceConfig.IceTransportPolicy, "relay", StringComparison.OrdinalIgnoreCase)
                         ? IceTransportPolicy.RelayOnly
                         : IceTransportPolicy.All,
-                    _camera,
                     sendAnswer: answer => hub.InvokeAsync("ForwardCameraAnswer", answer),
                     sendIce: candidate => hub.InvokeAsync("ForwardCameraIceCandidate", candidate),
                     logInfo: message => _log.Info($"[Camera] {message}"),
@@ -562,7 +587,16 @@ public sealed class AgentRuntime
         hub.On<CameraSnapshotRequestDto>("TakeCameraSnapshot", async request =>
         {
             _log.Info($"Camera snapshot requested for device {request.DeviceId}.");
-            if (_camera is not null)
+            if (_camera is null)
+                return;
+
+            var liveSession = _cameraSession;
+            var jpeg = liveSession is not null
+                ? await liveSession.TryCapturePhotoJpegAsync()
+                : null;
+            if (jpeg is not null)
+                await _camera.UploadJpegAsync(jpeg);
+            else
                 await _camera.CaptureAndUploadAsync();
         });
 

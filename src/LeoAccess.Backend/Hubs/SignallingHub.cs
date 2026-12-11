@@ -646,8 +646,11 @@ public sealed class SignallingHub : Hub
 
     public async Task ReportRemoteControlState(RemoteControlStateDto state)
     {
-        if (state is null || state.SessionId == Guid.Empty)
+        if (state is null || state.SessionId == Guid.Empty || !Enum.IsDefined(state.Mode))
             throw new HubException("Remote control state payload is invalid.");
+
+        if (state.PrivacyScreenEnabled && (state.Mode != ControlMode.Exclusive || !state.ControlActive))
+            throw new HubException("Privacy Screen requires an active Exclusive Control session.");
 
         var verification = await EnsureActiveMembershipAsync(state.SessionId);
         if (!string.Equals(verification.ParticipantRole, "ControllerUser", StringComparison.Ordinal))
@@ -669,10 +672,28 @@ public sealed class SignallingHub : Hub
             state.ControlActive ? "ControlSessionStarted" : "ControlSessionStopped",
             verification,
             state.SessionId,
-            $"Controller {verification.ActorIdentity} set ControlActive={state.ControlActive}, AudioEnabled={state.AudioEnabled} (Permissions={verification.EffectivePermissions}).");
+            $"Controller {verification.ActorIdentity} set ControlActive={state.ControlActive}, Mode={state.Mode}, PrivacyScreen={state.PrivacyScreenEnabled}, AudioEnabled={state.AudioEnabled} (Permissions={verification.EffectivePermissions}).");
 
         await Clients.OthersInGroup(SessionGroupName(state.SessionId))
             .SendAsync("ReceiveRemoteControlState", state);
+    }
+
+    public async Task ReportControlPolicyState(ControlPolicyStateDto state)
+    {
+        if (state is null
+            || state.SessionId == Guid.Empty
+            || !Enum.IsDefined(state.Mode)
+            || (state.Error is not null && state.Error.Length > 512))
+        {
+            throw new HubException("Control policy state payload is invalid.");
+        }
+
+        var verification = await EnsureActiveMembershipAsync(state.SessionId);
+        if (!string.Equals(verification.ParticipantRole, "HostDevice", StringComparison.Ordinal))
+            throw new HubException("Only the authenticated Host device may report control policy state.");
+
+        await Clients.OthersInGroup(SessionGroupName(state.SessionId))
+            .SendAsync("ReceiveControlPolicyState", state);
     }
 
     public async Task ReportRemoteInputDiagnostics(RemoteInputDiagnosticsDto diag)

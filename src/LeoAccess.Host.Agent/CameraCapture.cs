@@ -80,12 +80,29 @@ public sealed class CameraCapture
         try
         {
             var deviceId = _deviceId();
-            var token = _accessToken();
-            if (deviceId is null || string.IsNullOrWhiteSpace(token))
+            if (deviceId is null || string.IsNullOrWhiteSpace(_accessToken()))
                 return;
 
             var bytes = await CaptureJpegBytesAsync();
             if (bytes is null)
+                return;
+
+            await UploadJpegAsync(bytes);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Camera snapshot failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>Uploads an already captured JPEG (for example from the live camera reader).</summary>
+    public async Task UploadJpegAsync(byte[] bytes)
+    {
+        try
+        {
+            var deviceId = _deviceId();
+            var token = _accessToken();
+            if (deviceId is null || string.IsNullOrWhiteSpace(token) || bytes.Length == 0)
                 return;
 
             using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/devices/{deviceId}/camera/snapshot")
@@ -103,7 +120,7 @@ public sealed class CameraCapture
         }
         catch (Exception ex)
         {
-            _log.Warn($"Camera snapshot failed: {ex.Message}");
+            _log.Warn($"Camera snapshot upload failed: {ex.Message}");
         }
     }
 }

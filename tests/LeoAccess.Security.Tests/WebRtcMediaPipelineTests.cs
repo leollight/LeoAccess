@@ -423,9 +423,10 @@ public sealed class WebRtcMediaPipelineTests
             resolutionDwell: TimeSpan.FromSeconds(5));
 
         var initial = controller.CurrentDecision;
-        Assert.Equal(1280, initial.TargetWidth);
-        Assert.Equal(720, initial.TargetHeight);
-        Assert.Equal(15, initial.TargetFps);
+        Assert.Equal(1920, initial.TargetWidth);
+        Assert.Equal(1080, initial.TargetHeight);
+        Assert.Equal(30, initial.TargetFps);
+        Assert.Equal(5000, initial.TargetBitrateKbps);
 
         // Short-lived spike must NOT trigger immediate resolution/bitrate oscillation
         var spike = controller.Evaluate(new AdaptiveTelemetrySnapshot(90, 80, 350, 8.0, 6, 4, 2, IsConnected: true));
@@ -476,6 +477,34 @@ public sealed class WebRtcMediaPipelineTests
         Assert.InRange(recovered.TargetFps, config.MinFps, config.TargetFps);
         Assert.InRange(recovered.TargetWidth, 320, config.MaxWidth);
         Assert.InRange(recovered.TargetHeight, 240, config.MaxHeight);
+    }
+
+    [Fact]
+    public void AdaptiveQualityController_DefaultProfilePrioritisesReadableText()
+    {
+        var controller = new AdaptiveQualityController(
+            new MediaQualityConfigDto(
+                MaxWidth: 1920,
+                MaxHeight: 1080,
+                MinFps: 10,
+                TargetFps: 30,
+                MinBitrateKbps: 1500,
+                MaxBitrateKbps: 8000,
+                EnableAdaptation: true),
+            sourceWidth: 1920,
+            sourceHeight: 1080);
+
+        var decision = controller.CurrentDecision;
+        Assert.Equal(1920, decision.TargetWidth);
+        Assert.Equal(1080, decision.TargetHeight);
+        Assert.Equal(30, decision.TargetFps);
+        Assert.Equal(6000, decision.TargetBitrateKbps);
+        Assert.InRange(decision.QuantizerIndex, 4, 24);
+
+        var ceiling = AdaptiveQualityController.ComputeQuantizerIndex(8000, 1500, 8000);
+        var floor = AdaptiveQualityController.ComputeQuantizerIndex(1500, 1500, 8000);
+        Assert.InRange(ceiling, 4, 8);
+        Assert.True(floor > ceiling);
     }
 
     [Fact]

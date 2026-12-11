@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Windows;
 
 namespace LeoAccess.Controller.Services;
@@ -12,7 +13,16 @@ public sealed class WpfConfirmationService : IConfirmationService
     public bool Confirm(string title, string message, bool isDestructive = false)
     {
         var icon = isDestructive ? MessageBoxImage.Warning : MessageBoxImage.Question;
-        var result = MessageBox.Show(message, title, MessageBoxButton.YesNo, icon, MessageBoxResult.No);
+        // Use the active Leo Access window as the owner so the confirmation is not hidden behind
+        // the always-on-top floating viewer or the remote-screen window.
+        var owner = Application.Current?.Windows
+                        .OfType<Window>()
+                        .FirstOrDefault(window => window.IsVisible && window.IsActive)
+                    ?? Application.Current?.MainWindow;
+
+        var result = owner is { IsLoaded: true }
+            ? MessageBox.Show(owner, message, title, MessageBoxButton.YesNo, icon, MessageBoxResult.No)
+            : MessageBox.Show(message, title, MessageBoxButton.YesNo, icon, MessageBoxResult.No);
         return result == MessageBoxResult.Yes;
     }
 }

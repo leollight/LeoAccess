@@ -89,7 +89,7 @@ public sealed class FirstRunWizardState
 
         return "When controlling other computers from here:\n" +
                "• You can only view or control computers that are approved and have granted you permission.\n" +
-               "• Remote control starts off safely until you turn it on during a session, and Ctrl+Alt+Pause releases it instantly.\n" +
+               "• Remote control starts off safely until you turn it on during a session. Alt+P switches Shared and Exclusive Control, and Alt+Esc (or Ctrl+Alt+Pause) releases input instantly.\n" +
                "• System audio plays through your speakers when permitted; remote microphones are never accessed without separate permission.";
     }
 

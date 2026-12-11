@@ -186,6 +186,7 @@ public sealed class SessionClient : IAsyncDisposable
     public event Action<WebRtcNegotiationStateDto>? WebRtcNegotiationStateReceived;
     public event Action<AdaptiveQualityStatusDto>? AdaptiveQualityStatusReceived;
     public event Action<RemoteInputDiagnosticsDto>? RemoteInputDiagnosticsReceived;
+    public event Action<ControlPolicyStateDto>? ControlPolicyStateReceived;
     public event Action<DecodedBgr24Frame>? WebRtcFrameDecoded;
     public event Action<ControllerMediaDiagnosticsSnapshot>? WebRtcDiagnosticsUpdated;
     public event Action<SessionRecoveryProgressDto>? RecoveryProgressChanged;
@@ -336,6 +337,30 @@ public sealed class SessionClient : IAsyncDisposable
                 StatusCode: null,
                 Category: "Timeout",
                 Message: "Timed out probing backend /api/health; verify routing, VPN tunnel, and firewall rules.");
+        }
+    }
+
+    /// <summary>
+    /// Reads the public manifest of the Host agent package currently staged by the backend.
+    /// The built-in test host uses the SHA-256 to refresh a cached payload after an agent update.
+    /// </summary>
+    public async Task<HostAgentManifestDto?> GetHostAgentManifestAsync(CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(_backendBaseUrl))
+            return null;
+
+        try
+        {
+            using var res = await _httpClient.GetAsync(
+                $"{_backendBaseUrl.TrimEnd('/')}/api/downloads/host-agent/manifest",
+                ct);
+            if (!res.IsSuccessStatusCode)
+                return null;
+            return await res.Content.ReadFromJsonAsync<HostAgentManifestDto>(cancellationToken: ct);
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -2275,7 +2300,13 @@ public sealed class SessionClient : IAsyncDisposable
         await _hubConnection!.InvokeAsync("ForwardRemoteInput", input, ct);
     }
 
-    public async Task ReportRemoteControlStateAsync(Guid sessionId, bool controlActive, bool audioEnabled, CancellationToken ct = default)
+    public async Task ReportRemoteControlStateAsync(
+        Guid sessionId,
+        bool controlActive,
+        bool audioEnabled,
+        ControlMode mode = ControlMode.Shared,
+        bool privacyScreenEnabled = false,
+        CancellationToken ct = default)
     {
         EnsureAuthenticated();
         await EnsureControlHubConnectedAsync(ct);
@@ -2283,12 +2314,25 @@ public sealed class SessionClient : IAsyncDisposable
         ActiveWebRtcSession?.SetAudioPlaybackEnabled(audioEnabled);
         await _hubConnection!.InvokeAsync(
             "ReportRemoteControlState",
-            new RemoteControlStateDto(sessionId, controlActive, audioEnabled, _activeSessionPermissions, DateTimeOffset.UtcNow),
+            new RemoteControlStateDto(
+                sessionId,
+                controlActive,
+                audioEnabled,
+                _activeSessionPermissions,
+                DateTimeOffset.UtcNow,
+                mode,
+                privacyScreenEnabled),
             ct);
     }
 
-    public Task SetRemoteAudioEnabledAsync(Guid sessionId, bool enabled, bool controlActive, CancellationToken ct = default) =>
-        ReportRemoteControlStateAsync(sessionId, controlActive, enabled, ct);
+    public Task SetRemoteAudioEnabledAsync(
+        Guid sessionId,
+        bool enabled,
+        bool controlActive,
+        ControlMode mode = ControlMode.Shared,
+        bool privacyScreenEnabled = false,
+        CancellationToken ct = default) =>
+        ReportRemoteControlStateAsync(sessionId, controlActive, enabled, mode, privacyScreenEnabled, ct);
 
     public Task StartWebRtcMediaSessionAsync(Guid sessionId, CancellationToken ct = default) =>
         StartWebRtcMediaSessionCoreAsync(sessionId, isRecovery: false, ct);
@@ -3079,6 +3123,12 @@ public sealed class SessionClient : IAsyncDisposable
             if (_activeSessionId is not Guid activeId || activeId == Guid.Empty || diag.SessionId != activeId)
                 return;
             RemoteInputDiagnosticsReceived?.Invoke(diag);
+        });
+        _hubConnection.On<ControlPolicyStateDto>("ReceiveControlPolicyState", policy =>
+        {
+            if (_activeSessionId is not Guid activeId || activeId == Guid.Empty || policy.SessionId != activeId)
+                return;
+            ControlPolicyStateReceived?.Invoke(policy);
         });
         _hubConnection.On<SessionTerminationDto>("SessionRevoked", term =>
         {

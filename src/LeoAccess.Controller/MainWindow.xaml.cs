@@ -68,12 +68,30 @@ public partial class MainWindow : Window
     private bool _remoteControlActive;
     private bool _loopbackSession;
     private bool _loopbackAudioPlaybackMuted;
+    private ControlMode _preferredControlMode = ControlMode.Shared;
+    private ControlMode _controlMode = ControlMode.Shared;
+    private bool _privacyScreenEnabled;
+    private bool _inputPaused;
+    private string _inputPauseReason = string.Empty;
+    private bool _suppressControlModeUi;
+    private TaskCompletionSource<ControlPolicyStateDto>? _pendingControlPolicy;
+    private Guid _pendingPolicySession;
+    private ControlMode _pendingPolicyMode;
+    private bool _pendingPolicyPrivacy;
+    private bool _pendingPolicyActive;
+    private DispatcherTimer? _inputHeartbeatTimer;
+    private RemoteShortcutMonitor? _shortcutMonitor;
+    private DispatcherTimer? _hostActivityTimer;
+    private DateTime _lastHostPhysicalActivityUtc = DateTime.MinValue;
+    private int _controlHeartbeatFailures;
+    private bool _controlModeChanging;
     private byte[]? _inviteDocumentUploadBytes;
     private string? _inviteDocumentUploadName;
     private bool _remoteAudioEnabled = true;
     private int _remoteVideoWidth = 1280;
     private int _remoteVideoHeight = 720;
     private HostCursorPositionDto? _lastHostCursor;
+    private string _hostCursorDiagnostic = "none";
     private string _activeHostDisplayName = "Remote computer";
     private AppThemeMode _currentTheme = AppThemeMode.Light;
     private bool _themeToggleUpdating;
@@ -156,6 +174,16 @@ public partial class MainWindow : Window
         _clipboardService = clipboardService ?? new WpfClipboardService();
         _confirmationService = confirmationService ?? new WpfConfirmationService();
         _stepUpPrompt = stepUpAuthPrompt ?? new WpfStepUpAuthPrompt(() => this);
+        var initialConfig = _configStore.Load();
+        _preferredControlMode = Enum.IsDefined(initialConfig.LastControlMode)
+            ? initialConfig.LastControlMode
+            : ControlMode.Shared;
+        _controlMode = _preferredControlMode;
+        _shortcutMonitor = new RemoteShortcutMonitor(
+            initialConfig.ControlModeShortcut,
+            initialConfig.EmergencyReleaseShortcut);
+        _shortcutMonitor.ToggleModeRequested += () => BeginUi(() => _ = ToggleControlModeAsync(fromShortcut: true));
+        _shortcutMonitor.EmergencyStopRequested += () => BeginUi(() => _ = EmergencyReleaseInputAsync());
         _adminVm = new ControllerAdminViewModel(_sessionClient, _clipboardService, _confirmationService, _stepUpPrompt, BeginUi);
         _adminVm.HostBecameAvailable += name =>
         {
@@ -199,13 +227,20 @@ public partial class MainWindow : Window
             // Keep remote input alive while the detached viewer is the active window.
             if (_remoteFloatingWindow is { IsVisible: true } || _remoteFullScreenWindow is { IsVisible: true })
                 return;
-            _ = StopRemoteControlAsync(sendReleaseAll: true, "LEO ACCESS window deactivated");
+            _ = PauseRemoteControlAsync("LEO ACCESS window lost focus");
+        };
+        MouseLeave += (_, _) =>
+        {
+            if (_remoteControlActive && !ControlModeComboBox.IsDropDownOpen)
+                _ = PauseRemoteControlAsync("Pointer left the controller window");
         };
         Closing += async (_, _) =>
         {
             _isClosing = true;
             _liveStatusTimer?.Stop();
             _diagnosticsPollCts?.Cancel();
+            _inputHeartbeatTimer?.Stop();
+            _shortcutMonitor?.Dispose();
             _remoteFloatingWindow?.Close();
             _remoteFullScreenWindow?.Close();
             await StopRemoteControlAsync(sendReleaseAll: true, "LEO ACCESS window closing");
@@ -285,6 +320,11 @@ public partial class MainWindow : Window
 
         DiagnosticsHudPanel.Visibility = Visibility.Collapsed;
         ToggleHudButton.Content = "Advanced Diagnostics: Off";
+        _preferredControlMode = Enum.IsDefined(cfg.LastControlMode) ? cfg.LastControlMode : ControlMode.Shared;
+        _controlMode = _preferredControlMode;
+        SetControlModeSelection(_controlMode);
+        SetPrivacySelection(false);
+        UpdateSessionControlButtons(isConnected: false, DevicePermission.None);
         UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.Idle));
         HelpDiagnosticsOutputBox.Text = _adminVm.BuildRedactedDiagnosticsReport(currentVer);
 
@@ -356,6 +396,7 @@ public partial class MainWindow : Window
             }
         });
         _sessionClient.HostCursorReceived += cursor => BeginUi(() => ApplyHostCursor(cursor));
+        _sessionClient.ControlPolicyStateReceived += policy => BeginUi(() => OnControlPolicyStateReceived(policy));
         _sessionClient.RemoteInputDiagnosticsReceived += diag => BeginUi(() => _lastInputDiag = diag);
 
         _sessionClient.RecoveryProgressChanged += progress => BeginUi(() =>
@@ -542,8 +583,12 @@ public partial class MainWindow : Window
             }
         }
 
-        if (section != AdminNavSection.LeoAccess && _activeSessionId is not null)
-            DisconnectSessionButton_Click(this, new RoutedEventArgs());
+        if (section != AdminNavSection.LeoAccess && _activeSessionId is not null && _remoteControlActive)
+        {
+            // Section 21: navigating away must keep the Host session and video alive. Input is paused
+            // deliberately; returning requires Start Input again.
+            _ = PauseRemoteControlAsync("Navigated away from the Remote Screen");
+        }
 
         ShowTemporaryGlobalError(null);
         NotificationPopup.IsOpen = false;
@@ -876,14 +921,12 @@ public partial class MainWindow : Window
         NavSignOutButton.Visibility = isSignedIn ? Visibility.Visible : Visibility.Collapsed;
         NavSignOutButton.IsEnabled = isSignedIn;
         ServerNetworkCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
-        AdminServerCheckCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
+        AdminDiagnosticsCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         EmailConfigurationCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
-
         OverviewActivationKeyCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         NavInvitationsButton.Visibility = canInvite ? Visibility.Visible : Visibility.Collapsed;
         NavUsersButton.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         NavHelpButton.Visibility = isAdmin ? Visibility.Collapsed : Visibility.Visible;
-        AdminDiagnosticsCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         AdminFundingAuditCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         ServerMigrationCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         if (isAdmin && _adminVm.ServerMigrationStatus is { } mig)
@@ -971,11 +1014,6 @@ public partial class MainWindow : Window
         ToggleDeviceUnattendedButton.IsEnabled = isAdmin;
         IssueReEnrolButton.IsEnabled = isAdmin;
         RevokeDeviceButton.IsEnabled = canInvite;
-
-        CurrentControllerIdentityText.Text =
-            $"User Device ID : {_sessionClient.ControllerDeviceId}\n" +
-            $"Workstation Name     : {_sessionClient.ControllerDeviceName}\n" +
-            $"Key Fingerprint      : {(string.IsNullOrWhiteSpace(_sessionClient.ControllerKeyFingerprint) ? "(uninitialized)" : _sessionClient.ControllerKeyFingerprint)}";
 
         AccountSecurityStatusText.Text = !isSignedIn
             ? "Not signed in. Enter your email address and password to continue."
@@ -5651,18 +5689,6 @@ public partial class MainWindow : Window
         if (device is not null)
             LoadHostPermissionEditor(device, force: true);
     }
-    private async void TestConnectivityButton_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            var diag = await _sessionClient.CheckBackendConnectivityAsync(BackendUrlBox.Text.Trim());
-            ConnectivityResultText.Text = $"[{diag.Category}] Reachable={diag.Reachable}, TLS={diag.UsesTls} — {diag.Message}";
-        }
-        catch (Exception ex)
-        {
-            ConnectivityResultText.Text = AuditSecretRedactor.Sanitize(ex.Message);
-        }
-    }
 
     private async Task StartRemoteSessionAsync(DeviceDto selected, bool navigateToRemoteScreen = true)
     {
@@ -5693,6 +5719,12 @@ public partial class MainWindow : Window
             var (session, detail) = await _sessionClient.ConnectToDeviceAsync(selected, unattended: selected.UnattendedAccessEnabled);
             _activeSessionId = session.Id;
             _remoteControlActive = false;
+            _inputPaused = false;
+            _inputPauseReason = string.Empty;
+            _privacyScreenEnabled = false;
+            _controlMode = _loopbackSession ? ControlMode.Shared : _preferredControlMode;
+            SetControlModeSelection(_controlMode);
+            SetPrivacySelection(false);
             _remoteAudioEnabled = !_loopbackSession
                 && _sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.AudioAccess);
             _lastInputDiag = null;
@@ -5713,7 +5745,7 @@ public partial class MainWindow : Window
                 _sessionClient.ActiveWebRtcSession?.SetAudioPlaybackEnabled(false);
                 try
                 {
-                    await _sessionClient.SetRemoteAudioEnabledAsync(session.Id, enabled: false, _remoteControlActive);
+                    await _sessionClient.SetRemoteAudioEnabledAsync(session.Id, enabled: false, _remoteControlActive, _controlMode, _privacyScreenEnabled);
                 }
                 catch
                 {
@@ -5809,11 +5841,17 @@ public partial class MainWindow : Window
                 return;
             if (_remoteFloatingWindow is null || !_remoteFloatingWindow.IsVisible)
             {
-                _remoteFloatingWindow = new RemoteOverlayWindow(_videoRenderer, this, fullScreen: false);
-                WireRemoteOverlayInput(_remoteFloatingWindow);
-                _remoteFloatingWindow.Show();
+                var floating = new RemoteOverlayWindow(_videoRenderer, this, fullScreen: false);
+                _remoteFloatingWindow = floating;
+                floating.Closed += (_, _) =>
+                {
+                    if (ReferenceEquals(_remoteFloatingWindow, floating))
+                        _remoteFloatingWindow = null;
+                };
+                WireRemoteOverlayInput(floating);
+                floating.Show();
                 UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
-                _remoteFloatingWindow.FocusContent();
+                floating.FocusContent();
             }
         }
         else if (_remoteFloatingWindow is not null)
@@ -5870,6 +5908,8 @@ public partial class MainWindow : Window
 
     private void ViewportExitButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_remoteControlActive)
+            _ = PauseRemoteControlAsync("Exited the Remote Screen");
         _remoteFullScreenWindow?.Close();
         _remoteFullScreenWindow = null;
         _remoteFloatingWindow?.Close();
@@ -5881,6 +5921,7 @@ public partial class MainWindow : Window
     private void ApplyHostCursor(HostCursorPositionDto cursor)
     {
         _lastHostCursor = cursor;
+        _hostCursorDiagnostic = $"{cursor.NormalizedX:F3},{cursor.NormalizedY:F3} vis={cursor.Visible} session={cursor.SessionId.ToString()[..8]} captured={cursor.CapturedAtUtc:HH:mm:ss} physical={cursor.LastPhysicalInputUtc:HH:mm:ss}";
         if (!cursor.Visible || _activeSessionId is null || cursor.SessionId != _activeSessionId)
         {
             HideRemoteCursor();
@@ -5905,6 +5946,10 @@ public partial class MainWindow : Window
         RemoteCursorTransform.Y = y - 1;
         RemoteCursorOverlay.Visibility = Visibility.Visible;
 
+        var physicalAt = cursor.LastPhysicalInputUtc == default ? cursor.CapturedAtUtc : cursor.LastPhysicalInputUtc;
+        if (DateTimeOffset.UtcNow - physicalAt < TimeSpan.FromSeconds(2.5))
+            ShowHostActivity();
+
         _remoteFloatingWindow?.ApplyHostCursor(cursor, _remoteVideoWidth, _remoteVideoHeight);
         _remoteFullScreenWindow?.ApplyHostCursor(cursor, _remoteVideoWidth, _remoteVideoHeight);
     }
@@ -5919,6 +5964,10 @@ public partial class MainWindow : Window
     {
         if (RemoteCursorOverlay is not null)
             RemoteCursorOverlay.Visibility = Visibility.Collapsed;
+        if (ControllerCursorOverlay is not null)
+            ControllerCursorOverlay.Visibility = Visibility.Collapsed;
+        if (ViewportBorder is not null)
+            ViewportBorder.Cursor = Cursors.Arrow;
         _remoteFloatingWindow?.HideHostCursor();
         _remoteFullScreenWindow?.HideHostCursor();
     }
@@ -5971,7 +6020,7 @@ public partial class MainWindow : Window
             ? (d.InputDesktopAccessible && !d.IsSessionLocked ? $"Ready (Inj={d.InjectedEvents}, Rej={d.RejectedEvents})" : $"Blocked ({d.LastError ?? d.Status})")
             : "Unchecked";
         HudAudioControlText.Text =
-            $"Audio ({snapshot.AudioCodecName}): {snapshot.AudioStatus} (Recv={snapshot.AudioFramesReceived}/Play={snapshot.AudioFramesPlayed}/Lost={snapshot.AudioPacketsLost}) | Control: {(_remoteControlActive ? "ACTIVE" : "Stopped")} | Desktop Input: {deskState}";
+            $"Audio ({snapshot.AudioCodecName}): {snapshot.AudioStatus} (Recv={snapshot.AudioFramesReceived}/Play={snapshot.AudioFramesPlayed}/Lost={snapshot.AudioPacketsLost}) | Control: {(_remoteControlActive ? "ACTIVE" : "Stopped")} | Desktop Input: {deskState} | HostCursor: {_hostCursorDiagnostic} | Overlay: {RemoteCursorOverlay.Visibility} x={RemoteCursorTransform.X:F0} y={RemoteCursorTransform.Y:F0} vp={ViewportBorder.ActualWidth:F0}x{ViewportBorder.ActualHeight:F0} img={RemoteVideoImage.ActualWidth:F0}x{RemoteVideoImage.ActualHeight:F0} src={_remoteVideoWidth}x{_remoteVideoHeight}";
 
         var safeLastError = string.IsNullOrWhiteSpace(snapshot.LastError)
             ? null
@@ -6038,6 +6087,15 @@ public partial class MainWindow : Window
         if (_activeSessionId is not Guid sid)
             return;
 
+        var hostName = string.IsNullOrWhiteSpace(_activeHostDisplayName) ? "the remote Host" : _activeHostDisplayName;
+        if (!_confirmationService.Confirm(
+                "Disconnect Remote Session",
+                $"End the remote session with {hostName}? The Host session and remote control will be released.",
+                isDestructive: true))
+        {
+            return;
+        }
+
         try
         {
             await StopRemoteControlAsync(sendReleaseAll: true, "Session disconnecting");
@@ -6047,14 +6105,19 @@ public partial class MainWindow : Window
             _videoRenderer.ClearSession();
             _lastHostCursor = null;
             HideRemoteCursor();
+            _privacyScreenEnabled = false;
+            _controlMode = _preferredControlMode;
+            SetControlModeSelection(_controlMode);
+            SetPrivacySelection(false);
             UpdateSessionControlButtons(isConnected: false, DevicePermission.None);
             await _sessionClient.TerminateSessionAsync(sid);
             UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.Idle));
             ResetDiagnosticsHud("Disconnected");
+            SetActivityStatus("Remote session ended.");
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
+            SetActivityStatus($"Disconnect failed: {AuditSecretRedactor.Sanitize(ex.Message)}");
         }
     }
 
@@ -6072,32 +6135,98 @@ public partial class MainWindow : Window
             return;
         }
 
+        await StartRemoteControlAsync();
+    }
+
+    private async Task StartRemoteControlAsync()
+    {
+        if (_activeSessionId is not Guid sid)
+            return;
+
         var perms = _sessionClient.ActiveSessionPermissions;
         if (!perms.HasFlag(DevicePermission.ControlMouse) && !perms.HasFlag(DevicePermission.ControlKeyboard))
         {
-            ActivityStatusText.Text = "Remote control unavailable: ControlMouse / ControlKeyboard permission not granted.";
+            SetActivityStatus("Remote control unavailable: ControlMouse / ControlKeyboard permission not granted.");
             return;
         }
 
-        _remoteControlActive = true;
-        UpdateSessionControlButtons(isConnected: true, perms);
-        if (_remoteFullScreenWindow is { IsVisible: true } fullScreenOverlay)
-            fullScreenOverlay.FocusContent();
-        else if (_remoteFloatingWindow is { IsVisible: true } floatingOverlay)
-            floatingOverlay.FocusContent();
-        else
-            ViewportBorder.Focus();
+        if (_loopbackSession && _controlMode == ControlMode.Exclusive)
+        {
+            _controlMode = ControlMode.Shared;
+            SetControlModeSelection(ControlMode.Shared);
+        }
+
+        var requestedMode = _controlMode;
+        var requestedPrivacy = requestedMode == ControlMode.Exclusive && _privacyScreenEnabled && !_loopbackSession;
+        _controlModeChanging = true;
         try
         {
-            await _sessionClient.ReportRemoteControlStateAsync(sid, controlActive: true, _remoteAudioEnabled);
+            var ack = await SendAndAwaitControlPolicyAsync(sid, controlActive: true, requestedMode, requestedPrivacy, TimeSpan.FromSeconds(6));
+            if (ack is null || !ack.ControlActive)
+            {
+                SetActivityStatus(ack?.Error is { Length: > 0 } error
+                    ? $"Remote input was not confirmed: {AuditSecretRedactor.Sanitize(error)}"
+                    : "Remote input was not confirmed by the Host. Input remains stopped.");
+                return;
+            }
+
+            if (requestedMode == ControlMode.Exclusive && !ack.ExclusiveEnforced)
+            {
+                _controlMode = ControlMode.Shared;
+                SetControlModeSelection(ControlMode.Shared);
+                UpdateSessionControlButtons(isConnected: true, perms);
+                SetActivityStatus(ack.Error is { Length: > 0 } exclusiveError
+                    ? $"Exclusive Control unavailable: {AuditSecretRedactor.Sanitize(exclusiveError)}"
+                    : "Exclusive Control unavailable on this Host. Input remains stopped.");
+                return;
+            }
+
+            string successMessage;
+            if (requestedPrivacy && !ack.PrivacyScreenActive)
+            {
+                _privacyScreenEnabled = false;
+                SetPrivacySelection(false);
+                successMessage = ack.Error is { Length: > 0 } privacyError
+                    ? $"Input active, but Privacy Screen failed: {AuditSecretRedactor.Sanitize(privacyError)}"
+                    : "Input active, but Host Privacy Screen is unsupported on this Host.";
+            }
+            else
+            {
+                successMessage = requestedMode == ControlMode.Exclusive
+                    ? "Remote input ACTIVE in Exclusive Control. Alt+P switches mode; Alt+Esc releases input."
+                    : "Remote input ACTIVE in Shared Control. Alt+P switches mode; Alt+Esc releases input.";
+            }
+
+            _remoteControlActive = true;
+            _inputPaused = false;
+            _inputPauseReason = string.Empty;
+            UpdateSessionControlButtons(isConnected: true, perms);
+            StartInputHeartbeat();
+            _shortcutMonitor?.SetEnabled(true);
+
+            if (_remoteFullScreenWindow is { IsVisible: true } fullScreenOverlay)
+                fullScreenOverlay.FocusContent();
+            else if (_remoteFloatingWindow is { IsVisible: true } floatingOverlay)
+                floatingOverlay.FocusContent();
+            else
+                ViewportBorder.Focus();
+
             ControllerSounds.Play(ControllerSound.InputStart);
-            ActivityStatusText.Text = "Remote input ACTIVE. Press Ctrl+Alt+Pause or click Stop Input to release.";
+            SetActivityStatus(requestedPrivacy && _privacyScreenEnabled
+                ? "Remote input ACTIVE in Exclusive Control with Host Privacy Screen. Alt+Esc releases input."
+                : successMessage);
         }
         catch (Exception ex)
         {
             _remoteControlActive = false;
             UpdateSessionControlButtons(isConnected: true, perms);
-            ActivityStatusText.Text = $"Failed starting remote control: {AuditSecretRedactor.Sanitize(ex.Message)}";
+            SetActivityStatus($"Failed starting remote control: {AuditSecretRedactor.Sanitize(ex.Message)}");
+        }
+        finally
+        {
+            _controlModeChanging = false;
+            if (_activeSessionId is not null)
+                UpdateSessionControlButtons(isConnected: true, perms);
         }
     }
 
@@ -6157,23 +6286,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void SettingsTestComputerStopButton_Click(object sender, RoutedEventArgs e)
-    {
-        SettingsTestComputerStopButton.IsEnabled = false;
-        try
-        {
-            await _testHostManager.StopAsync();
-            SettingsTestComputerStatusText.Text = "Test host stopped. The next Connect restarts the isolated agent.";
-        }
-        finally
-        {
-            SettingsTestComputerStopButton.IsEnabled = true;
-        }
-    }
-
-    private async void SettingsTestComputerRefreshButton_Click(object sender, RoutedEventArgs e) =>
-        await RefreshTestComputerStatusAsync();
-
     private async Task RefreshTestComputerStatusAsync()
     {
         SettingsTestComputerNameText.Text = _testHostManager.TestComputerName;
@@ -6197,7 +6309,7 @@ public partial class MainWindow : Window
         UpdateSessionControlButtons(isConnected: true, perms);
         try
         {
-            await _sessionClient.SetRemoteAudioEnabledAsync(sid, next, _remoteControlActive);
+            await _sessionClient.SetRemoteAudioEnabledAsync(sid, next, _remoteControlActive, _controlMode, _privacyScreenEnabled);
             ActivityStatusText.Text = next ? "Remote system audio enabled." : "Remote system audio muted.";
         }
         catch (Exception ex)
@@ -6206,12 +6318,18 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task StopRemoteControlAsync(bool sendReleaseAll, string reason, bool playSound = false)
+    private async Task StopRemoteControlAsync(bool sendReleaseAll, string reason, bool playSound = false, bool paused = false)
     {
         var wasActive = _remoteControlActive;
         _remoteControlActive = false;
+        _inputPaused = paused;
+        _inputPauseReason = paused ? reason : string.Empty;
         Interlocked.Exchange(ref _pendingMoveSeq, 0);
         Interlocked.Exchange(ref _lastMoveSentSeq, 0);
+        _shortcutMonitor?.SetEnabled(false);
+        StopInputHeartbeat();
+        _privacyScreenEnabled = false;
+        HideControllerCursors();
         UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
 
         if (_activeSessionId is not Guid sid)
@@ -6238,36 +6356,77 @@ public partial class MainWindow : Window
             var stateReported = false;
             try
             {
-                await _sessionClient.ReportRemoteControlStateAsync(sid, controlActive: false, _remoteAudioEnabled);
+                // Inactive always releases Exclusive Control and Privacy Screen on the Host.
+                await _sessionClient.ReportRemoteControlStateAsync(
+                    sid,
+                    controlActive: false,
+                    _remoteAudioEnabled,
+                    ControlMode.Shared,
+                    privacyScreenEnabled: false);
                 stateReported = true;
             }
             catch
             {
                 // Ignore best-effort state report errors on teardown.
             }
-            ActivityStatusText.Text = $"Remote control released ({reason}).";
+
+            if (paused)
+                SetActivityStatus($"Input Paused — {reason}.");
+            else
+                SetActivityStatus("Input Stopped. The remote session remains connected.");
             if (playSound && stateReported)
                 ControllerSounds.Play(ControllerSound.InputStop);
         }
     }
 
+    private Task PauseRemoteControlAsync(string reason)
+    {
+        if (!_remoteControlActive && !_inputPaused)
+            return Task.CompletedTask;
+
+        _inputPaused = true;
+        return StopRemoteControlAsync(sendReleaseAll: true, reason, playSound: false, paused: true);
+    }
+
+    private async Task EmergencyReleaseInputAsync()
+    {
+        if (_remoteControlActive)
+        {
+            await PauseRemoteControlAsync("Emergency release (Alt+Esc)");
+            return;
+        }
+
+        ActivityStatusText.Text = "Emergency release: remote input is already stopped.";
+    }
+
     private void UpdateSessionControlButtons(bool isConnected, DevicePermission perms)
     {
         DisconnectSessionButton.IsEnabled = isConnected;
+        DisconnectSessionButton.Visibility = isConnected ? Visibility.Visible : Visibility.Collapsed;
         IceRestartButton.IsEnabled = isConnected;
 
         var frameReady = isConnected
             && _lastRenderedFrameUtc != DateTime.MinValue
             && DateTime.UtcNow - _lastRenderedFrameUtc < TimeSpan.FromSeconds(10);
-        var canControl = frameReady && (perms.HasFlag(DevicePermission.ControlMouse) || perms.HasFlag(DevicePermission.ControlKeyboard));
+        var hasControlPermission = perms.HasFlag(DevicePermission.ControlMouse) || perms.HasFlag(DevicePermission.ControlKeyboard);
+        var canControl = frameReady && hasControlPermission;
+        var canChangeMode = isConnected && hasControlPermission && !_controlModeChanging;
         var canAudio = frameReady && perms.HasFlag(DevicePermission.AudioAccess);
 
-        ToggleControlButton.IsEnabled = canControl;
+        ToggleControlButton.IsEnabled = canControl || _remoteControlActive;
         ToggleControlButton.Content = _remoteControlActive ? "Stop Input" : "Start Input";
+        ToggleControlButton.ToolTip = _inputPaused && !_remoteControlActive
+            ? $"Input paused — {_inputPauseReason}. Click Start Input to resume deliberately."
+            : null;
         _remoteFloatingWindow?.SetInputState(canControl, _remoteControlActive);
         _remoteFullScreenWindow?.SetInputState(canControl, _remoteControlActive);
+        _remoteFloatingWindow?.SetControlMode(_controlMode, _privacyScreenEnabled);
+        _remoteFullScreenWindow?.SetControlMode(_controlMode, _privacyScreenEnabled);
         ToggleControlButton.Style = (Style)FindResource(_remoteControlActive ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
-        StopControlNowButton.IsEnabled = _remoteControlActive;
+        RemoteInputActivePanel.Visibility = _remoteControlActive ? Visibility.Visible : Visibility.Collapsed;
+        RemoteInputStateText.Text = _controlMode == ControlMode.Exclusive
+            ? (_privacyScreenEnabled ? "INPUT ACTIVE · EXCLUSIVE · PRIVACY" : "INPUT ACTIVE · EXCLUSIVE CONTROL")
+            : "INPUT ACTIVE · SHARED CONTROL";
         ToggleAudioButton.IsEnabled = canAudio;
         ToggleAudioButton.Content = !canAudio ? "Audio: Blocked" : (_remoteAudioEnabled ? "Audio: On" : "Audio: Off");
         var canCamera = frameReady && perms.HasFlag(DevicePermission.CameraAccess);
@@ -6283,8 +6442,441 @@ public partial class MainWindow : Window
             && IsDeviceLive(unlockHost)
             && unlockHost.IsInteractiveSessionLocked
             && unlockHost.ConsentedPermissions.HasFlag(DevicePermission.RemoteUnlock);
-        RemoteControlWarningBanner.Visibility = _remoteControlActive ? Visibility.Visible : Visibility.Collapsed;
+
+        ControlModeComboBox.IsEnabled = canChangeMode;
+        ExclusiveControlModeItem.IsEnabled = !_loopbackSession;
+        ExclusiveControlModeItem.Content = _loopbackSession
+            ? "Exclusive Control — Requires a remote Host"
+            : "Exclusive Control";
+        PrivacyScreenToggle.Content = _loopbackSession
+            ? "Privacy: Requires remote Host"
+            : "Privacy Screen";
+        PrivacyScreenToggle.IsEnabled = canChangeMode
+            && _controlMode == ControlMode.Exclusive
+            && !_loopbackSession;
+        PrivacyScreenToggle.ToolTip = _loopbackSession
+            ? "Privacy Screen requires a remote Host. The controller and test host share one physical display and mouse."
+            : _controlMode == ControlMode.Exclusive
+                ? "Hides the Host monitor while you keep seeing the live desktop."
+                : "Select Exclusive Control first.";
+        SetPrivacySelection(_privacyScreenEnabled);
+        _remoteFloatingWindow?.SetInputPaused(_inputPaused, _inputPauseReason);
+        _remoteFullScreenWindow?.SetInputPaused(_inputPaused, _inputPauseReason);
+    }
+
+    private async Task<ControlPolicyStateDto?> SendAndAwaitControlPolicyAsync(
+        Guid sessionId,
+        bool controlActive,
+        ControlMode mode,
+        bool privacyScreenEnabled,
+        TimeSpan timeout)
+    {
+        var tcs = new TaskCompletionSource<ControlPolicyStateDto>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingControlPolicy = tcs;
+        _pendingPolicySession = sessionId;
+        _pendingPolicyMode = mode;
+        _pendingPolicyPrivacy = privacyScreenEnabled;
+        _pendingPolicyActive = controlActive;
+        try
+        {
+            await _sessionClient.ReportRemoteControlStateAsync(
+                sessionId,
+                controlActive,
+                _remoteAudioEnabled,
+                mode,
+                privacyScreenEnabled);
+            return await tcs.Task.WaitAsync(timeout);
+        }
+        catch (TimeoutException)
+        {
+            SetActivityStatus("The Host did not confirm the control state in time. Input remains stopped or unchanged.");
+            return null;
+        }
+        catch (Exception ex)
+        {
+            SetActivityStatus($"Control state report failed: {AuditSecretRedactor.Sanitize(ex.Message)}");
+            return null;
+        }
+        finally
+        {
+            if (ReferenceEquals(_pendingControlPolicy, tcs))
+                _pendingControlPolicy = null;
+        }
+    }
+
+    private void OnControlPolicyStateReceived(ControlPolicyStateDto policy)
+    {
+        if (_activeSessionId is not Guid activeId || policy.SessionId != activeId)
+            return;
+
+        var pending = _pendingControlPolicy;
+        if (pending is not null
+            && policy.SessionId == _pendingPolicySession
+            && policy.ControlActive == _pendingPolicyActive
+            && policy.Mode == _pendingPolicyMode)
+        {
+            _pendingControlPolicy = null;
+            pending.TrySetResult(policy);
+            return;
+        }
+
+        // Unsolicited acknowledgement from a heartbeat or from the Host watchdog.
+        if (policy.ControlActive && policy.Mode == ControlMode.Exclusive && !policy.ExclusiveEnforced)
+        {
+            _controlMode = ControlMode.Shared;
+            SetControlModeSelection(ControlMode.Shared);
+            UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
+            SetActivityStatus("Host reported that Exclusive Control is no longer enforced. Shared Control retained.");
+        }
+
+        if (_privacyScreenEnabled && !policy.PrivacyScreenActive && policy.ControlActive)
+        {
+            _privacyScreenEnabled = false;
+            SetPrivacySelection(false);
+            UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
+            SetActivityStatus(policy.Error is { Length: > 0 } privacyError
+                ? $"Host Privacy Screen ended: {AuditSecretRedactor.Sanitize(privacyError)}"
+                : "Host Privacy Screen ended. The physical display was restored.");
+        }
+    }
+
+    private void ControlModeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressControlModeUi)
+            return;
+
+        var selected = ReadSelectedControlMode();
+        if (selected == _controlMode)
+            return;
+
+        if (_loopbackSession && selected == ControlMode.Exclusive)
+        {
+            SetControlModeSelection(ControlMode.Shared);
+            SetActivityStatus("Exclusive Control requires a remote Host. The built-in test host shares this PC's mouse and keyboard.");
+            return;
+        }
+
+        if (_remoteControlActive)
+        {
+            _ = SwitchControlModeAsync(selected);
+            return;
+        }
+
+        _controlMode = selected;
+        SavePreferredControlMode(selected);
+        UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
+    }
+
+    private async void PrivacyScreenToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressControlModeUi)
+            return;
+
+        var requested = PrivacyScreenToggle.IsChecked == true;
+        if (requested && (_controlMode != ControlMode.Exclusive || _loopbackSession))
+        {
+            SetPrivacySelection(false);
+            SetActivityStatus("Privacy Screen requires Exclusive Control on a remote Host.");
+            return;
+        }
+
+        if (!_remoteControlActive)
+        {
+            _privacyScreenEnabled = requested;
+            UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
+            return;
+        }
+
+        await ApplyPrivacyAsync(requested);
+    }
+
+    private async Task ApplyPrivacyAsync(bool requested)
+    {
+        if (_activeSessionId is not Guid sid || _controlMode != ControlMode.Exclusive)
+        {
+            SetPrivacySelection(false);
+            return;
+        }
+
+        _controlModeChanging = true;
+        try
+        {
+            var ack = await SendAndAwaitControlPolicyAsync(sid, controlActive: true, ControlMode.Exclusive, requested, TimeSpan.FromSeconds(6));
+            if (ack is null || !ack.ControlActive || !ack.ExclusiveEnforced)
+            {
+                _privacyScreenEnabled = false;
+                SetPrivacySelection(false);
+                UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
+                SetActivityStatus(ack?.Error is { Length: > 0 } error
+                    ? $"Privacy Screen failed: {AuditSecretRedactor.Sanitize(error)}"
+                    : "Privacy Screen failed: the Host did not confirm Exclusive Control.");
+                return;
             }
+
+            if (requested && !ack.PrivacyScreenActive)
+            {
+                _privacyScreenEnabled = false;
+                SetPrivacySelection(false);
+                UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
+                SetActivityStatus(ack.Error is { Length: > 0 } privacyError
+                    ? $"Privacy Screen unsupported: {AuditSecretRedactor.Sanitize(privacyError)}"
+                    : "Privacy Screen is unsupported on this Host. The physical display was not hidden.");
+                return;
+            }
+
+            _privacyScreenEnabled = requested;
+            SetPrivacySelection(requested);
+            UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
+            SetActivityStatus(requested ? "Host Privacy Screen active." : "Host Privacy Screen disabled.");
+        }
+        finally
+        {
+            _controlModeChanging = false;
+            if (_activeSessionId is not null)
+                UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
+        }
+    }
+
+    private async Task SwitchControlModeAsync(ControlMode newMode)
+    {
+        if (_activeSessionId is not Guid sid)
+            return;
+
+        if (newMode == ControlMode.Exclusive && _loopbackSession)
+        {
+            SetControlModeSelection(_controlMode);
+            SetActivityStatus("Exclusive Control requires a remote Host.");
+            return;
+        }
+
+        var previous = _controlMode;
+        var previousPrivacy = _privacyScreenEnabled;
+        _controlModeChanging = true;
+        try
+        {
+            try
+            {
+                await _sessionClient.SendRemoteInputAsync(new RemoteInputEventDto(
+                    sid,
+                    _sessionClient.AllocateNextInputSequence(),
+                    RemoteInputEventKind.ReleaseAll,
+                    SentAtUtc: DateTimeOffset.UtcNow));
+            }
+            catch
+            {
+                // Mode change still proceeds; the Host releases held input when the policy changes.
+            }
+
+            var privacy = newMode == ControlMode.Exclusive && previousPrivacy && !_loopbackSession;
+            var ack = await SendAndAwaitControlPolicyAsync(sid, controlActive: true, newMode, privacy, TimeSpan.FromSeconds(6));
+            if (ack is null || !ack.ControlActive || (newMode == ControlMode.Exclusive && !ack.ExclusiveEnforced))
+            {
+                _controlMode = previous;
+                _privacyScreenEnabled = previousPrivacy;
+                SetControlModeSelection(previous);
+                SetPrivacySelection(previousPrivacy);
+                UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
+                try
+                {
+                    await _sessionClient.ReportRemoteControlStateAsync(sid, true, _remoteAudioEnabled, previous, previousPrivacy);
+                }
+                catch
+                {
+                    // Best effort restore of the previous working policy.
+                }
+
+                SetActivityStatus(ack?.Error is { Length: > 0 } error
+                    ? $"Could not switch control mode: {AuditSecretRedactor.Sanitize(error)}. Previous mode retained."
+                    : "Could not switch control mode: the Host did not confirm the change. Previous mode retained.");
+                return;
+            }
+
+            _controlMode = newMode;
+            _privacyScreenEnabled = privacy && ack.PrivacyScreenActive;
+            SetControlModeSelection(newMode);
+            SetPrivacySelection(_privacyScreenEnabled);
+            SavePreferredControlMode(newMode);
+            UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
+            SetActivityStatus(newMode == ControlMode.Exclusive
+                ? "Exclusive Control enabled. The Host's physical mouse and keyboard are suppressed."
+                : "Shared Control enabled.");
+            if (privacy && !_privacyScreenEnabled)
+                SetActivityStatus($"Exclusive Control active, but Privacy Screen failed: {ack.Error ?? "unsupported on this Host"}");
+        }
+        finally
+        {
+            _controlModeChanging = false;
+            if (_activeSessionId is not null)
+                UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
+        }
+    }
+
+    private async Task ToggleControlModeAsync(bool fromShortcut)
+    {
+        if (_activeSessionId is null)
+        {
+            SetActivityStatus("Connect to a Host before changing the control mode.");
+            return;
+        }
+
+        var next = _controlMode == ControlMode.Exclusive ? ControlMode.Shared : ControlMode.Exclusive;
+        if (next == ControlMode.Exclusive && _loopbackSession)
+        {
+            SetActivityStatus("Exclusive Control requires a remote Host. The built-in test host shares this PC's mouse and keyboard.");
+            return;
+        }
+
+        if (_remoteControlActive)
+        {
+            await SwitchControlModeAsync(next);
+        }
+        else
+        {
+            _controlMode = next;
+            SetControlModeSelection(next);
+            SavePreferredControlMode(next);
+            UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
+            if (fromShortcut)
+                SetActivityStatus(next == ControlMode.Exclusive ? "Exclusive Control selected." : "Shared Control selected.");
+        }
+    }
+
+    private ControlMode ReadSelectedControlMode()
+        => (ControlModeComboBox.SelectedItem as ComboBoxItem)?.Tag as string == "Exclusive"
+            ? ControlMode.Exclusive
+            : ControlMode.Shared;
+
+    private void SetControlModeSelection(ControlMode mode)
+    {
+        var index = mode == ControlMode.Exclusive ? 1 : 0;
+        if (ControlModeComboBox.SelectedIndex == index)
+            return;
+
+        _suppressControlModeUi = true;
+        try
+        {
+            ControlModeComboBox.SelectedIndex = index;
+        }
+        finally
+        {
+            _suppressControlModeUi = false;
+        }
+    }
+
+    private void SetPrivacySelection(bool selected)
+    {
+        if (PrivacyScreenToggle.IsChecked == selected)
+            return;
+
+        _suppressControlModeUi = true;
+        try
+        {
+            PrivacyScreenToggle.IsChecked = selected;
+        }
+        finally
+        {
+            _suppressControlModeUi = false;
+        }
+    }
+
+    private void SavePreferredControlMode(ControlMode mode)
+    {
+        _preferredControlMode = mode;
+        try
+        {
+            var config = _configStore.Load();
+            config.LastControlMode = mode;
+            _configStore.Save(config);
+        }
+        catch (Exception ex)
+        {
+            SetActivityStatus($"Could not save the control-mode preference: {AuditSecretRedactor.Sanitize(ex.Message)}");
+        }
+    }
+
+    private void StartInputHeartbeat()
+    {
+        _controlHeartbeatFailures = 0;
+        if (_inputHeartbeatTimer is null)
+        {
+            _inputHeartbeatTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+            {
+                Interval = TimeSpan.FromSeconds(10)
+            };
+            _inputHeartbeatTimer.Tick += async (_, _) => await SendInputHeartbeatAsync();
+        }
+
+        _inputHeartbeatTimer.Start();
+    }
+
+    private void StopInputHeartbeat() => _inputHeartbeatTimer?.Stop();
+
+    private async Task SendInputHeartbeatAsync()
+    {
+        if (!_remoteControlActive || _activeSessionId is not Guid sid)
+            return;
+
+        try
+        {
+            await _sessionClient.ReportRemoteControlStateAsync(
+                sid,
+                controlActive: true,
+                _remoteAudioEnabled,
+                _controlMode,
+                _privacyScreenEnabled);
+            _controlHeartbeatFailures = 0;
+        }
+        catch
+        {
+            _controlHeartbeatFailures++;
+            if (_controlHeartbeatFailures >= 3)
+                await PauseRemoteControlAsync("Host control-state heartbeat failed");
+        }
+    }
+
+    private void ShowHostActivity()
+    {
+        HostActivityBadge.Visibility = Visibility.Visible;
+        _remoteFloatingWindow?.SetHostActivity(true);
+        _remoteFullScreenWindow?.SetHostActivity(true);
+
+        if (_hostActivityTimer is null)
+        {
+            _hostActivityTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+            {
+                Interval = TimeSpan.FromSeconds(2.5)
+            };
+            _hostActivityTimer.Tick += (_, _) =>
+            {
+                _hostActivityTimer?.Stop();
+                HostActivityBadge.Visibility = Visibility.Collapsed;
+                _remoteFloatingWindow?.SetHostActivity(false);
+                _remoteFullScreenWindow?.SetHostActivity(false);
+            };
+        }
+
+        _hostActivityTimer.Stop();
+        _hostActivityTimer.Start();
+    }
+
+    private void HideControllerCursors()
+    {
+        ControllerCursorOverlay.Visibility = Visibility.Collapsed;
+        ViewportBorder.Cursor = Cursors.Arrow;
+    }
+
+    private void UpdateControllerCursor(Point position, bool insideVideoArea)
+    {
+        var show = _remoteControlActive && insideVideoArea;
+        ControllerCursorOverlay.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (show)
+        {
+            ControllerCursorTransform.X = position.X - 1;
+            ControllerCursorTransform.Y = position.Y - 1;
+        }
+
+        ViewportBorder.Cursor = show ? Cursors.None : Cursors.Arrow;
+    }
 
     private void ViewportBorder_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
@@ -6298,13 +6890,18 @@ public partial class MainWindow : Window
     {
         if (_injectedInput.IsInjectedMouse())
             return;
-        if (!_remoteControlActive || _activeSessionId is not Guid sid || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
-            return;
 
         var pos = e.GetPosition(ViewportBorder);
         var mapped = MapViewportToNormalized(pos);
-        if (!mapped.IsInsideVideoArea)
+        UpdateControllerCursor(pos, mapped.IsInsideVideoArea);
+        if (!_remoteControlActive || _activeSessionId is not Guid sid || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
             return;
+
+        if (!mapped.IsInsideVideoArea)
+        {
+            _ = PauseRemoteControlAsync("Pointer left the remote screen");
+            return;
+        }
 
         // Coalesce moves: always keep the latest pointer position and never let a slow hub round trip
         // build a backlog. At most a few sends are in flight; intermediate positions are dropped.
@@ -6390,12 +6987,18 @@ public partial class MainWindow : Window
         if (!_remoteControlActive || _activeSessionId is not Guid sid || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
             return;
 
+        var mapped = MapViewportToNormalized(e.GetPosition(ViewportBorder));
+        if (!mapped.IsInsideVideoArea)
+        {
+            _ = PauseRemoteControlAsync("Pointer left the remote screen");
+            return;
+        }
+
         ViewportBorder.Focus();
         var btn = MapWpfMouseButton(e.ChangedButton);
         if (btn == RemoteMouseButton.None)
             return;
 
-        var mapped = MapViewportToNormalized(e.GetPosition(ViewportBorder));
         e.Handled = true;
         await DispatchInputSafeAsync(new RemoteInputEventDto(
             sid,
@@ -6420,6 +7023,9 @@ public partial class MainWindow : Window
             return;
 
         var mapped = MapViewportToNormalized(e.GetPosition(ViewportBorder));
+        if (!mapped.IsInsideVideoArea)
+            return;
+
         e.Handled = true;
         await DispatchInputSafeAsync(new RemoteInputEventDto(
             sid,
@@ -6437,6 +7043,9 @@ public partial class MainWindow : Window
         if (_injectedInput.IsInjectedMouse())
             return;
         if (!_remoteControlActive || _activeSessionId is not Guid sid || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
+            return;
+
+        if (!MapViewportToNormalized(e.GetPosition(ViewportBorder)).IsInsideVideoArea)
             return;
 
         e.Handled = true;
@@ -6462,7 +7071,7 @@ public partial class MainWindow : Window
             && Keyboard.Modifiers.HasFlag(ModifierKeys.Alt))
         {
             e.Handled = true;
-            await StopRemoteControlAsync(sendReleaseAll: true, "Escape hotkey Ctrl+Alt+Pause");
+            await PauseRemoteControlAsync("Escape hotkey Ctrl+Alt+Pause");
             return;
         }
 
@@ -6526,6 +7135,17 @@ public partial class MainWindow : Window
             ToggleRemoteControlFromOverlay();
             overlay.FocusContent();
         };
+        overlay.ToggleModeRequested += () =>
+        {
+            _ = ToggleControlModeAsync(fromShortcut: true);
+            overlay.FocusContent();
+        };
+        overlay.DisconnectRequested += () => DisconnectSessionButton_Click(overlay, new RoutedEventArgs());
+        overlay.InputPauseRequested += () => _ = PauseRemoteControlAsync("Remote viewer lost focus, minimised, or was closed");
+
+        overlay.SetControlMode(_controlMode, _privacyScreenEnabled);
+        overlay.SetInputState(_activeSessionId is not null, _remoteControlActive);
+        overlay.SetInputPaused(_inputPaused, _inputPauseReason);
 
         if (_lastHostCursor is { } hostCursor)
             overlay.ApplyHostCursor(hostCursor, _remoteVideoWidth, _remoteVideoHeight);
@@ -6553,7 +7173,10 @@ public partial class MainWindow : Window
             return;
         var mapped = MapOverlayPoint(point, size);
         if (!mapped.IsInsideVideoArea)
+        {
+            _ = PauseRemoteControlAsync("Pointer left the remote viewer");
             return;
+        }
         QueueCoalescedMove(sid, mapped.NormalizedX, mapped.NormalizedY);
     }
 
@@ -6934,14 +7557,6 @@ public partial class MainWindow : Window
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) mods |= RemoteInputModifiers.Alt;
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Windows)) mods |= RemoteInputModifiers.Meta;
         return mods;
-    }
-
-    private void ManageRemotePermissionsButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_activeRemoteHost is DeviceDto device)
-            OpenPermissionsForDevice(device.Id);
-        else
-            SetActivityStatus("Select a Host first.");
     }
 
     private void OpenPermissionsForDevice(Guid deviceId)

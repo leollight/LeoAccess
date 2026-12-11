@@ -1,0 +1,430 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using System.Windows.Threading;
+using LeoAccess.Media;
+using LeoAccess.Media.Windows;
+
+namespace LeoAccess.Host.Agent;
+
+public sealed record PrivacyScreenResult(bool Success, bool Active, string? Error);
+
+public sealed record PrivacyOverlayRect(int Left, int Top, int Width, int Height);
+
+/// <summary>
+/// Host Privacy Screen. Creates one opaque, click-through, topmost window per physical monitor
+/// and marks every window with WDA_EXCLUDEFROMCAPTURE before showing it. The captured desktop
+/// therefore remains live for the Controller while the physical monitors show black.
+///
+/// Fail-safe rules:
+///  - the overlay is only shown after GetWindowDisplayAffinity confirms capture exclusion;
+///  - any window failure destroys all overlays and reports an error instead of risking a black
+///    remote image;
+///  - windows are owned by the Host agent process, so an agent crash removes them automatically;
+///  - Enumerate/rebuild runs on a dedicated STA dispatcher thread.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public sealed class PrivacyScreenController : IDisposable
+{
+    private const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
+    private const uint WS_POPUP = 0x80000000;
+    private const uint WS_VISIBLE = 0x10000000;
+    private const uint WS_EX_TOPMOST = 0x00000008;
+    private const uint WS_EX_TRANSPARENT = 0x00000020;
+    private const uint WS_EX_TOOLWINDOW = 0x00000080;
+    private const uint WS_EX_NOACTIVATE = 0x08000000;
+    private const int SW_SHOWNOACTIVATE = 4;
+    private const int HWND_TOPMOST = -1;
+    private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint SWP_SHOWWINDOW = 0x0040;
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint WM_DISPLAYCHANGE = 0x007E;
+    private const uint WM_SETCURSOR = 0x0020;
+    private const uint WM_ERASEBKGND = 0x0014;
+    private const int BLACK_BRUSH = 4;
+
+    private readonly AgentLogger _log;
+    private readonly ManualResetEventSlim _ready = new(false);
+    private readonly List<IntPtr> _windows = [];
+    private Thread? _thread;
+    private Dispatcher? _dispatcher;
+    private WndProcDelegate? _wndProc;
+    private IntPtr _hInstance;
+    private ushort _classAtom;
+    private volatile bool _active;
+    private int _disposed;
+    private string? _lastError;
+
+    public PrivacyScreenController(AgentLogger log)
+    {
+        _log = log;
+    }
+
+    public bool IsActive => _active;
+
+    public string? LastError => _lastError;
+
+    /// <summary>One overlay rect per active physical monitor, covering the full monitor bounds.</summary>
+    public static IReadOnlyList<PrivacyOverlayRect> ComputeOverlayRects(IReadOnlyList<MonitorInfo> monitors)
+    {
+        ArgumentNullException.ThrowIfNull(monitors);
+        var rects = new List<PrivacyOverlayRect>(monitors.Count);
+        foreach (var monitor in monitors)
+        {
+            rects.Add(new PrivacyOverlayRect(
+                monitor.Left,
+                monitor.Top,
+                Math.Max(1, monitor.Width),
+                Math.Max(1, monitor.Height)));
+        }
+
+        return rects;
+    }
+
+    public async Task<PrivacyScreenResult> EnableAsync(CancellationToken ct = default)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            return new PrivacyScreenResult(false, false, "Host Privacy Screen is shutting down.");
+
+        if (_active)
+            return new PrivacyScreenResult(true, true, null);
+
+        EnsureThread();
+        if (_dispatcher is null)
+            return new PrivacyScreenResult(false, false, "Host Privacy Screen could not start its display thread.");
+
+        var tcs = new TaskCompletionSource<PrivacyScreenResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ = _dispatcher.BeginInvoke(new Action(() => tcs.TrySetResult(EnableCore())));
+        try
+        {
+            return await tcs.Task.WaitAsync(TimeSpan.FromSeconds(6), ct);
+        }
+        catch (TimeoutException)
+        {
+            _lastError = "Host Privacy Screen did not initialise within the timeout.";
+            return new PrivacyScreenResult(false, false, _lastError);
+        }
+    }
+
+    public async Task DisableAsync()
+    {
+        var dispatcher = _dispatcher;
+        if (dispatcher is null)
+            return;
+
+        if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+        {
+            _active = false;
+            return;
+        }
+
+        try
+        {
+            await dispatcher.InvokeAsync(DisableCore);
+        }
+        catch
+        {
+            _active = false;
+        }
+    }
+
+    private void EnsureThread()
+    {
+        if (_thread is not null)
+            return;
+
+        _thread = new Thread(() =>
+        {
+            _dispatcher = Dispatcher.CurrentDispatcher;
+            _ready.Set();
+            Dispatcher.Run();
+        })
+        {
+            IsBackground = true,
+            Name = "LeoAccess.PrivacyScreen"
+        };
+        _thread.SetApartmentState(ApartmentState.STA);
+        _thread.Start();
+        _ready.Wait(TimeSpan.FromSeconds(5));
+    }
+
+    private PrivacyScreenResult EnableCore()
+    {
+        try
+        {
+            DestroyWindowsCore();
+            if (!EnsureWindowClass())
+                return Fail("Host Privacy Screen could not register its overlay window class.");
+
+            var monitors = Win32MonitorEnumerator.EnumerateMonitors();
+            if (monitors.Count == 0)
+                return Fail("No active monitor was detected for Host Privacy Screen.");
+
+            var created = new List<IntPtr>(monitors.Count);
+            foreach (var rect in ComputeOverlayRects(monitors))
+            {
+                var hwnd = CreateWindowEx(
+                    WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+                    "LeoAccessPrivacyOverlay",
+                    string.Empty,
+                    WS_POPUP,
+                    rect.Left,
+                    rect.Top,
+                    rect.Width,
+                    rect.Height,
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    _hInstance,
+                    IntPtr.Zero);
+
+                if (hwnd == IntPtr.Zero)
+                {
+                    DestroyCreated(created);
+                    return Fail($"Host Privacy Screen could not create an overlay window (Win32 {Marshal.GetLastWin32Error()}).");
+                }
+
+                created.Add(hwnd);
+                if (!SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
+                    || !GetWindowDisplayAffinity(hwnd, out var affinity)
+                    || affinity != WDA_EXCLUDEFROMCAPTURE)
+                {
+                    DestroyCreated(created);
+                    return Fail("Host Privacy Screen is unsupported: the capture exclusion could not be verified.");
+                }
+            }
+
+            foreach (var hwnd in created)
+            {
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                SetWindowPos(
+                    hwnd,
+                    new IntPtr(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE);
+            }
+
+            _windows.AddRange(created);
+            _active = true;
+            _lastError = null;
+            _log.Info($"Host Privacy Screen active across {created.Count} monitor(s).");
+            return new PrivacyScreenResult(true, true, null);
+        }
+        catch (Exception ex)
+        {
+            DestroyWindowsCore();
+            _lastError = ex.Message;
+            _log.Warn($"Host Privacy Screen failed: {ex.Message}");
+            return new PrivacyScreenResult(false, false, ex.Message);
+        }
+    }
+
+    private void DisableCore()
+    {
+        DestroyWindowsCore();
+        _active = false;
+        _lastError = null;
+    }
+
+    private void DestroyWindowsCore()
+    {
+        foreach (var hwnd in _windows)
+        {
+            try
+            {
+                DestroyWindow(hwnd);
+            }
+            catch
+            {
+            }
+        }
+
+        _windows.Clear();
+        _active = false;
+    }
+
+    private static void DestroyCreated(List<IntPtr> created)
+    {
+        foreach (var hwnd in created)
+        {
+            try
+            {
+                DestroyWindow(hwnd);
+            }
+            catch
+            {
+            }
+        }
+
+        created.Clear();
+    }
+
+    private PrivacyScreenResult Fail(string error)
+    {
+        _active = false;
+        _lastError = error;
+        _log.Warn(error);
+        return new PrivacyScreenResult(false, false, error);
+    }
+
+    private bool EnsureWindowClass()
+    {
+        if (_classAtom != 0)
+            return true;
+
+        _hInstance = GetModuleHandle(null);
+        _wndProc = WindowProc;
+        var wc = new WNDCLASSEX
+        {
+            cbSize = (uint)Marshal.SizeOf<WNDCLASSEX>(),
+            style = 0,
+            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_wndProc),
+            cbClsExtra = 0,
+            cbWndExtra = 0,
+            hInstance = _hInstance,
+            hIcon = IntPtr.Zero,
+            hCursor = IntPtr.Zero,
+            hbrBackground = GetStockObject(BLACK_BRUSH),
+            lpszMenuName = null,
+            lpszClassName = "LeoAccessPrivacyOverlay",
+            hIconSm = IntPtr.Zero
+        };
+
+        _classAtom = RegisterClassEx(ref wc);
+        return _classAtom != 0;
+    }
+
+    private IntPtr WindowProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
+    {
+        switch (message)
+        {
+            case WM_SETCURSOR:
+                SetCursor(IntPtr.Zero);
+                return new IntPtr(1);
+            case WM_DISPLAYCHANGE:
+                if (_active && _dispatcher is not null)
+                    _dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (_active)
+                            EnableCore();
+                    }));
+                return IntPtr.Zero;
+        }
+
+        return DefWindowProc(hwnd, message, wParam, lParam);
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
+        try
+        {
+            var dispatcher = _dispatcher;
+            if (dispatcher is not null && !dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
+                dispatcher.Invoke(DisableCore);
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            _dispatcher?.InvokeShutdown();
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            _thread?.Join(TimeSpan.FromSeconds(2));
+        }
+        catch
+        {
+        }
+
+        if (_classAtom != 0 && _hInstance != IntPtr.Zero)
+        {
+            try
+            {
+                UnregisterClass("LeoAccessPrivacyOverlay", _hInstance);
+            }
+            catch
+            {
+            }
+        }
+
+        _ready.Dispose();
+    }
+
+    private delegate IntPtr WndProcDelegate(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WNDCLASSEX
+    {
+        public uint cbSize;
+        public uint style;
+        public IntPtr lpfnWndProc;
+        public int cbClsExtra;
+        public int cbWndExtra;
+        public IntPtr hInstance;
+        public IntPtr hIcon;
+        public IntPtr hCursor;
+        public IntPtr hbrBackground;
+        public string? lpszMenuName;
+        public string lpszClassName;
+        public IntPtr hIconSm;
+    }
+
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern ushort RegisterClassEx(ref WNDCLASSEX windowClass);
+
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool UnregisterClass(string className, IntPtr hInstance);
+
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr CreateWindowEx(
+        uint exStyle,
+        string className,
+        string windowName,
+        uint style,
+        int x,
+        int y,
+        int width,
+        int height,
+        IntPtr parent,
+        IntPtr menu,
+        IntPtr hInstance,
+        IntPtr parameters);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hwnd, int command);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetWindowDisplayAffinity(IntPtr hwnd, out uint affinity);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetCursor(IntPtr cursor);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr DefWindowProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr GetStockObject(int objectIndex);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetModuleHandle(string? moduleName);
+}

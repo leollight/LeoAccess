@@ -14,7 +14,7 @@ namespace LeoAccess.Windows.IntegrationTests;
 public sealed class RemoteCursorRenderingTests
 {
     [Fact]
-    public async Task HostAndControllerCursors_RenderInsideTheRemoteViewport()
+    public async Task SingleHostCursor_RendersInsideTheRemoteViewport()
     {
         await RunOnStaAsync(() =>
         {
@@ -62,7 +62,7 @@ public sealed class RemoteCursorRenderingTests
                     ?? throw new InvalidOperationException("UpdateControllerCursor not found.");
                 updateController.Invoke(window, [new Point(viewport.ActualWidth / 2, viewport.ActualHeight / 2), true]);
 
-                Assert.Equal(Visibility.Visible, controllerCursor.Visibility);
+                Assert.Equal(Visibility.Collapsed, controllerCursor.Visibility);
                 Assert.Equal(Visibility.Visible, hostCursor.Visibility);
 
                 window.UpdateLayout();
@@ -91,7 +91,9 @@ public sealed class RemoteCursorRenderingTests
                 }
 
                 Assert.True(red > 10, $"Expected the red Host cursor to render; red pixels={red}.");
-                Assert.True(white > 10, $"Expected the white Controller cursor to render; white pixels={white}.");
+                // The red cursor has a thin white outline; a second white pointer would add a
+                // much larger white footprint. The controller cursor is also asserted collapsed.
+                Assert.True(white < 200, $"The duplicate white Controller cursor must not render; white pixels={white}.");
             }
             finally
             {

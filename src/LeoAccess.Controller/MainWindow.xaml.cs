@@ -6454,7 +6454,7 @@ public partial class MainWindow : Window
     {
         _lastHostCursor = cursor;
         _hostCursorDiagnostic = $"{cursor.NormalizedX:F3},{cursor.NormalizedY:F3} vis={cursor.Visible} session={cursor.SessionId.ToString()[..8]} captured={cursor.CapturedAtUtc:HH:mm:ss} physical={cursor.LastPhysicalInputUtc:HH:mm:ss}";
-        if (!cursor.Visible || _activeSessionId is null || cursor.SessionId != _activeSessionId)
+        if (!_remoteControlActive || !cursor.Visible || _activeSessionId is null || cursor.SessionId != _activeSessionId)
         {
             HideRemoteCursor();
             return;
@@ -6649,7 +6649,7 @@ public partial class MainWindow : Window
         }
 
         var requestedMode = _controlMode;
-        var requestedPrivacy = requestedMode == ControlMode.Exclusive && _privacyScreenEnabled && !_loopbackSession;
+        var requestedPrivacy = _privacyScreenEnabled && !_loopbackSession;
         _controlModeChanging = true;
         try
         {
@@ -6701,6 +6701,10 @@ public partial class MainWindow : Window
             _inputPaused = false;
             _inputPauseReason = string.Empty;
             UpdateSessionControlButtons(isConnected: true, perms);
+            ViewportBorder.Cursor = Cursors.None;
+            RemoteVideoImage.Cursor = Cursors.None;
+            if (_lastHostCursor is { } immediateCursor)
+                ApplyHostCursor(immediateCursor);
             BeginPointerConfinement();
             StartInputHeartbeat();
             _shortcutMonitor?.SetEnabled(true);
@@ -6939,9 +6943,11 @@ public partial class MainWindow : Window
                 ? "The built-in test Host shares this PC's pointer. Use Stop Input or Alt+Esc to release input."
                 : "Your pointer is confined to LEO ACCESS. Click Stop Input or press Alt+Esc to release it."
             : null;
-        RemoteInputStateText.Text = _controlMode == ControlMode.Exclusive
-            ? (_privacyScreenEnabled ? "INPUT ACTIVE · EXCLUSIVE · PRIVACY" : "INPUT ACTIVE · EXCLUSIVE CONTROL")
-            : "INPUT ACTIVE · SHARED CONTROL";
+        RemoteInputStateText.Text = _privacyScreenEnabled
+            ? "INPUT ACTIVE - PRIVACY"
+            : _controlMode == ControlMode.Exclusive
+                ? "INPUT ACTIVE - EXCLUSIVE CONTROL"
+                : "INPUT ACTIVE - SHARED CONTROL";
         ToggleAudioButton.IsEnabled = canAudio;
         ToggleAudioButton.Content = _remoteAudioEnabled && canAudio ? "Audio: On" : "Audio: Off";
         var canCamera = frameReady && perms.HasFlag(DevicePermission.CameraAccess);
@@ -6965,14 +6971,10 @@ public partial class MainWindow : Window
             ? "Requires a remote Host. The built-in test host shares this PC's mouse and keyboard."
             : null;
         PrivacyScreenToggle.Content = "Privacy Screen";
-        PrivacyScreenToggle.IsEnabled = canChangeMode
-            && _controlMode == ControlMode.Exclusive
-            && !_loopbackSession;
+        PrivacyScreenToggle.IsEnabled = canChangeMode && !_loopbackSession;
         PrivacyScreenToggle.ToolTip = _loopbackSession
             ? "Requires a remote Host. The controller and test host share one physical display and mouse."
-            : _controlMode == ControlMode.Exclusive
-                ? "Hides the Host monitor while you keep seeing the live desktop."
-                : "Select Exclusive Control first.";
+            : "Hides the Host display while you keep seeing and controlling the live desktop.";
         SetPrivacySelection(_privacyScreenEnabled);
         _remoteFloatingWindow?.SetInputPaused(_inputPaused, _inputPauseReason);
         _remoteFullScreenWindow?.SetInputPaused(_inputPaused, _inputPauseReason);
@@ -7033,6 +7035,15 @@ public partial class MainWindow : Window
             _pendingControlPolicy = null;
             pending.TrySetResult(policy);
             return;
+        }
+
+        // The Host watchdog or the Host-side emergency shortcut released control without a new
+        // Controller command. Reflect the authoritative Host state immediately.
+        if (!policy.ControlActive && _remoteControlActive)
+        {
+            _ = StopRemoteControlAsync(
+                sendReleaseAll: false,
+                policy.Error ?? "Host released physical input.");
         }
 
         // Unsolicited acknowledgement from a heartbeat or from the Host watchdog.
@@ -7096,10 +7107,10 @@ public partial class MainWindow : Window
             return;
 
         var requested = PrivacyScreenToggle.IsChecked == true;
-        if (requested && (_controlMode != ControlMode.Exclusive || _loopbackSession))
+        if (requested && _loopbackSession)
         {
             SetPrivacySelection(false);
-            SetActivityStatus("Privacy Screen requires Exclusive Control on a remote Host.");
+            SetActivityStatus("Privacy Screen requires a remote Host.");
             return;
         }
 
@@ -7115,7 +7126,7 @@ public partial class MainWindow : Window
 
     private async Task ApplyPrivacyAsync(bool requested)
     {
-        if (_activeSessionId is not Guid sid || _controlMode != ControlMode.Exclusive)
+        if (_activeSessionId is not Guid sid)
         {
             SetPrivacySelection(false);
             return;
@@ -7124,15 +7135,17 @@ public partial class MainWindow : Window
         _controlModeChanging = true;
         try
         {
-            var ack = await SendAndAwaitControlPolicyAsync(sid, controlActive: true, ControlMode.Exclusive, requested, TimeSpan.FromSeconds(6));
-            if (ack is null || !ack.ControlActive || !ack.ExclusiveEnforced)
+            var mode = _controlMode;
+            var ack = await SendAndAwaitControlPolicyAsync(sid, controlActive: true, mode, requested, TimeSpan.FromSeconds(6));
+            if (ack is null || !ack.ControlActive
+                || (mode == ControlMode.Exclusive && !ack.ExclusiveEnforced))
             {
                 _privacyScreenEnabled = false;
                 SetPrivacySelection(false);
                 UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
                 SetActivityStatus(ack?.Error is { Length: > 0 } error
                     ? $"Privacy Screen failed: {AuditSecretRedactor.Sanitize(error)}"
-                    : "Privacy Screen failed: the Host did not confirm Exclusive Control.");
+                    : "Privacy Screen failed: the Host did not confirm the control state.");
                 return;
             }
 
@@ -7190,7 +7203,7 @@ public partial class MainWindow : Window
                 // Mode change still proceeds; the Host releases held input when the policy changes.
             }
 
-            var privacy = newMode == ControlMode.Exclusive && previousPrivacy && !_loopbackSession;
+            var privacy = previousPrivacy && !_loopbackSession;
             var ack = await SendAndAwaitControlPolicyAsync(sid, controlActive: true, newMode, privacy, TimeSpan.FromSeconds(6));
             if (ack is null || !ack.ControlActive || (newMode == ControlMode.Exclusive && !ack.ExclusiveEnforced))
             {
@@ -7437,19 +7450,19 @@ public partial class MainWindow : Window
     {
         ControllerCursorOverlay.Visibility = Visibility.Collapsed;
         ViewportBorder.Cursor = Cursors.Arrow;
+        RemoteVideoImage.Cursor = Cursors.Arrow;
     }
 
     private void UpdateControllerCursor(Point position, bool insideVideoArea)
     {
-        var show = _remoteControlActive && insideVideoArea;
-        ControllerCursorOverlay.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        if (show)
-        {
-            ControllerCursorTransform.X = position.X - 1;
-            ControllerCursorTransform.Y = position.Y - 1;
-        }
-
-        ViewportBorder.Cursor = show ? Cursors.None : Cursors.Arrow;
+        // The red Host cursor is the single authoritative remote pointer. The old white
+        // Controller cursor is deliberately not rendered; it competed with the real Host
+        // pointer and could drift out of sync. Only hide/show the local system cursor here.
+        _ = position;
+        var inside = _remoteControlActive && insideVideoArea;
+        ControllerCursorOverlay.Visibility = Visibility.Collapsed;
+        ViewportBorder.Cursor = inside ? Cursors.None : Cursors.Arrow;
+        RemoteVideoImage.Cursor = inside ? Cursors.None : Cursors.Arrow;
     }
 
     private void ViewportBorder_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)

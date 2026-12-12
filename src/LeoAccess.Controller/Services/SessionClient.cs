@@ -84,6 +84,7 @@ public sealed class SessionClient : IAsyncDisposable
     private readonly TimeSpan _recoveryGracePeriod;
     private readonly Func<IAudioPlaybackSink>? _audioPlaybackSinkFactory;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
+    private readonly SemaphoreSlim _inputSendGate = new(1, 1);
     private readonly SemaphoreSlim _webRtcSessionLock = new(1, 1);
     private readonly SemaphoreSlim _recoveryLock = new(1, 1);
     private readonly object _webRtcWorkerSync = new();
@@ -2356,9 +2357,19 @@ public sealed class SessionClient : IAsyncDisposable
 
     public async Task SendRemoteInputAsync(RemoteInputEventDto input, CancellationToken ct = default)
     {
-        EnsureAuthenticated();
-        await EnsureControlHubConnectedAsync(ct);
-        await _hubConnection!.InvokeAsync("ForwardRemoteInput", input, ct);
+        // The Host guard rejects out-of-order sequence numbers. Keep all Controller input on one
+        // ordered lane so a click, keypress or release can never overtake a pending mouse move.
+        await _inputSendGate.WaitAsync(ct);
+        try
+        {
+            EnsureAuthenticated();
+            await EnsureControlHubConnectedAsync(ct);
+            await _hubConnection!.InvokeAsync("ForwardRemoteInput", input, ct);
+        }
+        finally
+        {
+            _inputSendGate.Release();
+        }
     }
 
     public async Task ReportRemoteControlStateAsync(
@@ -3781,6 +3792,7 @@ public sealed class SessionClient : IAsyncDisposable
         _httpClient.Dispose();
         _mediaHttpClient.Dispose();
         _refreshLock.Dispose();
+        _inputSendGate.Dispose();
         _webRtcSessionLock.Dispose();
         _recoveryLock.Dispose();
     }

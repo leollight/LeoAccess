@@ -10,7 +10,6 @@ using LeoAccess.Contracts.Sessions;
 using LeoAccess.Contracts.Signalling;
 using LeoAccess.Media;
 using LeoAccess.Media.Audio;
-using LeoAccess.Media.Input;
 using LeoAccess.Media.WebRtc;
 using LeoAccess.Media.Windows;
 
@@ -38,12 +37,11 @@ public sealed class AgentMediaBridge : IAsyncDisposable
     private readonly Func<AdaptiveQualityStatusDto, Task> _reportAdaptive;
     private readonly Func<ControlPolicyStateDto, Task> _reportPolicy;
     private readonly AgentLogger _log;
-    private readonly RemoteInputSessionGuard _input;
+    private readonly HostInputController _inputAuthority;
     private readonly SemaphoreSlim _lock = new(1, 1);
     private readonly SemaphoreSlim _policyLock = new(1, 1);
 
     private WebRtcHostMediaSession? _session;
-    private HostInputMonitor? _inputMonitor;
     private PrivacyScreenController? _privacyScreen;
     private CancellationTokenSource? _controlWatchdogCts;
     private CancellationTokenSource? _cursorHeartbeatCts;
@@ -75,7 +73,10 @@ public sealed class AgentMediaBridge : IAsyncDisposable
         _reportAdaptive = reportAdaptive;
         _reportPolicy = reportPolicy;
         _log = log;
-        _input = new RemoteInputSessionGuard(new Win32SendInputExecutor());
+        _inputAuthority = new HostInputController(log);
+        _inputAuthority.PointerMoved += OnPhysicalPointerMoved;
+        _inputAuthority.PhysicalActivity += OnPhysicalActivity;
+        _inputAuthority.EmergencyReleaseRequested += () => _ = RestoreHostInputAfterEmergencyAsync();
         _privacyScreen = new PrivacyScreenController(log);
     }
 
@@ -93,12 +94,13 @@ public sealed class AgentMediaBridge : IAsyncDisposable
 
             _sessionId = grant.SessionId;
             _permissions = grant.GrantedPermissions;
-            _input.BeginSession(grant.SessionId, grant.GrantedPermissions);
+            _inputAuthority.BeginSession(grant.SessionId, grant.GrantedPermissions);
             _controlActive = false;
             _privacyRequested = false;
             _controlMode = ControlMode.Shared;
             _lastControlStateUtc = DateTimeOffset.UtcNow;
-            StartHostInputMonitor();
+            _lastPointer = _inputAuthority.LastPointer ?? _inputAuthority.GetCurrentPointer();
+            StartCursorHeartbeat();
             StartControlWatchdog();
             _log.Info($"Media session {grant.SessionId} authorised (permissions={grant.GrantedPermissions}).");
         }
@@ -221,8 +223,8 @@ public sealed class AgentMediaBridge : IAsyncDisposable
     {
         if (input.SessionId != _sessionId)
             return;
-        if (!_input.TryEnqueue(input))
-            _log.Warn("Remote input event rejected by the session guard (permission or rate limit).");
+        if (!_inputAuthority.TryEnqueue(input))
+            _log.Warn("Remote input event rejected by the input authority (permission or rate limit).");
     }
 
     /// <summary>
@@ -247,15 +249,11 @@ public sealed class AgentMediaBridge : IAsyncDisposable
 
             try
             {
-                _inputMonitor?.SetExclusive(exclusiveRequested);
-                exclusiveEnforced = !exclusiveRequested || _inputMonitor?.IsExclusive == true;
+                exclusiveEnforced = _inputAuthority.SetExclusive(exclusiveRequested);
                 if (exclusiveRequested && !exclusiveEnforced)
-                    error = "Exclusive Control is unavailable: the Host input hook is not installed.";
+                    error = "Exclusive Control is unavailable: the Host input authority is not installed.";
 
-                if (exclusiveRequested
-                    && exclusiveEnforced
-                    && state.ControlActive
-                    && state.PrivacyScreenEnabled)
+                if (state.ControlActive && state.PrivacyScreenEnabled)
                 {
                     var result = await _privacyScreen!.EnableAsync();
                     privacyActive = result.Active;
@@ -277,6 +275,9 @@ public sealed class AgentMediaBridge : IAsyncDisposable
             _controlMode = effectiveMode;
             _privacyRequested = state.ControlActive && privacyActive;
             _controlActive = state.ControlActive;
+
+            if (_controlActive && state.SessionId == _sessionId)
+                await SendLastPointerAsync(state.SessionId);
 
             await ReportPolicyAsync(
                 state.SessionId,
@@ -300,7 +301,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
     {
         try
         {
-            _inputMonitor?.SetExclusive(false);
+            _inputAuthority.SetExclusive(false);
         }
         catch
         {
@@ -338,7 +339,10 @@ public sealed class AgentMediaBridge : IAsyncDisposable
         try
         {
             StopControlWatchdog();
-            StopHostInputMonitor();
+            StopCursorHeartbeat();
+            _inputAuthority.SetExclusive(false);
+            _inputAuthority.RevokeSession();
+            _lastPointer = null;
             await _policyLock.WaitAsync();
             try
             {
@@ -350,7 +354,6 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                 _policyLock.Release();
             }
 
-            _input.RevokeSession();
             if (_session is not null)
             {
                 await _session.DisposeAsync();
@@ -371,47 +374,37 @@ public sealed class AgentMediaBridge : IAsyncDisposable
         }
     }
 
-    private void StartHostInputMonitor()
+    private async Task RestoreHostInputAfterEmergencyAsync()
     {
-        StopHostInputMonitor();
-        if (_sessionId == Guid.Empty || !_permissions.HasFlag(DevicePermission.ViewScreen))
-            return;
-
+        await _policyLock.WaitAsync();
         try
         {
-            var monitor = new HostInputMonitor(Win32MonitorEnumerator.ResolveMonitor(0));
-            if (!monitor.IsInstalled)
+            _log.Warn("Host emergency input release requested (Ctrl+Alt+Shift+Esc); restoring physical input and display.");
+            _inputAuthority.SetExclusive(false);
+            if (_privacyScreen is not null)
+                await _privacyScreen.DisableAsync();
+            _controlActive = false;
+            _privacyRequested = false;
+            _controlMode = ControlMode.Shared;
+            if (_sessionId != Guid.Empty)
             {
-                _log.Warn("Host input hook did not install; exclusive control and source-aware cursor tracking are unavailable.");
-                monitor.Dispose();
-                return;
+                await ReportPolicyAsync(
+                    _sessionId,
+                    ControlMode.Shared,
+                    controlActive: false,
+                    exclusiveEnforced: false,
+                    privacyScreenActive: false,
+                    error: "Host emergency release: physical input and display restored.");
             }
-
-            monitor.PhysicalPointerMoved += OnPhysicalPointerMoved;
-            monitor.PhysicalActivity += OnPhysicalActivity;
-            _inputMonitor = monitor;
-            _lastPointer = monitor.LastSample ?? monitor.GetCurrentSample();
-            _log.Info($"Host input hook installed; installed={monitor.IsInstalled}; initialPointer={(monitor.LastSample is null ? "none" : "available")}.");
-            StartCursorHeartbeat();
         }
         catch (Exception ex)
         {
-            _log.Warn($"Host input monitor unavailable: {ex.Message}");
+            _log.Warn($"Host emergency release failed: {ex.Message}");
         }
-    }
-
-    private void StopHostInputMonitor()
-    {
-        StopCursorHeartbeat();
-        var monitor = _inputMonitor;
-        _inputMonitor = null;
-        if (monitor is null)
-            return;
-
-        monitor.PhysicalPointerMoved -= OnPhysicalPointerMoved;
-        monitor.PhysicalActivity -= OnPhysicalActivity;
-        try { monitor.Dispose(); } catch { }
-        _lastPointer = null;
+        finally
+        {
+            _policyLock.Release();
+        }
     }
 
     private void StartCursorHeartbeat()
@@ -451,7 +444,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
 
     private async Task SendLastPointerAsync(Guid sessionId)
     {
-        var pointer = _lastPointer ?? _inputMonitor?.GetCurrentSample();
+        var pointer = _lastPointer ?? _inputAuthority.GetCurrentPointer();
         if (pointer is null)
             return;
 
@@ -485,7 +478,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
     {
         try
         {
-            _inputMonitor?.UpdateCaptureMonitor(Win32MonitorEnumerator.ResolveMonitor(0));
+            _inputAuthority.UpdateCaptureMonitor(Win32MonitorEnumerator.ResolveMonitor(0));
         }
         catch (Exception ex)
         {
@@ -563,7 +556,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                             continue;
 
                         _log.Warn("Controller control-state heartbeat timed out; restoring Host input and display.");
-                        _inputMonitor?.SetExclusive(false);
+                        _inputAuthority.SetExclusive(false);
                         if (_privacyScreen is not null)
                             await _privacyScreen.DisableAsync();
                         _controlActive = false;
@@ -669,7 +662,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
         finally
         {
             _lock.Release();
-            await _input.DisposeAsync();
+            await _inputAuthority.DisposeAsync();
             _privacyScreen?.Dispose();
             _policyLock.Dispose();
             _lock.Dispose();

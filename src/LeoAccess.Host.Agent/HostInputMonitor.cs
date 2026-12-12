@@ -151,6 +151,9 @@ public sealed class HostInputMonitor : IDisposable
 
     public event Action<DateTimeOffset>? PhysicalActivity;
 
+    /// <summary>Fired when the Host user presses Ctrl+Alt+Shift+Esc to reclaim local input.</summary>
+    public event Action? EmergencyReleaseRequested;
+
     /// <summary>Points normalization at the monitor that the WebRTC capture is sending.</summary>
     public void UpdateCaptureMonitor(MonitorInfo captureMonitor)
     {
@@ -242,11 +245,21 @@ public sealed class HostInputMonitor : IDisposable
             if (!injected)
             {
                 UpdatePhysicalButtonState(message, data.mouseData);
-                ReportPointer(data.pt, DateTimeOffset.UtcNow, force: false);
                 RaisePhysicalActivity();
 
+                // A swallowed physical move must not be reflected in the remote cursor. The
+                // authoritative pointer is the one driven by authorised injected input.
                 if (_exclusive)
                     return 1;
+
+                ReportPointer(data.pt, DateTimeOffset.UtcNow, force: false);
+            }
+            else
+            {
+                // SendInput-driven remote movement is the real Host pointer while a controller
+                // is driving. Feed it back to the viewer immediately instead of waiting for the
+                // two-second cursor heartbeat.
+                ReportPointer(data.pt, DateTimeOffset.UtcNow, force: false);
             }
         }
         catch
@@ -280,6 +293,20 @@ public sealed class HostInputMonitor : IDisposable
                 }
 
                 RaisePhysicalActivity();
+
+                if (isKeyDown
+                    && data.vkCode == 0x1B
+                    && IsDown(0x11)
+                    && IsDown(0x12)
+                    && IsDown(0x10))
+                {
+                    var wasExclusive = _exclusive;
+                    SetExclusive(false);
+                    if (wasExclusive)
+                        EmergencyReleaseRequested?.Invoke();
+                    return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+                }
+
                 if (_exclusive)
                     return 1;
             }
@@ -576,6 +603,11 @@ public sealed class HostInputMonitor : IDisposable
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool GetCursorPos(out POINT point);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int virtualKey);
+
+    private static bool IsDown(int virtualKey) => (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
 
     [DllImport("user32.dll")]
     private static extern int GetMessage(out MSG message, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);

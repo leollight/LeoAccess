@@ -649,8 +649,8 @@ public sealed class SignallingHub : Hub
         if (state is null || state.SessionId == Guid.Empty || !Enum.IsDefined(state.Mode))
             throw new HubException("Remote control state payload is invalid.");
 
-        if (state.PrivacyScreenEnabled && (state.Mode != ControlMode.Exclusive || !state.ControlActive))
-            throw new HubException("Privacy Screen requires an active Exclusive Control session.");
+        if (state.PrivacyScreenEnabled && !state.ControlActive)
+            throw new HubException("Privacy Screen requires an active remote-control session.");
 
         var verification = await EnsureActiveMembershipAsync(state.SessionId);
         if (!string.Equals(verification.ParticipantRole, "ControllerUser", StringComparison.Ordinal))

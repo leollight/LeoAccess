@@ -44,6 +44,19 @@ public sealed class HostControlPolicyTests
     }
 
     [Fact]
+    public void HostInputMonitor_InstallsOnInteractiveDesktop_AndTogglesExclusiveEnforcement()
+    {
+        var primary = new MonitorInfo(0, "PRIMARY", 0, 0, 1920, 1080, true, 1);
+        using var monitor = new HostInputMonitor(primary);
+        Assert.True(monitor.IsInstalled, "Host low-level mouse/keyboard hooks must install.");
+        Assert.False(monitor.IsExclusive);
+        monitor.SetExclusive(true);
+        Assert.True(monitor.IsExclusive);
+        monitor.SetExclusive(false);
+        Assert.False(monitor.IsExclusive);
+    }
+
+    [Fact]
     public void PrivacyOverlay_CoversEveryMonitorAtFullBounds()
     {
         var monitors = new[]

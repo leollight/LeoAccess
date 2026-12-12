@@ -68,11 +68,19 @@ public sealed class RemoteOverlayWindow : Window
             : Color.FromRgb(0x0E, 0x9F, 0x76));
         _inputButton.Foreground = Brushes.White;
         _inputButton.FontWeight = FontWeights.SemiBold;
+        _image.Cursor = active ? Cursors.None : Cursors.Arrow;
         _modeButton.IsEnabled = available;
         _activePanel.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         _disconnectButton.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
         if (!active)
+        {
             HideControllerCursor();
+            _hostCursor.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            UpdateHostCursorPosition();
+        }
         UpdateActivePanelText();
     }
 
@@ -113,7 +121,7 @@ public sealed class RemoteOverlayWindow : Window
     private void UpdateHostCursorPosition()
     {
         var cursor = _lastHostCursor;
-        if (cursor is null || !cursor.Visible)
+        if (!_inputActive || cursor is null || !cursor.Visible)
         {
             _hostCursor.Visibility = Visibility.Collapsed;
             return;
@@ -154,14 +162,11 @@ public sealed class RemoteOverlayWindow : Window
 
     private void UpdateControllerCursor(Point position, bool inside)
     {
-        var show = _inputActive && inside;
-        _controllerCursor.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        _image.Cursor = show ? Cursors.None : Cursors.Arrow;
-        if (!show)
-            return;
-
-        _controllerCursorTransform.X = position.X - 1;
-        _controllerCursorTransform.Y = position.Y - 1;
+        // Use the Host's red cursor as the one authoritative pointer. The white local cursor
+        // overlay was a second, independently tracked pointer and is intentionally hidden.
+        _ = position;
+        _controllerCursor.Visibility = Visibility.Collapsed;
+        _image.Cursor = _inputActive && inside ? Cursors.None : Cursors.Arrow;
     }
 
     private void HideControllerCursor()

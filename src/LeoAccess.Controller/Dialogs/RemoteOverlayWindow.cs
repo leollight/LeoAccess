@@ -362,12 +362,13 @@ public sealed class RemoteOverlayWindow : Window
             if (_closeButton.IsMouseOver || _inputButton.IsMouseOver || _modeButton.IsMouseOver || _disconnectButton.IsMouseOver)
                 return;
             _image.Focus();
+            _image.CaptureMouse();
             MouseButtonChanged?.Invoke(e.GetPosition(_image), new Size(_image.ActualWidth, _image.ActualHeight), e.ChangedButton, true);
         };
         _image.MouseUp += (_, e) =>
         {
-            if (_closeButton.IsMouseOver || _inputButton.IsMouseOver || _modeButton.IsMouseOver || _disconnectButton.IsMouseOver)
-                return;
+            if (_image.IsMouseCaptured)
+                _image.ReleaseMouseCapture();
             MouseButtonChanged?.Invoke(e.GetPosition(_image), new Size(_image.ActualWidth, _image.ActualHeight), e.ChangedButton, false);
         };
         _image.MouseWheel += (_, e) =>

@@ -7581,6 +7581,7 @@ public partial class MainWindow : Window
             return;
 
         e.Handled = true;
+        ViewportBorder.CaptureMouse();
         await DispatchInputSafeAsync(new RemoteInputEventDto(
             sid,
             _sessionClient.AllocateNextInputSequence(),
@@ -7604,8 +7605,8 @@ public partial class MainWindow : Window
             return;
 
         var mapped = MapViewportToNormalized(e.GetPosition(RemoteVideoImage));
-        if (!mapped.IsInsideVideoArea)
-            return;
+        if (ViewportBorder.IsMouseCaptured)
+            ViewportBorder.ReleaseMouseCapture();
 
         e.Handled = true;
         await DispatchInputSafeAsync(new RemoteInputEventDto(

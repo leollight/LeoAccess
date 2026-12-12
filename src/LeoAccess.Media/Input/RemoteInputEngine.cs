@@ -52,7 +52,6 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
     private long _lastSequenceNumber;
     private long _injectedEvents;
     private long _rejectedEvents;
-    private long _droppedQueuedEvents;
     private string _lastStatus = "Idle";
     private string? _lastError;
     private int _disposed;
@@ -72,15 +71,17 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
         _maxEventsPerSecond = Math.Clamp(maxEventsPerSecond, 10, 5000);
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
 
-        var capacity = Math.Clamp(queueCapacity, 8, 2048);
-        _inputQueue = Channel.CreateBounded<RemoteInputEventDto>(
-            new BoundedChannelOptions(capacity)
+        // Keep every event in strict arrival order. In particular a MouseButtonUp/KeyUp must never
+        // overtake its matching Down; the old bounded channel plus synchronous release path could
+        // reorder clicks and make the Host appear unresponsive under a move flood.
+        _ = Math.Clamp(queueCapacity, 8, 2048);
+        _inputQueue = Channel.CreateUnbounded<RemoteInputEventDto>(
+            new UnboundedChannelOptions
             {
                 SingleReader = true,
                 SingleWriter = false,
-                FullMode = BoundedChannelFullMode.DropOldest
-            },
-            itemDropped: _ => Interlocked.Increment(ref _droppedQueuedEvents));
+                AllowSynchronousContinuations = false
+            });
 
         _queueWorkerTask = Task.Run(() => RunQueueWorkerAsync(_disposeCts.Token));
     }
@@ -88,7 +89,6 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
     public bool IsImplemented => OperatingSystem.IsWindows() || _executor.GetType().Name.Contains("Fake", StringComparison.OrdinalIgnoreCase);
     public long InjectedEvents => Interlocked.Read(ref _injectedEvents);
     public long RejectedEvents => Interlocked.Read(ref _rejectedEvents);
-    public long DroppedQueuedEvents => Interlocked.Read(ref _droppedQueuedEvents);
 
     public event Action<RemoteInputDiagnosticsDto>? DiagnosticsUpdated;
 
@@ -176,13 +176,6 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
     {
         if (Volatile.Read(ref _disposed) != 0)
             return false;
-
-        // Avoid dropping KeyUp / MouseButtonUp / ReleaseAll behind move floods: execute releases synchronously if queue is nearly full.
-        if (input.Kind is RemoteInputEventKind.ReleaseAll or RemoteInputEventKind.KeyUp or RemoteInputEventKind.MouseButtonUp)
-        {
-            Execute(input);
-            return true;
-        }
 
         return _inputQueue.Writer.TryWrite(input);
     }

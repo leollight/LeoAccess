@@ -185,9 +185,20 @@ public sealed class WindowsGraphicsCaptureProvider : IScreenCapture
 
         cancellationToken.ThrowIfCancellationRequested();
         state.Session = state.FramePool.CreateCaptureSession(state.Item);
-        if (ApiInformation.IsPropertyPresent("Windows.Graphics.Capture.GraphicsCaptureSession", "IsCursorCaptureEnabled"))
+        if (options.IncludeCursor)
         {
-            state.Session.IsCursorCaptureEnabled = options.IncludeCursor;
+            // The single-cursor design depends on the Host cursor being part of the captured
+            // frame. If this runtime cannot composite it, fall back to DXGI which draws the
+            // real cursor into the frame itself.
+            if (!ApiInformation.IsPropertyPresent(
+                    "Windows.Graphics.Capture.GraphicsCaptureSession",
+                    "IsCursorCaptureEnabled"))
+            {
+                throw new PlatformNotSupportedException(
+                    "Windows Graphics Capture cursor capture is unavailable on this Windows build.");
+            }
+
+            state.Session.IsCursorCaptureEnabled = true;
         }
         state.Session.StartCapture();
         _wgcState = state;

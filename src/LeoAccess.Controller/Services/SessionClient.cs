@@ -2357,9 +2357,12 @@ public sealed class SessionClient : IAsyncDisposable
 
     public async Task SendRemoteInputAsync(RemoteInputEventDto input, CancellationToken ct = default)
     {
-        // The Host guard rejects out-of-order sequence numbers. Keep all Controller input on one
-        // ordered lane so a click, keypress or release can never overtake a pending mouse move.
-        await _inputSendGate.WaitAsync(ct);
+        // The Host guard rejects out-of-order sequence numbers. Keep pointer/button/key input on
+        // one ordered lane, but let ReleaseAll bypass a stalled movement invocation so Stop Input,
+        // logout, revocation and emergency release never wait behind mouse traffic.
+        var bypassMoveLane = input.Kind == RemoteInputEventKind.ReleaseAll;
+        if (!bypassMoveLane)
+            await _inputSendGate.WaitAsync(ct);
         try
         {
             EnsureAuthenticated();
@@ -2368,7 +2371,8 @@ public sealed class SessionClient : IAsyncDisposable
         }
         finally
         {
-            _inputSendGate.Release();
+            if (!bypassMoveLane)
+                _inputSendGate.Release();
         }
     }
 

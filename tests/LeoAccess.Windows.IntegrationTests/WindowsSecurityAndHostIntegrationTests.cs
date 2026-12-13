@@ -247,7 +247,7 @@ public sealed class WindowsSecurityAndHostIntegrationTests
     {
         var providers = CaptureManager.CreateDefaultWindowsProviders();
         Assert.NotEmpty(providers);
-        Assert.Contains(providers, p => p.ProviderName == "WindowsGraphicsCapture");
+        Assert.Equal("WindowsGraphicsCapture", providers[0].ProviderName);
         Assert.Contains(providers, p => p.ProviderName == "DxgiDesktopDuplication");
 
         var monitors = Win32MonitorEnumerator.EnumerateMonitors();

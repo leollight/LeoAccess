@@ -155,7 +155,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                             TargetFps: 30,
                             MinBitrateKbps: 1500,
                             MaxBitrateKbps: 8000),
-                        new CaptureOptions(MonitorIndex: 0, TargetFps: 30, IncludeCursor: false),
+                        new CaptureOptions(MonitorIndex: 0, TargetFps: 30, IncludeCursor: true),
                         captureManager,
                         sendAnswerAsync: (answer, _) => _sendAnswer(answer),
                         sendIceCandidateAsync: (candidate, _) => _sendIce(candidate),
@@ -488,34 +488,14 @@ public sealed class AgentMediaBridge : IAsyncDisposable
 
     private void OnPhysicalPointerMoved(HostPhysicalPointerSample sample)
     {
+        // The cursor itself is inside the captured video. Keep only the latest sample for the
+        // low-rate diagnostics heartbeat; never put mouse movement on a hub telemetry queue.
         _lastPointer = sample;
-        var sessionId = _sessionId;
-        if (sessionId == Guid.Empty)
-            return;
-
-        _ = SendCursorSafeAsync(new HostCursorPositionDto(
-            sessionId,
-            sample.NormalizedX,
-            sample.NormalizedY,
-            sample.Visible,
-            sample.CapturedAtUtc,
-            sample.CapturedAtUtc));
     }
 
     private void OnPhysicalActivity(DateTimeOffset when)
     {
-        var sessionId = _sessionId;
-        var pointer = _lastPointer;
-        if (sessionId == Guid.Empty || pointer is null)
-            return;
-
-        _ = SendCursorSafeAsync(new HostCursorPositionDto(
-            sessionId,
-            pointer.NormalizedX,
-            pointer.NormalizedY,
-            pointer.Visible,
-            pointer.CapturedAtUtc,
-            when));
+        _ = when;
     }
 
     private async Task SendCursorSafeAsync(HostCursorPositionDto cursor)

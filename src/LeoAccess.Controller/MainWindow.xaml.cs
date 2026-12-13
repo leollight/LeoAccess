@@ -1,7 +1,6 @@
 using System.IO;
 using System.Net.Http;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Security.Authentication;
 using System.Text;
 using System.Text.Json;
@@ -10,7 +9,6 @@ using System.Windows;
 using Microsoft.Web.WebView2.Core;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -87,8 +85,6 @@ public partial class MainWindow : Window
     private int _controlHeartbeatFailures;
     private bool _controlModeChanging;
     private bool _hostConnectionBusy;
-    private DispatcherTimer? _pointerClipTimer;
-    private bool _pointerConfinementActive;
     private byte[]? _inviteDocumentUploadBytes;
     private string? _inviteDocumentUploadName;
     private bool _remoteAudioEnabled = true;
@@ -220,6 +216,14 @@ public partial class MainWindow : Window
                 }
             },
             onFrameDropped: sessionId => _sessionClient.RecordWebRtcPreRenderDrop(sessionId));
+        _videoRenderer.BitmapChanged += bitmap => BeginUi(() =>
+        {
+            if (bitmap is null || bitmap.PixelWidth <= 0 || bitmap.PixelHeight <= 0)
+                return;
+            _remoteVideoWidth = bitmap.PixelWidth;
+            _remoteVideoHeight = bitmap.PixelHeight;
+            RepositionHostCursor();
+        });
 
         _testHostManager = new LoopbackTestHostManager(_sessionClient);
         _testHostManager.StatusChanged += status => BeginUi(() => SettingsTestComputerStatusText.Text = status);
@@ -233,8 +237,6 @@ public partial class MainWindow : Window
             PopulateRememberedCredentials();
         };
         StateChanged += MainWindow_StateChanged;
-        LocationChanged += (_, _) => ApplyPointerConfinement();
-        SizeChanged += (_, _) => ApplyPointerConfinement();
 
         Deactivated += (_, _) =>
         {
@@ -6740,55 +6742,37 @@ public partial class MainWindow : Window
 
     private void ApplyHostCursor(HostCursorPositionDto cursor)
     {
+        // The Host cursor is composited into the captured desktop by Windows Graphics Capture.
+        // Keep the telemetry only for diagnostics; never draw a second pointer over the video.
         _lastHostCursor = cursor;
         _hostCursorDiagnostic = $"{cursor.NormalizedX:F3},{cursor.NormalizedY:F3} vis={cursor.Visible} session={cursor.SessionId.ToString()[..8]} captured={cursor.CapturedAtUtc:HH:mm:ss} physical={cursor.LastPhysicalInputUtc:HH:mm:ss}";
-        if (!_remoteControlActive || !cursor.Visible || _activeSessionId is null || cursor.SessionId != _activeSessionId)
-        {
-            HideRemoteCursor();
-            return;
-        }
-
-        if (!RemoteCursorMapper.TryMap(
-                cursor.NormalizedX,
-                cursor.NormalizedY,
-                _remoteVideoWidth,
-                _remoteVideoHeight,
-                RemoteVideoImage.ActualWidth,
-                RemoteVideoImage.ActualHeight,
-                out var x,
-                out var y))
-        {
-            HideRemoteCursor();
-            return;
-        }
-
-        RemoteCursorTransform.X = x - 1;
-        RemoteCursorTransform.Y = y - 1;
-        RemoteCursorOverlay.Visibility = Visibility.Visible;
-
-        _remoteFloatingWindow?.ApplyHostCursor(cursor, _remoteVideoWidth, _remoteVideoHeight);
-        _remoteFullScreenWindow?.ApplyHostCursor(cursor, _remoteVideoWidth, _remoteVideoHeight);
     }
 
     private void RepositionHostCursor()
     {
-        if (_lastHostCursor is { } cursor)
-            ApplyHostCursor(cursor);
+        // The Host cursor is part of the captured frame. Re-evaluate only whether the local
+        // system pointer is over rendered video after a resize/layout change.
+        if (RemoteVideoImage is null || !RemoteVideoImage.IsMouseOver)
+            return;
+        var position = Mouse.GetPosition(RemoteVideoImage);
+        UpdateControllerCursor(position, MapViewportToNormalized(position).IsInsideVideoArea);
     }
 
     private void HideRemoteCursor()
     {
-        if (RemoteCursorOverlay is not null)
-            RemoteCursorOverlay.Visibility = Visibility.Collapsed;
-        if (ControllerCursorOverlay is not null)
-            ControllerCursorOverlay.Visibility = Visibility.Collapsed;
         if (ViewportBorder is not null)
             ViewportBorder.Cursor = Cursors.Arrow;
-        _remoteFloatingWindow?.HideHostCursor();
-        _remoteFullScreenWindow?.HideHostCursor();
+        if (RemoteVideoImage is not null)
+            RemoteVideoImage.Cursor = Cursors.Arrow;
     }
 
     private void RemoteVideoImage_SizeChanged(object sender, SizeChangedEventArgs e) => RepositionHostCursor();
+
+    private void ViewportBorder_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        ViewportBorder.Cursor = Cursors.Arrow;
+        RemoteVideoImage.Cursor = Cursors.Arrow;
+    }
 
     private void UpdateDiagnosticsHud(ControllerMediaDiagnosticsSnapshot snapshot)
     {
@@ -6836,7 +6820,7 @@ public partial class MainWindow : Window
             ? (d.InputDesktopAccessible && !d.IsSessionLocked ? $"Ready (Inj={d.InjectedEvents}, Rej={d.RejectedEvents})" : $"Blocked ({d.LastError ?? d.Status})")
             : "Unchecked";
         HudAudioControlText.Text =
-            $"Audio ({snapshot.AudioCodecName}): {snapshot.AudioStatus} (Recv={snapshot.AudioFramesReceived}/Play={snapshot.AudioFramesPlayed}/Lost={snapshot.AudioPacketsLost}) | Control: {(_remoteControlActive ? "ACTIVE" : "Stopped")} | Desktop Input: {deskState} | HostCursor: {_hostCursorDiagnostic} | Overlay: {RemoteCursorOverlay.Visibility} x={RemoteCursorTransform.X:F0} y={RemoteCursorTransform.Y:F0} vp={ViewportBorder.ActualWidth:F0}x{ViewportBorder.ActualHeight:F0} img={RemoteVideoImage.ActualWidth:F0}x{RemoteVideoImage.ActualHeight:F0} src={_remoteVideoWidth}x{_remoteVideoHeight}";
+            $"Audio ({snapshot.AudioCodecName}): {snapshot.AudioStatus} (Recv={snapshot.AudioFramesReceived}/Play={snapshot.AudioFramesPlayed}/Lost={snapshot.AudioPacketsLost}) | Control: {(_remoteControlActive ? "ACTIVE" : "Stopped")} | Desktop Input: {deskState} | HostCursor: {_hostCursorDiagnostic} | CapturedCursor: embedded | vp={ViewportBorder.ActualWidth:F0}x{ViewportBorder.ActualHeight:F0} img={RemoteVideoImage.ActualWidth:F0}x{RemoteVideoImage.ActualHeight:F0} src={_remoteVideoWidth}x{_remoteVideoHeight}";
 
         var safeLastError = string.IsNullOrWhiteSpace(snapshot.LastError)
             ? null
@@ -6975,8 +6959,8 @@ public partial class MainWindow : Window
                 successMessage = _loopbackSession
                     ? "Remote input ACTIVE in Shared Control (built-in test Host). Alt+P switches mode; Alt+Esc releases input."
                     : requestedMode == ControlMode.Exclusive
-                        ? "Remote input ACTIVE in Exclusive Control. Pointer locked to LEO ACCESS; Alt+P switches mode; Alt+Esc releases input."
-                        : "Remote input ACTIVE in Shared Control. Pointer locked to LEO ACCESS; Alt+P switches mode; Alt+Esc releases input.";
+                        ? "Remote input ACTIVE in Exclusive Control. The captured Host cursor is shown once; Alt+P switches mode; Alt+Esc releases input."
+                        : "Remote input ACTIVE in Shared Control. The captured Host cursor is shown once; Alt+P switches mode; Alt+Esc releases input.";
             }
 
             // The built-in test Host injects into this same desktop. A small/floating viewer would
@@ -6993,7 +6977,6 @@ public partial class MainWindow : Window
             RemoteVideoImage.Cursor = Cursors.None;
             if (_lastHostCursor is { } immediateCursor)
                 ApplyHostCursor(immediateCursor);
-            BeginPointerConfinement();
             StartInputHeartbeat();
             _shortcutMonitor?.SetEnabled(true);
 
@@ -7122,7 +7105,6 @@ public partial class MainWindow : Window
         Interlocked.Exchange(ref _lastMoveSentSeq, 0);
         _shortcutMonitor?.SetEnabled(false);
         StopInputHeartbeat();
-        EndPointerConfinement();
         _privacyScreenEnabled = false;
         HideControllerCursors();
         UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
@@ -7210,26 +7192,18 @@ public partial class MainWindow : Window
         ToggleControlButton.IsEnabled = canControl || _remoteControlActive;
         ToggleControlButton.Content = _remoteControlActive ? "Stop Input" : "Start Input";
         ToggleControlButton.ToolTip = _remoteControlActive
-            ? _loopbackSession
-                ? "Stop remote input. The built-in test Host shares this PC's pointer, so it is not confined."
-                : "Stop remote input. The pointer is confined to LEO ACCESS until you stop or press Alt+Esc."
+            ? "Stop remote input. Mouse movement is mapped 1:1 to the Host; leaving the viewer never traps the local pointer."
             : _inputPaused
                 ? $"Input paused - {_inputPauseReason}. Click Start Input to resume deliberately."
                 : null;
-        if (_remoteControlActive)
-            BeginPointerConfinement();
-        else
-            EndPointerConfinement();
-        _remoteFloatingWindow?.SetInputState(canControl, _remoteControlActive);
-        _remoteFullScreenWindow?.SetInputState(canControl, _remoteControlActive);
+        _remoteFloatingWindow?.SetInputState(canControl, _remoteControlActive, isConnected);
+        _remoteFullScreenWindow?.SetInputState(canControl, _remoteControlActive, isConnected);
         _remoteFloatingWindow?.SetControlMode(_controlMode, _privacyScreenEnabled);
         _remoteFullScreenWindow?.SetControlMode(_controlMode, _privacyScreenEnabled);
         ToggleControlButton.Style = (Style)FindResource(_remoteControlActive ? "WarningButtonStyle" : "SuccessButtonStyle");
         RemoteInputActivePanel.Visibility = _remoteControlActive ? Visibility.Visible : Visibility.Collapsed;
         RemoteInputActivePanel.ToolTip = _remoteControlActive
-            ? _loopbackSession
-                ? "The built-in test Host shares this PC's pointer. Use Stop Input or Alt+Esc to release input."
-                : "Your pointer is confined to LEO ACCESS. Click Stop Input or press Alt+Esc to release it."
+            ? "The Host cursor is captured in the video. Click Stop Input or press Alt+Esc to release held keys and buttons."
             : null;
         RemoteInputStateText.Text = _privacyScreenEnabled
             ? "INPUT ACTIVE - PRIVACY"
@@ -7664,91 +7638,25 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>
-    /// Confines the system pointer to the active LEO ACCESS surface while remote input is active.
-    /// The pointer can still reach the remote toolbar/dashboard, but it cannot wander onto the local
-    /// desktop or activate another local window. Over the remote image the system pointer is hidden
-    /// and replaced by the controller cursor overlay.
-    /// </summary>
-    private void BeginPointerConfinement()
-    {
-        if (_pointerConfinementActive)
-        {
-            ApplyPointerConfinement();
-            return;
-        }
-
-        _pointerConfinementActive = true;
-        if (_pointerClipTimer is null)
-        {
-            _pointerClipTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
-            {
-                // Other applications can reset the global clip. Re-assert it while input is active.
-                Interval = TimeSpan.FromMilliseconds(500)
-            };
-            _pointerClipTimer.Tick += (_, _) => ApplyPointerConfinement();
-        }
-
-        _pointerClipTimer.Start();
-        ApplyPointerConfinement();
-    }
-
-    private void EndPointerConfinement()
-    {
-        _pointerConfinementActive = false;
-        _pointerClipTimer?.Stop();
-        ClipCursor(IntPtr.Zero);
-    }
-
-    private void ApplyPointerConfinement()
-    {
-        if (!_pointerConfinementActive || !_remoteControlActive)
-            return;
-
-        // The built-in test Host runs on this desktop and injects the same physical pointer. Clipping
-        // it here would fight that injection: the remote cursor would stick at the viewer edge and
-        // movement would echo/lag. Only confine the pointer for a real remote Host.
-        if (_loopbackSession)
-        {
-            ClipCursor(IntPtr.Zero);
-            return;
-        }
-
-        var surface = GetActiveInputSurface();
-        if (surface is null || !surface.IsVisible || !surface.IsActive)
-            return;
-
-        var handle = new WindowInteropHelper(surface).Handle;
-        if (handle == IntPtr.Zero || !GetWindowRect(handle, out var rect))
-            return;
-
-        ClipCursor(ref rect);
-    }
-
-    private Window? GetActiveInputSurface()
-    {
-        if (_remoteFullScreenWindow is { IsVisible: true } fullScreen)
-            return fullScreen;
-        if (_remoteFloatingWindow is { IsVisible: true } floating)
-            return floating;
-        return this;
-    }
-
     private void HideControllerCursors()
     {
-        ControllerCursorOverlay.Visibility = Visibility.Collapsed;
-        ViewportBorder.Cursor = Cursors.Arrow;
-        RemoteVideoImage.Cursor = Cursors.Arrow;
+        var inside = _activeSessionId is not null
+            && RemoteVideoImage is not null
+            && RemoteVideoImage.IsMouseOver
+            && MapViewportToNormalized(Mouse.GetPosition(RemoteVideoImage)).IsInsideVideoArea;
+        if (ViewportBorder is not null)
+            ViewportBorder.Cursor = inside ? Cursors.None : Cursors.Arrow;
+        if (RemoteVideoImage is not null)
+            RemoteVideoImage.Cursor = inside ? Cursors.None : Cursors.Arrow;
     }
 
     private void UpdateControllerCursor(Point position, bool insideVideoArea)
     {
-        // The red Host cursor is the single authoritative remote pointer. The old white
-        // Controller cursor is deliberately not rendered; it competed with the real Host
-        // pointer and could drift out of sync. Only hide/show the local system cursor here.
+        // The captured Host cursor is the only visible pointer. Hide the local system pointer
+        // only over the rendered video content; restore it over the letterbox/toolbar and when
+        // the pointer leaves the viewer.
         _ = position;
-        var inside = _remoteControlActive && insideVideoArea;
-        ControllerCursorOverlay.Visibility = Visibility.Collapsed;
+        var inside = _activeSessionId is not null && insideVideoArea;
         ViewportBorder.Cursor = inside ? Cursors.None : Cursors.Arrow;
         RemoteVideoImage.Cursor = inside ? Cursors.None : Cursors.Arrow;
     }
@@ -8014,11 +7922,8 @@ public partial class MainWindow : Window
         overlay.InputPauseRequested += () => _ = PauseRemoteControlAsync("Remote viewer lost focus, minimised, or was closed");
 
         overlay.SetControlMode(_controlMode, _privacyScreenEnabled);
-        overlay.SetInputState(_activeSessionId is not null, _remoteControlActive);
+        overlay.SetInputState(_activeSessionId is not null, _remoteControlActive, _activeSessionId is not null);
         overlay.SetInputPaused(_inputPaused, _inputPauseReason);
-
-        if (_lastHostCursor is { } hostCursor)
-            overlay.ApplyHostCursor(hostCursor, _remoteVideoWidth, _remoteVideoHeight);
     }
 
     private ViewportPointMappingResult MapOverlayPoint(Point point, Size size)
@@ -8130,24 +8035,6 @@ public partial class MainWindow : Window
             MouseButton.XButton2 => RemoteMouseButton.XButton2,
             _ => RemoteMouseButton.None
         };
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RECT
-    {
-        public int Left;
-        public int Top;
-        public int Right;
-        public int Bottom;
-    }
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool ClipCursor(ref RECT rect);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool ClipCursor(IntPtr rect);
 
     private (string Username, string UserId, string Email) GetMailIdentity()
     {

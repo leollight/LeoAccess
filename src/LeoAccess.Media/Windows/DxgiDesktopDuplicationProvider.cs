@@ -17,8 +17,12 @@ public sealed class DxgiDesktopDuplicationProvider : IScreenCapture
     private const int E_ACCESSDENIED = unchecked((int)0x80070005);
 
     private readonly object _syncLock = new();
+    private readonly GdiCursorCompositor _cursorCompositor = new();
     private D3D11CaptureHelper? _d3d;
     private IntPtr _duplication;
+    private int _monitorLeft;
+    private int _monitorTop;
+    private bool _includeCursor;
     private volatile bool _isDisposed;
     private int _monitorIndex;
     private int _lastWidth;
@@ -76,6 +80,9 @@ public sealed class DxgiDesktopDuplicationProvider : IScreenCapture
     {
         var targetMonitor = Win32MonitorEnumerator.ResolveMonitor(options.MonitorIndex);
         _monitorIndex = targetMonitor.Index;
+        _monitorLeft = targetMonitor.Left;
+        _monitorTop = targetMonitor.Top;
+        _includeCursor = options.IncludeCursor;
         _lastWidth = targetMonitor.Width;
         _lastHeight = targetMonitor.Height;
 
@@ -237,6 +244,12 @@ public sealed class DxgiDesktopDuplicationProvider : IScreenCapture
                     throw new ExternalException($"QueryInterface ID3D11Texture2D failed (0x{hrTex:X8}).", hrTex);
 
                 var bgra = _d3d.ReadBgraTexture(texturePtr, out var width, out var height, out var stride);
+                if (_includeCursor
+                    && MemoryMarshal.TryGetArray(bgra, out var bgraArray)
+                    && bgraArray.Array is { } pixels)
+                {
+                    _cursorCompositor.Composite(pixels, width, height, stride, _monitorLeft, _monitorTop);
+                }
                 var resolutionChanged = width != _lastWidth || height != _lastHeight;
                 _lastWidth = width;
                 _lastHeight = height;
@@ -279,6 +292,7 @@ public sealed class DxgiDesktopDuplicationProvider : IScreenCapture
         {
             _isDisposed = true;
             D3D11CaptureHelper.ReleaseCom(ref _duplication);
+            _cursorCompositor.Dispose();
             _d3d?.Dispose();
             _d3d = null;
         }

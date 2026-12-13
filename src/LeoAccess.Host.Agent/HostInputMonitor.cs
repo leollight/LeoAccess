@@ -19,7 +19,7 @@ public sealed record HostPhysicalPointerSample(
 /// <summary>
 /// Source-aware Host input monitor. It distinguishes genuine physical mouse/keyboard activity from
 /// software-injected events using the Windows low-level hook flags (LLMHF_INJECTED / LLKHF_INJECTED),
-/// which is what makes the red Host cursor independent of the white Controller cursor.
+/// which keeps physical activity telemetry separate from software-injected remote input.
 ///
 /// In Exclusive Control it swallows non-injected events at the hook, so the person at the Host
 /// cannot move the pointer or type while the Controller is driving. Hooks run on their own thread

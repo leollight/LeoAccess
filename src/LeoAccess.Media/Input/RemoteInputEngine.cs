@@ -43,6 +43,7 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
     private readonly Queue<DateTimeOffset> _recentTimestamps = new();
 
     private readonly Channel<RemoteInputEventDto> _inputQueue;
+    private readonly SemaphoreSlim _queueGate = new(1, 1);
     private readonly CancellationTokenSource _disposeCts = new();
     private readonly Task _queueWorkerTask;
 
@@ -176,6 +177,34 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
     {
         if (Volatile.Read(ref _disposed) != 0)
             return false;
+
+        // Button-up, key-up and ReleaseAll must never wait behind a movement backlog. Drain and
+        // apply everything already accepted, then execute the release synchronously. This preserves
+        // click/drag ordering while guaranteeing that a stalled move lane cannot hold a button down.
+        if (input.Kind is RemoteInputEventKind.ReleaseAll
+            or RemoteInputEventKind.MouseButtonUp
+            or RemoteInputEventKind.KeyUp)
+        {
+            _queueGate.Wait();
+            try
+            {
+                while (_inputQueue.Reader.TryRead(out var queued))
+                {
+                    if (input.Kind == RemoteInputEventKind.ReleaseAll
+                        && queued.Kind is RemoteInputEventKind.MouseMoveAbsolute or RemoteInputEventKind.MouseMoveRelative)
+                    {
+                        continue;
+                    }
+                    Execute(queued);
+                }
+                Execute(input);
+            }
+            finally
+            {
+                _queueGate.Release();
+            }
+            return true;
+        }
 
         return _inputQueue.Writer.TryWrite(input);
     }
@@ -613,9 +642,26 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
     {
         try
         {
-            await foreach (var evt in _inputQueue.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+            while (!ct.IsCancellationRequested)
             {
-                Execute(evt);
+                RemoteInputEventDto? evt = null;
+                await _queueGate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    _inputQueue.Reader.TryRead(out evt);
+                }
+                finally
+                {
+                    _queueGate.Release();
+                }
+
+                if (evt is not null)
+                {
+                    Execute(evt);
+                    continue;
+                }
+
+                await _inputQueue.Reader.WaitToReadAsync(ct).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -641,6 +687,7 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
         _inputQueue.Writer.TryComplete();
         await _disposeCts.CancelAsync().ConfigureAwait(false);
         await Task.WhenAny(_queueWorkerTask, Task.Delay(TimeSpan.FromSeconds(1))).ConfigureAwait(false);
+        _queueGate.Dispose();
         _disposeCts.Dispose();
     }
 }

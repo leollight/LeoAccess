@@ -2,10 +2,10 @@
     "selfContained":  true,
     "runtime":  "win-x64",
     "dotnetSdk":  "10.0.404",
-    "version":  "1.1.4",
+    "version":  "1.1.5",
     "buildMode":  "Development",
     "package":  "LeoAccess.Controller",
     "isDevelopmentUnsigned":  true,
-    "builtAtUtc":  "2026-12-13T19:19:41.5718370Z",
+    "builtAtUtc":  "2026-12-13T20:57:28.2339181+00:00",
     "configuration":  "Release"
 }

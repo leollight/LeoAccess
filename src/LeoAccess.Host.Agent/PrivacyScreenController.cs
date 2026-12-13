@@ -300,9 +300,6 @@ public sealed class PrivacyScreenController : IDisposable
     {
         switch (message)
         {
-            case WM_SETCURSOR:
-                SetCursor(IntPtr.Zero);
-                return new IntPtr(1);
             case WM_DISPLAYCHANGE:
                 if (_active && _dispatcher is not null)
                     _dispatcher.BeginInvoke(new Action(() =>

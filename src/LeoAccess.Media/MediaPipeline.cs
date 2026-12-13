@@ -180,11 +180,11 @@ public sealed class CaptureManager
         {
             return new IScreenCapture[]
             {
-                // DXGI first: its first AcquireNextFrame always returns the current desktop image, so a
-                // frame is guaranteed even when the screen never changes. WGC remains the fallback for
-                // environments where desktop duplication is unavailable (hybrid GPUs, some RDP sessions).
-                new Windows.DxgiDesktopDuplicationProvider(),
-                new Windows.WindowsGraphicsCaptureProvider()
+                // WGC is preferred because it composites the actual Host cursor into captured frames
+                // (IsCursorCaptureEnabled). DXGI Desktop Duplication remains the fallback for systems
+                // where WGC is unavailable; it composites the cursor itself in the same frame.
+                new Windows.WindowsGraphicsCaptureProvider(),
+                new Windows.DxgiDesktopDuplicationProvider()
             };
         }
 #endif

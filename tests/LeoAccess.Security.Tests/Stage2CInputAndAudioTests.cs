@@ -181,6 +181,35 @@ public sealed class Stage2CInputAndAudioTests
     }
 
     [Fact]
+    public async Task RemoteInputSessionGuard_ReleaseAllBypassesQueuedMovement()
+    {
+        var executor = new FakeWin32InputExecutor();
+        await using var guard = new RemoteInputSessionGuard(executor, maxEventsPerSecond: 240, queueCapacity: 128);
+        var sid = Guid.NewGuid();
+        guard.BeginSession(sid, DevicePermissionBundles.StandardRemoteControl);
+
+        Assert.True(guard.Execute(new RemoteInputEventDto(sid, 1, RemoteInputEventKind.KeyDown, VirtualKeyCode: 0xA0)).Accepted);
+        Assert.True(guard.Execute(new RemoteInputEventDto(sid, 2, RemoteInputEventKind.MouseButtonDown, MouseButton: RemoteMouseButton.Left)).Accepted);
+
+        for (var i = 3; i < 100; i++)
+        {
+            Assert.True(guard.TryEnqueue(new RemoteInputEventDto(
+                sid,
+                i,
+                RemoteInputEventKind.MouseMoveAbsolute,
+                NormalizedX: 0.1 + (i % 50) / 100.0,
+                NormalizedY: 0.5)));
+        }
+
+        Assert.True(guard.TryEnqueue(new RemoteInputEventDto(sid, 100, RemoteInputEventKind.ReleaseAll)));
+        var diagnostics = guard.GetDiagnosticsSnapshot();
+        Assert.Equal(0, diagnostics.HeldKeysCount);
+        Assert.Equal(0, diagnostics.HeldMouseButtonsCount);
+        Assert.Contains(executor.KeyboardCalls, k => k.Vk == 0xA0 && k.IsKeyUp);
+        Assert.Contains(executor.MouseButtonCalls, b => b.Button == RemoteMouseButton.Left && b.IsUp);
+    }
+
+    [Fact]
     public void AudioPipeline_OpusCodecAndBoundedJitterBuffer_HandleDriftLossAndUnderrun()
     {
         using var opus = new OpusAudioCodecAdapter();

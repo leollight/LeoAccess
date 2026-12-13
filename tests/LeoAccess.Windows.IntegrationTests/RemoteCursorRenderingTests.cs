@@ -1,9 +1,9 @@
 using System.Reflection;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using LeoAccess.Contracts.Input;
 using LeoAccess.Contracts.Signalling;
 using LeoAccess.Controller;
 using LeoAccess.Controller.Services;
@@ -14,7 +14,7 @@ namespace LeoAccess.Windows.IntegrationTests;
 public sealed class RemoteCursorRenderingTests
 {
     [Fact]
-    public async Task SingleHostCursor_RendersInsideTheRemoteViewport()
+    public async Task SingleCapturedCursor_HidesLocalPointerInsideVideo_AndHasNoArtificialOverlays()
     {
         await RunOnStaAsync(() =>
         {
@@ -54,46 +54,21 @@ public sealed class RemoteCursorRenderingTests
                     ?? throw new InvalidOperationException("ApplyHostCursor not found.");
                 applyCursor.Invoke(window, [new HostCursorPositionDto(sessionId, 0.5, 0.5, true, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow)]);
 
-                var viewport = (FrameworkElement)GetField(window, "ViewportBorder")!;
-                var controllerCursor = (FrameworkElement)GetField(window, "ControllerCursorOverlay")!;
-                var hostCursor = (FrameworkElement)GetField(window, "RemoteCursorOverlay")!;
+                Assert.Null(window.FindName("RemoteCursorOverlay"));
+                Assert.Null(window.FindName("ControllerCursorOverlay"));
 
+                var viewport = (FrameworkElement)GetField(window, "ViewportBorder")!;
+                var imageElement = (System.Windows.Controls.Image)GetField(window, "RemoteVideoImage")!;
                 var updateController = typeof(MainWindow).GetMethod("UpdateControllerCursor", BindingFlags.Instance | BindingFlags.NonPublic)
                     ?? throw new InvalidOperationException("UpdateControllerCursor not found.");
+
                 updateController.Invoke(window, [new Point(viewport.ActualWidth / 2, viewport.ActualHeight / 2), true]);
+                Assert.Equal(Cursors.None, viewport.Cursor);
+                Assert.Equal(Cursors.None, imageElement.Cursor);
 
-                Assert.Equal(Visibility.Collapsed, controllerCursor.Visibility);
-                Assert.Equal(Visibility.Visible, hostCursor.Visibility);
-
-                window.UpdateLayout();
-                var bitmap = new RenderTargetBitmap(
-                    Math.Max(1, (int)viewport.ActualWidth),
-                    Math.Max(1, (int)viewport.ActualHeight),
-                    96,
-                    96,
-                    PixelFormats.Pbgra32);
-                bitmap.Render(viewport);
-                var stride = bitmap.PixelWidth * 4;
-                var pixels = new byte[stride * bitmap.PixelHeight];
-                bitmap.CopyPixels(pixels, stride, 0);
-
-                var red = 0;
-                var white = 0;
-                for (var i = 0; i + 3 < pixels.Length; i += 4)
-                {
-                    var b = pixels[i];
-                    var g = pixels[i + 1];
-                    var r = pixels[i + 2];
-                    if (r > 240 && g is > 25 and < 75 && b is > 25 and < 75)
-                        red++;
-                    if (r > 245 && g > 245 && b > 245)
-                        white++;
-                }
-
-                Assert.True(red > 10, $"Expected the red Host cursor to render; red pixels={red}.");
-                // The red cursor has a thin white outline; a second white pointer would add a
-                // much larger white footprint. The controller cursor is also asserted collapsed.
-                Assert.True(white < 200, $"The duplicate white Controller cursor must not render; white pixels={white}.");
+                updateController.Invoke(window, [new Point(viewport.ActualWidth / 2, viewport.ActualHeight / 2), false]);
+                Assert.Equal(Cursors.Arrow, viewport.Cursor);
+                Assert.Equal(Cursors.Arrow, imageElement.Cursor);
             }
             finally
             {

@@ -710,6 +710,7 @@
                     <Border x:Name="ViewportBorder" Grid.Row="3" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" Background="#0B1B33" CornerRadius="10" ClipToBounds="True" MinHeight="430"
                             Focusable="True"
                             MouseMove="ViewportBorder_MouseMove"
+                            MouseLeave="ViewportBorder_MouseLeave"
                             MouseDown="ViewportBorder_MouseDown"
                             MouseUp="ViewportBorder_MouseUp"
                             MouseWheel="ViewportBorder_MouseWheel"
@@ -729,34 +730,6 @@
                                     <Path Data="M 4,4 L 20,20 M 20,4 L 4,20" Stroke="White" StrokeThickness="2" Width="16" Height="16" Stretch="Uniform"/>
                                 </Button>
                             </StackPanel>
-                            <Canvas IsHitTestVisible="False">
-                                <Path x:Name="RemoteCursorOverlay"
-                                      Visibility="Collapsed"
-                                      Fill="#FF2D2D"
-                                      Stroke="#FFFFFFFF"
-                                      StrokeThickness="1.4"
-                                      Width="18"
-                                      Height="24"
-                                      Stretch="Fill"
-                                      Data="M 1,1 L 1,21 L 6,16 L 10,24 L 14,22 L 10,14 L 17,14 Z">
-                                    <Path.RenderTransform>
-                                        <TranslateTransform x:Name="RemoteCursorTransform" X="0" Y="0"/>
-                                    </Path.RenderTransform>
-                                </Path>
-                                <Path x:Name="ControllerCursorOverlay"
-                                      Visibility="Collapsed"
-                                      Fill="#FFFFFFFF"
-                                      Stroke="#FF0B1B33"
-                                      StrokeThickness="1.5"
-                                      Width="18"
-                                      Height="24"
-                                      Stretch="Fill"
-                                      Data="M 1,1 L 1,21 L 6,16 L 10,24 L 14,22 L 10,14 L 17,14 Z">
-                                    <Path.RenderTransform>
-                                        <TranslateTransform x:Name="ControllerCursorTransform" X="0" Y="0"/>
-                                    </Path.RenderTransform>
-                                </Path>
-                            </Canvas>
                             <!-- Advanced Technical HUD (hidden by default for beginner friendliness) -->
                             <Border x:Name="DiagnosticsHudPanel" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" Padding="12,10" CornerRadius="8"
                                     Background="#D90F172A" BorderBrush="#426080" BorderThickness="1" IsHitTestVisible="False">

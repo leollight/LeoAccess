@@ -3,7 +3,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Windows.Shapes;
 using LeoAccess.Contracts.Input;
 using LeoAccess.Contracts.Signalling;
 using LeoAccess.Controller.Rendering;
@@ -33,15 +32,10 @@ public sealed class RemoteOverlayWindow : Window
     private readonly TextBlock _pauseText;
     private readonly Border _pausePanel;
 
-    private readonly Path _hostCursor;
-    private readonly TranslateTransform _hostCursorTransform;
-    private readonly Path _controllerCursor;
-    private readonly TranslateTransform _controllerCursorTransform;
-
-    private HostCursorPositionDto? _lastHostCursor;
     private int _videoWidth = 1920;
     private int _videoHeight = 1080;
     private bool _inputActive;
+    private bool _sessionAvailable;
     private bool _inputPaused;
     private string _pauseReason = string.Empty;
     private ControlMode _controlMode = ControlMode.Shared;
@@ -58,7 +52,7 @@ public sealed class RemoteOverlayWindow : Window
 
     public bool InputActive => _inputActive;
 
-    public void SetInputState(bool available, bool active)
+    public void SetInputState(bool available, bool active, bool sessionActive = false)
     {
         _inputActive = active;
         _inputButton.IsEnabled = available;
@@ -68,19 +62,12 @@ public sealed class RemoteOverlayWindow : Window
             : Color.FromRgb(0x0E, 0x9F, 0x76));
         _inputButton.Foreground = Brushes.White;
         _inputButton.FontWeight = FontWeights.SemiBold;
-        _image.Cursor = active ? Cursors.None : Cursors.Arrow;
+        _sessionAvailable = sessionActive;
+        _image.Cursor = Cursors.Arrow;
         _modeButton.IsEnabled = available;
         _activePanel.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
-        _disconnectButton.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
-        if (!active)
-        {
-            HideControllerCursor();
-            _hostCursor.Visibility = Visibility.Collapsed;
-        }
-        else
-        {
-            UpdateHostCursorPosition();
-        }
+        _disconnectButton.Visibility = sessionActive ? Visibility.Visible : Visibility.Collapsed;
+        UpdateControllerCursor(Mouse.GetPosition(_image));
         UpdateActivePanelText();
     }
 
@@ -104,48 +91,6 @@ public sealed class RemoteOverlayWindow : Window
 
     public void FocusContent() => _image.Focus();
 
-    public void ApplyHostCursor(HostCursorPositionDto cursor, int videoWidth, int videoHeight)
-    {
-        _lastHostCursor = cursor;
-        _videoWidth = Math.Max(1, videoWidth);
-        _videoHeight = Math.Max(1, videoHeight);
-        UpdateHostCursorPosition();
-    }
-
-    public void HideHostCursor()
-    {
-        _lastHostCursor = null;
-        _hostCursor.Visibility = Visibility.Collapsed;
-    }
-
-    private void UpdateHostCursorPosition()
-    {
-        var cursor = _lastHostCursor;
-        if (!_inputActive || cursor is null || !cursor.Visible)
-        {
-            _hostCursor.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        if (!RemoteCursorMapper.TryMap(
-                cursor.NormalizedX,
-                cursor.NormalizedY,
-                _videoWidth,
-                _videoHeight,
-                _image.ActualWidth,
-                _image.ActualHeight,
-                out var x,
-                out var y))
-        {
-            _hostCursor.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        _hostCursorTransform.X = x - 1;
-        _hostCursorTransform.Y = y - 1;
-        _hostCursor.Visibility = Visibility.Visible;
-    }
-
     private void UpdateControllerCursor(Point position)
     {
         var map = new MonitorInfo(0, "REMOTE", 0, 0, Math.Max(1, _videoWidth), Math.Max(1, _videoHeight), true, 0);
@@ -162,18 +107,13 @@ public sealed class RemoteOverlayWindow : Window
 
     private void UpdateControllerCursor(Point position, bool inside)
     {
-        // Use the Host's red cursor as the one authoritative pointer. The white local cursor
-        // overlay was a second, independently tracked pointer and is intentionally hidden.
+        // The Host cursor is captured inside the WebRTC frame. Hide only the local system
+        // pointer while it is over the rendered video; restore it over the letterbox and chrome.
         _ = position;
-        _controllerCursor.Visibility = Visibility.Collapsed;
-        _image.Cursor = _inputActive && inside ? Cursors.None : Cursors.Arrow;
+        _image.Cursor = _sessionAvailable && inside ? Cursors.None : Cursors.Arrow;
     }
 
-    private void HideControllerCursor()
-    {
-        _controllerCursor.Visibility = Visibility.Collapsed;
-        _image.Cursor = Cursors.Arrow;
-    }
+    private void HideControllerCursor() => _image.Cursor = Cursors.Arrow;
 
     private void UpdateActivePanelText()
     {
@@ -215,18 +155,13 @@ public sealed class RemoteOverlayWindow : Window
             Stretch = Stretch.Uniform,
             Source = renderer.CurrentBitmap
         };
+        if (renderer.CurrentBitmap is { PixelWidth: > 0, PixelHeight: > 0 } current)
+        {
+            _videoWidth = current.PixelWidth;
+            _videoHeight = current.PixelHeight;
+        }
         RenderOptions.SetBitmapScalingMode(_image, BitmapScalingMode.HighQuality);
         renderer.BitmapChanged += OnBitmapChanged;
-
-        _hostCursorTransform = new TranslateTransform();
-        _hostCursor = CreateCursorPath(Color.FromRgb(0xFF, 0x2D, 0x2D), Colors.White, _hostCursorTransform);
-
-        _controllerCursorTransform = new TranslateTransform();
-        _controllerCursor = CreateCursorPath(Colors.White, Color.FromRgb(0x0B, 0x1B, 0x33), _controllerCursorTransform);
-
-        var cursorCanvas = new Canvas { IsHitTestVisible = false };
-        cursorCanvas.Children.Add(_hostCursor);
-        cursorCanvas.Children.Add(_controllerCursor);
 
         _closeButton = new Button
         {
@@ -340,23 +275,26 @@ public sealed class RemoteOverlayWindow : Window
 
         var grid = new Grid();
         grid.Children.Add(_image);
-        grid.Children.Add(cursorCanvas);
         grid.Children.Add(actions);
         grid.Children.Add(_activePanel);
         grid.Children.Add(pausePanel);
         Content = grid;
 
-        _image.SizeChanged += (_, _) => UpdateHostCursorPosition();
+        _image.SizeChanged += (_, _) => UpdateControllerCursor(Mouse.GetPosition(_image));
 
         _image.Focusable = true;
-        _image.MouseMove += (_, e) =>
+        grid.MouseMove += (_, e) =>
         {
             if (_closeButton.IsMouseOver || _inputButton.IsMouseOver || _modeButton.IsMouseOver || _disconnectButton.IsMouseOver)
+            {
+                _image.Cursor = Cursors.Arrow;
                 return;
+            }
             var position = e.GetPosition(_image);
             UpdateControllerCursor(position);
             PointerMoved?.Invoke(position, new Size(_image.ActualWidth, _image.ActualHeight));
         };
+        grid.MouseLeave += (_, _) => HideControllerCursor();
         _image.MouseDown += (_, e) =>
         {
             if (_closeButton.IsMouseOver || _inputButton.IsMouseOver || _modeButton.IsMouseOver || _disconnectButton.IsMouseOver)
@@ -417,27 +355,23 @@ public sealed class RemoteOverlayWindow : Window
         CaptureExclusion.Exclude(this);
     }
 
-    private static Path CreateCursorPath(Color fill, Color stroke, TranslateTransform transform) =>
-        new()
-        {
-            Visibility = Visibility.Collapsed,
-            Fill = new SolidColorBrush(fill),
-            Stroke = new SolidColorBrush(stroke),
-            StrokeThickness = 1.5,
-            Width = 18,
-            Height = 24,
-            Stretch = Stretch.Fill,
-            Data = Geometry.Parse("M 1,1 L 1,21 L 6,16 L 10,24 L 14,22 L 10,14 L 17,14 Z"),
-            IsHitTestVisible = false,
-            RenderTransform = transform
-        };
-
     private void OnBitmapChanged(BitmapSource? bitmap)
     {
         if (Dispatcher.CheckAccess())
-            _image.Source = bitmap;
+            ApplyBitmap(bitmap);
         else
-            Dispatcher.BeginInvoke(() => _image.Source = bitmap);
+            Dispatcher.BeginInvoke(() => ApplyBitmap(bitmap));
+    }
+
+    private void ApplyBitmap(BitmapSource? bitmap)
+    {
+        _image.Source = bitmap;
+        if (bitmap is not null && bitmap.PixelWidth > 0 && bitmap.PixelHeight > 0)
+        {
+            _videoWidth = bitmap.PixelWidth;
+            _videoHeight = bitmap.PixelHeight;
+        }
+        UpdateControllerCursor(Mouse.GetPosition(_image));
     }
 }
 

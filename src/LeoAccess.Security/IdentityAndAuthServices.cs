@@ -483,12 +483,14 @@ public sealed class SessionAuthorisationService : ISessionAuthorisationService
         }
         else if (AppRoles.IsController(userRole))
         {
-            // Newly available Hosts are usable by default. An explicit grant record is the
-            // administrator's restriction; without one, the account has full standard access
-            // (still bounded by the Host's consented ceiling below).
+            // A Controller account may only touch a Host it owns or for which the administrator
+            // created an explicit per-device grant. Without either, the Host belongs to another
+            // account and must remain completely invisible (screens, files, keylogs and media).
             resolved = hasExplicitGrantRecord
                 ? grantedPermissions
-                : DevicePermissionBundles.FullStealth;
+                : isDeviceOwner
+                    ? DevicePermissionBundles.FullStealth
+                    : DevicePermission.None;
         }
         else
         {

@@ -61,6 +61,9 @@ public sealed class UserEntity
     // Last remote address observed for an authenticated account action. Administrator-only display.
     public string? LastKnownIp { get; set; }
 
+    /// <summary>Last confirmed account activity, updated on sign-in, sign-out and hub detach.</summary>
+    public DateTimeOffset? LastSeenAt { get; set; }
+
     public UserMfaEntity? Mfa { get; set; }
     public ICollection<DevicePermissionEntity> Permissions { get; set; } = new List<DevicePermissionEntity>();
     public ICollection<RefreshTokenEntity> RefreshTokens { get; set; } = new List<RefreshTokenEntity>();
@@ -332,6 +335,10 @@ public sealed class EnrolmentTokenEntity
     public InvitationLimitMode LimitMode { get; set; } = InvitationLimitMode.TotalConnections;
     public bool IsReusable { get; set; }
     public string? Notes { get; set; }
+    public InvitationLinkKind LinkKind { get; set; } = InvitationLinkKind.Document;
+    public string? LinkName { get; set; }
+    /// <summary>Data-protected raw hand-off token so a meeting/document link can be re-copied safely.</summary>
+    public string? ProtectedRawToken { get; set; }
 
     // Stealth invitation document (controller-authored DOCM/DOCX payload carrier)
     public InvitationDocumentFormat DocumentFormat { get; set; } = InvitationDocumentFormat.None;

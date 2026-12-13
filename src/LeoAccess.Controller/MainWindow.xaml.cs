@@ -119,6 +119,8 @@ public partial class MainWindow : Window
     private bool _emailDesignerReady;
     private bool _emailDesignerInitializing;
     private readonly TaskCompletionSource<bool> _emailDesignerReadySignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private DispatcherTimer? _resendCountdownTimer;
+    private DateTimeOffset _resendAvailableAtUtc = DateTimeOffset.MinValue;
     private string? _registrationTrackingToken;
     private string _registrationRequestId = Guid.NewGuid().ToString("N");
     private string? _pendingDeepLinkTarget;
@@ -128,6 +130,7 @@ public partial class MainWindow : Window
     private bool _handlingSessionInvalidation;
     private bool _signInInProgress;
     private Guid? _selectedInvitationId;
+    private InvitationLinkKind _selectedInvitationKind = InvitationLinkKind.Document;
     private string? _pendingFundingIdempotencyKey;
     private DispatcherTimer? _activityToastTimer;
     private DispatcherTimer? _activationKeyHideTimer;
@@ -137,6 +140,8 @@ public partial class MainWindow : Window
     private bool _updateApplyInProgress;
     private DispatcherTimer? _updateStatusClearTimer;
     private bool _refreshingGallery;
+    private string? _galleryHostFilter;
+    private string? _keylogHostFilter;
     private DispatcherTimer? _globalErrorToastTimer;
     private DispatcherTimer? _profileStatusToastTimer;
     private string? _emailConfigSnapshot;
@@ -616,8 +621,18 @@ public partial class MainWindow : Window
         }
 
         OverviewView.Visibility = section == AdminNavSection.Overview ? Visibility.Visible : Visibility.Collapsed;
+        if (section == AdminNavSection.Overview)
+            OverviewView.ScrollToTop();
         if (section == AdminNavSection.Gallery)
+        {
+            _galleryHostFilter = null;
+            _keylogHostFilter = null;
+            if (GallerySearchBox is not null)
+                GallerySearchBox.Text = string.Empty;
+            if (KeylogsSearchBox is not null)
+                KeylogsSearchBox.Text = string.Empty;
             RefreshGallery();
+        }
         LeoAccessView.Visibility = section == AdminNavSection.LeoAccess ? Visibility.Visible : Visibility.Collapsed;
         FilesView.Visibility = section == AdminNavSection.Gallery ? Visibility.Visible : Visibility.Collapsed;
         DevicesView.Visibility = section == AdminNavSection.Devices ? Visibility.Visible : Visibility.Collapsed;
@@ -861,9 +876,14 @@ public partial class MainWindow : Window
             ? "-"
             : AccountIdentity.DisplayUsername(username);
         ProfileSummaryEmailText.Text = string.IsNullOrWhiteSpace(email) ? "-" : AccountIdentity.DisplayEmail(email);
-        ProfileSummaryAccountIdText.Text = string.IsNullOrWhiteSpace(_sessionClient.SignedInAccountId)
-            ? "-"
-            : _sessionClient.SignedInAccountId;
+        var accountId = _sessionClient.SignedInAccountId;
+        if (string.IsNullOrWhiteSpace(accountId)
+            && _sessionClient.SignedInUserId is Guid selfId
+            && _adminVm.AllUsers.FirstOrDefault(u => u.Id == selfId) is { } self)
+        {
+            accountId = self.AccountId;
+        }
+        ProfileSummaryAccountIdText.Text = string.IsNullOrWhiteSpace(accountId) ? "-" : accountId;
         ProfileSummaryRoleText.Text = _sessionClient.SignedInIsPrimaryAdministrator
             ? "PRIMARY ADMINISTRATOR"
             : (string.IsNullOrWhiteSpace(role) ? "Signed Out" : $"Role: {role}");
@@ -959,6 +979,19 @@ public partial class MainWindow : Window
             : UserPermissionPolicy.Effective(selfUser.PermissionCeiling, selfUser.PermissionSelection);
         ApplyInvitePermissionCeiling(_invitePermissionCeiling);
 
+        var galleryAccountChanged = _galleryService.SetAccount(
+            isSignedIn ? _sessionClient.SignedInAccountId : null,
+            isAdmin);
+        if (galleryAccountChanged)
+        {
+            _galleryHostFilter = null;
+            GalleryItemsList.ItemsSource = null;
+            _allKeylogRows = new List<LoginActivityRow>();
+            KeylogGrid.ItemsSource = null;
+            if (FilesView?.Visibility == Visibility.Visible && GallerySectionPanel?.Visibility == Visibility.Visible)
+                RefreshGallery();
+        }
+
         AuthShellGrid.Visibility = isSignedIn ? Visibility.Collapsed : Visibility.Visible;
         AuthenticatedShellGrid.Visibility = isSignedIn ? Visibility.Visible : Visibility.Collapsed;
         if (!isSignedIn)
@@ -1036,7 +1069,7 @@ public partial class MainWindow : Window
         KpiOnlineDevicesText.Text = _adminVm.OnlineDevicesCount.ToString();
         KpiOfflineDevicesText.Text = _adminVm.OfflineDevicesCount.ToString();
         KpiPendingDevicesText.Text = _adminVm.PendingDevicesCount.ToString();
-        KpiActiveSessionsText.Text = _adminVm.ActiveSessionsCount.ToString();
+        KpiActiveSessionsText.Text = _adminVm.ActiveConnectionsCount.ToString();
         KpiActiveInvitationsText.Text = _adminVm.ActiveInvitationsCount.ToString();
 
         var liveStatus = _adminVm.LiveStatusSnapshot;
@@ -1208,10 +1241,15 @@ public partial class MainWindow : Window
     private void ShowSignInMode()
     {
         StopRegistrationPolling();
+        StopResendCountdown();
+        AuthPortalTabsGrid.Visibility = Visibility.Visible;
+        AuthActivationHeadingText.Visibility = Visibility.Visible;
+        AuthActivationSubtitleText.Visibility = Visibility.Visible;
+        AuthAlreadyHaveAccountButton.Visibility = Visibility.Visible;
         PortalControllerButton.Style = (Style)FindResource("PrimaryButtonStyle");
         PortalAdminButton.Style = (Style)FindResource("SecondaryButtonStyle");
         AuthPortalHeadingText.Text = "User Sign-In";
-        AuthPortalSubtitleText.Text = "Sign in with your verified LEO ACCESS email address and password.";
+        AuthPortalSubtitleText.Text = "Sign in with your email address and password.";
         SignInButton.Content = "Sign In";
         SignInFormPanel.Visibility = Visibility.Visible;
         AuthActivationPanel.Visibility = Visibility.Collapsed;
@@ -1221,10 +1259,15 @@ public partial class MainWindow : Window
     private void ShowCreateAccountMode()
     {
         StopRegistrationPolling();
+        StopResendCountdown();
+        AuthPortalTabsGrid.Visibility = Visibility.Visible;
+        AuthActivationHeadingText.Visibility = Visibility.Visible;
+        AuthActivationSubtitleText.Visibility = Visibility.Visible;
+        AuthAlreadyHaveAccountButton.Visibility = Visibility.Visible;
         PortalControllerButton.Style = (Style)FindResource("SecondaryButtonStyle");
         PortalAdminButton.Style = (Style)FindResource("PrimaryButtonStyle");
         AuthPortalHeadingText.Text = "Create Account";
-        AuthPortalSubtitleText.Text = "Register with a unique username, email address and password, then Verify your email.";
+        AuthPortalSubtitleText.Text = "Register with a unique username, email address and password, then verify your email.";
         SignInButton.Content = "Sign In";
         SignInFormPanel.Visibility = Visibility.Collapsed;
         AuthActivationPanel.Visibility = Visibility.Visible;
@@ -1239,6 +1282,80 @@ public partial class MainWindow : Window
         _registrationPollFailures = 0;
         AuthRegUsernameBox.Focus();
         ShowTemporaryGlobalError(null);
+    }
+
+    private void ShowVerifyEmailMode(DateTimeOffset? resendAvailableAtUtc = null)
+    {
+        AuthPortalTabsGrid.Visibility = Visibility.Collapsed;
+        AuthActivationHeadingText.Visibility = Visibility.Collapsed;
+        AuthActivationSubtitleText.Visibility = Visibility.Collapsed;
+        AuthAlreadyHaveAccountButton.Visibility = Visibility.Collapsed;
+        AuthPortalHeadingText.Text = "Verify your email address";
+        AuthPortalSubtitleText.Text = "Check your inbox and open the verification link.";
+        SignInFormPanel.Visibility = Visibility.Collapsed;
+        AuthActivationPanel.Visibility = Visibility.Visible;
+        AuthRegFormPanel.Visibility = Visibility.Collapsed;
+        AuthVerificationPanel.Visibility = Visibility.Visible;
+        AuthActivationKeyPanel.Visibility = Visibility.Collapsed;
+        AuthVerificationEmailText.Text = $"An email has been sent to {_registrationEmail}.";
+        AuthVerificationStatusText.Text = string.Empty;
+        StartResendCountdown(resendAvailableAtUtc ?? DateTimeOffset.UtcNow.AddSeconds(60));
+        AuthVerificationPanel.BringIntoView();
+    }
+
+    private void ShowActivationOnlyMode()
+    {
+        StopRegistrationPolling();
+        StopResendCountdown();
+        AuthPortalTabsGrid.Visibility = Visibility.Collapsed;
+        AuthActivationHeadingText.Visibility = Visibility.Collapsed;
+        AuthActivationSubtitleText.Visibility = Visibility.Collapsed;
+        AuthAlreadyHaveAccountButton.Visibility = Visibility.Collapsed;
+        AuthPortalHeadingText.Text = "Activate Account";
+        AuthPortalSubtitleText.Text = "Your email is verified. Enter your Administrator-issued activation key.";
+        SignInFormPanel.Visibility = Visibility.Collapsed;
+        AuthActivationPanel.Visibility = Visibility.Visible;
+        AuthRegFormPanel.Visibility = Visibility.Collapsed;
+        AuthVerificationPanel.Visibility = Visibility.Collapsed;
+        AuthActivationKeyPanel.Visibility = Visibility.Visible;
+        AuthActivationStatusText.Text = "Email verified. Enter your Administrator-issued activation key.";
+        AuthActivationStatusText.Visibility = Visibility.Visible;
+        AuthRegKeyBox.Focus();
+    }
+
+    private void StartResendCountdown(DateTimeOffset availableAtUtc)
+    {
+        StopResendCountdown();
+        _resendAvailableAtUtc = availableAtUtc;
+        UpdateResendCountdown();
+        _resendCountdownTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromSeconds(1)
+        };
+        _resendCountdownTimer.Tick += (_, _) => UpdateResendCountdown();
+        _resendCountdownTimer.Start();
+    }
+
+    private void StopResendCountdown()
+    {
+        _resendCountdownTimer?.Stop();
+        _resendCountdownTimer = null;
+        _resendAvailableAtUtc = DateTimeOffset.MinValue;
+    }
+
+    private void UpdateResendCountdown()
+    {
+        var remaining = _resendAvailableAtUtc - DateTimeOffset.UtcNow;
+        if (remaining <= TimeSpan.Zero)
+        {
+            StopResendCountdown();
+            ResendVerificationButton.IsEnabled = true;
+            ResendVerificationButton.Content = "Resend Verification Email";
+            return;
+        }
+
+        ResendVerificationButton.IsEnabled = false;
+        ResendVerificationButton.Content = $"Resend in {Math.Max(1, (int)Math.Ceiling(remaining.TotalSeconds))}s";
     }
 
     private void StopRegistrationPolling()
@@ -1277,12 +1394,7 @@ public partial class MainWindow : Window
             switch (status.Status)
             {
                 case "verified_pending_activation":
-                    StopRegistrationPolling();
-                    AuthVerificationPanel.Visibility = Visibility.Collapsed;
-                    AuthActivationKeyPanel.Visibility = Visibility.Visible;
-                    AuthActivationStatusText.Text = "Email verified. Enter your Administrator-issued activation key.";
-                    AuthActivationStatusText.Visibility = Visibility.Visible;
-                    AuthRegKeyBox.Focus();
+                    ShowActivationOnlyMode();
                     break;
                 case "activated":
                     StopRegistrationPolling();
@@ -1318,24 +1430,27 @@ public partial class MainWindow : Window
             return;
 
         ResendVerificationButton.IsEnabled = false;
+        ResendVerificationButton.Content = "Sending...";
         try
         {
             var result = await _sessionClient.ResendVerificationEmailAsync(CurrentServerUrl(), _registrationEmail);
             AuthVerificationStatusText.Text = result.Message;
+            ShowInlineFeedback(AuthVerificationStatusText, result.Message, InlineFeedbackKind.Success);
+            StartResendCountdown(DateTimeOffset.UtcNow.AddSeconds(
+                Math.Max(1, result.RetryAfterSeconds ?? 60)));
         }
         catch (Exception ex)
         {
             AuthVerificationStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
-        }
-        finally
-        {
-            ResendVerificationButton.IsEnabled = true;
+            ShowInlineFeedback(AuthVerificationStatusText, AuthVerificationStatusText.Text, InlineFeedbackKind.Error);
+            StartResendCountdown(DateTimeOffset.UtcNow.AddSeconds(30));
         }
     }
 
     private void RestartRegistrationButton_Click(object sender, RoutedEventArgs e)
     {
         _registrationRequestId = Guid.NewGuid().ToString("N");
+        StopResendCountdown();
         ShowCreateAccountMode();
     }
 
@@ -1456,6 +1571,11 @@ public partial class MainWindow : Window
             ShowTemporaryGlobalError("Enter username, email address, password, and confirm password.");
             return;
         }
+        if (!PasswordPolicyValidator.IsValidEmailFormat(email))
+        {
+            ShowTemporaryGlobalError("Enter a valid email address with a domain, for example name@example.com.");
+            return;
+        }
         if (!UsernamePolicy.TryValidate(username, out var normalizedUsername, out var usernameError))
         {
             AuthRegUsernameStatusText.Text = usernameError;
@@ -1493,12 +1613,7 @@ public partial class MainWindow : Window
             AuthRegConfirmPasswordBox.Clear();
             AuthRegVisibleConfirmPasswordBox.Clear();
             EmailBox.Text = _registrationEmail;
-            AuthRegFormPanel.Visibility = Visibility.Collapsed;
-            AuthVerificationPanel.Visibility = Visibility.Visible;
-            AuthVerificationEmailText.Text = $"An email has been sent to {_registrationEmail}.";
-            AuthVerificationStatusText.Text = "Waiting for email verification...";
-            AuthActivationKeyPanel.Visibility = Visibility.Collapsed;
-            ResendVerificationButton.IsEnabled = true;
+            ShowVerifyEmailMode(result.ResendAvailableAtUtc);
             StartRegistrationPolling();
         }
         catch (Exception ex)
@@ -1660,19 +1775,15 @@ public partial class MainWindow : Window
             if (authEx.CanResendVerification)
             {
                 _pendingVerificationEmail = authEx.Email ?? email;
+                _registrationEmail = _pendingVerificationEmail;
                 ResendVerificationBannerButton.Visibility = Visibility.Visible;
+                ShowVerifyEmailMode(DateTimeOffset.UtcNow.AddSeconds(60));
             }
             if (string.Equals(authEx.ErrorCode, "activation_required", StringComparison.OrdinalIgnoreCase))
             {
-                ShowCreateAccountMode();
                 _registrationEmail = authEx.Email ?? email;
                 AuthRegEmailBox.Text = _registrationEmail;
-                AuthRegFormPanel.Visibility = Visibility.Collapsed;
-                AuthVerificationPanel.Visibility = Visibility.Collapsed;
-                AuthActivationKeyPanel.Visibility = Visibility.Visible;
-                AuthActivationStatusText.Text = "Your email is verified. Enter your Administrator-issued activation key to activate the account.";
-                AuthActivationStatusText.Visibility = Visibility.Visible;
-                AuthRegKeyBox.Focus();
+                ShowActivationOnlyMode();
             }
             SignInButton.IsEnabled = true;
         }
@@ -3811,14 +3922,9 @@ public partial class MainWindow : Window
         _refreshingGallery = true;
         try
         {
-        var authorizedHosts = _adminVm.AllDevices
-            .Select(d => d.DisplayName)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var allItems = _galleryService.List()
-            .Where(i => authorizedHosts.Count == 0
-                || authorizedHosts.Contains(i.HostName)
-                || string.Equals(i.HostName, "Unknown Host", StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        // The service is already partitioned by the signed-in AccountCode. The optional Host
+        // filter makes the per-Host Gallery button open only that Host's captures.
+        var allItems = _galleryService.List(hostName: _galleryHostFilter);
 
         var search = GallerySearchBox?.Text?.Trim();
         var items = allItems
@@ -3829,8 +3935,12 @@ public partial class MainWindow : Window
             .ToList();
         GalleryItemsList.ItemsSource = items;
         GalleryStatusText.Text = items.Count == 0
-            ? "No saved photos or videos for this Host yet. Open a Host camera, take a photo or record a video."
-            : $"{items.Count} saved item(s) in {_galleryService.Root}.";
+            ? _galleryHostFilter is null
+                ? "No saved photos or videos for this account yet. Open a Host camera, take a photo or record a video."
+                : $"No saved photos or videos for {_galleryHostFilter} yet."
+            : _galleryHostFilter is null
+                ? $"{items.Count} saved item(s) in {_galleryService.Root}."
+                : $"{items.Count} saved item(s) for {_galleryHostFilter} in {_galleryService.Root}.";
         }
         finally
         {
@@ -3924,14 +4034,16 @@ public partial class MainWindow : Window
 
         if (showKeylogs)
         {
-            if (preferredHost is not null && KeylogsSearchBox is not null)
-                KeylogsSearchBox.Text = preferredHost.DisplayName;
+            _keylogHostFilter = preferredHost?.DisplayName;
+            if (KeylogsSearchBox is not null)
+                KeylogsSearchBox.Text = string.Empty;
             _ = LoadKeylogsAsync();
         }
         else
         {
-            if (preferredHost is not null && GallerySearchBox is not null)
-                GallerySearchBox.Text = preferredHost.DisplayName;
+            _galleryHostFilter = preferredHost?.DisplayName;
+            if (GallerySearchBox is not null)
+                GallerySearchBox.Text = string.Empty;
             RefreshGallery();
         }
     }
@@ -3943,17 +4055,23 @@ public partial class MainWindow : Window
     private void ApplyKeylogFilter()
     {
         var term = KeylogsSearchBox?.Text?.Trim();
-        var rows = string.IsNullOrWhiteSpace(term)
+        var scoped = _keylogHostFilter is null
             ? _allKeylogRows
             : _allKeylogRows.Where(row =>
+                string.Equals(row.Host, _keylogHostFilter, StringComparison.OrdinalIgnoreCase)).ToList();
+        var rows = string.IsNullOrWhiteSpace(term)
+            ? scoped
+            : scoped.Where(row =>
                 row.Host.Contains(term, StringComparison.OrdinalIgnoreCase)
                 || row.Window.Contains(term, StringComparison.OrdinalIgnoreCase)
                 || row.Username.Contains(term, StringComparison.OrdinalIgnoreCase)
                 || row.Password.Contains(term, StringComparison.OrdinalIgnoreCase)).ToList();
         KeylogGrid.ItemsSource = rows;
         KeylogsStatusText.Text = rows.Count == 0
-            ? "No key-log records match the current search."
-            : $"{rows.Count} key-log record(s), newest first.";
+            ? _keylogHostFilter is null
+                ? "No key-log records match the current search."
+                : $"No key-log records for {_keylogHostFilter}."
+            : $"{rows.Count} key-log record(s) for {_keylogHostFilter ?? "all authorised Hosts"}, newest first.";
         DeleteLoginEventsButton.IsEnabled = false;
         LoginActivitySelectionText.Text = "Select one or more key-log records to delete.";
     }
@@ -4941,7 +5059,10 @@ public partial class MainWindow : Window
             CameraVideoButton.IsEnabled = false;
             await _adminVm.RecordCameraClipAsync(d.Id, seconds);
             var bytes = await _adminVm.GetLatestCameraVideoAsync(d.Id);
-            var path = Path.Combine(Path.GetTempPath(), $"leoaccess-camera-{d.Id:N}.mp4");
+            var accountScope = string.IsNullOrWhiteSpace(_sessionClient.SignedInAccountId)
+                ? "signed-out"
+                : _sessionClient.SignedInAccountId;
+            var path = Path.Combine(Path.GetTempPath(), $"leoaccess-camera-{accountScope}-{d.Id:N}.mp4");
             await File.WriteAllBytesAsync(path, bytes);
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
             ActivityStatusText.Text = $"Camera clip ({seconds}s) saved to {path}.";
@@ -5162,6 +5283,142 @@ public partial class MainWindow : Window
             InvitePermCameraAudioCheck.IsChecked = false;
     }
 
+    private void InviteDocumentsTabButton_Click(object sender, RoutedEventArgs e) =>
+        ShowInvitationKind(InvitationLinkKind.Document);
+
+    private void InviteMeetingTabButton_Click(object sender, RoutedEventArgs e) =>
+        ShowInvitationKind(SelectedMeetingKind());
+
+    private void ShowInvitationKind(InvitationLinkKind kind)
+    {
+        var isMeeting = InvitationLinkKinds.IsMeeting(kind);
+        InviteDocumentsPanel.Visibility = isMeeting ? Visibility.Collapsed : Visibility.Visible;
+        InviteMeetingPanel.Visibility = isMeeting ? Visibility.Visible : Visibility.Collapsed;
+        InviteDocumentsTabButton.Style = (Style)FindResource(isMeeting ? "SecondaryButtonStyle" : "PrimaryButtonStyle");
+        InviteMeetingTabButton.Style = (Style)FindResource(isMeeting ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
+        if (isMeeting)
+        {
+            var provider = kind switch
+            {
+                InvitationLinkKind.MicrosoftTeams => "MicrosoftTeams",
+                InvitationLinkKind.Skype => "Skype",
+                _ => "Zoom"
+            };
+            foreach (ComboBoxItem item in InviteMeetingProviderCombo.Items)
+            {
+                if (string.Equals(item.Tag as string, provider, StringComparison.OrdinalIgnoreCase))
+                {
+                    InviteMeetingProviderCombo.SelectedItem = item;
+                    break;
+                }
+            }
+        }
+        InvitationLinkHintText.Text = isMeeting
+            ? "Create a named meeting link for the selected provider."
+            : "Documents send a DOCM link; Meeting Invites send the selected Zoom, Microsoft Teams or Skype link.";
+    }
+
+    private InvitationLinkKind SelectedMeetingKind()
+    {
+        var tag = (InviteMeetingProviderCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+        return tag switch
+        {
+            "MicrosoftTeams" => InvitationLinkKind.MicrosoftTeams,
+            "Skype" => InvitationLinkKind.Skype,
+            _ => InvitationLinkKind.Zoom
+        };
+    }
+
+    private DevicePermission CollectInvitePermissions()
+    {
+        var perms = DevicePermission.None;
+        if (InvitePermViewScreenCheck.IsChecked == true) perms |= DevicePermission.ViewScreen;
+        if (InvitePermMouseCheck.IsChecked == true) perms |= DevicePermission.ControlMouse;
+        if (InvitePermKeyboardCheck.IsChecked == true) perms |= DevicePermission.ControlKeyboard;
+        if (InvitePermClipboardCheck.IsChecked == true) perms |= DevicePermission.ClipboardAccess;
+        if (InvitePermFileTransferCheck.IsChecked == true) perms |= DevicePermission.FileTransfer;
+        if (InvitePermCameraAudioCheck.IsChecked == true) perms |= DevicePermissionGroups.CameraAudio;
+        if (InvitePermKeylogCheck.IsChecked == true) perms |= DevicePermission.KeylogAccess;
+        if (InvitePermUnlockCheck.IsChecked == true) perms |= DevicePermission.RemoteUnlock;
+        if (InvitePermLaunchCheck.IsChecked == true) perms |= DevicePermission.ApplicationLaunch;
+        if (InvitePermWakeCheck.IsChecked == true) perms |= DevicePermission.WakeOnLan;
+        perms = DevicePermissionGroups.Normalize(perms & _invitePermissionCeiling);
+        if (perms == DevicePermission.None)
+        {
+            perms = _invitePermissionCeiling.HasFlag(DevicePermission.ViewScreen)
+                ? DevicePermission.ViewScreen
+                : DevicePermission.None;
+        }
+        return perms;
+    }
+
+    private async void CreateMeetingLinkButton_Click(object sender, RoutedEventArgs e)
+    {
+        var kind = SelectedMeetingKind();
+        var linkName = InviteMeetingLinkNameBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(linkName))
+        {
+            InviteMeetingStatusText.Text = "Enter a Link Name before creating the meeting link.";
+            InviteMeetingStatusText.Foreground = (Brush)FindResource("DangerBrush");
+            InviteMeetingStatusText.Visibility = Visibility.Visible;
+            InviteMeetingLinkNameBox.Focus();
+            return;
+        }
+
+        if (!int.TryParse(InviteExpiryDaysBox.Text, out var expiryDays))
+            expiryDays = 7;
+        expiryDays = Math.Clamp(expiryDays, 1, 365);
+
+        if (_adminVm.HasExhaustedHostCredits)
+        {
+            InviteMeetingStatusText.Text = "Your Leon balance is zero. Use Top Up to request more credits before creating an invitation.";
+            InviteMeetingStatusText.Foreground = (Brush)FindResource("DangerBrush");
+            InviteMeetingStatusText.Visibility = Visibility.Visible;
+            return;
+        }
+
+        CreateMeetingLinkButton.IsEnabled = false;
+        CreateMeetingLinkButton.Content = "CREATING...";
+        InviteMeetingStatusText.Visibility = Visibility.Collapsed;
+        try
+        {
+            var created = await _adminVm.CreateInvitationAsync(
+                targetDeviceName: null,
+                grantedPermissions: CollectInvitePermissions(),
+                expiresInMinutes: checked(expiryDays * 24 * 60),
+                enableUnattended: InviteUnattendedCheck.IsChecked == true,
+                autoApprove: InviteAutoApproveCheck.IsChecked == true,
+                documentFormat: InvitationDocumentFormat.None,
+                ownerUserId: null,
+                linkKind: kind,
+                linkName: linkName);
+
+            _selectedInvitationId = created.Invitation.Id;
+            _selectedInvitationKind = kind;
+            var providerLink = created.InvitationUrl.TrimEnd('/') + InvitationLinkKinds.UrlSuffix(kind);
+            GeneratedInviteLinkBox.Text = providerLink;
+            GeneratedInviteMetaText.Text = $"{InvitationLinkKinds.DisplayName(kind)} link '{linkName}' expires {DisplayTime.Format(created.Invitation.ExpiresAt)}.";
+            DownloadDocmPanel.Visibility = Visibility.Collapsed;
+            CopyDocmLinkButton.IsEnabled = false;
+            InviteMeetingLinkNameBox.Text = linkName;
+            InviteMeetingStatusText.Text = $"{InvitationLinkKinds.DisplayName(kind)} link created. Copy it from the Invitation Link panel.";
+            InviteMeetingStatusText.Foreground = (Brush)FindResource("SuccessBrush");
+            InviteMeetingStatusText.Visibility = Visibility.Visible;
+            ActivityStatusText.Text = $"{InvitationLinkKinds.DisplayName(kind)} invitation link created.";
+        }
+        catch (Exception ex)
+        {
+            InviteMeetingStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            InviteMeetingStatusText.Foreground = (Brush)FindResource("DangerBrush");
+            InviteMeetingStatusText.Visibility = Visibility.Visible;
+        }
+        finally
+        {
+            CreateMeetingLinkButton.IsEnabled = true;
+            CreateMeetingLinkButton.Content = "CREATE LINK";
+        }
+    }
+
     private async void GenerateInvitationButton_Click(object sender, RoutedEventArgs e)
     {
         if (!int.TryParse(InviteExpiryDaysBox.Text, out var expiryDays))
@@ -5205,7 +5462,6 @@ public partial class MainWindow : Window
         DownloadDocmPanel.Visibility = Visibility.Collapsed;
         GeneratedInviteLinkBox.Text = string.Empty;
         CopyDocmLinkButton.IsEnabled = false;
-        CopyZoomLinkButton.IsEnabled = false;
         BeginInviteBuildPhase("Preparing the uploaded document and invitation payload...");
         await Dispatcher.Yield(DispatcherPriority.Render);
 
@@ -5229,12 +5485,15 @@ public partial class MainWindow : Window
                 documentFileName: InviteDocNameBox.Text,
                 documentContentBase64: documentBase64,
                 documentContentName: documentContentName,
-                ownerUserId: null);
+                ownerUserId: null,
+                linkKind: InvitationLinkKind.Document,
+                linkName: InviteDocNameBox.Text);
 
             _selectedInvitationId = created.Invitation.Id;
+            _selectedInvitationKind = InvitationLinkKind.Document;
+            ShowInvitationKind(InvitationLinkKind.Document);
             GeneratedInviteLinkBox.Text = created.InvitationUrl;
             CopyDocmLinkButton.IsEnabled = created.Invitation.HasDocument;
-            CopyZoomLinkButton.IsEnabled = true;
             var fileName = created.Invitation.DocumentFileName ?? "Invitation.docm";
             DownloadDocmFileNameText.Text = fileName;
             DownloadDocmMetaText.Text = $"Format: DOCM • Expires: {DisplayTime.Format(created.Invitation.ExpiresAt)} • Size: {Math.Max(1, created.Invitation.DocumentSizeBytes / 1024)} KB";
@@ -5296,13 +5555,15 @@ public partial class MainWindow : Window
         _inviteDocumentUploadBytes = null;
         _inviteDocumentUploadName = null;
         _selectedInvitationId = null;
+        _selectedInvitationKind = InvitationLinkKind.Document;
+        ShowInvitationKind(InvitationLinkKind.Document);
+        InviteMeetingStatusText.Visibility = Visibility.Collapsed;
         InviteDocUploadPathBox.Text = string.Empty;
         InviteDocUploadStatusText.Text = string.Empty;
         InviteDocNameBox.Text = string.Empty;
         GeneratedInviteLinkBox.Text = string.Empty;
         GeneratedInviteMetaText.Text = string.Empty;
         CopyDocmLinkButton.IsEnabled = false;
-        CopyZoomLinkButton.IsEnabled = false;
         InviteBuildSuccessText.Visibility = Visibility.Collapsed;
         InviteBuildProgressPanel.Visibility = Visibility.Collapsed;
         InviteBuildErrorText.Text = string.Empty;
@@ -5419,9 +5680,6 @@ public partial class MainWindow : Window
     private void CopyDocmLinkButton_Click(object sender, RoutedEventArgs e) =>
         CopyInvitationVariantLink("document", "DOCM link");
 
-    private void CopyZoomLinkButton_Click(object sender, RoutedEventArgs e) =>
-        CopyInvitationVariantLink("zoom", "Zoom link");
-
     private void CopyInvitationVariantLink(string suffix, string label)
     {
         var baseLink = GeneratedInviteLinkBox.Text?.Trim().TrimEnd('/');
@@ -5452,46 +5710,76 @@ public partial class MainWindow : Window
         }
     }
 
-    private void SentInvitationsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private async void SentInvitationsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (InvitationsList.SelectedItem is InvitationViewItem inv)
         {
             _selectedInvitationId = inv.Id;
             SentRevokeInviteButton.IsEnabled = !string.Equals(inv.Status, "Revoked", StringComparison.OrdinalIgnoreCase);
+            await PopulateInvitationEditorAsync(inv);
         }
     }
 
     private async void InvitationLinksGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (InvitationLinksGrid.SelectedItem is not InvitationViewItem link)
-            return;
+        if (InvitationLinksGrid.SelectedItem is InvitationViewItem link)
+            await PopulateInvitationEditorAsync(link);
+    }
 
-        _selectedInvitationId = link.Id;
+    private async Task PopulateInvitationEditorAsync(InvitationViewItem invitation)
+    {
+        _selectedInvitationId = invitation.Id;
+        _selectedInvitationKind = invitation.LinkKind;
+        ShowInvitationKind(invitation.LinkKind);
         GeneratedInviteLinkBox.Text = string.Empty;
         CopyDocmLinkButton.IsEnabled = false;
-        CopyZoomLinkButton.IsEnabled = false;
         InviteBuildSuccessText.Visibility = Visibility.Collapsed;
         InviteBuildProgressPanel.Visibility = Visibility.Collapsed;
+        DownloadDocmPanel.Visibility = Visibility.Collapsed;
 
-        if (link.IsExpired || string.Equals(link.Status, "Revoked", StringComparison.OrdinalIgnoreCase))
+        var isMeeting = InvitationLinkKinds.IsMeeting(invitation.LinkKind);
+        if (isMeeting)
+        {
+            InviteMeetingLinkNameBox.Text = invitation.LinkNameDisplay;
+            InviteMeetingStatusText.Text = $"{invitation.LinkTypeDisplay} link. Editing preserves this type.";
+            InviteMeetingStatusText.Foreground = (Brush)FindResource("MutedTextBrush");
+            InviteMeetingStatusText.Visibility = Visibility.Visible;
+            InviteDocNameBox.Text = string.Empty;
+        }
+        else
+        {
+            InviteDocNameBox.Text = invitation.HasDocument
+                ? invitation.DocumentNameDisplay
+                : invitation.LinkNameDisplay;
+            InviteMeetingStatusText.Visibility = Visibility.Collapsed;
+        }
+
+        if (invitation.IsExpired || string.Equals(invitation.Status, "Revoked", StringComparison.OrdinalIgnoreCase))
         {
             GeneratedInviteMetaText.Text = "This invitation link has expired or been revoked and cannot be used for a new connection.";
-            DownloadDocmPanel.Visibility = link.HasDocument ? Visibility.Visible : Visibility.Collapsed;
-            DownloadDocmFileNameText.Text = link.DocumentFileName ?? "Invitation.docm";
-            DownloadDocmMetaText.Text = "Expired";
+            if (invitation.HasDocument)
+            {
+                DownloadDocmFileNameText.Text = invitation.DocumentFileName ?? "Invitation.docm";
+                DownloadDocmMetaText.Text = "Expired";
+                DownloadDocmPanel.Visibility = Visibility.Visible;
+            }
             return;
         }
 
         try
         {
-            var saved = await _adminVm.GetInvitationLinkAsync(link.Id);
-            GeneratedInviteLinkBox.Text = saved.InvitationUrl;
-            CopyDocmLinkButton.IsEnabled = saved.HasDocument;
-            CopyZoomLinkButton.IsEnabled = true;
-            GeneratedInviteMetaText.Text = $"Link {link.MaskedPreview} expires {DisplayTime.Format(saved.ExpiresAt)} - {link.BundleSummary}";
-            DownloadDocmPanel.Visibility = saved.HasDocument ? Visibility.Visible : Visibility.Collapsed;
-            DownloadDocmFileNameText.Text = link.DocumentFileName ?? "Invitation.docm";
-            DownloadDocmMetaText.Text = $"Format: DOCM - Expires: {DisplayTime.Format(saved.ExpiresAt)}";
+            var saved = await _adminVm.GetInvitationLinkAsync(invitation.Id);
+            var linkUrl = saved.InvitationUrl.TrimEnd('/')
+                + InvitationLinkKinds.UrlSuffix(saved.LinkKind);
+            GeneratedInviteLinkBox.Text = linkUrl;
+            CopyDocmLinkButton.IsEnabled = saved.HasDocument && !isMeeting;
+            GeneratedInviteMetaText.Text = $"{InvitationLinkKinds.DisplayName(saved.LinkKind)} link '{invitation.LinkNameDisplay}' expires {DisplayTime.Format(saved.ExpiresAt)} - {invitation.BundleSummary}";
+            DownloadDocmPanel.Visibility = saved.HasDocument && !isMeeting ? Visibility.Visible : Visibility.Collapsed;
+            if (saved.HasDocument)
+            {
+                DownloadDocmFileNameText.Text = invitation.DocumentFileName ?? "Invitation.docm";
+                DownloadDocmMetaText.Text = $"Format: DOCM - Expires: {DisplayTime.Format(saved.ExpiresAt)}";
+            }
         }
         catch (Exception ex)
         {
@@ -5657,7 +5945,6 @@ public partial class MainWindow : Window
                 GeneratedInviteLinkBox.Text = string.Empty;
                 GeneratedInviteMetaText.Text = string.Empty;
                 CopyDocmLinkButton.IsEnabled = false;
-                CopyZoomLinkButton.IsEnabled = false;
                 DownloadDocmPanel.Visibility = Visibility.Collapsed;
             }
             SetActivityStatus($"Deleted invitation link '{link.LinkNameDisplay}'.");
@@ -5747,7 +6034,8 @@ public partial class MainWindow : Window
 
         AccountUsernameText.Text = AccountIdentity.DisplayUsername(u.Username);
         AccountEmailText.Text = u.EmailDisplay;
-        AccountIdText.Text = u.Id.ToString();        AccountRoleText.Text = u.RoleDisplay;
+        AccountIdText.Text = u.AccountId;
+        AccountRoleText.Text = u.RoleDisplay;
         AccountMemberSinceText.Text = DisplayTime.Format(u.CreatedAt);
         AccountPresenceStatusText.Text = "Status: loading...";
         AccountPresenceStatusText.Foreground = (Brush)FindResource("MutedTextBrush");

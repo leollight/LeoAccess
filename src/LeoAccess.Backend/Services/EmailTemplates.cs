@@ -267,7 +267,7 @@ public static class EmailTemplateCatalog
             ["user_name"] = "Alex Morgan",
             ["username"] = "ALEX.MORGAN",
             ["email"] = "alex.morgan@example.com",
-            ["account_id"] = "4d9c1f4e-7b6a-4f3d-9c2e-8a1b5d6e7f80",
+            ["account_id"] = "LEO4X7A",
             ["amount"] = "5",
             ["currency"] = "Leon",
             ["balance"] = "15",
@@ -296,7 +296,8 @@ public static class EmailTemplateCatalog
         Guid accountId,
         string? trustedBaseUrl,
         string supportEmail,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        string? accountCode = null)
     {
         var baseUrl = string.IsNullOrWhiteSpace(trustedBaseUrl)
             ? string.Empty
@@ -308,7 +309,9 @@ public static class EmailTemplateCatalog
             ["user_name"] = AccountIdentity.DisplayUsername(canonicalUsername),
             ["username"] = AccountIdentity.DisplayUsername(canonicalUsername),
             ["email"] = AccountIdentity.DisplayEmail(email),
-            ["account_id"] = accountId.ToString(),
+            ["account_id"] = string.IsNullOrWhiteSpace(accountCode)
+                ? accountId.ToString()
+                : accountCode.Trim().ToUpperInvariant(),
             ["date"] = ToDisplayFixed(now).ToString("dd/MM/yyyy"),
             ["time"] = ToDisplayFixed(now).ToString("HH:mm"),
             ["login_link"] = string.IsNullOrWhiteSpace(baseUrl) ? string.Empty : $"{baseUrl}/open/account?target=account",

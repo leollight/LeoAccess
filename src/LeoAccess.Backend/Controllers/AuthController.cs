@@ -154,7 +154,7 @@ public sealed class AuthController : ControllerBase
         var baseUrl = await _emailTemplates.ResolveBaseUrlAsync(Request, ct);
         var now = DateTimeOffset.UtcNow;
         var variables = EmailTemplateCatalog.BuildUserVariables(
-            user.DisplayName, user.Username, user.Email, user.Id, baseUrl, GetSupportEmail(), now);
+            user.DisplayName, user.Username, user.Email, user.Id, baseUrl, GetSupportEmail(), now, user.AccountCode);
 
         await _emailNotifications.SendAsync(
             new EmailNotificationEvent(
@@ -210,7 +210,7 @@ public sealed class AuthController : ControllerBase
 
         var now = DateTimeOffset.UtcNow;
         var variables = EmailTemplateCatalog.BuildUserVariables(
-            user.DisplayName, user.Username, user.Email, user.Id, baseUrl, GetSupportEmail(), now);
+            user.DisplayName, user.Username, user.Email, user.Id, baseUrl, GetSupportEmail(), now, user.AccountCode);
         variables["reset_link"] =
             $"{baseUrl.TrimEnd('/')}/reset-password?token={Uri.EscapeDataString(rawResetToken)}";
 
@@ -240,7 +240,7 @@ public sealed class AuthController : ControllerBase
             "profile",
             ct);
         var variables = EmailTemplateCatalog.BuildUserVariables(
-            user.DisplayName, user.Username, user.Email, user.Id, baseUrl, GetSupportEmail(), now);
+            user.DisplayName, user.Username, user.Email, user.Id, baseUrl, GetSupportEmail(), now, user.AccountCode);
 
         await _emailNotifications.SendAsync(
             new EmailNotificationEvent(
@@ -262,7 +262,7 @@ public sealed class AuthController : ControllerBase
         var baseUrl = await _emailTemplates.ResolveBaseUrlAsync(Request, ct);
         var now = DateTimeOffset.UtcNow;
         var variables = EmailTemplateCatalog.BuildUserVariables(
-            user.DisplayName, newUsername, user.Email, user.Id, baseUrl, GetSupportEmail(), now);
+            user.DisplayName, newUsername, user.Email, user.Id, baseUrl, GetSupportEmail(), now, user.AccountCode);
         variables["previous_username"] = previousUsername;
         variables["new_username"] = newUsername;
 
@@ -313,7 +313,7 @@ public sealed class AuthController : ControllerBase
         {
             return Ok(new UsernameAvailabilityDto(
                 false,
-                "Username must be 3-64 characters and use lowercase letters, numbers, dots, hyphens, or underscores.",
+                "Username must be 3-12 characters and use lowercase letters, numbers, and internal hyphens.",
                 normalized));
         }
 
@@ -360,7 +360,7 @@ public sealed class AuthController : ControllerBase
         if (!IsValidUsername(cleanUsername))
         {
             return BadRequest(new AuthErrorResponseDto(
-                "Username must be 3-64 characters and use lowercase letters, numbers, dots, hyphens, or underscores.",
+                "Username must be 3-12 characters and use lowercase letters, numbers, and internal hyphens.",
                 "invalid_username"));
         }
 
@@ -407,6 +407,8 @@ public sealed class AuthController : ControllerBase
             await _db.SaveChangesAsync(cancellationToken);
 
             var resumedEmailSent = await TrySendVerificationEmailAsync(existingUser, rawResumeVerifyToken, resumeVerifyExpiresAt, cancellationToken);
+            var resumedResendAvailableAt = now.AddSeconds(
+                Math.Clamp(_securityOptions.EmailResendCooldownSeconds, 0, 3600));
             return Ok(new RegisterAccountResponseDto(
                 true,
                 resumedEmailSent
@@ -415,7 +417,8 @@ public sealed class AuthController : ControllerBase
                 "registration_pending_verification",
                 rawResumeTracking,
                 existingUser.Email,
-                existingSession.ExpiresAt));
+                existingSession.ExpiresAt,
+                resumedResendAvailableAt));
         }
 
         if (await _db.Users.AnyAsync(u => u.Email == cleanEmail, cancellationToken))
@@ -501,7 +504,9 @@ public sealed class AuthController : ControllerBase
             "registration_pending_verification",
             rawTrackingToken,
             user.Email,
-            trackingExpiresAt));
+            trackingExpiresAt,
+            DateTimeOffset.UtcNow.AddSeconds(
+                Math.Clamp(_securityOptions.EmailResendCooldownSeconds, 0, 3600))));
     }
 
     [HttpGet("registration-status")]
@@ -850,7 +855,8 @@ public sealed class AuthController : ControllerBase
                     ActivatedAt: user.ActivatedAt ?? user.CreatedAt,
                     HostCreditBalance: user.HostCreditBalance,
                     EmailTwoFactorEnabled: user.EmailTwoFactorEnabled,
-                    IsPrimaryAdministrator: true));
+                    IsPrimaryAdministrator: true,
+                    AccountId: user.AccountCode));
             }
 
             var (token, expiresAt, _) = _tokenService.IssueUserToken(user.Id, user.Email, user.Role, user.SecurityStamp);
@@ -1153,15 +1159,18 @@ public sealed class AuthController : ControllerBase
 
         if (cooldown > TimeSpan.Zero && !TryAcquireCooldown(ResendCooldownTracker, $"{remoteIp}:{cleanEmail}", now, cooldown))
         {
+            Response.Headers.RetryAfter = ((int)Math.Ceiling(cooldown.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
             return StatusCode(StatusCodes.Status429TooManyRequests, new AuthErrorResponseDto(
                 "Please wait a moment before requesting another verification email.",
-                "rate_limited"));
+                "rate_limited",
+                RetryAfterSeconds: (int)Math.Ceiling(cooldown.TotalSeconds)));
         }
 
         const string genericMessage = "If an unverified account exists for that email address, a new verification email has been sent.";
+        var retryAfterSeconds = (int)Math.Ceiling(cooldown.TotalSeconds);
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Email == cleanEmail, cancellationToken);
         if (user is null || user.IsDisabled || user.EmailVerified)
-            return Ok(new AuthActionMessageDto(true, genericMessage, "verification_resend_accepted"));
+            return Ok(new AuthActionMessageDto(true, genericMessage, "verification_resend_accepted", retryAfterSeconds));
 
         var openTokens = await _db.EmailVerificationTokens
             .Where(t => t.UserId == user.Id && t.ConsumedAt == null && t.InvalidatedAt == null)
@@ -1194,7 +1203,7 @@ public sealed class AuthController : ControllerBase
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
 
         await TrySendVerificationEmailAsync(user, rawVerifyToken, verifyExpiresAt, cancellationToken);
-        return Ok(new AuthActionMessageDto(true, genericMessage, "verification_resend_accepted"));
+        return Ok(new AuthActionMessageDto(true, genericMessage, "verification_resend_accepted", retryAfterSeconds));
     }
 
     [HttpPost("forgot-password")]
@@ -1991,6 +2000,13 @@ public sealed class AuthController : ControllerBase
                 tokenEntity.RevokedAt = now;
         }
 
+        if (userId != Guid.Empty)
+        {
+            var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+            if (user is not null)
+                user.LastSeenAt = now;
+        }
+
         await _db.SaveChangesAsync(cancellationToken);
         return Ok(new { status = "signed_out" });
     }
@@ -2023,7 +2039,9 @@ public sealed class AuthController : ControllerBase
             user.HostCreditBalance,
             user.EmailTwoFactorEnabled,
             PermissionCeiling: LeoAccess.Contracts.Permissions.DevicePermissionGroups.Normalize((LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionCeiling),
-            PermissionSelection: LeoAccess.Contracts.Permissions.DevicePermissionGroups.Normalize((LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionSelection)));
+            PermissionSelection: LeoAccess.Contracts.Permissions.DevicePermissionGroups.Normalize((LeoAccess.Contracts.Permissions.DevicePermission)user.PermissionSelection),
+            AccountCode: user.AccountCode,
+            LastSeenAt: user.LastSeenAt));
     }
 
     [HttpPost("email-2fa/toggle")]
@@ -2407,7 +2425,8 @@ public sealed class AuthController : ControllerBase
                 user.Id,
                 baseUrl,
                 _emailTemplates.SupportEmail,
-                DateTimeOffset.UtcNow);
+                DateTimeOffset.UtcNow,
+                user.AccountCode);
             variables["confirm_link"] = $"{baseUrl.TrimEnd('/')}/verify-email-change?token={Uri.EscapeDataString(rawChangeToken)}";
             variables["expires_at"] = $"{expiresAt.UtcDateTime:yyyy-MM-dd HH:mm} UTC";
             var tokenKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawChangeToken)))[..16];
@@ -2581,7 +2600,8 @@ public sealed class AuthController : ControllerBase
             user.Id,
             baseUrl,
             _emailTemplates.SupportEmail,
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow,
+            user.AccountCode);
         variables["verify_link"] = $"{baseUrl.TrimEnd('/')}/verify-email?token={Uri.EscapeDataString(rawVerifyToken)}";
         variables["expires_at"] = $"{expiresAtUtc.UtcDateTime:yyyy-MM-dd HH:mm} UTC";
 
@@ -2824,6 +2844,7 @@ public sealed class AuthController : ControllerBase
         user.FailedLoginCount = 0;
         user.LockoutEnd = null;
         user.LastKnownIp = remoteIp;
+        user.LastSeenAt = now;
         if (string.IsNullOrWhiteSpace(user.SecurityStamp))
             user.SecurityStamp = Guid.NewGuid().ToString("N");
 

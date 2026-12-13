@@ -119,7 +119,10 @@ public sealed class AuditController : ControllerBase
                 || string.Equals(u.Email, configuredPrimaryEmail, StringComparison.OrdinalIgnoreCase),
             LastKnownIp: u.LastKnownIp,
             PermissionCeiling: LeoAccess.Contracts.Permissions.DevicePermissionGroups.Normalize((LeoAccess.Contracts.Permissions.DevicePermission)u.PermissionCeiling),
-            PermissionSelection: LeoAccess.Contracts.Permissions.DevicePermissionGroups.Normalize((LeoAccess.Contracts.Permissions.DevicePermission)u.PermissionSelection))).ToList();
+            PermissionSelection: LeoAccess.Contracts.Permissions.DevicePermissionGroups.Normalize((LeoAccess.Contracts.Permissions.DevicePermission)u.PermissionSelection),
+            AccountCode: u.AccountCode,
+            LastSeenAt: u.LastSeenAt,
+            IsOnline: _tracker.HasActiveUserConnection(u.Id))).ToList();
 
         var permissionsQuery = _db.DevicePermissions.AsNoTracking();
         if (!isAdmin)
@@ -266,14 +269,37 @@ public sealed class AuditController : ControllerBase
             .OrderByDescending(c => c.RegisteredAt)
             .ToListAsync(cancellationToken);
 
+        var enrolmentTokenIds = devices
+            .Where(d => d.EnrolledViaTokenId.HasValue)
+            .Select(d => d.EnrolledViaTokenId!.Value)
+            .Distinct()
+            .ToList();
+        var enrolmentTokensById = enrolmentTokenIds.Count == 0
+            ? new Dictionary<Guid, EnrolmentTokenEntity>()
+            : await _db.EnrolmentTokens.AsNoTracking()
+                .Where(t => enrolmentTokenIds.Contains(t.Id))
+                .ToDictionaryAsync(t => t.Id, cancellationToken);
+
         return Ok(new OverviewDto(
             users,
-            devices.Select(d => EntityMappers.ToDto(
-                d,
-                includeNetworkAddresses: isAdmin,
-                presence: _tracker.GetDevicePresence(d.Id),
-                includePublicIpOnly: !isAdmin,
-                hasActiveConnection: _tracker.HasActiveDeviceConnection(d.Id))).ToList(),
+            devices.Select(d =>
+            {
+                var token = d.EnrolledViaTokenId is Guid tokenId
+                    && enrolmentTokensById.TryGetValue(tokenId, out var found)
+                    ? found
+                    : null;
+                return EntityMappers.ToDto(
+                    d,
+                    includeNetworkAddresses: isAdmin,
+                    presence: _tracker.GetDevicePresence(d.Id),
+                    includePublicIpOnly: !isAdmin,
+                    hasActiveConnection: _tracker.HasActiveDeviceConnection(d.Id),
+                    enrolmentLinkName: token?.LinkName
+                        ?? (token?.DocumentFileName is { Length: > 0 } documentName
+                            ? System.IO.Path.GetFileNameWithoutExtension(documentName)
+                            : null),
+                    enrolmentTokenPreview: token?.TokenPreview);
+            }).ToList(),
             permissions,
             sessionDtos,
             audit.Select(a =>

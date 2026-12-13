@@ -104,7 +104,7 @@ public sealed class FundingAuditTests
 
         var secondary = (await (await primary.PostAsJsonAsync(
             "/api/users",
-            new CreateUserRequestDto("secondary-admin@leoaccess.local", "Secondary Admin", AppRoles.Controller, "SecondaryPass#2026"),
+            new CreateUserRequestDto("secondary-admin@leoaccess.local", "Secondary Admin", AppRoles.Controller, "SecondaryPass#2026", Username: "sec-admin"),
             WebJson)).Content.ReadFromJsonAsync<UserDto>(WebJson))!;
         var promoted = await primary.PatchAsJsonAsync(
             $"/api/users/{secondary.Id}/role",
@@ -143,12 +143,12 @@ public sealed class FundingAuditTests
         var ownHistory = (await secondaryClient.GetFromJsonAsync<List<AdminFundingAuditDto>>(
             "/api/users/funding-history", WebJson))!;
         var ownRow = Assert.Single(ownHistory);
-        Assert.Equal("secondary-admin", ownRow.AdminDisplay.ToLowerInvariant());
+        Assert.Equal("sec-admin", ownRow.AdminDisplay.ToLowerInvariant());
         Assert.Equal(target.Email, ownRow.Email);
 
         var primaryHistory = (await primary.GetFromJsonAsync<List<AdminFundingAuditDto>>(
             "/api/users/funding-history", WebJson))!;
-        Assert.Contains(primaryHistory, row => row.AdminDisplay.ToLowerInvariant() == "secondary-admin");
+        Assert.Contains(primaryHistory, row => row.AdminDisplay.ToLowerInvariant() == "sec-admin");
 
         var forbidden = await secondaryClient.PostAsync($"/api/users/funding-history/{ownRow.Id}/reverse", null);
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);

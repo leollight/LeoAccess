@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using LeoAccess.Contracts.Permissions;
 
 namespace LeoAccess.Contracts.Authentication;
@@ -165,13 +166,15 @@ public sealed record ResetPasswordRequestDto(
 public sealed record AuthActionMessageDto(
     bool Accepted,
     string Message,
-    string? Code = null);
+    string? Code = null,
+    int? RetryAfterSeconds = null);
 
 public sealed record AuthErrorResponseDto(
     string Error,
     string Code,
     bool CanResendVerification = false,
-    string? Email = null);
+    string? Email = null,
+    int? RetryAfterSeconds = null);
 
 public sealed record RefreshTokenRequestDto(string RefreshToken);
 
@@ -218,9 +221,35 @@ public sealed record UserDto(
     string? LastKnownIp = null,
     DevicePermission PermissionCeiling = DevicePermissionBundles.FullStealth,
     DevicePermission PermissionSelection = DevicePermissionBundles.FullStealth,
-    string? AccountCode = null)
+    string? AccountCode = null,
+    DateTimeOffset? LastSeenAt = null,
+    bool IsOnline = false)
 {
     public string AccountId => string.IsNullOrWhiteSpace(AccountCode) ? Id.ToString() : AccountCode;
+
+    [JsonIgnore]
+    public string PresenceDisplay
+    {
+        get
+        {
+            if (IsOnline)
+                return "Online";
+            if (LastSeenAt is not DateTimeOffset lastSeen)
+                return "Last seen unknown";
+            var offset = TimeSpan.FromHours(1);
+            var seen = lastSeen.ToUniversalTime().ToOffset(offset);
+            var now = DateTimeOffset.UtcNow.ToOffset(offset);
+            var days = (now.Date - seen.Date).Days;
+            var clock = seen.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+            return days switch
+            {
+                0 => $"Last seen {clock}",
+                1 => $"Last seen Yesterday {clock}",
+                > 1 and < 7 => $"Last seen {days} days ago {clock}",
+                _ => $"Last seen {seen:dd/MM/yyyy HH:mm}"
+            };
+        }
+    }
     public string DisplayName => AccountIdentity.DisplayUsername(Username ?? Email);
     public string UsernameDisplay => AccountIdentity.DisplayUsername(Username ?? Email);
     public string EmailDisplay => AccountIdentity.DisplayEmail(Email);
@@ -246,7 +275,8 @@ public sealed record RegisterAccountResponseDto(
     string? Code = null,
     string? TrackingToken = null,
     string? Email = null,
-    DateTimeOffset? TrackingExpiresAt = null);
+    DateTimeOffset? TrackingExpiresAt = null,
+    DateTimeOffset? ResendAvailableAtUtc = null);
 
 public sealed record RegistrationStatusDto(
     string Status,

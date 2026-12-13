@@ -72,7 +72,8 @@ public sealed class ContractTests
     [InlineData(DevicePermissionBundles.FullStealth, "Full Access")]
     [InlineData(DevicePermissionBundles.StandardControl, "Standard Control")]
     [InlineData(DevicePermission.ViewScreen, "View Only")]
-    [InlineData(DevicePermission.ViewScreen | DevicePermission.ClipboardAccess, "Mixed")]
+    [InlineData(DevicePermission.None, "View Only")]
+    [InlineData(DevicePermission.ViewScreen | DevicePermission.ClipboardAccess, "Standard Control")]
     public void DevicePermissionsDisplay_ShowsEffectivePresetOrMixed(DevicePermission effective, string expected)
     {
         var device = new DeviceDto(

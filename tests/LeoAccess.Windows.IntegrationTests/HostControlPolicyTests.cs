@@ -75,7 +75,7 @@ public sealed class HostControlPolicyTests
     [Fact]
     public void GalleryDelete_RemovesOnlyAuthorisedFilesAndRejectsOutsidePaths()
     {
-        var service = new LeoAccess.Controller.Services.LocalGalleryService();
+        var service = new LeoAccess.Controller.Services.LocalGalleryService("TESTACC");
         var folder = Path.Combine(service.Root, "TEST-HOST");
         Directory.CreateDirectory(folder);
         var path = Path.Combine(folder, $"delete-test-{Guid.NewGuid():N}.jpg");
@@ -91,6 +91,32 @@ public sealed class HostControlPolicyTests
         var outside = service.Delete(@"C:\Windows\notepad.exe");
         Assert.False(outside.Success);
         Assert.Contains("outside the authorised", outside.Error, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void LocalGallery_IsPartitionedByAccountCode_AndRejectsCrossAccountDeletion()
+    {
+        var admin = new LeoAccess.Controller.Services.LocalGalleryService("ADMIN01", isAdministrator: true);
+        var adminPath = Path.Combine(admin.FolderForHost("ADMIN-HOST"), $"admin-{Guid.NewGuid():N}.jpg");
+        Directory.CreateDirectory(Path.GetDirectoryName(adminPath)!);
+        File.WriteAllBytes(adminPath, [0xFF, 0xD8, 0xFF, 0xD9]);
+        admin.AddVideo("ADMIN-HOST", adminPath, DateTimeOffset.UtcNow, 0, false);
+
+        var user = new LeoAccess.Controller.Services.LocalGalleryService("USER002");
+        Assert.Contains(admin.List(), item => item.FilePath == adminPath);
+        Assert.DoesNotContain(user.List(), item => item.FilePath == adminPath);
+
+        var crossDelete = user.Delete(adminPath);
+        Assert.False(crossDelete.Success);
+        Assert.Contains("another account", crossDelete.Error, StringComparison.OrdinalIgnoreCase);
+        Assert.True(File.Exists(adminPath));
+
+        admin.Delete(adminPath);
+        Assert.False(File.Exists(adminPath));
+
+        var signedOut = new LeoAccess.Controller.Services.LocalGalleryService();
+        Assert.Empty(signedOut.List());
+        Assert.Throws<InvalidOperationException>(() => signedOut.SavePhoto("ADMIN-HOST", [0xFF, 0xD8, 0xFF, 0xD9]));
     }
 
     [Fact]

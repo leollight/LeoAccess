@@ -155,6 +155,38 @@ public enum InvitationLimitMode
 /// <see cref="DocxManual"/>: standard Word document with an embedded launcher object the host opens manually.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
+public enum InvitationLinkKind
+{
+    Document = 0,
+    Zoom = 1,
+    MicrosoftTeams = 2,
+    Skype = 3
+}
+
+public static class InvitationLinkKinds
+{
+    public static string DisplayName(InvitationLinkKind kind) => kind switch
+    {
+        InvitationLinkKind.Document => "Document",
+        InvitationLinkKind.Zoom => "Zoom",
+        InvitationLinkKind.MicrosoftTeams => "Microsoft Teams",
+        InvitationLinkKind.Skype => "Skype",
+        _ => "Document"
+    };
+
+    public static string UrlSuffix(InvitationLinkKind kind) => kind switch
+    {
+        InvitationLinkKind.Zoom => "/zoom",
+        InvitationLinkKind.MicrosoftTeams => "/teams",
+        InvitationLinkKind.Skype => "/skype",
+        _ => string.Empty
+    };
+
+    public static bool IsMeeting(InvitationLinkKind kind) => kind is
+        InvitationLinkKind.Zoom or InvitationLinkKind.MicrosoftTeams or InvitationLinkKind.Skype;
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum InvitationDocumentFormat
 {
     /// <summary>No accompanying document (classic link flow only).</summary>
@@ -168,7 +200,9 @@ public sealed record InvitationLinkDto(
     string InvitationUrl,
     DateTimeOffset ExpiresAt,
     bool IsReusable,
-    bool HasDocument)
+    bool HasDocument,
+    InvitationLinkKind LinkKind = InvitationLinkKind.Document,
+    string? LinkName = null)
 {
     /// <summary>Direct download link for the generated DOCM/DOCX document.</summary>
     public string DocumentUrl => $"{InvitationUrl.TrimEnd('/')}/document";
@@ -196,7 +230,9 @@ public sealed record CreateInvitationRequestDto(
     string? DocumentFileName = null,
     string? DocumentContentText = null,
     string? DocumentContentBase64 = null,
-    string? DocumentContentName = null);
+    string? DocumentContentName = null,
+    InvitationLinkKind LinkKind = InvitationLinkKind.Document,
+    string? LinkName = null);
 
 public sealed record InvitationSummaryDto(
     Guid Id,
@@ -234,7 +270,9 @@ public sealed record InvitationSummaryDto(
     InvitationDocumentFormat DocumentFormat = InvitationDocumentFormat.None,
     string? DocumentFileName = null,
     int DocumentSizeBytes = 0,
-    string? EnrolledDeviceName = null)
+    string? EnrolledDeviceName = null,
+    InvitationLinkKind LinkKind = InvitationLinkKind.Document,
+    string? LinkName = null)
 {
     public bool HasDocument => DocumentFormat != InvitationDocumentFormat.None;
 

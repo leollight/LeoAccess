@@ -102,9 +102,15 @@ public sealed class KeylogEndpointTests
         using var outsiderClient = factory.CreateClient();
         outsiderClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", outsider.AccessToken);
         var outsiderRes = await outsiderClient.GetAsync($"/api/devices/{deviceId}/keystrokes");
-        Assert.Equal(HttpStatusCode.OK, outsiderRes.StatusCode);
-        var outsiderEntries = (await outsiderRes.Content.ReadFromJsonAsync<List<KeylogEntryDto>>(WebJson))!;
-        Assert.Single(outsiderEntries);
+        Assert.Equal(HttpStatusCode.Forbidden, outsiderRes.StatusCode);
+
+        var outsiderAggregate = await outsiderClient.GetFromJsonAsync<List<KeylogEntryDto>>(
+            "/api/devices/keylogs", WebJson);
+        Assert.NotNull(outsiderAggregate);
+        Assert.Empty(outsiderAggregate!);
+
+        var outsiderCamera = await outsiderClient.GetAsync($"/api/devices/{deviceId}/camera/latest");
+        Assert.Equal(HttpStatusCode.Forbidden, outsiderCamera.StatusCode);
 
         var cameraRes = await ownerClient.GetAsync($"/api/devices/{deviceId}/camera/latest");
         Assert.Equal(HttpStatusCode.NotFound, cameraRes.StatusCode);

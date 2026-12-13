@@ -143,8 +143,15 @@ public sealed class SignallingHub : Hub
                 ?? Context.User?.FindFirst("sub")?.Value;
             if (Guid.TryParse(userIdStr, out var userId) && userId != Guid.Empty)
             {
-                _tracker.RegisterUserConnection(userId, Context.ConnectionId, DateTimeOffset.UtcNow);
+                var connectedAt = DateTimeOffset.UtcNow;
+                _tracker.RegisterUserConnection(userId, Context.ConnectionId, connectedAt);
                 await Groups.AddToGroupAsync(Context.ConnectionId, UserGroupName(userId));
+                var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId, Context.ConnectionAborted);
+                if (user is not null)
+                {
+                    user.LastSeenAt = connectedAt;
+                    await _db.SaveChangesAsync(Context.ConnectionAborted);
+                }
             }
         }
 
@@ -912,7 +919,22 @@ public sealed class SignallingHub : Hub
             var userIdStr = Context.User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
                 ?? Context.User?.FindFirst("sub")?.Value;
             if (Guid.TryParse(userIdStr, out var userId) && userId != Guid.Empty)
+            {
                 _tracker.RemoveUserConnection(userId, Context.ConnectionId);
+                try
+                {
+                    var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId);
+                    if (user is not null)
+                    {
+                        user.LastSeenAt = DateTimeOffset.UtcNow;
+                        await _db.SaveChangesAsync();
+                    }
+                }
+                catch
+                {
+                    // Presence persistence is best-effort and must not break disconnect cleanup.
+                }
+            }
         }
         var deviceIdStr = Context.User?.FindFirst("device_id")?.Value;
         if (Guid.TryParse(deviceIdStr, out var deviceId) && deviceId != Guid.Empty)

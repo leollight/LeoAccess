@@ -1175,6 +1175,12 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(32)")
                         .HasDefaultValue("TotalConnections");
 
+                    b.Property<int>("LinkKind")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("LinkName")
+                        .HasColumnType("text");
+
                     b.Property<int>("MaxUses")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
@@ -1200,6 +1206,9 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
 
                     b.Property<Guid?>("PackageId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("ProtectedRawToken")
+                        .HasColumnType("text");
 
                     b.Property<DateTimeOffset?>("RevokedAt")
                         .HasColumnType("timestamp with time zone");
@@ -1953,6 +1962,9 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Property<string>("LastKnownIp")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset?>("LastSeenAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTimeOffset?>("LockoutEnd")
                         .HasColumnType("timestamp with time zone");

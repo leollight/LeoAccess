@@ -10,6 +10,7 @@ public sealed class GalleryItem
     public string FileName => Path.GetFileName(FilePath);
     public string MediaType { get; init; } = "Photo";
     public string HostName { get; init; } = string.Empty;
+    public string AccountCode { get; init; } = string.Empty;
     public DateTimeOffset CapturedAt { get; init; }
     public double? DurationSeconds { get; init; }
     public bool HasAudio { get; init; }
@@ -34,8 +35,10 @@ public sealed class LocalGalleryService
     private readonly string _indexPath;
     private readonly object _sync = new();
     private List<GalleryRecord> _records = new();
+    private string _accountCode = string.Empty;
+    private bool _isAdministrator;
 
-    public LocalGalleryService()
+    public LocalGalleryService(string? accountCode = null, bool isAdministrator = false)
     {
         _root = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
@@ -46,24 +49,53 @@ public sealed class LocalGalleryService
             "Gallery",
             "index.json");
         LoadIndex();
+        SetAccount(accountCode, isAdministrator);
     }
 
-    public string Root => _root;
+    /// <summary>
+    /// Selects the signed-in account. Gallery files and index rows are partitioned by the
+    /// permanent seven-character AccountCode so account switching on one Windows profile never
+    /// exposes another account's captures.
+    /// </summary>
+    public bool SetAccount(string? accountCode, bool isAdministrator = false)
+    {
+        var normalized = NormalizeAccountCode(accountCode);
+        if (string.Equals(_accountCode, normalized, StringComparison.OrdinalIgnoreCase)
+            && _isAdministrator == isAdministrator)
+        {
+            return false;
+        }
+
+        _accountCode = normalized;
+        _isAdministrator = isAdministrator;
+        return true;
+    }
+
+    public string AccountCode => _accountCode;
+
+    /// <summary>The signed-in account's gallery root; unscoped when no account is selected.</summary>
+    public string Root => string.IsNullOrWhiteSpace(_accountCode)
+        ? _root
+        : Path.Combine(_root, _accountCode);
+
     public string FolderForHost(string hostName)
     {
+        EnsureAccountScope();
         var safe = Sanitize(hostName);
-        return Path.Combine(_root, safe);
+        return Path.Combine(Root, safe);
     }
 
     public string OpenFolder(string? hostName)
     {
-        var folder = string.IsNullOrWhiteSpace(hostName) ? _root : FolderForHost(hostName);
+        EnsureAccountScope();
+        var folder = string.IsNullOrWhiteSpace(hostName) ? Root : FolderForHost(hostName);
         Directory.CreateDirectory(folder);
         return folder;
     }
 
     public GalleryItem SavePhoto(string hostName, byte[] jpegBytes)
     {
+        EnsureAccountScope();
         var folder = FolderForHost(hostName);
         Directory.CreateDirectory(folder);
         var now = DateTimeOffset.Now;
@@ -73,6 +105,7 @@ public sealed class LocalGalleryService
         {
             FilePath = path,
             HostName = hostName,
+            AccountCode = _accountCode,
             MediaType = "Photo",
             CapturedAt = now
         };
@@ -82,6 +115,7 @@ public sealed class LocalGalleryService
 
     public string CreateVideoPath(string hostName)
     {
+        EnsureAccountScope();
         var folder = FolderForHost(hostName);
         Directory.CreateDirectory(folder);
         return Path.Combine(folder, $"{DateTimeOffset.Now:yyyyMMdd_HHmmss}_{Sanitize(hostName)}_video.mp4");
@@ -89,10 +123,12 @@ public sealed class LocalGalleryService
 
     public GalleryItem AddVideo(string hostName, string path, DateTimeOffset capturedAt, double durationSeconds, bool hasAudio = false)
     {
+        EnsureAccountScope();
         var record = new GalleryRecord
         {
             FilePath = path,
             HostName = hostName,
+            AccountCode = _accountCode,
             MediaType = "Video",
             CapturedAt = capturedAt,
             DurationSeconds = durationSeconds,
@@ -104,9 +140,12 @@ public sealed class LocalGalleryService
 
     public IReadOnlyList<GalleryItem> List(string? hostName = null, string? search = null)
     {
+        if (string.IsNullOrWhiteSpace(_accountCode))
+            return Array.Empty<GalleryItem>();
+
         lock (_sync)
         {
-            var query = _records.AsEnumerable();
+            var query = _records.Where(MatchesAccountScope);
             if (!string.IsNullOrWhiteSpace(hostName))
                 query = query.Where(r => string.Equals(r.HostName, hostName, StringComparison.OrdinalIgnoreCase));
             if (!string.IsNullOrWhiteSpace(search))
@@ -124,6 +163,8 @@ public sealed class LocalGalleryService
     {
         if (string.IsNullOrWhiteSpace(filePath))
             return new GalleryDeleteResult(false, false, "No file was selected.");
+        if (string.IsNullOrWhiteSpace(_accountCode))
+            return new GalleryDeleteResult(false, File.Exists(filePath), "Sign in before deleting a gallery file.");
 
         lock (_sync)
         {
@@ -137,11 +178,19 @@ public sealed class LocalGalleryService
                 return new GalleryDeleteResult(false, false, $"The file path is invalid: {ex.Message}");
             }
 
-            var rootPrefix = Path.GetFullPath(_root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            if (!fullPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
-                return new GalleryDeleteResult(false, File.Exists(fullPath), "The selected file is outside the authorised gallery storage.");
-
             var record = _records.FirstOrDefault(r => string.Equals(Path.GetFullPath(r.FilePath), fullPath, StringComparison.OrdinalIgnoreCase));
+            if (record is not null && !MatchesAccountScope(record))
+                return new GalleryDeleteResult(false, File.Exists(fullPath), "The selected file belongs to another account.");
+
+            // Unscoped legacy rows are visible only to an Administrator. Everything else must
+            // resolve inside this account's own gallery root.
+            var rootPrefix = Path.GetFullPath(Root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            var inAccountRoot = fullPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase);
+            var isLegacyAdministratorFile = record is not null
+                && string.IsNullOrWhiteSpace(record.AccountCode)
+                && _isAdministrator;
+            if (!inAccountRoot && !isLegacyAdministratorFile)
+                return new GalleryDeleteResult(false, File.Exists(fullPath), "The selected file is outside the authorised gallery storage.");
             var existed = File.Exists(fullPath);
             if (existed)
             {
@@ -221,18 +270,72 @@ public sealed class LocalGalleryService
                 && !file.EndsWith(".avi", StringComparison.OrdinalIgnoreCase)
                 && !file.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
                 continue;
-            if (_records.Any(r => string.Equals(r.FilePath, file, StringComparison.OrdinalIgnoreCase)))
+
+            var relative = Path.GetRelativePath(_root, file);
+            var segments = relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var inferredAccount = string.Empty;
+            var inferredHost = segments.Length >= 2
+                ? segments[^2]
+                : "Unknown Host";
+            if (segments.Length >= 3 && IsAccountCodeSegment(segments[0]))
+            {
+                inferredAccount = NormalizeAccountCode(segments[0]);
+                inferredHost = segments[^2];
+            }
+
+            var existing = _records.FirstOrDefault(r =>
+                string.Equals(Path.GetFullPath(r.FilePath), Path.GetFullPath(file), StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
+            {
+                // Older builds wrote a shared index without an account. Files already arranged
+                // under an account folder are adopted into that account; flat files stay legacy.
+                if (string.IsNullOrWhiteSpace(existing.AccountCode) && inferredAccount.Length > 0)
+                    existing.AccountCode = inferredAccount;
                 continue;
+            }
+
             var info = new FileInfo(file);
             _records.Add(new GalleryRecord
             {
                 FilePath = file,
-                HostName = info.Directory?.Name ?? "Unknown Host",
+                HostName = inferredHost,
+                AccountCode = inferredAccount,
                 MediaType = file.EndsWith(".avi", StringComparison.OrdinalIgnoreCase)
                     || file.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) ? "Video" : "Photo",
                 CapturedAt = info.CreationTime
             });
         }
+    }
+
+    private bool MatchesAccountScope(GalleryRecord record)
+    {
+        if (string.Equals(record.AccountCode, _accountCode, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        // Unscoped rows predate account partitioning. Only an Administrator may still see them,
+        // so an ordinary account can never inherit another account's historical captures.
+        return _isAdministrator && string.IsNullOrWhiteSpace(record.AccountCode);
+    }
+
+    private void EnsureAccountScope()
+    {
+        if (string.IsNullOrWhiteSpace(_accountCode))
+            throw new InvalidOperationException("Sign in before saving to the local camera gallery.");
+    }
+
+    private static string NormalizeAccountCode(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? string.Empty : value.Trim().ToUpperInvariant();
+
+    private static bool IsAccountCodeSegment(string value)
+    {
+        if (value.Length != 7)
+            return false;
+        foreach (var c in value)
+        {
+            if (!char.IsAsciiLetterOrDigit(c))
+                return false;
+        }
+        return true;
     }
 
     private void SaveIndex()
@@ -275,6 +378,7 @@ public sealed class LocalGalleryService
             FilePath = record.FilePath,
             MediaType = record.MediaType,
             HostName = record.HostName,
+            AccountCode = record.AccountCode,
             CapturedAt = record.CapturedAt,
             DurationSeconds = record.DurationSeconds,
             HasAudio = record.HasAudio,
@@ -293,6 +397,7 @@ public sealed class LocalGalleryService
     {
         public string FilePath { get; set; } = string.Empty;
         public string HostName { get; set; } = string.Empty;
+        public string AccountCode { get; set; } = string.Empty;
         public string MediaType { get; set; } = "Photo";
         public DateTimeOffset CapturedAt { get; set; }
         public double? DurationSeconds { get; set; }

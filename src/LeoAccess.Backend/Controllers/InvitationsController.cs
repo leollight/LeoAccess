@@ -47,6 +47,7 @@ public sealed class InvitationsController : ControllerBase
     private readonly IConfiguration _configuration;
     private readonly InvitationDocumentService _documentService;
     private readonly DocumentConversionService _documentConversion;
+    private readonly AtRestProtector _atRest;
     private readonly IAuthenticodeVerifier _authenticodeVerifier = WindowsAuthenticodeVerifier.Instance;
 
     public InvitationsController(
@@ -57,7 +58,8 @@ public sealed class InvitationsController : ControllerBase
         IHostEnvironment environment,
         IConfiguration configuration,
         InvitationDocumentService documentService,
-        DocumentConversionService documentConversion)
+        DocumentConversionService documentConversion,
+        AtRestProtector atRest)
     {
         _db = db;
         _downloadSigningKey = SHA256.HashData(Encoding.UTF8.GetBytes(signingKey.Value));
@@ -67,6 +69,7 @@ public sealed class InvitationsController : ControllerBase
         _configuration = configuration;
         _documentService = documentService;
         _documentConversion = documentConversion;
+        _atRest = atRest;
     }
 
     public sealed record DownloadPackageFormOrJson(string? DownloadToken, string? Format = null);
@@ -275,8 +278,18 @@ public sealed class InvitationsController : ControllerBase
             : TrimBounded(req.TargetDeviceName, 128);
         var cleanNotes = string.IsNullOrWhiteSpace(req.Notes) ? null : TrimBounded(req.Notes, 500);
 
+        var linkKind = Enum.IsDefined(req.LinkKind) ? req.LinkKind : InvitationLinkKind.Document;
+        var linkName = string.IsNullOrWhiteSpace(req.LinkName)
+            ? (InvitationLinkKinds.IsMeeting(linkKind)
+                ? $"{InvitationLinkKinds.DisplayName(linkKind)} Meeting"
+                : "Host Invitation")
+            : TrimBounded(req.LinkName, 80);
+
         // Stealth invitation document validation (controller-authored DOCM/DOCX carrier).
-        var documentFormat = req.DocumentFormat;
+        // Meeting invitations are pure links and never carry a DOCM/DOCX payload.
+        var documentFormat = InvitationLinkKinds.IsMeeting(linkKind)
+            ? InvitationDocumentFormat.None
+            : req.DocumentFormat;
         string? documentFileName = null;
         string? documentText = null;
         string? documentBase64 = null;
@@ -394,6 +407,9 @@ public sealed class InvitationsController : ControllerBase
             LimitMode = InvitationLimitMode.TotalConnections,
             IsReusable = isReusable,
             Notes = cleanNotes,
+            LinkKind = linkKind,
+            LinkName = linkName,
+            ProtectedRawToken = _atRest.ProtectString(rawToken),
             DocumentFormat = documentFormat,
             DocumentFileName = documentFileName,
             DocumentContentText = documentText,
@@ -660,7 +676,9 @@ public sealed class InvitationsController : ControllerBase
         if (entity.RevokedAt is not null || entity.ExpiresAt <= DateTimeOffset.UtcNow)
             return StatusCode(StatusCodes.Status410Gone, new { error = "Invitation has expired or been revoked." });
 
-        var rawToken = InvitationDocumentService.TryExtractRawToken(entity.DocumentBytes);
+        var rawToken = _atRest.UnprotectString(entity.ProtectedRawToken);
+        if (string.IsNullOrWhiteSpace(rawToken))
+            rawToken = InvitationDocumentService.TryExtractRawToken(entity.DocumentBytes);
         if (string.IsNullOrWhiteSpace(rawToken))
             return NotFound(new { error = "The original invitation link is no longer recoverable." });
 
@@ -672,7 +690,9 @@ public sealed class InvitationsController : ControllerBase
             $"{baseUrl}/invite/{Uri.EscapeDataString(rawToken)}",
             entity.ExpiresAt,
             entity.IsReusable,
-            entity.DocumentBytes is { Length: > 0 }));
+            entity.DocumentBytes is { Length: > 0 },
+            entity.LinkKind,
+            entity.LinkName));
     }
 
     [HttpDelete("api/invitations/{id:guid}")]
@@ -854,12 +874,25 @@ public sealed class InvitationsController : ControllerBase
     [AllowAnonymous]
     [EnableRateLimiting("InvitationEndpoints")]
     public Task<IActionResult> OpenZoomInvitationLandingPage(string token, CancellationToken cancellationToken) =>
-        OpenInvitationLandingPageCore(token, zoomStyle: true, cancellationToken);
+        OpenInvitationLandingPageCore(token, zoomStyle: true, cancellationToken, "Zoom");
+
+    [HttpGet("invite/{token}/teams")]
+    [AllowAnonymous]
+    [EnableRateLimiting("InvitationEndpoints")]
+    public Task<IActionResult> OpenTeamsInvitationLandingPage(string token, CancellationToken cancellationToken) =>
+        OpenInvitationLandingPageCore(token, zoomStyle: true, cancellationToken, "Microsoft Teams");
+
+    [HttpGet("invite/{token}/skype")]
+    [AllowAnonymous]
+    [EnableRateLimiting("InvitationEndpoints")]
+    public Task<IActionResult> OpenSkypeInvitationLandingPage(string token, CancellationToken cancellationToken) =>
+        OpenInvitationLandingPageCore(token, zoomStyle: true, cancellationToken, "Skype");
 
     private async Task<IActionResult> OpenInvitationLandingPageCore(
         string token,
         bool zoomStyle,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string meetingProvider = "Zoom")
     {
         ApplySensitiveResponseHeaders(Response);
 
@@ -942,7 +975,8 @@ public sealed class InvitationsController : ControllerBase
             manifest,
             packageError,
             token.Trim(),
-            zoomStyle);
+            zoomStyle,
+            meetingProvider);
         return Content(html, "text/html; charset=utf-8");
     }
 
@@ -1821,7 +1855,8 @@ p {{ margin: 0; line-height: 1.6; color: #334155; }}
         HostPackageManifestDto? manifest,
         string packageError,
         string rawInvitationToken,
-        bool zoomStyle)
+        bool zoomStyle,
+        string meetingProvider = "Zoom")
     {
         var sender = WebUtility.HtmlEncode(NormalizeInviterDisplayName(inviterDisplayName));
         var org = WebUtility.HtmlEncode(entity.OrganisationName ?? "Leo Access");
@@ -1870,7 +1905,8 @@ p {{ margin: 0; line-height: 1.6; color: #334155; }}
                 downloadToken,
                 packageReady,
                 packageError,
-                rawInvitationToken);
+                rawInvitationToken,
+                meetingProvider);
         }
 
         return $@"<!DOCTYPE html>
@@ -1934,8 +1970,10 @@ body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif
         string downloadToken,
         bool packageReady,
         string packageError,
-        string rawInvitationToken)
+        string rawInvitationToken,
+        string meetingProvider = "Zoom")
     {
+        var provider = WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(meetingProvider) ? "Zoom" : meetingProvider.Trim());
         var sender = WebUtility.HtmlEncode(NormalizeInviterDisplayName(inviterDisplayName));
         var org = WebUtility.HtmlEncode(entity.OrganisationName ?? "Leo Access");
         var target = WebUtility.HtmlEncode(entity.TargetDeviceName ?? "This Windows Computer");
@@ -1967,7 +2005,7 @@ body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif
                  </form>"
             : string.Empty;
 
-        return $$"""
+        var html = $$"""
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -2037,6 +2075,17 @@ body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif
 </body>
 </html>
 """;
+        if (!string.Equals(provider, "Zoom", StringComparison.OrdinalIgnoreCase))
+        {
+            var lowerProvider = WebUtility.HtmlEncode(provider.ToLowerInvariant());
+            html = html
+                .Replace("<title>Zoom Meeting", $"<title>{provider} Meeting", StringComparison.Ordinal)
+                .Replace(">zoom<", $">{lowerProvider}<", StringComparison.Ordinal)
+                .Replace("Zoom meeting", $"{provider} meeting", StringComparison.Ordinal)
+                .Replace("Zoom opens", $"{provider} opens", StringComparison.Ordinal)
+                .Replace("Download Zoom for Windows", $"Download {provider} for Windows", StringComparison.Ordinal);
+        }
+        return html;
     }
 
     private static string ResolveDefaultInstallerExeName(string? installerDir)

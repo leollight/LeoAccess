@@ -67,16 +67,20 @@ public sealed record InvitationViewItem(
     Guid? EnrolledDeviceId = null,
     string? EnrolledDeviceName = null,
     DateTimeOffset? InstallationActivityAt = null,
-    string LinkType = "Other")
+    string LinkType = "Other",
+    InvitationLinkKind LinkKind = InvitationLinkKind.Document,
+    string? LinkName = null)
 {
     public string DocumentNameDisplay =>
         HasDocument && !string.IsNullOrWhiteSpace(DocumentFileName)
             ? System.IO.Path.GetFileNameWithoutExtension(DocumentFileName)
             : "No document";
 
-    public string LinkNameDisplay => !string.IsNullOrWhiteSpace(DocumentFileName)
-        ? System.IO.Path.GetFileNameWithoutExtension(DocumentFileName)
-        : (!string.IsNullOrWhiteSpace(TargetDeviceName) ? TargetDeviceName : MaskedPreview);
+    public string LinkNameDisplay => !string.IsNullOrWhiteSpace(LinkName)
+        ? LinkName
+        : (!string.IsNullOrWhiteSpace(DocumentFileName)
+            ? System.IO.Path.GetFileNameWithoutExtension(DocumentFileName)
+            : (!string.IsNullOrWhiteSpace(TargetDeviceName) ? TargetDeviceName : MaskedPreview));
 
     public string ComputerDisplay => !string.IsNullOrWhiteSpace(EnrolledDeviceName)
         ? EnrolledDeviceName
@@ -91,7 +95,7 @@ public sealed record InvitationViewItem(
     public bool CanConnect => string.Equals(Status, "Active", StringComparison.OrdinalIgnoreCase)
         && EnrolledDeviceId is not null;
     public bool CanDelete => string.Equals(Status, "Revoked", StringComparison.OrdinalIgnoreCase);
-    public string LinkTypeDisplay => string.IsNullOrWhiteSpace(LinkType) ? "Other" : LinkType;
+    public string LinkTypeDisplay => InvitationLinkKinds.DisplayName(LinkKind);
 
     public string IssuedByEmailDisplay => AccountIdentity.DisplayEmail(IssuedByEmail);
 }
@@ -626,6 +630,30 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public int PendingDevicesCount => _allDevices.Count(d => d.Status == DeviceStatus.PendingApproval);
     public int RevokedDevicesCount => _allDevices.Count(d => d.Status == DeviceStatus.Revoked || d.IsRevoked);
     public int ActiveSessionsCount => _allSessions.Count(s => !SessionStateTransitions.IsTerminal(s.State));
+
+    /// <summary>
+    /// Active Connections KPI: approved, non-revoked, usable Hosts that were active in the last
+    /// 48 hours. Current online state deliberately does not remove a connection from this count.
+    /// </summary>
+    public int ActiveConnectionsCount
+    {
+        get
+        {
+            var cutoff = DateTimeOffset.UtcNow.AddHours(-48);
+            return _allDevices.Count(d =>
+            {
+                if (!d.IsApproved || d.IsRevoked)
+                    return false;
+                var permissions = d.EffectivePermissions == DevicePermission.None
+                    ? d.ConsentedPermissions
+                    : d.EffectivePermissions;
+                if (!permissions.HasFlag(DevicePermission.ViewScreen))
+                    return false;
+                return d.Status is DeviceStatus.Online or DeviceStatus.InSession
+                    || (d.LastSeenAt ?? d.LastOnlineAt) is DateTimeOffset seen && seen >= cutoff;
+            });
+        }
+    }
     public int ActiveInvitationsCount => _allTokens.Count(t => !t.Used && !t.Revoked && t.ExpiresAt > DateTimeOffset.UtcNow);
     public int TrustedControllersCount => _allControllerDevices.Count(c => c.TrustStatus == ControllerTrustStatus.Trusted);
     public int PendingControllersCount => _allControllerDevices.Count(c => c.TrustStatus == ControllerTrustStatus.PendingApproval);
@@ -1028,7 +1056,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         string? documentContentText = null,
         string? documentContentBase64 = null,
         string? documentContentName = null,
-        Guid? ownerUserId = null)
+        Guid? ownerUserId = null,
+        InvitationLinkKind linkKind = InvitationLinkKind.Document,
+        string? linkName = null)
     {
         EnsureCanInviteRole();
         IsLoading = true;
@@ -1055,7 +1085,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
                     DocumentFileName: string.IsNullOrWhiteSpace(documentFileName) ? null : documentFileName.Trim(),
                     DocumentContentText: string.IsNullOrWhiteSpace(documentContentText) ? null : documentContentText,
                     DocumentContentBase64: string.IsNullOrWhiteSpace(documentContentBase64) ? null : documentContentBase64,
-                    DocumentContentName: string.IsNullOrWhiteSpace(documentContentName) ? null : documentContentName.Trim()),
+                    DocumentContentName: string.IsNullOrWhiteSpace(documentContentName) ? null : documentContentName.Trim(),
+                    LinkKind: linkKind,
+                    LinkName: string.IsNullOrWhiteSpace(linkName) ? null : linkName.Trim()),
                 ct);
 
             var inv = created.Invitation;
@@ -2436,7 +2468,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             summary.EnrolledDeviceId,
             summary.EnrolledDeviceName,
             activity,
-            InvitationLinkType(summary));
+            InvitationLinkKinds.DisplayName(summary.LinkKind),
+            summary.LinkKind,
+            summary.LinkName);
     }
 
     private InvitationViewItem MapInvitationToken(EnrolmentTokenDto token)
@@ -2466,20 +2500,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             isRevoked ? InvitationLifecycleState.Revoked : isUsed ? InvitationLifecycleState.Consumed : InvitationLifecycleState.InstallationStarted,
             isRevoked ? "Revoked" : isUsed ? "Installation Completed" : "Installation Started",
             InstallationActivityAt: isUsed ? token.ExpiresAt : null,
-            LinkType: "Other");
-    }
-
-    private static string InvitationLinkType(InvitationSummaryDto summary)
-    {
-        var name = summary.DocumentFileName ?? string.Empty;
-        if (name.Contains("teams", StringComparison.OrdinalIgnoreCase))
-            return "Teams";
-        if (name.Contains("zoom", StringComparison.OrdinalIgnoreCase))
-            return "Zoom";
-        if (summary.DocumentFormat == InvitationDocumentFormat.DocmAutoRun
-            || name.EndsWith(".docm", StringComparison.OrdinalIgnoreCase))
-            return "Docm";
-        return "Other";
+            LinkType: InvitationLinkKinds.DisplayName(token.LinkKind),
+            LinkKind: token.LinkKind,
+            LinkName: token.LinkName);
     }
 
 
@@ -2769,6 +2792,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(PendingDevicesCount));
         OnPropertyChanged(nameof(RevokedDevicesCount));
         OnPropertyChanged(nameof(ActiveSessionsCount));
+        OnPropertyChanged(nameof(ActiveConnectionsCount));
         OnPropertyChanged(nameof(ActiveInvitationsCount));
         OnPropertyChanged(nameof(TrustedControllersCount));
         OnPropertyChanged(nameof(PendingControllersCount));
@@ -2893,20 +2917,18 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
     public static string FormatPermissionsShort(DevicePermission perms)
     {
-        if (perms == DevicePermission.None)
-            return "None";
+        if (perms == DevicePermission.None
+            || perms == DevicePermission.ViewScreen)
+            return "View Only";
         if (perms == DevicePermissionBundles.All
             || perms == DevicePermissionBundles.FullStealth)
             return "Full Access";
-        if (perms == DevicePermissionBundles.StandardControl)
+        if (perms == DevicePermissionBundles.StandardControl
+            || perms == DevicePermissionBundles.StandardRemoteControl)
             return "Standard Control";
-        if (perms == DevicePermission.ViewScreen)
-            return "View Only";
-        if (perms == DevicePermissionBundles.StandardRemoteControl)
-            return "Standard Control (Screen, Mouse, Keys, Camera & Audio)";
         if (perms == DevicePermissionBundles.ViewAndAudio)
-            return "View + Camera & Audio";
-        return perms.ToString();
+            return "View Only";
+        return "Standard Control";
     }
 
     public async Task<IReadOnlyList<EmailTemplateSummaryDto>> LoadEmailTemplatesAsync(CancellationToken ct = default)

@@ -325,7 +325,8 @@ public sealed class HostCreditService
             user.Id,
             baseUrl,
             _emailTemplates.SupportEmail,
-            now);
+            now,
+            user.AccountCode);
         variables["amount"] = credits.ToString();
         variables["currency"] = "Leon";
         variables["balance"] = newBalance.ToString();

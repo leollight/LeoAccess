@@ -5,7 +5,7 @@ namespace LeoAccess.Contracts.Authentication;
 public static class UsernamePolicy
 {
     public const int MinimumLength = 3;
-    public const int MaximumLength = 64;
+    public const int MaximumLength = 12;
     private static readonly Regex ValidPattern = new(
         @"^[a-z0-9][a-z0-9-]*[a-z0-9]$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);

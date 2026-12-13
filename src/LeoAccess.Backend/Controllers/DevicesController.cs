@@ -121,6 +121,17 @@ public sealed class DevicesController : ControllerBase
                 .ToListAsync(cancellationToken);
         var grantsByDevice = grants.ToDictionary(g => g.DeviceId);
 
+        var enrolmentTokenIds = devices
+            .Where(d => d.EnrolledViaTokenId.HasValue)
+            .Select(d => d.EnrolledViaTokenId!.Value)
+            .Distinct()
+            .ToList();
+        var enrolmentTokensById = enrolmentTokenIds.Count == 0
+            ? new Dictionary<Guid, EnrolmentTokenEntity>()
+            : await _db.EnrolmentTokens.AsNoTracking()
+                .Where(t => enrolmentTokenIds.Contains(t.Id))
+                .ToDictionaryAsync(t => t.Id, cancellationToken);
+
         return Ok(devices.Select(d =>
         {
             var grant = grantsByDevice.TryGetValue(d.Id, out var found) ? found : null;
@@ -135,13 +146,22 @@ public sealed class DevicesController : ControllerBase
             if (caller is not null)
                 effective = DevicePermissionGroups.Normalize(
                     effective & UserPermissionPolicy.Effective(caller.PermissionCeiling, caller.PermissionSelection));
+            var enrolmentToken = d.EnrolledViaTokenId is Guid tokenId
+                && enrolmentTokensById.TryGetValue(tokenId, out var foundToken)
+                ? foundToken
+                : null;
             return EntityMappers.ToDto(
                 d,
                 includeNetworkAddresses: isAdmin,
                 presence: _tracker.GetDevicePresence(d.Id),
                 includePublicIpOnly: !isAdmin,
                 hasActiveConnection: _tracker.HasActiveDeviceConnection(d.Id),
-                effectivePermissions: effective);
+                effectivePermissions: effective,
+                enrolmentLinkName: enrolmentToken?.LinkName
+                    ?? (enrolmentToken?.DocumentFileName is { Length: > 0 } documentName
+                        ? System.IO.Path.GetFileNameWithoutExtension(documentName)
+                        : null),
+                enrolmentTokenPreview: enrolmentToken?.TokenPreview);
         }).ToList());
     }
 

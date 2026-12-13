@@ -86,11 +86,7 @@ public sealed record AdminFundingAuditDto(
     public string TimeDisplay => DisplayStamp.ToString("HH:mm:ss");
 
     [JsonIgnore]
-    public string StatusDisplay => IsReversed
-        ? (string.IsNullOrWhiteSpace(ReversedByUsername ?? ReversedByEmail)
-            ? "Reversed"
-            : $"Reversed by {AccountIdentity.DisplayAccountLabel(ReversedByUsername ?? ReversedByEmail)}")
-        : "Completed";
+    public string StatusDisplay => IsReversed ? "Reversed" : "Completed";
 }
 
 public sealed record HostCreditWalletDto(

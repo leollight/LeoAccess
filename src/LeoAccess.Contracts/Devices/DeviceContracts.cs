@@ -36,7 +36,9 @@ public sealed record DeviceDto(
     DateTimeOffset? LastCameraSnapshotAt = null,
     DateTimeOffset? LastCameraVideoAt = null,
     HostState HostState = HostState.Unknown,
-    DevicePermission EffectivePermissions = DevicePermission.None)
+    DevicePermission EffectivePermissions = DevicePermission.None,
+    string? EnrolmentLinkName = null,
+    string? EnrolmentTokenPreview = null)
 {
     /// <summary>Friendly label for the controller Computers list (never serialized).</summary>
     [JsonIgnore]
@@ -56,6 +58,38 @@ public sealed record DeviceDto(
             : (!string.IsNullOrWhiteSpace(ReportedPrivateIp) ? ReportedPrivateIp! : "Unknown");
 
     [JsonIgnore]
+    public string LastSeenPresenceDisplay
+    {
+        get
+        {
+            if (Status is DeviceStatus.Online or DeviceStatus.InSession)
+                return "Online";
+            if (LastSeenAt is not DateTimeOffset lastSeen)
+                return "Last seen unknown";
+            var offset = TimeSpan.FromHours(1);
+            var seen = lastSeen.ToUniversalTime().ToOffset(offset);
+            var now = DateTimeOffset.UtcNow.ToOffset(offset);
+            var days = (now.Date - seen.Date).Days;
+            var clock = seen.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+            return days switch
+            {
+                0 => $"Last seen {clock}",
+                1 => $"Last seen Yesterday {clock}",
+                > 1 and < 7 => $"Last seen {days} days ago {clock}",
+                _ => $"Last seen {seen:dd/MM/yyyy HH:mm}"
+            };
+        }
+    }
+
+    [JsonIgnore]
+    public string EnrolmentLinkDisplay =>
+        !string.IsNullOrWhiteSpace(EnrolmentLinkName)
+            ? EnrolmentLinkName!
+            : (!string.IsNullOrWhiteSpace(EnrolmentTokenPreview)
+                ? $"Invitation {EnrolmentTokenPreview}"
+                : "Manual enrolment");
+
+    [JsonIgnore]
     public string OwnerEmailDisplay =>
         string.IsNullOrWhiteSpace(OwnerEmail)
             ? "Not owned"
@@ -68,10 +102,9 @@ public sealed record DeviceDto(
         : EffectivePermissions == DevicePermissionBundles.StandardControl
             ? "Standard Control"
             : EffectivePermissions == DevicePermission.ViewScreen
+                || EffectivePermissions == DevicePermission.None
                 ? "View Only"
-                : EffectivePermissions == DevicePermission.None
-                    ? "None"
-                    : "Mixed";
+                : "Standard Control";
 
     [JsonIgnore]
     public string HostStateDisplay => HostState switch
@@ -129,7 +162,9 @@ public sealed record EnrolmentTokenDto(
     bool AutoApprove = false,
     bool EnableUnattended = false,
     Guid? TargetDeviceId = null,
-    DevicePermission GrantedPermissions = DevicePermissionBundles.FullStealth);
+    DevicePermission GrantedPermissions = DevicePermissionBundles.FullStealth,
+    InvitationLinkKind LinkKind = InvitationLinkKind.Document,
+    string? LinkName = null);
 
 public sealed record CreateEnrolmentTokenRequestDto(
     string? TargetDeviceName = null,

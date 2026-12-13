@@ -82,7 +82,7 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Equal(Visibility.Visible, win.AuthShellGrid.Visibility);
                     Assert.Equal(Visibility.Collapsed, win.AuthenticatedShellGrid.Visibility);
                     Assert.Equal(Visibility.Visible, win.AuthBrandWhitePanel.Visibility);
-                    Assert.Equal(132, win.AuthLogoEmblemImage.Width);
+                    Assert.Equal(198, win.AuthLogoEmblemImage.Width);
                     Assert.Equal(Visibility.Collapsed, win.ActivityFooterBorder.Visibility);
                     Assert.DoesNotContain("Ready. Configure backend URL", win.ActivityStatusText.Text, StringComparison.OrdinalIgnoreCase);
                     Assert.Equal(Visibility.Collapsed, win.BackendUrlBox.Visibility);
@@ -134,8 +134,8 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Equal(Visibility.Visible, win.ProfileView.Visibility);
                     Assert.Equal("Profile", win.ProfilePageHeadingText.Text);
                     Assert.Equal(AccountIdentity.DisplayEmail(ctrlEmail), win.ProfileSummaryEmailText.Text);
-                    var updated = await client.UpdateProfileAsync("Updated Controller Name", "updated-controller");
-                    Assert.Equal("updated-controller", updated.Username);
+                    var updated = await client.UpdateProfileAsync("Updated Controller Name", "upd-ctrl");
+                    Assert.Equal("upd-ctrl", updated.Username);
 
                     // 6. Universal Host architecture: Host Identity Designer removed; Email 2FA & Host Credits available in Profile
                     Assert.Null(win.FindName("HostDesignerView"));
@@ -194,9 +194,13 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Null(win.FindName("RevokeInvitationButton"));
                     Assert.Equal("Download DOCM File", win.DownloadInvitationDocumentButton.Content);
                     Assert.NotNull(win.CopyDocmLinkButton);
-                    Assert.NotNull(win.CopyZoomLinkButton);
+                    Assert.Null(win.FindName("CopyZoomLinkButton"));
+                    Assert.NotNull(win.InviteDocumentsTabButton);
+                    Assert.NotNull(win.InviteMeetingTabButton);
+                    Assert.NotNull(win.InviteMeetingProviderCombo);
+                    Assert.NotNull(win.InviteMeetingLinkNameBox);
+                    Assert.NotNull(win.CreateMeetingLinkButton);
                     Assert.False(win.CopyDocmLinkButton.IsEnabled);
-                    Assert.False(win.CopyZoomLinkButton.IsEnabled);
 
                     win.NavigateToSection(AdminNavSection.Devices);
                     Assert.Equal(Visibility.Visible, win.DevicesView.Visibility);
@@ -280,13 +284,9 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Equal(Visibility.Visible, win.DownloadDocmPanel.Visibility);
                     Assert.Equal(Visibility.Visible, win.InviteBuildSuccessText.Visibility);
                     Assert.True(win.CopyDocmLinkButton.IsEnabled);
-                    Assert.True(win.CopyZoomLinkButton.IsEnabled);
                     win.CopyDocmLinkButton.RaiseEvent(
                         new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
                     Assert.EndsWith("/document", clipboard.History[^1]);
-                    win.CopyZoomLinkButton.RaiseEvent(
-                        new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-                    Assert.EndsWith("/zoom", clipboard.History[^1]);
                     Assert.Contains("Microsoft Word", win.DownloadDocmHostHintText.Text, StringComparison.OrdinalIgnoreCase);
                     Assert.Contains("DOCM", win.DownloadDocmMetaText.Text, StringComparison.OrdinalIgnoreCase);
                 }

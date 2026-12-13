@@ -63,7 +63,7 @@ public sealed class EmailNotificationSystemTests
         HttpClient anon,
         ActivationKeyCreatedDto key,
         string email,
-        string userName = "Email Controller",
+        string userName = "Email Ctrl",
         string password = "EmailCtrl#2026!")
     {
         var response = await anon.PostAsJsonAsync(
@@ -115,7 +115,7 @@ public sealed class EmailNotificationSystemTests
         var key = await CreateActivationKeyAsync(admin, "new.controller@example.com", credits: 3);
         factory.EmailCapture.Clear();
 
-        var login = await ActivateControllerAsync(anon, key, "new.controller@example.com", "New Controller");
+        var login = await ActivateControllerAsync(anon, key, "new.controller@example.com", "New Ctrl");
 
         var messages = factory.EmailCapture.SentMessages;
         Assert.Contains(messages, m => m.Category == "EmailVerification" && m.ToAddress == login.Email);
@@ -123,8 +123,8 @@ public sealed class EmailNotificationSystemTests
         var created = Assert.Single(messages, m => m.Category == "AccountCreated" && m.ToAddress == login.Email);
         var funded = Assert.Single(messages, m => m.Category == "AccountFunded" && m.ToAddress == login.Email);
 
-        Assert.Contains("NEW-CONTROLLER", welcome.PlainTextBody, StringComparison.Ordinal);
-        Assert.Contains("new-controller", created.PlainTextBody, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("NEW-CTRL", welcome.PlainTextBody, StringComparison.Ordinal);
+        Assert.Contains("NEW-CTRL", created.PlainTextBody, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("1", funded.PlainTextBody, StringComparison.Ordinal);
         Assert.Contains("Leon", funded.PlainTextBody, StringComparison.Ordinal);
         Assert.DoesNotContain("[[", welcome.HtmlBody, StringComparison.Ordinal);
@@ -308,21 +308,21 @@ public sealed class EmailNotificationSystemTests
 
         var patch = await ctrl.PatchAsJsonAsync(
             "/api/auth/profile",
-            new UpdateProfileRequestDto("Renamed Person", "renamed-person"),
+            new UpdateProfileRequestDto("Renamed Person", "renamed-user"),
             WebJson);
         patch.EnsureSuccessStatusCode();
         var updated = (await patch.Content.ReadFromJsonAsync<UserDto>(WebJson))!;
-        Assert.Equal("renamed-person", updated.Username);
+        Assert.Equal("renamed-user", updated.Username);
 
         var email = Assert.Single(factory.EmailCapture.SentMessages, m => m.Category == "UsernameChanged");
-        Assert.Contains("renamed-person", email.PlainTextBody, StringComparison.Ordinal);
+        Assert.Contains("renamed-user", email.PlainTextBody, StringComparison.Ordinal);
         Assert.Contains("rename.me", email.PlainTextBody, StringComparison.OrdinalIgnoreCase);
 
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         Assert.Contains(
             await db.AuditEvents.ToListAsync(),
-            a => a.EventType == "UsernameChanged" && a.Summary.Contains("renamed-person", StringComparison.Ordinal));
+            a => a.EventType == "UsernameChanged" && a.Summary.Contains("renamed-user", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -337,7 +337,7 @@ public sealed class EmailNotificationSystemTests
         var (admin, _) = await SetupAdminAsync(factory);
         using var anon = factory.CreateClient();
         var key = await CreateActivationKeyAsync(admin, "funded.ctrl@example.com", credits: 2);
-        var controller = await ActivateControllerAsync(anon, key, "funded.ctrl@example.com", "Funded Controller");
+        var controller = await ActivateControllerAsync(anon, key, "funded.ctrl@example.com", "Funded Ctrl");
 
         factory.EmailCapture.Clear();
         var issue = await admin.PostAsJsonAsync(

@@ -115,7 +115,8 @@ public sealed class UsersController : ControllerBase
             LastKnownIp: u.LastKnownIp,
             PermissionCeiling: DevicePermissionGroups.Normalize((DevicePermission)u.PermissionCeiling),
             PermissionSelection: DevicePermissionGroups.Normalize((DevicePermission)u.PermissionSelection),
-            AccountCode: u.AccountCode);
+            AccountCode: u.AccountCode,
+            LastSeenAt: u.LastSeenAt);
 
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<UserDto>>> ListUsers(CancellationToken cancellationToken)
@@ -126,7 +127,10 @@ public sealed class UsersController : ControllerBase
             .OrderBy(u => u.CreatedAt)
             .ToListAsync(cancellationToken);
         var primary = await GetPrimaryAdministratorAsync(cancellationToken);
-        return Ok(entities.Select(u => ToUserDto(u, primary)).ToList());
+        return Ok(entities.Select(u => ToUserDto(u, primary) with
+        {
+            IsOnline = _tracker.HasActiveUserConnection(u.Id)
+        }).ToList());
     }
 
     /// <summary>
@@ -459,7 +463,8 @@ public sealed class UsersController : ControllerBase
             user.Id,
             baseUrl,
             _emailTemplates.SupportEmail,
-            now);
+            now,
+            user.AccountCode);
         await _emailNotifications.SendAsync(
             new EmailNotificationEvent(
                 normalizedRole == AppRoles.Administrator
@@ -735,7 +740,8 @@ public sealed class UsersController : ControllerBase
             target.Id,
             baseUrl,
             _emailTemplates.SupportEmail,
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow,
+            target.AccountCode);
 
         await _emailNotifications.SendAsync(
             new EmailNotificationEvent(
@@ -879,7 +885,7 @@ public sealed class UsersController : ControllerBase
         {
             var baseUrl = await _emailTemplates.ResolveBaseUrlAsync(Request, cancellationToken);
             var variables = EmailTemplateCatalog.BuildUserVariables(
-                user.DisplayName, user.Username, user.Email, user.Id, baseUrl, _emailTemplates.SupportEmail, now);
+                user.DisplayName, user.Username, user.Email, user.Id, baseUrl, _emailTemplates.SupportEmail, now, user.AccountCode);
             variables["reason"] = "Account suspended by an Administrator.";
             await _emailNotifications.SendAsync(
                 new EmailNotificationEvent(
@@ -1103,7 +1109,8 @@ public sealed class UsersController : ControllerBase
             .Select(d => d.LastSeenAt ?? d.LastOnlineAt)
             .Where(d => d is not null)
             .Max();
-        var lastOnline = new[] { controllerLastSeen, hostLastSeen }.Where(d => d is not null).Max();
+        var derivedLastSeen = new[] { controllerLastSeen, hostLastSeen }.Where(d => d is not null).Max();
+        var lastOnline = user.LastSeenAt ?? derivedLastSeen;
         var isOnline = _tracker.HasActiveUserConnection(user.Id)
             || await _db.Sessions.AsNoTracking().AnyAsync(
                 s => s.ControllerUserId == user.Id
@@ -1117,7 +1124,7 @@ public sealed class UsersController : ControllerBase
 
         var primary = await GetPrimaryAdministratorAsync(cancellationToken);
         return Ok(new ControllerAccountDetailDto(
-            ToUserDto(user, primary),
+            ToUserDto(user, primary) with { IsOnline = isOnline },
             user.ActivatedAt ?? user.CreatedAt,
             keyPreview,
             user.HostCreditBalance,

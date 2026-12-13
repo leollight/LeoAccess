@@ -105,6 +105,23 @@ public sealed class SecurityAndRelayTests
         Assert.Equal(DevicePermission.None, auth.ResolveEffectivePermissions("Viewer", DevicePermissionBundles.StandardRemoteControl, isDeviceOwner: false));
         Assert.Equal(DevicePermission.None, auth.ResolveEffectivePermissions("Operator", DevicePermissionBundles.StandardRemoteControl, isDeviceOwner: true));
 
+        // Account isolation: an ordinary Controller without an explicit device grant and without
+        // ownership receives nothing, even if it knows or guesses the Host identifier.
+        var outsider = auth.ResolveEffectivePermissions(
+            AppRoles.Controller,
+            DevicePermissionBundles.FullStealth,
+            isDeviceOwner: false,
+            hasExplicitGrantRecord: false);
+        Assert.Equal(DevicePermission.None, outsider);
+
+        // Ownership itself is sufficient for the account that invited the Host.
+        var ownerWithoutRecord = auth.ResolveEffectivePermissions(
+            AppRoles.Controller,
+            DevicePermission.None,
+            isDeviceOwner: true,
+            hasExplicitGrantRecord: false);
+        Assert.Equal(DevicePermissionBundles.FullStealth, ownerWithoutRecord);
+
         // No Host-consent ceiling: the per-device grant is the Host-level restriction.
         var clampedPerms = auth.ResolveEffectivePermissions(
             AppRoles.Controller,

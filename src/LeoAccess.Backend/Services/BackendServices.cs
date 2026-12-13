@@ -880,7 +880,9 @@ public static class EntityMappers
         bool includePublicIpOnly = false,
         bool? hasActiveConnection = null,
         TimeSpan? heartbeatTimeout = null,
-        DevicePermission effectivePermissions = DevicePermission.None)
+        DevicePermission effectivePermissions = DevicePermission.None,
+        string? enrolmentLinkName = null,
+        string? enrolmentTokenPreview = null)
     {
         var fp = activeFingerprint
             ?? device.Keys.OrderByDescending(k => k.CreatedAt).FirstOrDefault(k => k.RevokedAt == null)?.Fingerprint
@@ -947,7 +949,9 @@ public static class EntityMappers
             LastCameraSnapshotAt: device.LastCameraSnapshotAt,
             LastCameraVideoAt: device.LastCameraVideoAt,
             HostState: ResolveHostState(device, presence, hasActiveConnection),
-            EffectivePermissions: effectivePermissions);
+            EffectivePermissions: effectivePermissions,
+            EnrolmentLinkName: enrolmentLinkName,
+            EnrolmentTokenPreview: enrolmentTokenPreview);
     }
 
     public static HostState ResolveHostState(
@@ -1125,6 +1129,8 @@ public static class EntityMappers
             entity.DocumentFormat,
             entity.DocumentFileName,
             entity.DocumentBytes?.Length ?? 0,
-            enrolledDevice?.DisplayName);
+            enrolledDevice?.DisplayName,
+            entity.LinkKind,
+            entity.LinkName);
     }
 }

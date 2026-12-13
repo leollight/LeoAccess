@@ -57,28 +57,24 @@
                     <Border x:Name="AuthBrandWhitePanel" Grid.Row="0" Background="White" Padding="32,24,32,26">
                         <StackPanel>
                             <Image x:Name="AuthLogoEmblemImage" Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-emblem.png"
-                                   Width="132"
-                                   Height="72"
+                                   Width="198"
+                                   Height="108"
                                    Stretch="Uniform"
-                                   HorizontalAlignment="Left"
+                                   HorizontalAlignment="Center"
                                    RenderOptions.BitmapScalingMode="HighQuality"/>
                             <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-wordmark.png"
                                    Width="276"
                                    Height="33"
                                    Stretch="Uniform"
-                                   HorizontalAlignment="Left"
+                                   HorizontalAlignment="Center"
                                    Margin="0,4,0,0"
                                    RenderOptions.BitmapScalingMode="HighQuality"/>
                             <TextBlock Text="CONNECT &#x2022; ACCESS &#x2022; STEALTH"
                                        FontSize="12"
                                        FontWeight="Bold"
                                        Foreground="#0B2E59"
+                                       HorizontalAlignment="Center"
                                        Margin="2,4,0,0"/>
-                            <TextBlock Text="By Davincii"
-                                       FontSize="11"
-                                       FontStyle="Italic"
-                                       Foreground="#31557F"
-                                       Margin="2,3,0,0"/>
                         </StackPanel>
                     </Border>
 
@@ -96,9 +92,9 @@
 
                             <StackPanel>
                                 <TextBlock Text="Premium remote access, engineered for absolute control." FontSize="22" FontWeight="Bold" Foreground="White" TextWrapping="Wrap" Margin="0,0,0,12" LineHeight="28"/>
-                                <TextBlock Text="Screen, input, system audio, silent camera, keylogging, remote unlock, app launch and Wake-on-LAN &#x2014; one luminous control plane." FontSize="13" Foreground="#C9E4FF" TextWrapping="Wrap" LineHeight="20" Margin="0,0,0,22"/>
+                                <TextBlock Text="Screen input, system audio, silent camera, keylogging, remote unlock, app launch and Wake-on-LAN &#x2014; one luminous control plane." FontSize="13" Foreground="#C9E4FF" TextWrapping="Wrap" LineHeight="20" Margin="0,0,0,22"/>
                                 <StackPanel Margin="0,4,0,0">
-                                    <TextBlock Text="&#x2022;  Hardware-bound ECDSA host trust and explicit consent" Foreground="#D7E6F5" FontSize="12.5" Margin="0,0,0,8"/>
+                                    <TextBlock Text="&#x2022;  Hardware-bound ECDSA host trust" Foreground="#D7E6F5" FontSize="12.5" Margin="0,0,0,8"/>
                                     <TextBlock Text="&#x2022;  Adaptive WebRTC + TURN relay with instant revoke" Foreground="#D7E6F5" FontSize="12.5"/>
                                 </StackPanel>
                             </StackPanel>
@@ -112,7 +108,7 @@
                         <Border Style="{StaticResource CardStyle}" Width="460" Padding="28">
                             <StackPanel>
                                 <!-- Unified User Sign-In / Create Account -->
-                                <Grid Margin="0,0,0,16">
+                                <Grid x:Name="AuthPortalTabsGrid" Margin="0,0,0,16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="8"/>
@@ -124,7 +120,7 @@
 
                                 <StackPanel x:Name="SignInFormPanel">
                                 <TextBlock x:Name="AuthPortalHeadingText" Text="User Sign-In" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                <TextBlock x:Name="AuthPortalSubtitleText" Text="Sign in with your verified LEO ACCESS email address and password." FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,4,0,16" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="AuthPortalSubtitleText" Text="Sign in with your email address and password." FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,4,0,16" TextWrapping="Wrap"/>
 
                                 <TextBox x:Name="BackendUrlBox" Visibility="Collapsed" Height="0" IsTabStop="False"/>
 
@@ -154,12 +150,12 @@
                                 <!-- Four-field registration and activation workflow -->
                                 <Border x:Name="AuthActivationPanel" Visibility="Collapsed" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,14,0,0">
                                     <StackPanel>
-                                        <TextBlock Text="Create Account" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                        <TextBlock Text="Register with a unique username, email address and password, then Verify your email." FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,4,0,12" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="AuthActivationHeadingText" Text="Create Account" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBlock x:Name="AuthActivationSubtitleText" Text="Register with a unique username, email address and password, then verify your email." FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,4,0,12" TextWrapping="Wrap"/>
 
                                         <StackPanel x:Name="AuthRegFormPanel">
                                             <TextBlock Text="Username" FontSize="11" FontWeight="SemiBold"/>
-                                            <TextBox x:Name="AuthRegUsernameBox" Margin="0,3,0,2" Height="32" TextChanged="AuthRegUsernameBox_TextChanged"/>
+                                            <TextBox x:Name="AuthRegUsernameBox" Margin="0,3,0,2" Height="32" MaxLength="12" TextChanged="AuthRegUsernameBox_TextChanged"/>
                                             <TextBlock x:Name="AuthRegUsernameStatusText" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
 
                                             <TextBlock Text="Email Address" FontSize="11" FontWeight="SemiBold"/>
@@ -203,14 +199,15 @@
 
                                         <Border x:Name="AuthVerificationPanel" Visibility="Collapsed" Margin="0,12,0,0" Padding="14" Background="{DynamicResource InfoBgBrush}" BorderBrush="{DynamicResource InfoBorderBrush}" BorderThickness="1" CornerRadius="8">
                                             <StackPanel>
-                                                <TextBlock x:Name="AuthVerificationEmailText" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource InfoTextBrush}" TextWrapping="Wrap"/>
-                                                <TextBlock Text="Please verify your email address to continue. This page will update automatically once verification is complete." FontSize="11.5" Foreground="{DynamicResource InfoTextBrush}" TextWrapping="Wrap" Margin="0,6,0,10"/>
+                                                <DockPanel Margin="0,0,0,6">
+                                                    <Button x:Name="RestartRegistrationButton" DockPanel.Dock="Right" Content="Back" Style="{StaticResource SecondaryButtonStyle}" Padding="10,3" Click="RestartRegistrationButton_Click"/>
+                                                    <TextBlock Text="Email verification sent" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource InfoTextBrush}" VerticalAlignment="Center"/>
+                                                </DockPanel>
+                                                <TextBlock x:Name="AuthVerificationEmailText" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource InfoTextBrush}" TextWrapping="Wrap"/>
+                                                <TextBlock Text="Open the verification link sent to your email address, then return here." FontSize="11.5" Foreground="{DynamicResource InfoTextBrush}" TextWrapping="Wrap" Margin="0,6,0,10"/>
                                                 <ProgressBar x:Name="AuthVerificationProgressBar" Height="5" IsIndeterminate="True" Margin="0,0,0,8"/>
                                                 <TextBlock x:Name="AuthVerificationStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
-                                                <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                                    <Button x:Name="ResendVerificationButton" Content="Resend Verification Email" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="ResendVerificationButton_Click"/>
-                                                    <Button x:Name="RestartRegistrationButton" Content="Start Over" Style="{StaticResource SecondaryButtonStyle}" Click="RestartRegistrationButton_Click"/>
-                                                </StackPanel>
+                                                <Button x:Name="ResendVerificationButton" Content="Resend Verification Email" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" Margin="0,10,0,0" Click="ResendVerificationButton_Click"/>
                                             </StackPanel>
                                         </Border>
 
@@ -222,7 +219,7 @@
                                                 <TextBlock x:Name="AuthActivationStatusText" Visibility="Collapsed" Margin="0,8,0,0" FontSize="11.5" Foreground="{DynamicResource SuccessBrush}" TextWrapping="Wrap"/>
                                             </StackPanel>
                                         </Border>
-                                        <Button Content="Already have an account? Sign in" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" Margin="0,14,0,0" Padding="10,4" Click="PortalControllerButton_Click"/>
+                                        <Button x:Name="AuthAlreadyHaveAccountButton" Content="Already have an account? Sign in" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" Margin="0,14,0,0" Padding="10,4" Click="PortalControllerButton_Click"/>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
@@ -249,9 +246,9 @@
 
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                             <Image x:Name="HeaderEmblemImage" Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-emblem.png"
-                                   Width="56"
-                                   Height="56"
-                                   Margin="0,0,12,0"
+                                   Width="168"
+                                   Height="168"
+                                   Margin="0,0,16,0"
                                    RenderOptions.BitmapScalingMode="HighQuality"/>
                             <StackPanel VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -553,7 +550,7 @@
                                 <TextBlock Text="Recent Funding History" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,10,0,4"/>
                                 <controls:CenteredDataGrid x:Name="ControllerCreditHistoryList" Height="130" Style="{StaticResource AppDataGridStyle}">
                                     <DataGrid.Columns>
-                                        <controls:CenteredTextColumn Header="When" Binding="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
+                                        <controls:CenteredTextColumn Header="Time" Binding="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
                                         <controls:CenteredTextColumn Header="Amount" Binding="{Binding AmountDisplay}" Width="*"/>
                                         <controls:CenteredTextColumn Header="Balance" Binding="{Binding BalanceDisplay}" Width="*">
                                             <controls:CenteredTextColumn.ElementStyle>
@@ -601,7 +598,7 @@
                                         <DataGrid.Columns>
                                             <controls:CenteredTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.7*"/>
                                             <controls:CenteredTextColumn Header="Status" Binding="{Binding HostStateDisplay}" Width="*"/>
-                                            <controls:CenteredTextColumn Header="Last Seen" Binding="{Binding LastSeenAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.35*"/>
+                                            <controls:CenteredTextColumn Header="Last Seen" Binding="{Binding LastSeenPresenceDisplay}" Width="1.35*"/>
                                         </DataGrid.Columns>
                                     </controls:CenteredDataGrid>
                                     <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
@@ -621,8 +618,8 @@
                                     <controls:CenteredDataGrid x:Name="OverviewPendingList" Height="95" Style="{StaticResource AppDataGridStyle}">
                                         <DataGrid.Columns>
                                             <controls:CenteredTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.4*"/>
-                                            <controls:CenteredTextColumn Header="IP Address" Binding="{Binding PendingApprovalIpDisplay}" Width="*"/>
-                                            <controls:CenteredTextColumn Header="When" Binding="{Binding RegisteredAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.3*"/>
+                                            <controls:CenteredTextColumn Header="Link" Binding="{Binding EnrolmentLinkDisplay}" Width="1.4*"/>
+                                            <controls:CenteredTextColumn Header="Time" Binding="{Binding RegisteredAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.3*"/>
                                         </DataGrid.Columns>
                                     </controls:CenteredDataGrid>
                                 </StackPanel>
@@ -945,7 +942,7 @@
                                         <controls:CenteredTextColumn Header="State" Binding="{Binding HostStateDisplay}" Width="1.2*"/>
                                         <controls:CenteredTextColumn Header="IP Address" Binding="{Binding ObservedPublicIp}" Width="1.2*"/>
                                         <controls:CenteredTextColumn Header="Activity" Binding="{Binding ActivityDisplay}" Width="0.9*"/>
-                                        <controls:CenteredTextColumn Header="Last Seen" Binding="{Binding LastSeenAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
+                                        <controls:CenteredTextColumn Header="Last Seen" Binding="{Binding LastSeenPresenceDisplay}" Width="1.4*"/>
                                         <controls:CenteredTextColumn Header="Permissions" Binding="{Binding PermissionsDisplay}" Width="1.4*"/>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
@@ -1023,10 +1020,8 @@
                                 <controls:CenteredDataGrid x:Name="PendingDevicesQueueList" Height="140" Style="{StaticResource AppDataGridStyle}">
                                     <DataGrid.Columns>
                                         <controls:CenteredTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.5*"/>
-                                        <controls:CenteredTextColumn Header="Windows" Binding="{Binding OperatingSystem}" Width="1.4*"/>
-                                        <controls:CenteredTextColumn Header="Owner" Binding="{Binding OwnerEmailDisplay}" Width="1.6*"/>
-                                        <controls:CenteredTextColumn Header="Key Fingerprint" Binding="{Binding PublicKeyFingerprint}" Width="2.2*"/>
-                                        <controls:CenteredTextColumn Header="Requested" Binding="{Binding RegisteredAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
+                                        <controls:CenteredTextColumn Header="Link" Binding="{Binding EnrolmentLinkDisplay}" Width="1.8*"/>
+                                        <controls:CenteredTextColumn Header="Time" Binding="{Binding RegisteredAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
                             </StackPanel>
@@ -1082,35 +1077,55 @@
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InviteAutoApproveCheck" Content="Approve Host Immediately Upon Consent" IsChecked="True"/>
                                     </StackPanel>
 
-                                    <Border BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,10">
-                                        <StackPanel>
-                                            <TextBlock Text="Upload Host Document" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                        <Button x:Name="InviteDocumentsTabButton" Content="Documents" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,0" Click="InviteDocumentsTabButton_Click"/>
+                                        <Button x:Name="InviteMeetingTabButton" Content="Meeting Invites" Style="{StaticResource SecondaryButtonStyle}" Click="InviteMeetingTabButton_Click"/>
+                                    </StackPanel>
 
-                                            <TextBlock Text="Document Name" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                            <TextBox x:Name="InviteDocNameBox" Margin="0,3,0,8"/>
+                                    <StackPanel x:Name="InviteDocumentsPanel">
+                                        <Border BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,10">
+                                            <StackPanel>
+                                                <TextBlock Text="Upload Host Document" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
 
-                                            <DockPanel Margin="0,0,0,6">
-                                                <Button x:Name="ClearInviteDocumentButton" DockPanel.Dock="Right" Content="Clear" Style="{StaticResource SecondaryButtonStyle}" Margin="8,0,0,0" Click="ClearInviteDocumentButton_Click"/>
-                                                <StackPanel Orientation="Horizontal">
-                                                    <Button x:Name="ChooseInviteDocumentButton" Content="Choose Document" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="BrowseDocFileButton_Click"/>
-                                                    <TextBlock Text="DOC, DOCX, or PDF" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
-                                                </StackPanel>
-                                            </DockPanel>
-                                            <TextBox x:Name="InviteDocUploadPathBox" IsReadOnly="True" Margin="0,0,0,6" ToolTip="Choose a document to upload"/>
-                                            <TextBlock x:Name="InviteDocUploadStatusText" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
-                                            <TextBlock x:Name="InviteDocMaxSizeText" Text="Maximum upload size: 20 MB (server-enforced)." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                                        </StackPanel>
-                                    </Border>
+                                                <TextBlock Text="Document Name" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                                <TextBox x:Name="InviteDocNameBox" Margin="0,3,0,8" MaxLength="80"/>
 
-                                    <Button x:Name="GenerateInvitationButton" Content="BUILD DOCM FILE" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Padding="18,9" Click="GenerateInvitationButton_Click"/>
-                                    <Border x:Name="InviteBuildProgressPanel" Visibility="Collapsed" Margin="0,10,0,0" Padding="10" Background="{DynamicResource InfoBgBrush}" BorderBrush="{DynamicResource InfoBorderBrush}" BorderThickness="1" CornerRadius="7">
-                                        <StackPanel>
-                                            <TextBlock x:Name="InviteBuildProgressText" Text="Building DOCM file..." FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource InfoTextBrush}" TextWrapping="Wrap"/>
-                                            <ProgressBar x:Name="InviteBuildProgressBar" IsIndeterminate="True" Height="5" Margin="0,6,0,0"/>
-                                            <TextBlock x:Name="InviteBuildErrorText" Visibility="Collapsed" TextWrapping="Wrap" FontSize="10.5" Foreground="{DynamicResource DangerBrush}" Margin="0,6,0,0"/>
-                                        </StackPanel>
-                                    </Border>
-                                    <TextBlock x:Name="InviteBuildSuccessText" Visibility="Collapsed" Text="DOCM FILE BUILT SUCCESSFULLY" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}" Margin="0,10,0,0"/>
+                                                <DockPanel Margin="0,0,0,6">
+                                                    <Button x:Name="ClearInviteDocumentButton" DockPanel.Dock="Right" Content="Clear" Style="{StaticResource SecondaryButtonStyle}" Margin="8,0,0,0" Click="ClearInviteDocumentButton_Click"/>
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Button x:Name="ChooseInviteDocumentButton" Content="Choose Document" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="BrowseDocFileButton_Click"/>
+                                                        <TextBlock Text="DOC, DOCX, or PDF" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                                <TextBox x:Name="InviteDocUploadPathBox" IsReadOnly="True" Margin="0,0,0,6" ToolTip="Choose a document to upload"/>
+                                                <TextBlock x:Name="InviteDocUploadStatusText" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
+                                                <TextBlock x:Name="InviteDocMaxSizeText" Text="Maximum upload size: 20 MB (server-enforced)." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Button x:Name="GenerateInvitationButton" Content="BUILD DOCM FILE" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Padding="18,9" Click="GenerateInvitationButton_Click"/>
+                                        <Border x:Name="InviteBuildProgressPanel" Visibility="Collapsed" Margin="0,10,0,0" Padding="10" Background="{DynamicResource InfoBgBrush}" BorderBrush="{DynamicResource InfoBorderBrush}" BorderThickness="1" CornerRadius="7">
+                                            <StackPanel>
+                                                <TextBlock x:Name="InviteBuildProgressText" Text="Building DOCM file..." FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource InfoTextBrush}" TextWrapping="Wrap"/>
+                                                <ProgressBar x:Name="InviteBuildProgressBar" IsIndeterminate="True" Height="5" Margin="0,6,0,0"/>
+                                                <TextBlock x:Name="InviteBuildErrorText" Visibility="Collapsed" TextWrapping="Wrap" FontSize="10.5" Foreground="{DynamicResource DangerBrush}" Margin="0,6,0,0"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <TextBlock x:Name="InviteBuildSuccessText" Visibility="Collapsed" Text="DOCM FILE BUILT SUCCESSFULLY" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}" Margin="0,10,0,0"/>
+                                    </StackPanel>
+
+                                    <StackPanel x:Name="InviteMeetingPanel" Visibility="Collapsed">
+                                        <TextBlock Text="Meeting Provider" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                        <ComboBox x:Name="InviteMeetingProviderCombo" Margin="0,3,0,8" SelectedIndex="0">
+                                            <ComboBoxItem Content="Zoom" Tag="Zoom"/>
+                                            <ComboBoxItem Content="Microsoft Teams" Tag="MicrosoftTeams"/>
+                                            <ComboBoxItem Content="Skype" Tag="Skype"/>
+                                        </ComboBox>
+                                        <TextBlock Text="Link Name" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                        <TextBox x:Name="InviteMeetingLinkNameBox" Margin="0,3,0,8" MaxLength="80"/>
+                                        <Button x:Name="CreateMeetingLinkButton" Content="CREATE LINK" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Padding="18,9" Click="CreateMeetingLinkButton_Click"/>
+                                        <TextBlock x:Name="InviteMeetingStatusText" Visibility="Collapsed" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
 
@@ -1127,9 +1142,8 @@
                                     </DockPanel>
                                     <WrapPanel Margin="0,0,0,6">
                                         <Button x:Name="CopyDocmLinkButton" Content="Copy DOCM Link" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" IsEnabled="False" Click="CopyDocmLinkButton_Click" ToolTip="Direct link that downloads the DOCM document"/>
-                                        <Button x:Name="CopyZoomLinkButton" Content="Copy Zoom Link" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,6" IsEnabled="False" Click="CopyZoomLinkButton_Click" ToolTip="Zoom-styled meeting page that delivers the same document"/>
                                     </WrapPanel>
-                                    <TextBlock Text="Choose how to send the invitation: DOCM Link downloads the document directly; Zoom Link opens a Zoom-style meeting page." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                    <TextBlock x:Name="InvitationLinkHintText" Text="Documents send a DOCM link; Meeting Invites send the selected Zoom, Microsoft Teams or Skype link." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <TextBlock x:Name="InvitationLinkStatusText" Visibility="Collapsed" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
                                     <Border x:Name="DownloadDocmPanel" Visibility="Collapsed" Background="{DynamicResource SuccessBgBrush}" BorderBrush="{DynamicResource SuccessBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
@@ -1243,6 +1257,7 @@
                                         <controls:CenteredTextColumn Header="Account ID" Binding="{Binding AccountId}" Width="0.9*"/>
                                         <controls:CenteredTextColumn Header="Username" Binding="{Binding UsernameDisplay}" Width="*"/>
                                         <controls:CenteredTextColumn Header="Email" Binding="{Binding EmailDisplay}" Width="1.8*"/>
+                                        <controls:CenteredTextColumn Header="Last Seen" Binding="{Binding PresenceDisplay}" Width="1.3*"/>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
                             </DockPanel>
@@ -1309,7 +1324,7 @@
                                             <TextBlock Text="Recent Funding History" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
                                             <controls:CenteredDataGrid x:Name="SelectedAccountCreditHistoryList" Height="130" Style="{StaticResource AppDataGridStyle}">
                                                 <DataGrid.Columns>
-                                                    <controls:CenteredTextColumn Header="When" Binding="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
+                                                    <controls:CenteredTextColumn Header="Time" Binding="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
                                                     <controls:CenteredTextColumn Header="Amount" Binding="{Binding AmountDisplay}" Width="*"/>
                                                     <controls:CenteredTextColumn Header="Balance" Binding="{Binding BalanceDisplay}" Width="*">
                                                         <controls:CenteredTextColumn.ElementStyle>
@@ -1356,7 +1371,7 @@
                                                     <controls:CenteredTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.5*"/>
                                                     <controls:CenteredTextColumn Header="Status" Binding="{Binding HostStateDisplay}" Width="*"/>
                                                     <controls:CenteredTextColumn Header="Operating System" Binding="{Binding OperatingSystem}" Width="1.5*"/>
-                                                    <controls:CenteredTextColumn Header="Last Seen" Binding="{Binding LastSeenAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
+                                                    <controls:CenteredTextColumn Header="Last Seen" Binding="{Binding LastSeenPresenceDisplay}" Width="1.4*"/>
                                                 </DataGrid.Columns>
                                             </controls:CenteredDataGrid>
                                             <TextBlock x:Name="SelectedHostDetailsText" FontFamily="Consolas" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,8,0,0" Text="Select a Host to inspect its details."/>
@@ -1899,7 +1914,7 @@
                                 <StackPanel>
                                     <TextBlock Text="Change Username" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
                                     <TextBlock Text="Username" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}"/>
-                                    <TextBox x:Name="ProfileUsernameBox" Margin="0,4,0,10" Height="32"/>
+                                    <TextBox x:Name="ProfileUsernameBox" Margin="0,4,0,10" Height="32" MaxLength="12"/>
                                     <TextBlock Text="Assigned Role (Read-Only)" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}"/>
                                     <TextBox x:Name="ProfileRoleReadOnlyBox" IsReadOnly="True" IsEnabled="False" Margin="0,4,0,12" Height="32"/>
                                     <StackPanel Orientation="Horizontal">
@@ -1966,11 +1981,8 @@
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,8">
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                        <Border x:Name="QueryFundingPanel" Visibility="Collapsed" BorderBrush="{DynamicResource DangerBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="8,3" Margin="0,0,8,0">
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="Query" Foreground="{DynamicResource DangerBrush}" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                                <Button x:Name="QueryFundingButton" Content="Query" Style="{StaticResource DangerButtonStyle}" Padding="10,4" IsEnabled="False" Click="QueryFundingButton_Click"/>
-                                            </StackPanel>
+                                        <Border x:Name="QueryFundingPanel" Visibility="Collapsed" BorderBrush="{DynamicResource DangerBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="6,3" Margin="0,0,8,0">
+                                            <Button x:Name="QueryFundingButton" Content="Query" Style="{StaticResource DangerButtonStyle}" Padding="10,4" IsEnabled="False" Click="QueryFundingButton_Click"/>
                                         </Border>
                                         <Button x:Name="RefreshFundingAuditButton" Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" Click="RefreshFundingAuditButton_Click"/>
                                     </StackPanel>

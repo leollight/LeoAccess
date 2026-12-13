@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Signalling;
@@ -22,7 +23,7 @@ public partial class CameraWindow : Window
     private readonly SessionClient _sessionClient;
     private readonly DeviceDto _device;
     private readonly bool _playLiveAudio;
-    private readonly LocalGalleryService _gallery = new();
+    private readonly LocalGalleryService _gallery;
     private readonly DispatcherTimer _liveTimer;
     private readonly DispatcherTimer _activityTimer;
     private readonly DispatcherTimer _recordTimer;
@@ -50,6 +51,9 @@ public partial class CameraWindow : Window
         _sessionClient = adminVm.Client;
         _device = device;
         _playLiveAudio = enableLiveAudio;
+        _gallery = new LocalGalleryService(
+            _sessionClient.SignedInAccountId,
+            string.Equals(_sessionClient.SignedInRole, AppRoles.Administrator, StringComparison.OrdinalIgnoreCase));
         DeviceNameText.Text = $"{device.DisplayName} · {device.ActivityDisplay} · {device.Status}";
         _liveTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
         {
@@ -96,6 +100,13 @@ public partial class CameraWindow : Window
             await StopRecordingIfNeededAsync();
             await StopLiveCameraTrackAsync();
         };
+    }
+
+    private void SyncGalleryAccount()
+    {
+        _gallery.SetAccount(
+            _sessionClient.SignedInAccountId,
+            string.Equals(_sessionClient.SignedInRole, AppRoles.Administrator, StringComparison.OrdinalIgnoreCase));
     }
 
     private bool CanUseCamera =>
@@ -445,6 +456,7 @@ public partial class CameraWindow : Window
 
     private void GalleryModeButton_Click(object sender, RoutedEventArgs e)
     {
+        SyncGalleryAccount();
         var folder = _gallery.OpenFolder(_device.DisplayName);
         Directory.CreateDirectory(folder);
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder) { UseShellExecute = true });
@@ -496,6 +508,7 @@ public partial class CameraWindow : Window
                 return;
             }
 
+            SyncGalleryAccount();
             var item = _gallery.SavePhoto(_device.DisplayName, jpeg);
             ControllerSounds.Play(ControllerSound.PhotoShutter);
             _statusHoldUntil = DateTimeOffset.UtcNow.AddSeconds(6);
@@ -606,6 +619,7 @@ public partial class CameraWindow : Window
         try
         {
             StatusText.Text = "Finalising the recording to MP4…";
+            SyncGalleryAccount();
             var item = await recorder.StopAndRenderAsync(_gallery, audioPath);
             if (item is null)
             {

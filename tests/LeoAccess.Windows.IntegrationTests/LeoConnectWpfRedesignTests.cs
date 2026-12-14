@@ -379,6 +379,97 @@ public sealed class LeoAccessWpfRedesignTests
         }
     }
 
+    [Fact]
+    [Trait("Category", "LeoAccess")]
+    public async Task MeetingInvite_CreateAndSelectExistingRecord_CopiesProviderUrlWithoutRecreating()
+    {
+        const string adminEmail = "meeting-ui-admin@example.com";
+        const string adminPass = "MeetingUiAdmin#2026!";
+
+        await using var backend = new IsolatedKestrelBackend(relayOnly: false, turnConfigured: true);
+        await backend.StartAsync();
+
+        using (var http = new HttpClient { BaseAddress = new Uri(backend.BaseUrl) })
+        {
+            var setupRes = await http.PostAsJsonAsync(
+                "/api/auth/setup",
+                new AdminSetupRequestDto(adminEmail, "Meeting UI Admin", adminPass),
+                WebJson);
+            setupRes.EnsureSuccessStatusCode();
+        }
+
+        var cfgStore = MultiEndpointTestHelpers.CreateIsolatedControllerConfigStore(out var cfgDir);
+        try
+        {
+            await RunOnStaAsync(async () =>
+            {
+                var client = new SessionClient(cfgStore);
+                var clipboard = new NoopClipboard();
+                var win = new MainWindow(client, cfgStore, clipboard, new AlwaysConfirm(), new StubStepUp());
+                try
+                {
+                    await win.SignInProgrammaticallyAsync(
+                        backend.BaseUrl,
+                        adminEmail,
+                        adminPass,
+                        expectedRole: AppRoles.Administrator);
+                    win.NavigateToSection(AdminNavSection.Invitations);
+
+                    win.InviteMeetingTabButton.RaiseEvent(
+                        new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    var provider = win.InviteMeetingProviderCombo;
+                    var google = provider.Items.Cast<System.Windows.Controls.ComboBoxItem>()
+                        .Single(item => string.Equals(item.Tag?.ToString(), "GoogleMeet", StringComparison.Ordinal));
+                    provider.SelectedItem = google;
+                    win.InviteMeetingLinkNameBox.Text = "Google Board Meeting";
+                    win.CreateMeetingLinkButton.RaiseEvent(
+                        new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+
+                    var deadline = DateTime.UtcNow.AddSeconds(30);
+                    while (string.IsNullOrWhiteSpace(win.GeneratedInviteLinkBox.Text) && DateTime.UtcNow < deadline)
+                        await Task.Delay(100);
+
+                    Assert.EndsWith("/meet/google", win.GeneratedInviteLinkBox.Text, StringComparison.Ordinal);
+                    Assert.Equal(Visibility.Visible, win.InviteMeetingLinkPanel.Visibility);
+                    Assert.Equal(Visibility.Collapsed, win.InviteDocumentLinkPanel.Visibility);
+                    Assert.Equal(Visibility.Collapsed, win.DownloadDocmPanel.Visibility);
+                    Assert.Equal("Create Invites", win.CreateMeetingLinkButton.Content);
+
+                    win.CopyInvitationLinkButton.RaiseEvent(
+                        new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                    Assert.EndsWith("/meet/google", clipboard.History[^1], StringComparison.Ordinal);
+
+                    var item = win.AdminViewModel.InvitationLinks
+                        .Single(i => string.Equals(i.LinkNameDisplay, "Google Board Meeting", StringComparison.Ordinal));
+                    var count = win.AdminViewModel.InvitationLinks.Count;
+                    win.InvitationLinksGrid.SelectedItem = null;
+                    win.GeneratedInviteLinkBox.Text = string.Empty;
+                    win.InvitationLinksGrid.SelectedItem = item;
+
+                    deadline = DateTime.UtcNow.AddSeconds(15);
+                    while (string.IsNullOrWhiteSpace(win.GeneratedInviteLinkBox.Text) && DateTime.UtcNow < deadline)
+                        await Task.Delay(100);
+
+                    Assert.EndsWith("/meet/google", win.GeneratedInviteLinkBox.Text, StringComparison.Ordinal);
+                    Assert.Equal("Google Board Meeting", win.InviteMeetingLinkNameBox.Text);
+                    Assert.Equal(count, win.AdminViewModel.InvitationLinks.Count);
+                    var selectedId = (Guid?)typeof(MainWindow)
+                        .GetField("_selectedInvitationId", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                        .GetValue(win);
+                    Assert.Equal(item.Id, selectedId);
+                }
+                finally
+                {
+                    win.Close();
+                }
+            }).WaitAsync(TimeSpan.FromSeconds(60));
+        }
+        finally
+        {
+            try { Directory.Delete(cfgDir, recursive: true); } catch { }
+        }
+    }
+
     private static byte[] CreateMinimalDocx(string text)
     {
         using var ms = new MemoryStream();

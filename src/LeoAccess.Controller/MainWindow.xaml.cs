@@ -7877,7 +7877,10 @@ public partial class MainWindow : Window
 
         ViewportBorder.Focus();
         if (!_remoteControlActive)
+        {
+            _autoInputBlocked = false;
             await EnsureAutoRemoteInputActiveAsync();
+        }
 
         if (!_remoteControlActive || _activeSessionId is not Guid sid || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
             return;
@@ -8069,7 +8072,10 @@ public partial class MainWindow : Window
         if (_injectedInput.IsInjectedMouse())
             return;
         if (!_remoteControlActive && down)
+        {
+            _autoInputBlocked = false;
             await EnsureAutoRemoteInputActiveAsync();
+        }
         if (!_remoteControlActive || _activeSessionId is not Guid sid
             || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
             return;

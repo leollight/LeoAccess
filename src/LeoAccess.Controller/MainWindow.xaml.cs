@@ -7401,9 +7401,11 @@ public partial class MainWindow : Window
         // Controller command. Reflect the authoritative Host state immediately.
         if (!policy.ControlActive && _remoteControlActive)
         {
+            _autoInputBlocked = true;
             _ = StopRemoteControlAsync(
                 sendReleaseAll: false,
-                policy.Error ?? "Host released physical input.");
+                policy.Error ?? "Host released physical input.",
+                silent: true);
         }
 
         // Unsolicited acknowledgement from a heartbeat or from the Host watchdog.
@@ -7862,7 +7864,11 @@ public partial class MainWindow : Window
                 || message.Contains("not active", StringComparison.OrdinalIgnoreCase)
                 || message.Contains("ended", StringComparison.OrdinalIgnoreCase))
             {
-                await StopRemoteControlAsync(sendReleaseAll: false, AuditSecretRedactor.Sanitize(message));
+                _autoInputBlocked = true;
+                await StopRemoteControlAsync(
+                    sendReleaseAll: false,
+                    AuditSecretRedactor.Sanitize(message),
+                    silent: true);
             }
         }
         finally
@@ -8148,7 +8154,8 @@ public partial class MainWindow : Window
             ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
             if (ex.Message.Contains("denied", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("revoked", StringComparison.OrdinalIgnoreCase))
             {
-                await StopRemoteControlAsync(sendReleaseAll: false, ex.Message);
+                _autoInputBlocked = true;
+                await StopRemoteControlAsync(sendReleaseAll: false, ex.Message, silent: true);
             }
         }
     }

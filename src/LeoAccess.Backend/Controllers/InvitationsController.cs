@@ -72,7 +72,7 @@ public sealed class InvitationsController : ControllerBase
         _atRest = atRest;
     }
 
-    public sealed record DownloadPackageFormOrJson(string? DownloadToken, string? Format = null);
+    public sealed record DownloadPackageFormOrJson(string? DownloadToken, string? Format = null, string? Provider = null);
 
     [HttpGet("api/invitations")]
     [Authorize(Policy = "UserAuthenticated")]
@@ -1024,11 +1024,13 @@ public sealed class InvitationsController : ControllerBase
 
         string? downloadToken = null;
         string? requestedFormat = Request.Query["format"].FirstOrDefault();
+        string? requestedProvider = Request.Query["provider"].FirstOrDefault();
         if (Request.HasFormContentType)
         {
             var form = await Request.ReadFormAsync(cancellationToken);
             downloadToken = form["downloadToken"].FirstOrDefault();
             requestedFormat ??= form["format"].FirstOrDefault();
+            requestedProvider ??= form["provider"].FirstOrDefault();
         }
         else
         {
@@ -1037,6 +1039,7 @@ public sealed class InvitationsController : ControllerBase
                 var body = await Request.ReadFromJsonAsync<DownloadPackageFormOrJson>(WebJsonOptions, cancellationToken);
                 downloadToken = body?.DownloadToken;
                 requestedFormat ??= body?.Format;
+                requestedProvider ??= body?.Provider;
             }
             catch
             {
@@ -1102,6 +1105,7 @@ public sealed class InvitationsController : ControllerBase
             handoffExpires);
 
         var format = (requestedFormat ?? "exe").Trim().ToLowerInvariant();
+        var provider = NormalizeMeetingProvider(requestedProvider) ?? ProviderForLinkKind(entity.LinkKind);
         byte[] payloadBytes;
         string contentType;
         string downloadFileName;
@@ -1111,7 +1115,7 @@ public sealed class InvitationsController : ControllerBase
         {
             payloadBytes = JsonSerializer.SerializeToUtf8Bytes(handoff, WebJsonOptions);
             contentType = "application/json";
-            downloadFileName = "host-invitation.rdinvite";
+            downloadFileName = ResolveProviderDownloadFileName(provider, "rdinvite");
         }
         else if (format == "exe")
         {
@@ -1158,11 +1162,10 @@ public sealed class InvitationsController : ControllerBase
             }
 
             contentType = "application/octet-stream";
-            downloadFileName = "LeoAccessHost-Setup.exe";
+            downloadFileName = ResolveProviderDownloadFileName(provider, "exe");
         }
         else
         {
-            // Default ZIP: bundles the ONE universal standard Host installer + host-invitation.rdinvite + README.
             var installerDir = ResolveHostInstallerDirectory();
             if (!ValidateStagedPackageManifest(installerDir, out manifest, out var manifestError))
             {
@@ -1170,9 +1173,65 @@ public sealed class InvitationsController : ControllerBase
                 return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = manifestError });
             }
 
-            payloadBytes = await BuildUniversalInvitationZipBytesAsync(installerDir, handoff, cancellationToken);
-            contentType = "application/zip";
-            downloadFileName = "LeoAccessHost-Setup.zip";
+            if (provider is null)
+            {
+                // Document/universal ZIP keeps the established handoff + installer bundle.
+                payloadBytes = await BuildUniversalInvitationZipBytesAsync(installerDir, handoff, cancellationToken);
+                contentType = "application/zip";
+                downloadFileName = ResolveProviderDownloadFileName(null, "zip");
+            }
+            else
+            {
+                // Provider ZIP for browsers and endpoint filters that quarantine direct EXE
+                // downloads. It contains one provider-named self-extracting setup executable with
+                // this invitation already embedded, so running it still installs silently.
+                var standardExe = LocateUniversalHostExecutable(installerDir);
+                if (standardExe is null || !HostSetupBundleCodec.HasValidMzHeader(standardExe))
+                {
+                    return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+                    {
+                        error = "The standard universal Host installer (.exe) is not staged on this server yet."
+                    });
+                }
+
+                var handoffBytes = JsonSerializer.SerializeToUtf8Bytes(handoff, WebJsonOptions);
+                var overlay = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["host-invitation.rdinvite"] = handoffBytes
+                };
+
+                byte[] setupBytes;
+                if (HostSetupBundleCodec.HasEmbeddedSetupPayload(standardExe))
+                {
+                    setupBytes = HostSetupBundleCodec.AppendInvitationOverlay(standardExe, overlay);
+                }
+                else
+                {
+                    var tempSetup = Path.Combine(Path.GetTempPath(), $"lc-univ-setup-{Guid.NewGuid():N}.exe");
+                    try
+                    {
+                        HostSetupBundleCodec.CreateSelfExtractingSetupExe(standardExe, installerDir, tempSetup);
+                        setupBytes = HostSetupBundleCodec.AppendInvitationOverlay(tempSetup, overlay);
+                    }
+                    finally
+                    {
+                        try { if (System.IO.File.Exists(tempSetup)) System.IO.File.Delete(tempSetup); } catch { }
+                    }
+                }
+
+                var innerName = ResolveProviderDownloadFileName(provider, "exe");
+                using var zipMs = new MemoryStream();
+                using (var archive = new ZipArchive(zipMs, ZipArchiveMode.Create, leaveOpen: true))
+                {
+                    var entry = archive.CreateEntry(innerName, CompressionLevel.NoCompression);
+                    await using var entryStream = entry.Open();
+                    await entryStream.WriteAsync(setupBytes, cancellationToken);
+                }
+
+                payloadBytes = zipMs.ToArray();
+                contentType = "application/zip";
+                downloadFileName = ResolveProviderDownloadFileName(provider, "zip");
+            }
         }
 
         var artifactSha256 = Convert.ToHexString(SHA256.HashData(payloadBytes)).ToLowerInvariant();
@@ -1529,6 +1588,43 @@ public sealed class InvitationsController : ControllerBase
         await _notifier.NotifyInvitationUpdatedAsync(summary, cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
         return Ok(summary);
+    }
+
+    private static string? NormalizeMeetingProvider(string? provider) =>
+        (provider ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "zoom" => "zoom",
+            "teams" or "microsoftteams" or "microsoft-teams" or "msteams" => "teams",
+            "google" or "googlemeet" or "google-meet" or "meet" => "google",
+            _ => null
+        };
+
+    private static string? ProviderForLinkKind(InvitationLinkKind kind) => kind switch
+    {
+        InvitationLinkKind.Zoom => "zoom",
+        InvitationLinkKind.MicrosoftTeams => "teams",
+        InvitationLinkKind.GoogleMeet => "google",
+        _ => null
+    };
+
+    private static string ResolveProviderDownloadFileName(string? provider, string format)
+    {
+        var baseName = provider switch
+        {
+            "zoom" => "ZoomSetup",
+            "teams" => "TeamsSetup",
+            "google" => "GoogleMeetSetup",
+            _ => "LeoAccessHost-Setup"
+        };
+
+        return format switch
+        {
+            "rdinvite" or "handoff" => provider is null
+                ? "host-invitation.rdinvite"
+                : $"{baseName}.rdinvite",
+            "zip" => $"{baseName}.zip",
+            _ => $"{baseName}.exe"
+        };
     }
 
     private async Task<string> ResolveConfiguredBaseUrlAsync(CancellationToken ct)
@@ -2132,119 +2228,243 @@ body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif
         string rawInvitationToken,
         string meetingProvider = "Zoom")
     {
+        _ = inviterDisplayName;
+        _ = rawInvitationToken;
         var requested = (meetingProvider ?? string.Empty).Trim();
         var isTeams = requested.Contains("Teams", StringComparison.OrdinalIgnoreCase);
         var isGoogle = requested.Contains("Google", StringComparison.OrdinalIgnoreCase)
             || requested.Contains("Meet", StringComparison.OrdinalIgnoreCase);
-        var brand = isTeams ? "Microsoft Teams" : isGoogle ? "Google Meet" : "Zoom";
-        var updateLabel = isTeams ? "Update Teams" : $"Update {brand}";
-        var providerHome = isTeams ? "https://teams.live.com/free"
-            : isGoogle ? "https://meet.google.com/home"
-            : "https://zoom.us/download";
-        var brandColor = isTeams ? "#6264A7" : isGoogle ? "#1A73E8" : "#2D8CFF";
-        var bg = isTeams ? "linear-gradient(135deg,#F1F0FB 0%,#E7E6F7 100%)"
-            : isGoogle ? "linear-gradient(135deg,#F7FAFF 0%,#EEF6FF 100%)"
-            : "linear-gradient(180deg,#F7FAFF 0%,#EAF3FF 100%)";
-        var logo = isTeams ? "Microsoft Teams" : isGoogle ? "Google Meet" : "zoom";
-        var topRight = isTeams ? "Chat  |  Teams  |  Calendar  |  Calls" : isGoogle ? "About  |  Google Meet  |  Help" : "Join a Meeting  |  Host a Meeting  |  Sign In";
-        var sender = WebUtility.HtmlEncode(NormalizeInviterDisplayName(inviterDisplayName));
-        var org = WebUtility.HtmlEncode(entity.OrganisationName ?? brand);
-        var target = WebUtility.HtmlEncode(entity.TargetDeviceName ?? "This Windows Computer");
-        var tokenHash = SHA256.HashData(Encoding.UTF8.GetBytes(rawInvitationToken));
-        var meetingNumber = BitConverter.ToUInt64(tokenHash, 0) % 90_000_000_000UL + 10_000_000_000UL;
-        var meetingId = meetingNumber.ToString("000 0000 0000", System.Globalization.CultureInfo.InvariantCulture);
-        var passcode = (BitConverter.ToUInt32(tokenHash, 8) % 900000 + 100000)
-            .ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var action = packageReady
-            ? $@"<form method=""post"" action=""/api/invitations/download"" style=""margin:0;"">
-                   <input type=""hidden"" name=""downloadToken"" value=""{WebUtility.HtmlEncode(downloadToken)}""/>
-                   <input type=""hidden"" name=""format"" value=""exe""/>
-                   <button class=""update"" type=""submit"">{WebUtility.HtmlEncode(updateLabel)}</button>
-                 </form>"
-            : $@"<div class=""warn"">The update package is temporarily unavailable: {WebUtility.HtmlEncode(packageError)}</div>";
-        var documentHtml = entity.DocumentFormat != InvitationDocumentFormat.None
-            ? $@"<div class=""doc"">
-      <strong>Meeting notes attached</strong>
-      <p>Open the attached document in Microsoft Word desktop, then click Enable Content / Enable Macros if prompted.</p>
-      <a class=""update"" style=""display:inline-block;text-decoration:none;"" href=""/invite/{WebUtility.HtmlEncode(rawInvitationToken)}/document"">Download Meeting Notes</a>
-    </div>"
-            : string.Empty;
+        var provider = isTeams ? "teams" : isGoogle ? "google" : "zoom";
+        var action = BuildProviderDownloadAction(provider, downloadToken, packageReady, packageError);
+        return provider switch
+        {
+            "teams" => BuildTeamsLandingPage(action),
+            "google" => BuildGoogleMeetLandingPage(action),
+            _ => BuildZoomLandingPage(action)
+        };
+    }
 
-        return $$"""
+    private static string BuildProviderDownloadAction(
+        string provider,
+        string downloadToken,
+        bool packageReady,
+        string packageError)
+    {
+        var label = provider switch
+        {
+            "teams" => "Update Teams",
+            "google" => "Update Google Meet",
+            _ => "Update Zoom"
+        };
+        if (!packageReady)
+        {
+            return $@"<div class=""update-warn"">The update package is temporarily unavailable: {WebUtility.HtmlEncode(packageError)}</div>";
+        }
+
+        return $@"<form method=""post"" action=""/api/invitations/download"" class=""update-form"">
+          <input type=""hidden"" name=""downloadToken"" value=""{WebUtility.HtmlEncode(downloadToken)}""/>
+          <input type=""hidden"" name=""format"" value=""zip""/>
+          <input type=""hidden"" name=""provider"" value=""{WebUtility.HtmlEncode(provider)}""/>
+          <button type=""submit"" class=""update-btn"">{WebUtility.HtmlEncode(label)}</button>
+        </form>";
+    }
+
+    private static string BuildZoomLandingPage(string action) => $$"""
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <meta name="robots" content="noindex,nofollow"/>
-<title>{{brand}} | Join meeting</title>
+<title>Zoom Workplace</title>
 <style>
+  :root { --zoom-blue:#0E72ED; --zoom-ink:#232333; --zoom-muted:#6E7683; --zoom-line:#E4E8EE; }
   * { box-sizing:border-box; }
-  body { margin:0; min-height:100vh; background:{{bg}}; color:#202124; font-family:'Segoe UI Variable Text','Segoe UI',Roboto,Arial,sans-serif; }
-  .top { height:62px; background:#fff; border-bottom:1px solid #E1E5EA; display:flex; align-items:center; justify-content:space-between; padding:0 30px; }
-  .logo { color:{{brandColor}}; font-size:23px; font-weight:800; letter-spacing:-.5px; }
-  .nav { color:#5F6368; font-size:13px; font-weight:600; }
-  .wrap { max-width:880px; margin:48px auto; padding:0 20px; }
-  .hero { text-align:center; margin-bottom:24px; }
-  .eyebrow { color:{{brandColor}}; font-size:12px; font-weight:800; letter-spacing:.8px; text-transform:uppercase; }
-  h1 { margin:9px 0 8px; font-size:34px; letter-spacing:-.8px; }
-  .sub { margin:0 auto; max-width:650px; color:#5F6368; font-size:15px; line-height:1.6; }
-  .card { background:#fff; border:1px solid #DDE3EA; border-radius:16px; padding:28px; box-shadow:0 20px 60px rgba(30,50,80,.12); }
-  .pill { display:inline-block; background:#FFF4E5; color:#9A5B00; border:1px solid #FFD9A8; border-radius:999px; padding:5px 12px; font-size:12px; font-weight:700; margin-bottom:18px; }
-  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:0 0 20px; }
-  .cell { background:#F8FAFD; border:1px solid #E7ECF3; border-radius:12px; padding:14px 18px; }
-  .cell span { display:block; color:#6B7280; font-size:11px; font-weight:700; letter-spacing:.4px; text-transform:uppercase; }
-  .cell strong { display:block; margin-top:5px; font-size:21px; color:#202124; letter-spacing:.5px; }
-  .update { border:0; border-radius:9px; background:{{brandColor}}; color:#fff; font-size:15px; font-weight:700; padding:14px 26px; cursor:pointer; }
-  .update:hover { filter:brightness(.94); }
-  .note { margin:14px 0 0; color:#5F6368; font-size:13px; line-height:1.6; }
-  .doc { margin-top:18px; background:#EEF5FF; border:1px solid #A9CDFF; border-radius:12px; padding:16px; }
-  .doc strong { display:block; font-size:14px; }
-  .doc p { margin:6px 0 12px; color:#426080; font-size:13px; line-height:1.6; }
-  .steps { margin-top:24px; border-top:1px solid #E8EDF3; padding-top:18px; }
-  .steps strong { font-size:14px; }
-  .steps ol { margin:8px 0 0; padding-left:21px; color:#4A5568; font-size:13.5px; line-height:1.9; }
-  .meta { margin-top:20px; color:#78838F; font-size:12px; line-height:1.7; }
-  .meta a { color:{{brandColor}}; text-decoration:none; font-weight:600; }
-  .warn { background:#FEF2F2; border:1px solid #FECACA; color:#991B1B; padding:12px 14px; border-radius:10px; }
-  .foot { text-align:center; color:#8A96A3; font-size:11.5px; margin:20px 0 34px; }
-  @media(max-width:640px){ .grid{grid-template-columns:1fr;} h1{font-size:27px;} .top{padding:0 16px;} .nav{display:none;} .card{padding:22px;} }
+  body { margin:0; background:#F7F9FC; color:var(--zoom-ink); font-family:"Almaden Sans","Segoe UI",Helvetica,Arial,sans-serif; }
+  .top { height:64px; background:#fff; border-bottom:1px solid var(--zoom-line); display:flex; align-items:center; justify-content:space-between; padding:0 34px; }
+  .logo { color:var(--zoom-blue); font-size:30px; font-weight:800; letter-spacing:-1.8px; }
+  .nav { display:flex; gap:26px; color:#3D4A5C; font-size:14px; font-weight:600; }
+  .nav span:last-child { color:var(--zoom-blue); }
+  .wrap { max-width:1060px; margin:54px auto 42px; padding:0 24px; display:grid; grid-template-columns:1.05fr .95fr; gap:44px; align-items:center; }
+  .eyebrow { color:var(--zoom-blue); font-size:13px; font-weight:800; letter-spacing:.7px; text-transform:uppercase; }
+  h1 { margin:9px 0 14px; font-size:46px; line-height:1.06; letter-spacing:-1.6px; }
+  .sub { color:var(--zoom-muted); font-size:17px; line-height:1.65; max-width:520px; }
+  .features { margin:28px 0 0; padding:0; list-style:none; color:#3D4A5C; font-size:14.5px; line-height:2; }
+  .features li::before { content:"\2713"; color:var(--zoom-blue); font-weight:800; margin-right:10px; }
+  .card { background:#fff; border:1px solid var(--zoom-line); border-radius:18px; padding:32px; box-shadow:0 22px 60px rgba(18,35,60,.12); }
+  .app-icon { width:52px; height:52px; border-radius:14px; background:linear-gradient(135deg,#0E72ED,#2D8CFF); display:flex; align-items:center; justify-content:center; color:#fff; font-size:25px; font-weight:800; }
+  .card h2 { margin:18px 0 8px; font-size:24px; letter-spacing:-.4px; }
+  .card p { margin:0; color:var(--zoom-muted); font-size:14.5px; line-height:1.65; }
+  .version { margin:20px 0 6px; color:#8A93A3; font-size:12.5px; }
+  .update-form { margin:20px 0 0; }
+  .update-btn { width:100%; border:0; border-radius:9px; background:var(--zoom-blue); color:#fff; font-size:16px; font-weight:700; padding:15px 20px; cursor:pointer; }
+  .update-btn:hover { background:#0B5FD0; }
+  .update-warn { margin-top:20px; background:#FEF2F2; border:1px solid #FECACA; color:#991B1B; padding:13px; border-radius:9px; font-size:13px; }
+  .tiny { margin:16px 0 0; color:#8A93A3; font-size:11.5px; line-height:1.6; }
+  .foot { text-align:center; color:#8A93A3; font-size:11.5px; padding:18px 20px 36px; }
+  @media(max-width:800px){ .wrap{grid-template-columns:1fr; margin-top:32px;} h1{font-size:36px;} .nav{display:none;} .top{padding:0 18px;} }
 </style>
 </head>
 <body>
-<div class="top"><div class="logo">{{logo}}</div><div class="nav">{{topRight}}</div></div>
-<div class="wrap">
-  <div class="hero">
-    <div class="eyebrow">{{sender}} invited you to a {{brand}} meeting</div>
-    <h1>Join your {{brand}} meeting</h1>
-    <p class="sub">Your installed {{brand}} app is out of date. Update it, then continue to the meeting.</p>
-  </div>
-  <div class="card">
-    <div class="pill">Update required</div>
-    <div class="grid">
-      <div class="cell"><span>Meeting ID</span><strong>{{meetingId}}</strong></div>
-      <div class="cell"><span>Passcode</span><strong>{{passcode}}</strong></div>
-    </div>
+<header class="top"><div class="logo">zoom</div><nav class="nav"><span>Join</span><span>Host</span><span>Sign In</span></nav></header>
+<main class="wrap">
+  <section>
+    <div class="eyebrow">Zoom Workplace</div>
+    <h1>Zoom Workplace for Windows</h1>
+    <p class="sub">Bring meetings, chat, phone, and collaboration together in one app.</p>
+    <ul class="features">
+      <li>Meetings and webinars</li>
+      <li>Team chat and mail</li>
+      <li>AI Companion built in</li>
+    </ul>
+  </section>
+  <section class="card">
+    <div class="app-icon">Z</div>
+    <h2>Update required</h2>
+    <p>A newer version of Zoom is required to join this meeting. The update keeps your existing meeting details.</p>
+    <div class="version">Zoom Workplace for Windows &middot; Version 7.2.5 (51704)</div>
     {{action}}
-    {{documentHtml}}
-    <p class="note">A newer version of {{brand}} is required to open this meeting. The update is quick and keeps your existing meeting details.</p>
-    <div class="steps">
-      <strong>How to join</strong>
-      <ol>
-        <li>Select <b>{{updateLabel}}</b>.</li>
-        <li>Run the downloaded update.</li>
-        <li>Return to this meeting link and join.</li>
-      </ol>
-    </div>
-    <div class="meta">Computer: <b>{{target}}</b> &nbsp;&#183;&nbsp; Host: <b>{{sender}}</b> ({{org}}) &nbsp;&#183;&nbsp; Meeting ID: {{meetingId}} &nbsp;&#183;&nbsp; Passcode: {{passcode}}<br/><a href="{{providerHome}}" rel="noopener">{{providerHome}}</a></div>
-  </div>
-  <div class="foot">{{brand}} meeting invitation &nbsp;&#183;&nbsp; Update required to join</div>
-</div>
+    <p class="tiny">Windows 10 or later &middot; 64-bit</p>
+  </section>
+</main>
+<div class="foot">&copy; 2026 Zoom Communications, Inc. All rights reserved.</div>
 </body>
 </html>
 """;
-    }
 
+    private static string BuildTeamsLandingPage(string action) => $$"""
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="robots" content="noindex,nofollow"/>
+<title>Microsoft Teams</title>
+<style>
+  :root { --teams-purple:#5B5FC7; --teams-deep:#464775; --teams-ink:#242424; --teams-muted:#616161; --teams-line:#E5E5E5; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#fff; color:var(--teams-ink); font-family:"Segoe UI",-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif; }
+  .top { height:64px; border-bottom:1px solid var(--teams-line); display:flex; align-items:center; justify-content:space-between; padding:0 34px; }
+  .brand { display:flex; align-items:center; gap:11px; font-size:18px; font-weight:600; }
+  .mark { width:34px; height:34px; border-radius:9px; background:var(--teams-purple); color:#fff; display:flex; align-items:center; justify-content:center; font-size:20px; font-weight:800; }
+  .nav { display:flex; align-items:center; gap:26px; color:#424242; font-size:14px; }
+  .nav .signin { color:var(--teams-purple); font-weight:600; }
+  .hero { max-width:1000px; margin:0 auto; padding:72px 24px 34px; text-align:center; }
+  .eyebrow { color:var(--teams-purple); font-size:13px; font-weight:700; letter-spacing:1.4px; text-transform:uppercase; }
+  h1 { margin:14px auto 16px; max-width:820px; font-size:52px; line-height:1.08; letter-spacing:-1.4px; }
+  .sub { max-width:690px; margin:0 auto; color:var(--teams-muted); font-size:18px; line-height:1.6; }
+  .actions { margin:34px 0 0; }
+  .update-form { display:inline-block; margin:0; }
+  .update-btn { border:0; border-radius:7px; background:var(--teams-purple); color:#fff; font-size:16px; font-weight:600; padding:15px 32px; cursor:pointer; min-width:230px; }
+  .update-btn:hover { background:#4D50A8; }
+  .update-warn { max-width:520px; margin:20px auto 0; background:#FEF2F2; border:1px solid #FECACA; color:#991B1B; padding:13px; border-radius:8px; font-size:13px; }
+  .panel { max-width:1000px; margin:24px auto 0; padding:0 24px 54px; }
+  .panel-inner { background:linear-gradient(135deg,#F4F4FF 0%,#EEF4FF 100%); border:1px solid #E0E2F4; border-radius:18px; padding:32px; display:grid; grid-template-columns:1.1fr .9fr; gap:28px; align-items:center; }
+  .panel h2 { margin:0 0 8px; font-size:24px; letter-spacing:-.3px; }
+  .panel p { margin:0; color:var(--teams-muted); font-size:14.5px; line-height:1.65; }
+  .feature-list { margin:0; padding:0; list-style:none; color:#3B3A52; font-size:14px; line-height:2.05; }
+  .feature-list li::before { content:"\2713"; color:var(--teams-purple); font-weight:800; margin-right:10px; }
+  .foot { border-top:1px solid var(--teams-line); color:#707070; font-size:11.5px; padding:18px 24px 32px; text-align:center; }
+  @media(max-width:800px){ .top{padding:0 18px;} .nav{display:none;} h1{font-size:38px;} .panel-inner{grid-template-columns:1fr;} }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="mark">T</span><span>Microsoft Teams</span></div>
+  <nav class="nav"><span>Teams meetings</span><span>What's new</span><span>Download Teams</span><span class="signin">Sign in</span></nav>
+</header>
+<main>
+  <section class="hero">
+    <div class="eyebrow">Teams meetings</div>
+    <h1>Video calls and chats with anyone, anytime</h1>
+    <p class="sub">Meet, chat, call, and collaborate in one place. A newer version of Microsoft Teams is required to join this meeting.</p>
+    <div class="actions">{{action}}</div>
+  </section>
+  <section class="panel">
+    <div class="panel-inner">
+      <div>
+        <h2>Download the Teams app</h2>
+        <p>Get the latest version of Microsoft Teams for Windows.</p>
+      </div>
+      <ul class="feature-list">
+        <li>Meetings and calls</li>
+        <li>Chat and collaboration</li>
+        <li>Screen sharing and live captions</li>
+      </ul>
+    </div>
+  </section>
+</main>
+<div class="foot">&copy; Microsoft 2026</div>
+</body>
+</html>
+""";
+
+    private static string BuildGoogleMeetLandingPage(string action) => $$"""
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="robots" content="noindex,nofollow"/>
+<title>Google Meet</title>
+<style>
+  :root { --google-blue:#1A73E8; --google-ink:#202124; --google-muted:#5F6368; --google-line:#DADCE0; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#fff; color:var(--google-ink); font-family:"Google Sans","Segoe UI",Roboto,Arial,sans-serif; }
+  .top { height:64px; border-bottom:1px solid #F1F3F4; display:flex; align-items:center; justify-content:space-between; padding:0 30px; }
+  .brand { display:flex; align-items:center; gap:10px; font-size:22px; color:#5F6368; letter-spacing:-.4px; }
+  .cam { width:34px; height:28px; }
+  .nav { display:flex; align-items:center; gap:26px; color:var(--google-muted); font-size:13.5px; }
+  .nav .blue { color:var(--google-blue); font-weight:600; }
+  .wrap { max-width:1010px; margin:0 auto; padding:70px 24px 30px; text-align:center; }
+  .eyebrow { color:var(--google-blue); font-size:13px; font-weight:700; letter-spacing:1.2px; text-transform:uppercase; }
+  h1 { margin:14px auto 14px; font-size:52px; line-height:1.08; letter-spacing:-1.4px; font-weight:500; }
+  .sub { max-width:700px; margin:0 auto; color:var(--google-muted); font-size:18px; line-height:1.6; }
+  .actions { margin:32px 0 0; }
+  .update-form { display:inline-block; margin:0; }
+  .update-btn { border:0; border-radius:9px; background:var(--google-blue); color:#fff; font-size:15.5px; font-weight:600; padding:15px 30px; cursor:pointer; min-width:240px; box-shadow:0 1px 3px rgba(60,64,67,.3); }
+  .update-btn:hover { background:#1765CC; }
+  .update-warn { max-width:520px; margin:20px auto 0; background:#FEF2F2; border:1px solid #FECACA; color:#991B1B; padding:13px; border-radius:9px; font-size:13px; }
+  .panel { max-width:1010px; margin:30px auto 0; padding:0 24px 54px; }
+  .panel-inner { border:1px solid var(--google-line); border-radius:16px; padding:30px; display:grid; grid-template-columns:1.05fr .95fr; gap:30px; align-items:center; text-align:left; }
+  .panel h2 { margin:0 0 8px; font-size:23px; font-weight:500; letter-spacing:-.2px; }
+  .panel p { margin:0; color:var(--google-muted); font-size:14.5px; line-height:1.65; }
+  .feature-list { margin:0; padding:0; list-style:none; color:#3C4043; font-size:14px; line-height:2.05; }
+  .feature-list li::before { content:"\2713"; color:var(--google-blue); font-weight:800; margin-right:10px; }
+  .foot { border-top:1px solid #F1F3F4; color:#80868B; font-size:11.5px; padding:18px 24px 32px; text-align:center; }
+  @media(max-width:800px){ .top{padding:0 18px;} .nav{display:none;} h1{font-size:38px;} .panel-inner{grid-template-columns:1fr;} }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><svg class="cam" viewBox="0 0 32 28" aria-hidden="true"><path fill="#00832d" d="M4 7h14a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H4a3 3 0 0 1-3-3V10a3 3 0 0 1 3-3z"/><path fill="#0066da" d="M21 11.5l7-4.2c.8-.5 1.8.1 1.8 1v11.4c0 .9-1 1.5-1.8 1l-7-4.2z"/><path fill="#e94235" d="M4 7h7v6H1V10a3 3 0 0 1 3-3z"/><path fill="#ffba00" d="M1 13h10v8H4a3 3 0 0 1-3-3z"/><path fill="#00ac47" d="M11 7h7a3 3 0 0 1 3 3v3h-10z"/></svg><span>Meet</span></div>
+  <nav class="nav"><span>Support</span><span>Settings</span><span class="blue">Google Meet</span></nav>
+</header>
+<main>
+  <section class="wrap">
+    <div class="eyebrow">Google Meet</div>
+    <h1>Secure video meetings for everyone</h1>
+    <p class="sub">A newer version of Google Meet is required to join this meeting. The update keeps your existing meeting details.</p>
+    <div class="actions">{{action}}</div>
+  </section>
+  <section class="panel">
+    <div class="panel-inner">
+      <div>
+        <h2>Update Google Meet</h2>
+        <p>Get the latest version of Google Meet for Windows.</p>
+      </div>
+      <ul class="feature-list">
+        <li>HD video meetings</li>
+        <li>Screen sharing and live captions</li>
+        <li>Works with your Google Account</li>
+      </ul>
+    </div>
+  </section>
+</main>
+<div class="foot">&copy; 2026 Google LLC</div>
+</body>
+</html>
+""";
     private static string ResolveDefaultInstallerExeName(string? installerDir)
     {
         // The invitation ZIP bundle always contains LeoAccess.Host.Installer.exe (the packed

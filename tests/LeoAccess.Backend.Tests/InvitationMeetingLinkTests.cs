@@ -70,10 +70,30 @@ public sealed class InvitationMeetingLinkTests
         Assert.Equal(HttpStatusCode.OK, landing.StatusCode);
         var html = await landing.Content.ReadAsStringAsync();
         Assert.Contains(provider, html, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("MEETING-HOST", html, StringComparison.OrdinalIgnoreCase);
         Assert.Contains(updateLabel, html, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains(providerHome, html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("MEETING-HOST", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("invited you", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Computer:", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Host:", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Leo Access", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("DAVINC", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(providerHome, html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Skype", html, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("zoom", "ZoomSetup.exe")]
+    [InlineData("teams", "TeamsSetup.exe")]
+    [InlineData("google", "GoogleMeetSetup.exe")]
+    [InlineData(null, "LeoAccessHost-Setup.exe")]
+    public void ProviderDownloadFileName_HidesLeoAccessBranding(string? provider, string expected)
+    {
+        var method = typeof(LeoAccess.Backend.Controllers.InvitationsController).GetMethod(
+            "ResolveProviderDownloadFileName",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("ResolveProviderDownloadFileName not found.");
+        var actual = method.Invoke(null, [provider, "exe"]);
+        Assert.Equal(expected, actual);
     }
 
     [Fact]

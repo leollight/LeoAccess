@@ -128,11 +128,12 @@ public sealed class InvitationStealthDocumentTests
         var zoom = await client.GetAsync(zoomPath);
         Assert.Equal(HttpStatusCode.OK, zoom.StatusCode);
         var html = await zoom.Content.ReadAsStringAsync();
-        Assert.Contains("Zoom meeting", html, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("Meeting ID", html, StringComparison.Ordinal);
-        Assert.Contains("Download Meeting Notes", html, StringComparison.Ordinal);
-        Assert.Contains("Enable Content", html, StringComparison.Ordinal);
-        Assert.Contains($"/invite/{Uri.EscapeDataString(created.RawToken)}/document", html, StringComparison.Ordinal);
+        Assert.Contains("Update Zoom", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Download Meeting Notes", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("DAVINC", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("invited you", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Computer:", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Host:", html, StringComparison.OrdinalIgnoreCase);
 
         var link = await client.GetFromJsonAsync<InvitationLinkDto>(
             $"/api/invitations/{created.Invitation.Id}/link", WebJson);

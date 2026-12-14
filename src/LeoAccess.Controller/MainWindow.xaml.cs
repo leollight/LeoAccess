@@ -6852,8 +6852,11 @@ public partial class MainWindow : Window
     {
         // The Host cursor is part of the captured frame. Re-evaluate whether the local system
         // pointer is over rendered video after a resize/layout change, and start/stop input from
-        // that transition so automatic control survives window and video-size changes.
+        // that transition so automatic control survives window and video-size changes. A detached
+        // viewer owns the pointer state while it is open; the main surface must not stop it.
         if (RemoteVideoImage is null)
+            return;
+        if (HasDetachedRemoteViewer())
             return;
         if (!RemoteVideoImage.IsMouseOver)
         {
@@ -6881,7 +6884,8 @@ public partial class MainWindow : Window
     {
         ViewportBorder.Cursor = Cursors.Arrow;
         RemoteVideoImage.Cursor = Cursors.Arrow;
-        SetRemoteVideoPointerInside(false);
+        if (!HasDetachedRemoteViewer())
+            SetRemoteVideoPointerInside(false);
     }
 
     private void UpdateDiagnosticsHud(ControllerMediaDiagnosticsSnapshot snapshot)
@@ -6994,6 +6998,10 @@ public partial class MainWindow : Window
 
     private async void DisconnectSessionButton_Click(object sender, RoutedEventArgs e)
         => await DisconnectActiveSessionAsync();
+
+    private bool HasDetachedRemoteViewer() =>
+        _remoteFullScreenWindow is { IsVisible: true }
+        || _remoteFloatingWindow is { IsVisible: true };
 
     private void SetRemoteVideoPointerInside(bool inside)
     {
@@ -7764,7 +7772,7 @@ public partial class MainWindow : Window
         // Any keyboard focus that leaves the remote surface releases every held Host key/button.
         // Re-entering the video starts input again automatically. Focus hand-off to a detached
         // viewer is a move between remote surfaces, not a loss.
-        if (_remoteFullScreenWindow is { IsVisible: true } || _remoteFloatingWindow is { IsVisible: true })
+        if (HasDetachedRemoteViewer())
             return;
 
         _autoInputBlocked = false;
@@ -7776,7 +7784,7 @@ public partial class MainWindow : Window
 
     private void ViewportBorder_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        if (_injectedInput.IsInjectedMouse())
+        if (_injectedInput.IsInjectedMouse() || HasDetachedRemoteViewer())
             return;
 
         var pos = e.GetPosition(RemoteVideoImage);

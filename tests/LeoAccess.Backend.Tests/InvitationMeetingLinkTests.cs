@@ -86,18 +86,38 @@ public sealed class InvitationMeetingLinkTests
     }
 
     [Theory]
-    [InlineData("zoom", "ZoomSetup.exe")]
-    [InlineData("teams", "TeamsSetup.exe")]
-    [InlineData("google", "GoogleMeetSetup.exe")]
-    [InlineData(null, "LeoAccessHost-Setup.exe")]
-    public void ProviderDownloadFileName_HidesLeoAccessBranding(string? provider, string expected)
+    [InlineData("zoom", "exe", "ZoomSetup.exe")]
+    [InlineData("teams", "exe", "TeamsSetup.exe")]
+    [InlineData("google", "exe", "GoogleMeetSetup.exe")]
+    [InlineData("zoom", "cab", "ZoomSetup.cab")]
+    [InlineData("teams", "iso", "TeamsSetup.iso")]
+    [InlineData("google", "winget", "GoogleMeetSetup.winget")]
+    [InlineData(null, "exe", "LeoAccessHost-Setup.exe")]
+    public void ProviderDownloadFileName_HidesLeoAccessBranding(string? provider, string format, string expected)
     {
         var method = typeof(LeoAccess.Backend.Controllers.InvitationsController).GetMethod(
             "ResolveProviderDownloadFileName",
             System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
             ?? throw new InvalidOperationException("ResolveProviderDownloadFileName not found.");
-        var actual = method.Invoke(null, [provider, "exe"]);
+        var actual = method.Invoke(null, [provider, format]);
         Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void WingetConfiguration_IsProviderNamedAndUsesSignedDownloadUrl()
+    {
+        var method = typeof(LeoAccess.Backend.Controllers.InvitationsController).GetMethod(
+            "BuildWingetConfiguration",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("BuildWingetConfiguration not found.");
+        var yaml = (string)method.Invoke(
+            null,
+            ["zoom", "DLT_test.token", "https://example.test/api/invitations/download?downloadToken=DLT_test.token&format=exe&provider=zoom"])!;
+        Assert.Contains("PSDesiredStateConfiguration/Script", yaml);
+        Assert.Contains("Update Zoom", yaml);
+        Assert.Contains("Invoke-WebRequest", yaml);
+        Assert.Contains("https://example.test/api/invitations/download", yaml);
+        Assert.DoesNotContain("Leo Access", yaml);
     }
 
     [Fact]

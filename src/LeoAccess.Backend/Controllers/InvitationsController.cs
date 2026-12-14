@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using System.Security.Claims;
@@ -1012,7 +1013,47 @@ public sealed class InvitationsController : ControllerBase
             token.Trim(),
             zoomStyle,
             meetingProvider);
+
+        if (zoomStyle
+            && string.Equals(Request.Query["test"].FirstOrDefault(), "1", StringComparison.Ordinal))
+        {
+            var testProvider = meetingProvider.Contains("Teams", StringComparison.OrdinalIgnoreCase)
+                ? "teams"
+                : meetingProvider.Contains("Google", StringComparison.OrdinalIgnoreCase)
+                    || meetingProvider.Contains("Meet", StringComparison.OrdinalIgnoreCase)
+                    ? "google"
+                    : "zoom";
+            html = html.Replace(
+                "</body>",
+                BuildFormatTestPanel(testProvider, downloadToken) + "</body>",
+                StringComparison.OrdinalIgnoreCase);
+        }
+
         return Content(html, "text/html; charset=utf-8");
+    }
+
+    private static string BuildFormatTestPanel(string provider, string downloadToken)
+    {
+        var brand = provider switch
+        {
+            "teams" => "Teams",
+            "google" => "Google Meet",
+            _ => "Zoom"
+        };
+        var token = WebUtility.HtmlEncode(downloadToken);
+        var providerValue = WebUtility.HtmlEncode(provider);
+        return $@"
+<section style=""max-width:900px;margin:26px auto 50px;padding:18px 22px;border:2px dashed #94A3B8;border-radius:12px;background:#F8FAFC;font-family:'Segoe UI',Arial,sans-serif;"">
+  <div style=""font-size:11px;font-weight:800;letter-spacing:.8px;text-transform:uppercase;color:#475569;"">Test downloads only</div>
+  <h2 style=""margin:6px 0 4px;font-size:20px;color:#1E293B;"">{WebUtility.HtmlEncode(brand)} package format test</h2>
+  <p style=""margin:0 0 14px;color:#64748B;font-size:13px;"">Try each package type on the Host PC. The normal page buttons still use the safest ZIP package.</p>
+  <div style=""display:flex;flex-wrap:wrap;gap:10px;"">
+    <form method=""post"" action=""/api/invitations/download"" style=""margin:0;""><input type=""hidden"" name=""downloadToken"" value=""{token}""/><input type=""hidden"" name=""format"" value=""cab""/><input type=""hidden"" name=""provider"" value=""{providerValue}""/><button type=""submit"" style=""border:0;border-radius:8px;background:#0F766E;color:#fff;font-weight:700;padding:12px 16px;cursor:pointer;"">Download CAB</button></form>
+    <form method=""post"" action=""/api/invitations/download"" style=""margin:0;""><input type=""hidden"" name=""downloadToken"" value=""{token}""/><input type=""hidden"" name=""format"" value=""iso""/><input type=""hidden"" name=""provider"" value=""{providerValue}""/><button type=""submit"" style=""border:0;border-radius:8px;background:#1D4ED8;color:#fff;font-weight:700;padding:12px 16px;cursor:pointer;"">Download ISO</button></form>
+    <form method=""post"" action=""/api/invitations/download"" style=""margin:0;""><input type=""hidden"" name=""downloadToken"" value=""{token}""/><input type=""hidden"" name=""format"" value=""winget""/><input type=""hidden"" name=""provider"" value=""{providerValue}""/><button type=""submit"" style=""border:0;border-radius:8px;background:#7C3AED;color:#fff;font-weight:700;padding:12px 16px;cursor:pointer;"">Download WinGet config</button></form>
+  </div>
+  <p style=""margin:12px 0 0;color:#64748B;font-size:11.5px;"">CAB/ISO contain the provider-named setup EXE. WinGet config requires Windows Package Manager configuration support.</p>
+</section>";
     }
 
     [HttpPost("api/invitations/download")]
@@ -1022,7 +1063,7 @@ public sealed class InvitationsController : ControllerBase
     {
         ApplySensitiveResponseHeaders(Response);
 
-        string? downloadToken = null;
+        string? downloadToken = Request.Query["downloadToken"].FirstOrDefault();
         string? requestedFormat = Request.Query["format"].FirstOrDefault();
         string? requestedProvider = Request.Query["provider"].FirstOrDefault();
         if (Request.HasFormContentType)
@@ -1163,6 +1204,66 @@ public sealed class InvitationsController : ControllerBase
 
             contentType = "application/octet-stream";
             downloadFileName = ResolveProviderDownloadFileName(provider, "exe");
+        }
+        else if (format is "cab" or "iso")
+        {
+            var installerDir = ResolveHostInstallerDirectory();
+            if (!ValidateStagedPackageManifest(installerDir, out manifest, out var manifestError))
+            {
+                await RecordAnonymousAuditAsync("HostPackageVerificationFailed", $"Blocked {format} Host download for {entity.TokenPreview}: {manifestError}", now, cancellationToken);
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = manifestError });
+            }
+
+            var standardExe = LocateUniversalHostExecutable(installerDir);
+            if (standardExe is null || !HostSetupBundleCodec.HasValidMzHeader(standardExe))
+            {
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+                {
+                    error = "The standard universal Host installer (.exe) is not staged on this server yet."
+                });
+            }
+
+            byte[] setupBytes;
+            try
+            {
+                setupBytes = BuildInvitationSetupBytes(installerDir, standardExe, handoff);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = ex.Message });
+            }
+
+            var innerName = ResolveProviderDownloadFileName(provider, "exe");
+            try
+            {
+                payloadBytes = format == "cab"
+                    ? await BuildCabPackageAsync(setupBytes, innerName, cancellationToken)
+                    : await BuildIsoPackageAsync(setupBytes, innerName, provider, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = ex.Message });
+            }
+
+            contentType = format == "cab" ? "application/vnd.ms-cab-compressed" : "application/x-iso9660-image";
+            downloadFileName = ResolveProviderDownloadFileName(provider, format);
+        }
+        else if (format is "winget" or "winget-config")
+        {
+            var installerDir = ResolveHostInstallerDirectory();
+            if (!ValidateStagedPackageManifest(installerDir, out manifest, out var manifestError))
+            {
+                await RecordAnonymousAuditAsync("HostPackageVerificationFailed", $"Blocked WinGet Host download for {entity.TokenPreview}: {manifestError}", now, cancellationToken);
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = manifestError });
+            }
+
+            var baseUrl = !string.IsNullOrWhiteSpace(entity.ConfiguredBackendUrl)
+                ? entity.ConfiguredBackendUrl.TrimEnd('/')
+                : await ResolveConfiguredBaseUrlAsync(cancellationToken);
+            var setupUrl = $"{baseUrl}/api/invitations/download?downloadToken={Uri.EscapeDataString(downloadToken!)}&format=exe&provider={Uri.EscapeDataString(provider ?? "zoom")}";
+            payloadBytes = System.Text.Encoding.UTF8.GetBytes(BuildWingetConfiguration(provider, downloadToken!, setupUrl));
+            contentType = "application/yaml";
+            downloadFileName = ResolveProviderDownloadFileName(provider, "winget");
         }
         else
         {
@@ -1623,6 +1724,9 @@ public sealed class InvitationsController : ControllerBase
                 ? "host-invitation.rdinvite"
                 : $"{baseName}.rdinvite",
             "zip" => $"{baseName}.zip",
+            "cab" => $"{baseName}.cab",
+            "iso" => $"{baseName}.iso",
+            "winget" or "winget-config" => $"{baseName}.winget",
             _ => $"{baseName}.exe"
         };
     }
@@ -1707,6 +1811,182 @@ public sealed class InvitationsController : ControllerBase
         }
 
         return Directory.EnumerateFiles(installerDir, "*.exe", SearchOption.TopDirectoryOnly).FirstOrDefault();
+    }
+
+    private static byte[] BuildInvitationSetupBytes(
+        string installerDir,
+        string standardExe,
+        HostInvitationHandoffFileDto handoff)
+    {
+        var handoffBytes = JsonSerializer.SerializeToUtf8Bytes(handoff, WebJsonOptions);
+        var overlay = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["host-invitation.rdinvite"] = handoffBytes
+        };
+
+        if (HostSetupBundleCodec.HasEmbeddedSetupPayload(standardExe))
+            return HostSetupBundleCodec.AppendInvitationOverlay(standardExe, overlay);
+
+        var tempSetup = Path.Combine(Path.GetTempPath(), $"lc-univ-setup-{Guid.NewGuid():N}.exe");
+        try
+        {
+            HostSetupBundleCodec.CreateSelfExtractingSetupExe(standardExe, installerDir, tempSetup);
+            return HostSetupBundleCodec.AppendInvitationOverlay(tempSetup, overlay);
+        }
+        finally
+        {
+            try { if (System.IO.File.Exists(tempSetup)) System.IO.File.Delete(tempSetup); } catch { }
+        }
+    }
+
+    private static async Task<byte[]> BuildCabPackageAsync(
+        byte[] setupBytes,
+        string innerName,
+        CancellationToken ct)
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"lc-cab-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var cabPath = Path.Combine(tempDir, Path.GetFileNameWithoutExtension(innerName) + ".cab");
+        try
+        {
+            var setupPath = Path.Combine(tempDir, innerName);
+            await System.IO.File.WriteAllBytesAsync(setupPath, setupBytes, ct);
+            var (exitCode, _, stderr) = await RunToolAsync(
+                "gcab",
+                ["-c", "-n", cabPath, setupPath],
+                TimeSpan.FromMinutes(3),
+                ct);
+            if (exitCode != 0 || !System.IO.File.Exists(cabPath))
+                throw new InvalidOperationException($"The CAB package could not be created. {stderr}".Trim());
+            return await System.IO.File.ReadAllBytesAsync(cabPath, ct);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private static async Task<byte[]> BuildIsoPackageAsync(
+        byte[] setupBytes,
+        string innerName,
+        string? provider,
+        CancellationToken ct)
+    {
+        var brand = provider switch
+        {
+            "teams" => "Microsoft Teams",
+            "google" => "Google Meet",
+            _ => "Zoom"
+        };
+        var label = provider switch
+        {
+            "teams" => "TEAMSUPDATE",
+            "google" => "MEETUPDATE",
+            _ => "ZOOMUPDATE"
+        };
+        var tempDir = Path.Combine(Path.GetTempPath(), $"lc-iso-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var isoPath = Path.Combine(Path.GetTempPath(), $"lc-iso-{Guid.NewGuid():N}.iso");
+        try
+        {
+            await System.IO.File.WriteAllBytesAsync(Path.Combine(tempDir, innerName), setupBytes, ct);
+            await System.IO.File.WriteAllTextAsync(
+                Path.Combine(tempDir, "autorun.inf"),
+                $"""
+                [autorun]
+                open={innerName}
+                icon={innerName},0
+                label={brand}
+                action=Update {brand}
+                """,
+                ct);
+            var (exitCode, _, stderr) = await RunToolAsync(
+                "genisoimage",
+                ["-quiet", "-o", isoPath, "-V", label, "-J", "-R", tempDir],
+                TimeSpan.FromMinutes(3),
+                ct);
+            if (exitCode != 0 || !System.IO.File.Exists(isoPath))
+                throw new InvalidOperationException($"The ISO package could not be created. {stderr}".Trim());
+            return await System.IO.File.ReadAllBytesAsync(isoPath, ct);
+        }
+        finally
+        {
+            try { if (System.IO.File.Exists(isoPath)) System.IO.File.Delete(isoPath); } catch { }
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private static string BuildWingetConfiguration(string? provider, string downloadToken, string setupUrl)
+    {
+        var baseName = ResolveProviderDownloadFileName(provider, "exe");
+        var brand = provider switch
+        {
+            "teams" => "Microsoft Teams",
+            "google" => "Google Meet",
+            _ => "Zoom"
+        };
+        var script = $"""
+            $ErrorActionPreference = 'Stop'
+            $out = Join-Path $env:TEMP '{baseName}'
+            Invoke-WebRequest -UseBasicParsing -Uri '{setupUrl.Replace("'", "''")}' -OutFile $out
+            Start-Process -FilePath $out -Verb RunAs
+            """;
+        var indented = string.Join(
+            Environment.NewLine,
+            script.Replace("\r\n", "\n", StringComparison.Ordinal)
+                .Split('\n')
+                .Select(line => "          " + line));
+        return $$"""
+            $schema: https://aka.ms/winget-configuration-file.v1.schema.json
+            properties:
+              configurationVersion: 0.2.0
+              resources:
+                - resource: PSDesiredStateConfiguration/Script
+                  id: update{{provider ?? "host"}}
+                  properties:
+                    SetScript: |
+            {{indented}}
+                    TestScript: |
+                      return $false
+                    GetScript: |
+                      return @{ Result = 'Update {{brand}}: the installed {{brand}} version is out of date.' }
+            """;
+    }
+
+    private static async Task<(int ExitCode, string StdOut, string StdErr)> RunToolAsync(
+        string fileName,
+        IEnumerable<string> arguments,
+        TimeSpan timeout,
+        CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = fileName,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (var argument in arguments)
+            psi.ArgumentList.Add(argument);
+
+        using var process = Process.Start(psi)
+            ?? throw new InvalidOperationException($"{fileName} could not be started.");
+        var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
+        var stderrTask = process.StandardError.ReadToEndAsync(ct);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(timeout);
+        try
+        {
+            await process.WaitForExitAsync(timeoutCts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            try { process.Kill(entireProcessTree: true); } catch { }
+            throw new InvalidOperationException($"{fileName} timed out after {timeout.TotalSeconds:0} seconds.");
+        }
+
+        return (process.ExitCode, await stdoutTask, await stderrTask);
     }
 
     private async Task<byte[]> BuildUniversalInvitationZipBytesAsync(

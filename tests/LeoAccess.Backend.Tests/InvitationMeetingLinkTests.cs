@@ -71,6 +71,10 @@ public sealed class InvitationMeetingLinkTests
         var html = await landing.Content.ReadAsStringAsync();
         Assert.Contains(provider, html, StringComparison.OrdinalIgnoreCase);
         Assert.Contains(updateLabel, html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("out of date", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("data:image/", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Sign in", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("<a ", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("MEETING-HOST", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("invited you", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Computer:", html, StringComparison.OrdinalIgnoreCase);

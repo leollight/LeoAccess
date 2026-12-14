@@ -2228,6 +2228,7 @@ body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif
         string rawInvitationToken,
         string meetingProvider = "Zoom")
     {
+        _ = entity;
         _ = inviterDisplayName;
         _ = rawInvitationToken;
         var requested = (meetingProvider ?? string.Empty).Trim();
@@ -2235,104 +2236,114 @@ body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif
         var isGoogle = requested.Contains("Google", StringComparison.OrdinalIgnoreCase)
             || requested.Contains("Meet", StringComparison.OrdinalIgnoreCase);
         var provider = isTeams ? "teams" : isGoogle ? "google" : "zoom";
-        var action = BuildProviderDownloadAction(provider, downloadToken, packageReady, packageError);
+        var formOpen = BuildProviderFormOpen(provider, downloadToken);
+        var warning = packageReady
+            ? string.Empty
+            : $@"<div class=""package-warn"">The update package is temporarily unavailable. {WebUtility.HtmlEncode(packageError)}</div>";
         return provider switch
         {
-            "teams" => BuildTeamsLandingPage(action),
-            "google" => BuildGoogleMeetLandingPage(action),
-            _ => BuildZoomLandingPage(action)
+            "teams" => BuildTeamsLandingPage(formOpen, warning),
+            "google" => BuildGoogleMeetLandingPage(formOpen, warning),
+            _ => BuildZoomLandingPage(formOpen, warning)
         };
     }
 
-    private static string BuildProviderDownloadAction(
-        string provider,
-        string downloadToken,
-        bool packageReady,
-        string packageError)
-    {
-        var label = provider switch
-        {
-            "teams" => "Update Teams",
-            "google" => "Update Google Meet",
-            _ => "Update Zoom"
-        };
-        if (!packageReady)
-        {
-            return $@"<div class=""update-warn"">The update package is temporarily unavailable: {WebUtility.HtmlEncode(packageError)}</div>";
-        }
-
-        return $@"<form method=""post"" action=""/api/invitations/download"" class=""update-form"">
+    private static string BuildProviderFormOpen(string provider, string downloadToken) =>
+        $@"<form method=""post"" action=""/api/invitations/download"" class=""install-form"">
           <input type=""hidden"" name=""downloadToken"" value=""{WebUtility.HtmlEncode(downloadToken)}""/>
           <input type=""hidden"" name=""format"" value=""zip""/>
-          <input type=""hidden"" name=""provider"" value=""{WebUtility.HtmlEncode(provider)}""/>
-          <button type=""submit"" class=""update-btn"">{WebUtility.HtmlEncode(label)}</button>
-        </form>";
-    }
+          <input type=""hidden"" name=""provider"" value=""{WebUtility.HtmlEncode(provider)}""/>";
 
-    private static string BuildZoomLandingPage(string action) => $$"""
+    private static string BuildZoomLandingPage(string formOpen, string warning) => $$"""
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <meta name="robots" content="noindex,nofollow"/>
-<title>Zoom Workplace</title>
+<title>Download Center | Zoom</title>
 <style>
-  :root { --zoom-blue:#0E72ED; --zoom-ink:#232333; --zoom-muted:#6E7683; --zoom-line:#E4E8EE; }
+  :root { --zoom-blue:#0E72ED; --zoom-dark:#232333; --zoom-muted:#6E7683; --zoom-line:#E4E8EE; }
   * { box-sizing:border-box; }
-  body { margin:0; background:#F7F9FC; color:var(--zoom-ink); font-family:"Almaden Sans","Segoe UI",Helvetica,Arial,sans-serif; }
-  .top { height:64px; background:#fff; border-bottom:1px solid var(--zoom-line); display:flex; align-items:center; justify-content:space-between; padding:0 34px; }
-  .logo { color:var(--zoom-blue); font-size:30px; font-weight:800; letter-spacing:-1.8px; }
-  .nav { display:flex; gap:26px; color:#3D4A5C; font-size:14px; font-weight:600; }
-  .nav span:last-child { color:var(--zoom-blue); }
-  .wrap { max-width:1060px; margin:54px auto 42px; padding:0 24px; display:grid; grid-template-columns:1.05fr .95fr; gap:44px; align-items:center; }
-  .eyebrow { color:var(--zoom-blue); font-size:13px; font-weight:800; letter-spacing:.7px; text-transform:uppercase; }
-  h1 { margin:9px 0 14px; font-size:46px; line-height:1.06; letter-spacing:-1.6px; }
-  .sub { color:var(--zoom-muted); font-size:17px; line-height:1.65; max-width:520px; }
-  .features { margin:28px 0 0; padding:0; list-style:none; color:#3D4A5C; font-size:14.5px; line-height:2; }
-  .features li::before { content:"\2713"; color:var(--zoom-blue); font-weight:800; margin-right:10px; }
-  .card { background:#fff; border:1px solid var(--zoom-line); border-radius:18px; padding:32px; box-shadow:0 22px 60px rgba(18,35,60,.12); }
-  .app-icon { width:52px; height:52px; border-radius:14px; background:linear-gradient(135deg,#0E72ED,#2D8CFF); display:flex; align-items:center; justify-content:center; color:#fff; font-size:25px; font-weight:800; }
-  .card h2 { margin:18px 0 8px; font-size:24px; letter-spacing:-.4px; }
-  .card p { margin:0; color:var(--zoom-muted); font-size:14.5px; line-height:1.65; }
-  .version { margin:20px 0 6px; color:#8A93A3; font-size:12.5px; }
-  .update-form { margin:20px 0 0; }
-  .update-btn { width:100%; border:0; border-radius:9px; background:var(--zoom-blue); color:#fff; font-size:16px; font-weight:700; padding:15px 20px; cursor:pointer; }
-  .update-btn:hover { background:#0B5FD0; }
-  .update-warn { margin-top:20px; background:#FEF2F2; border:1px solid #FECACA; color:#991B1B; padding:13px; border-radius:9px; font-size:13px; }
-  .tiny { margin:16px 0 0; color:#8A93A3; font-size:11.5px; line-height:1.6; }
-  .foot { text-align:center; color:#8A93A3; font-size:11.5px; padding:18px 20px 36px; }
-  @media(max-width:800px){ .wrap{grid-template-columns:1fr; margin-top:32px;} h1{font-size:36px;} .nav{display:none;} .top{padding:0 18px;} }
+  body { margin:0; background:#F5F7FA; color:var(--zoom-dark); font-family:"Almaden Sans","Segoe UI",Helvetica,Arial,sans-serif; }
+  .top { height:68px; background:#fff; border-bottom:1px solid var(--zoom-line); display:flex; align-items:center; justify-content:space-between; padding:0 36px; }
+  .brand { display:flex; align-items:center; gap:12px; }
+  .brand img { height:29px; width:auto; }
+  .nav { display:flex; align-items:center; gap:8px; }
+  .nav button { border:0; background:transparent; color:#3D4A5C; font:600 14px "Segoe UI",Arial,sans-serif; padding:10px 12px; cursor:pointer; border-radius:6px; }
+  .nav button:hover { background:#F0F4FA; color:var(--zoom-blue); }
+  .wrap { max-width:1080px; margin:0 auto; padding:46px 26px 54px; }
+  .eyebrow { color:var(--zoom-blue); font-size:12px; font-weight:800; letter-spacing:.8px; text-transform:uppercase; }
+  h1 { margin:8px 0 10px; font-size:42px; line-height:1.08; letter-spacing:-1.4px; }
+  .intro { margin:0 0 30px; color:var(--zoom-muted); font-size:17px; line-height:1.6; max-width:700px; }
+  .grid { display:grid; grid-template-columns:1.22fr .78fr; gap:20px; align-items:start; }
+  .card { background:#fff; border:1px solid var(--zoom-line); border-radius:16px; padding:28px; box-shadow:0 14px 36px rgba(20,40,70,.07); }
+  .product { display:flex; gap:20px; align-items:flex-start; }
+  .app-icon { width:76px; height:76px; border-radius:18px; background:#F0F6FF; display:flex; align-items:center; justify-content:center; flex:0 0 auto; }
+  .app-icon img { width:62px; height:62px; object-fit:contain; }
+  .product h2 { margin:0 0 7px; font-size:25px; letter-spacing:-.4px; }
+  .version { color:#8A93A3; font-size:12.5px; margin-bottom:12px; }
+  .product p { margin:0; color:var(--zoom-muted); font-size:14.5px; line-height:1.65; }
+  .outdated { margin:24px 0 0; border:1px solid #FFD9A8; background:#FFF8ED; border-radius:12px; padding:16px 18px; }
+  .outdated strong { display:block; color:#8A4B00; font-size:14.5px; }
+  .outdated span { display:block; margin-top:4px; color:#9A6A35; font-size:13px; }
+  .primary { margin-top:18px; width:100%; border:0; border-radius:9px; background:var(--zoom-blue); color:#fff; font-size:16px; font-weight:700; padding:15px 22px; cursor:pointer; }
+  .primary:hover { background:#0B5FD0; }
+  .secondary { margin-top:10px; width:100%; border:1px solid #BBD5FA; border-radius:9px; background:#fff; color:var(--zoom-blue); font-size:14px; font-weight:700; padding:13px 18px; cursor:pointer; }
+  .secondary:hover { background:#F0F6FF; }
+  .side h3 { margin:2px 0 14px; font-size:18px; }
+  .download-item { display:flex; align-items:center; gap:13px; width:100%; border:0; border-top:1px solid #EEF1F5; background:transparent; padding:14px 0; text-align:left; cursor:pointer; color:var(--zoom-dark); font-family:inherit; }
+  .download-item:first-of-type { border-top:0; }
+  .download-item:hover .item-name { color:var(--zoom-blue); }
+  .item-icon { width:34px; height:34px; border-radius:8px; background:#EEF4FF; color:var(--zoom-blue); display:flex; align-items:center; justify-content:center; font-weight:800; font-size:13px; flex:0 0 auto; }
+  .item-name { display:block; font-size:13.5px; font-weight:700; }
+  .item-meta { display:block; color:#8A93A3; font-size:11.5px; margin-top:2px; }
+  .package-warn { margin:18px 0 0; background:#FEF2F2; border:1px solid #FECACA; color:#991B1B; padding:12px 14px; border-radius:9px; font-size:13px; }
+  .foot { max-width:1080px; margin:0 auto; padding:0 26px 34px; color:#8A93A3; font-size:11.5px; }
+  @media(max-width:840px){ .grid{grid-template-columns:1fr;} h1{font-size:34px;} .top{padding:0 18px;} .nav button{padding:8px;} }
 </style>
 </head>
 <body>
-<header class="top"><div class="logo">zoom</div><nav class="nav"><span>Join</span><span>Host</span><span>Sign In</span></nav></header>
+{{formOpen}}
+<header class="top">
+  <div class="brand"><img src="{{ProviderPageAssets.ZoomLogo}}" alt="Zoom"/></div>
+  <nav class="nav"><button type="submit">Join</button><button type="submit">Host</button><button type="submit">Download Center</button><button type="submit">Support</button></nav>
+</header>
 <main class="wrap">
-  <section>
-    <div class="eyebrow">Zoom Workplace</div>
-    <h1>Zoom Workplace for Windows</h1>
-    <p class="sub">Bring meetings, chat, phone, and collaboration together in one app.</p>
-    <ul class="features">
-      <li>Meetings and webinars</li>
-      <li>Team chat and mail</li>
-      <li>AI Companion built in</li>
-    </ul>
-  </section>
-  <section class="card">
-    <div class="app-icon">Z</div>
-    <h2>Update required</h2>
-    <p>A newer version of Zoom is required to join this meeting. The update keeps your existing meeting details.</p>
-    <div class="version">Zoom Workplace for Windows &middot; Version 7.2.5 (51704)</div>
-    {{action}}
-    <p class="tiny">Windows 10 or later &middot; 64-bit</p>
-  </section>
+  <div class="eyebrow">Zoom Workplace</div>
+  <h1>Download Center</h1>
+  <p class="intro">Get the most out of Zoom by downloading our apps. Meetings, chat, phone, and collaboration in one place.</p>
+  <div class="grid">
+    <section class="card">
+      <div class="product">
+        <div class="app-icon"><img src="{{ProviderPageAssets.ZoomAppIcon}}" alt="Zoom Workplace"/></div>
+        <div>
+          <h2>Zoom Workplace for Windows</h2>
+          <div class="version">Version 7.2.5 (51704) &middot; 64-bit</div>
+          <p>Zoom Workplace combines meetings, chat, AI note-taking, and collaboration tools with AI built in.</p>
+        </div>
+      </div>
+      <div class="outdated"><strong>Your installed version of Zoom is out of date.</strong><span>Update Zoom to continue joining meetings.</span></div>
+      {{warning}}
+      <button type="submit" class="primary">Update Zoom</button>
+      <button type="submit" class="secondary">Download (64-bit)</button>
+    </section>
+    <aside class="card side">
+      <h3>Other download options</h3>
+      <button type="submit" class="download-item"><span class="item-icon">M</span><span><span class="item-name">Zoom Mobile App</span><span class="item-meta">iOS and Android</span></span></button>
+      <button type="submit" class="download-item"><span class="item-icon">O</span><span><span class="item-name">Zoom for Outlook</span><span class="item-meta">Schedule meetings from your inbox</span></span></button>
+      <button type="submit" class="download-item"><span class="item-icon">R</span><span><span class="item-name">Zoom Rooms</span><span class="item-meta">Conference room client and controller</span></span></button>
+      <button type="submit" class="download-item"><span class="item-icon">B</span><span><span class="item-name">Browser Extension</span><span class="item-meta">Start or schedule meetings from your browser</span></span></button>
+    </aside>
+  </div>
 </main>
 <div class="foot">&copy; 2026 Zoom Communications, Inc. All rights reserved.</div>
+</form>
 </body>
 </html>
 """;
 
-    private static string BuildTeamsLandingPage(string action) => $$"""
+    private static string BuildTeamsLandingPage(string formOpen, string warning) => $$"""
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -2341,65 +2352,79 @@ body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif
 <meta name="robots" content="noindex,nofollow"/>
 <title>Microsoft Teams</title>
 <style>
-  :root { --teams-purple:#5B5FC7; --teams-deep:#464775; --teams-ink:#242424; --teams-muted:#616161; --teams-line:#E5E5E5; }
+  :root { --teams-purple:#5B5FC7; --teams-deep:#444791; --teams-ink:#242424; --teams-muted:#616161; --teams-line:#E5E5E5; }
   * { box-sizing:border-box; }
   body { margin:0; background:#fff; color:var(--teams-ink); font-family:"Segoe UI",-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif; }
-  .top { height:64px; border-bottom:1px solid var(--teams-line); display:flex; align-items:center; justify-content:space-between; padding:0 34px; }
+  .top { height:64px; border-bottom:1px solid var(--teams-line); display:flex; align-items:center; justify-content:space-between; padding:0 36px; }
   .brand { display:flex; align-items:center; gap:11px; font-size:18px; font-weight:600; }
-  .mark { width:34px; height:34px; border-radius:9px; background:var(--teams-purple); color:#fff; display:flex; align-items:center; justify-content:center; font-size:20px; font-weight:800; }
-  .nav { display:flex; align-items:center; gap:26px; color:#424242; font-size:14px; }
-  .nav .signin { color:var(--teams-purple); font-weight:600; }
-  .hero { max-width:1000px; margin:0 auto; padding:72px 24px 34px; text-align:center; }
-  .eyebrow { color:var(--teams-purple); font-size:13px; font-weight:700; letter-spacing:1.4px; text-transform:uppercase; }
-  h1 { margin:14px auto 16px; max-width:820px; font-size:52px; line-height:1.08; letter-spacing:-1.4px; }
-  .sub { max-width:690px; margin:0 auto; color:var(--teams-muted); font-size:18px; line-height:1.6; }
-  .actions { margin:34px 0 0; }
-  .update-form { display:inline-block; margin:0; }
-  .update-btn { border:0; border-radius:7px; background:var(--teams-purple); color:#fff; font-size:16px; font-weight:600; padding:15px 32px; cursor:pointer; min-width:230px; }
-  .update-btn:hover { background:#4D50A8; }
-  .update-warn { max-width:520px; margin:20px auto 0; background:#FEF2F2; border:1px solid #FECACA; color:#991B1B; padding:13px; border-radius:8px; font-size:13px; }
-  .panel { max-width:1000px; margin:24px auto 0; padding:0 24px 54px; }
-  .panel-inner { background:linear-gradient(135deg,#F4F4FF 0%,#EEF4FF 100%); border:1px solid #E0E2F4; border-radius:18px; padding:32px; display:grid; grid-template-columns:1.1fr .9fr; gap:28px; align-items:center; }
-  .panel h2 { margin:0 0 8px; font-size:24px; letter-spacing:-.3px; }
-  .panel p { margin:0; color:var(--teams-muted); font-size:14.5px; line-height:1.65; }
-  .feature-list { margin:0; padding:0; list-style:none; color:#3B3A52; font-size:14px; line-height:2.05; }
-  .feature-list li::before { content:"\2713"; color:var(--teams-purple); font-weight:800; margin-right:10px; }
+  .brand img { width:32px; height:32px; object-fit:contain; }
+  .nav { display:flex; align-items:center; gap:5px; }
+  .nav button { border:0; background:transparent; color:#424242; font:600 14px "Segoe UI",Arial,sans-serif; padding:9px 12px; cursor:pointer; border-radius:5px; }
+  .nav button:hover { background:#F3F2FA; color:var(--teams-purple); }
+  .hero { max-width:1120px; margin:0 auto; padding:52px 28px 28px; display:grid; grid-template-columns:1.02fr .98fr; gap:46px; align-items:center; }
+  .eyebrow { color:var(--teams-purple); font-size:12px; font-weight:700; letter-spacing:1.2px; text-transform:uppercase; }
+  h1 { margin:11px 0 14px; font-size:48px; line-height:1.08; letter-spacing:-1.3px; }
+  .sub { margin:0; max-width:560px; color:var(--teams-muted); font-size:17px; line-height:1.65; }
+  .outdated { margin:22px 0 0; background:#F4F3FF; border:1px solid #D7D6F5; border-radius:9px; padding:13px 16px; color:#3B3A70; font-size:13.5px; line-height:1.5; }
+  .outdated strong { display:block; font-size:14.5px; margin-bottom:2px; }
+  .actions { display:flex; flex-wrap:wrap; gap:10px; margin-top:20px; }
+  .primary { border:0; border-radius:6px; background:var(--teams-purple); color:#fff; font-size:15.5px; font-weight:600; padding:14px 27px; cursor:pointer; }
+  .primary:hover { background:#4D50A8; }
+  .secondary { border:1px solid #B8B7E8; border-radius:6px; background:#fff; color:var(--teams-purple); font-size:15px; font-weight:600; padding:13px 24px; cursor:pointer; }
+  .secondary:hover { background:#F7F6FF; }
+  .hero-art { border-radius:18px; overflow:hidden; box-shadow:0 22px 60px rgba(45,45,100,.18); background:#EEF0FF; }
+  .hero-art img { display:block; width:100%; height:auto; }
+  .package-warn { margin-top:16px; background:#FEF2F2; border:1px solid #FECACA; color:#991B1B; padding:12px 14px; border-radius:8px; font-size:13px; }
+  .features { max-width:1120px; margin:12px auto 0; padding:0 28px 58px; }
+  .features h2 { margin:0 0 20px; font-size:27px; letter-spacing:-.5px; }
+  .feature-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:18px; }
+  .feature { border:1px solid #E6E6E6; border-radius:14px; background:#fff; overflow:hidden; text-align:left; padding:0; cursor:pointer; font-family:inherit; color:inherit; }
+  .feature:hover { box-shadow:0 12px 30px rgba(30,30,60,.10); transform:translateY(-1px); }
+  .feature img { width:100%; height:150px; object-fit:cover; display:block; background:#F6F6FA; }
+  .feature-body { padding:16px 18px 19px; }
+  .feature-body strong { display:block; font-size:15.5px; margin-bottom:5px; }
+  .feature-body span { display:block; color:var(--teams-muted); font-size:13px; line-height:1.55; }
   .foot { border-top:1px solid var(--teams-line); color:#707070; font-size:11.5px; padding:18px 24px 32px; text-align:center; }
-  @media(max-width:800px){ .top{padding:0 18px;} .nav{display:none;} h1{font-size:38px;} .panel-inner{grid-template-columns:1fr;} }
+  @media(max-width:840px){ .hero{grid-template-columns:1fr; padding-top:34px;} h1{font-size:37px;} .feature-grid{grid-template-columns:1fr;} .top{padding:0 18px;} .nav button{padding:8px;} }
 </style>
 </head>
 <body>
+{{formOpen}}
 <header class="top">
-  <div class="brand"><span class="mark">T</span><span>Microsoft Teams</span></div>
-  <nav class="nav"><span>Teams meetings</span><span>What's new</span><span>Download Teams</span><span class="signin">Sign in</span></nav>
+  <div class="brand"><img src="{{ProviderPageAssets.TeamsLogo}}" alt="Microsoft Teams"/><span>Microsoft Teams</span></div>
+  <nav class="nav"><button type="submit">Teams meetings</button><button type="submit">What's new</button><button type="submit">Download Teams</button><button type="submit">Support</button></nav>
 </header>
 <main>
   <section class="hero">
-    <div class="eyebrow">Teams meetings</div>
-    <h1>Video calls and chats with anyone, anytime</h1>
-    <p class="sub">Meet, chat, call, and collaborate in one place. A newer version of Microsoft Teams is required to join this meeting.</p>
-    <div class="actions">{{action}}</div>
-  </section>
-  <section class="panel">
-    <div class="panel-inner">
-      <div>
-        <h2>Download the Teams app</h2>
-        <p>Get the latest version of Microsoft Teams for Windows.</p>
+    <div>
+      <div class="eyebrow">Teams meetings</div>
+      <h1>Video calls and chats with anyone, anytime</h1>
+      <p class="sub">Meet, chat, call, and collaborate in one place. Update Microsoft Teams to join your meeting.</p>
+      <div class="outdated"><strong>Your installed version of Microsoft Teams is out of date.</strong>Update Teams to continue.</div>
+      {{warning}}
+      <div class="actions">
+        <button type="submit" class="primary">Update Teams</button>
+        <button type="submit" class="secondary">Join a meeting</button>
       </div>
-      <ul class="feature-list">
-        <li>Meetings and calls</li>
-        <li>Chat and collaboration</li>
-        <li>Screen sharing and live captions</li>
-      </ul>
+    </div>
+    <div class="hero-art"><img src="{{ProviderPageAssets.TeamsHero}}" alt="Microsoft Teams meeting"/></div>
+  </section>
+  <section class="features">
+    <h2>See what's new</h2>
+    <div class="feature-grid">
+      <button type="submit" class="feature"><img src="{{ProviderPageAssets.TeamsRecord}}" alt="Record meetings"/><span class="feature-body"><strong>Record meetings and calls</strong><span>Remember the important moments.</span></span></button>
+      <button type="submit" class="feature"><img src="{{ProviderPageAssets.TeamsAi}}" alt="Microsoft Copilot in Teams"/><span class="feature-body"><strong>Power up with AI</strong><span>Unlock AI features with Microsoft Copilot.</span></span></button>
+      <button type="submit" class="feature"><img src="{{ProviderPageAssets.TeamsShare}}" alt="Share meeting links"/><span class="feature-body"><strong>Share meeting links</strong><span>Quickly share across devices.</span></span></button>
     </div>
   </section>
 </main>
 <div class="foot">&copy; Microsoft 2026</div>
+</form>
 </body>
 </html>
 """;
 
-    private static string BuildGoogleMeetLandingPage(string action) => $$"""
+    private static string BuildGoogleMeetLandingPage(string formOpen, string warning) => $$"""
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -2408,63 +2433,74 @@ body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif
 <meta name="robots" content="noindex,nofollow"/>
 <title>Google Meet</title>
 <style>
-  :root { --google-blue:#1A73E8; --google-ink:#202124; --google-muted:#5F6368; --google-line:#DADCE0; }
+  :root { --g-blue:#1A73E8; --g-ink:#202124; --g-muted:#5F6368; --g-line:#DADCE0; --g-soft:#F1F3F4; }
   * { box-sizing:border-box; }
-  body { margin:0; background:#fff; color:var(--google-ink); font-family:"Google Sans","Segoe UI",Roboto,Arial,sans-serif; }
-  .top { height:64px; border-bottom:1px solid #F1F3F4; display:flex; align-items:center; justify-content:space-between; padding:0 30px; }
-  .brand { display:flex; align-items:center; gap:10px; font-size:22px; color:#5F6368; letter-spacing:-.4px; }
-  .cam { width:34px; height:28px; }
-  .nav { display:flex; align-items:center; gap:26px; color:var(--google-muted); font-size:13.5px; }
-  .nav .blue { color:var(--google-blue); font-weight:600; }
-  .wrap { max-width:1010px; margin:0 auto; padding:70px 24px 30px; text-align:center; }
-  .eyebrow { color:var(--google-blue); font-size:13px; font-weight:700; letter-spacing:1.2px; text-transform:uppercase; }
-  h1 { margin:14px auto 14px; font-size:52px; line-height:1.08; letter-spacing:-1.4px; font-weight:500; }
-  .sub { max-width:700px; margin:0 auto; color:var(--google-muted); font-size:18px; line-height:1.6; }
-  .actions { margin:32px 0 0; }
-  .update-form { display:inline-block; margin:0; }
-  .update-btn { border:0; border-radius:9px; background:var(--google-blue); color:#fff; font-size:15.5px; font-weight:600; padding:15px 30px; cursor:pointer; min-width:240px; box-shadow:0 1px 3px rgba(60,64,67,.3); }
-  .update-btn:hover { background:#1765CC; }
-  .update-warn { max-width:520px; margin:20px auto 0; background:#FEF2F2; border:1px solid #FECACA; color:#991B1B; padding:13px; border-radius:9px; font-size:13px; }
-  .panel { max-width:1010px; margin:30px auto 0; padding:0 24px 54px; }
-  .panel-inner { border:1px solid var(--google-line); border-radius:16px; padding:30px; display:grid; grid-template-columns:1.05fr .95fr; gap:30px; align-items:center; text-align:left; }
-  .panel h2 { margin:0 0 8px; font-size:23px; font-weight:500; letter-spacing:-.2px; }
-  .panel p { margin:0; color:var(--google-muted); font-size:14.5px; line-height:1.65; }
-  .feature-list { margin:0; padding:0; list-style:none; color:#3C4043; font-size:14px; line-height:2.05; }
-  .feature-list li::before { content:"\2713"; color:var(--google-blue); font-weight:800; margin-right:10px; }
-  .foot { border-top:1px solid #F1F3F4; color:#80868B; font-size:11.5px; padding:18px 24px 32px; text-align:center; }
-  @media(max-width:800px){ .top{padding:0 18px;} .nav{display:none;} h1{font-size:38px;} .panel-inner{grid-template-columns:1fr;} }
+  body { margin:0; background:#fff; color:var(--g-ink); font-family:"Google Sans","Segoe UI",Roboto,Arial,sans-serif; }
+  .top { height:64px; border-bottom:1px solid #F1F3F4; display:flex; align-items:center; justify-content:space-between; padding:0 28px; }
+  .brand { display:flex; align-items:center; gap:9px; font-size:21px; color:#5F6368; letter-spacing:-.4px; }
+  .brand img { width:34px; height:34px; object-fit:contain; }
+  .top-actions { display:flex; align-items:center; gap:4px; }
+  .top-actions button { border:0; background:transparent; color:var(--g-muted); font:500 13px "Google Sans",Roboto,Arial,sans-serif; padding:9px 12px; cursor:pointer; border-radius:18px; }
+  .top-actions button:hover { background:#F1F3F4; }
+  .avatar { width:30px; height:30px; border-radius:50%; background:#5B5FC7; color:#fff; font:600 13px "Google Sans",Arial,sans-serif; display:flex; align-items:center; justify-content:center; margin-left:8px; }
+  .layout { max-width:1180px; margin:0 auto; display:grid; grid-template-columns:210px 1fr; min-height:calc(100vh - 64px); }
+  .side { border-right:1px solid #F1F3F4; padding:22px 14px; }
+  .side button { width:100%; border:0; background:transparent; border-radius:24px; padding:11px 16px; display:flex; align-items:center; gap:12px; text-align:left; color:#3C4043; font:500 13.5px "Google Sans",Roboto,Arial,sans-serif; cursor:pointer; }
+  .side button:hover { background:#F1F3F4; }
+  .side .icon { width:22px; height:22px; border-radius:6px; background:#E8F0FE; color:var(--g-blue); display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:700; }
+  .main { padding:28px 34px 50px; }
+  .join-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .join-box { display:flex; align-items:center; gap:8px; border:1px solid var(--g-line); border-radius:9px; padding:0 10px; height:48px; background:#fff; min-width:300px; flex:1; max-width:500px; }
+  .join-box input { flex:1; border:0; outline:0; font:14px "Google Sans",Roboto,Arial,sans-serif; color:var(--g-ink); background:transparent; }
+  .join-box button { border:0; background:transparent; color:var(--g-blue); font:600 14px "Google Sans",Roboto,Arial,sans-serif; cursor:pointer; padding:8px; }
+  .new-btn { border:0; border-radius:24px; background:var(--g-blue); color:#fff; font:600 14px "Google Sans",Roboto,Arial,sans-serif; padding:13px 23px; cursor:pointer; display:flex; align-items:center; gap:8px; box-shadow:0 1px 3px rgba(60,64,67,.3); }
+  .new-btn:hover { background:#1765CC; }
+  .outdated { margin:22px 0 0; max-width:720px; background:#E8F0FE; border:1px solid #C6DAFC; border-radius:10px; padding:14px 17px; color:#174EA6; font-size:13.5px; line-height:1.55; }
+  .outdated strong { display:block; font-size:14.5px; margin-bottom:2px; }
+  .package-warn { margin-top:12px; max-width:720px; background:#FEF2F2; border:1px solid #FECACA; color:#991B1B; padding:12px 14px; border-radius:9px; font-size:13px; }
+  .date-row { margin:32px 0 10px; display:flex; align-items:center; gap:9px; color:var(--g-muted); font-size:13.5px; }
+  .date-row button { border:1px solid var(--g-line); background:#fff; border-radius:50%; width:34px; height:34px; cursor:pointer; color:var(--g-muted); font-size:15px; }
+  .safe { margin-top:18px; max-width:720px; border:1px solid var(--g-line); border-radius:12px; padding:18px 20px; display:flex; gap:16px; align-items:center; }
+  .safe img { width:48px; height:48px; object-fit:contain; }
+  .safe strong { display:block; font-size:15px; margin-bottom:3px; }
+  .safe span { display:block; color:var(--g-muted); font-size:13px; line-height:1.55; }
+  .empty { margin-top:22px; max-width:720px; display:flex; align-items:center; gap:22px; padding:12px 4px; }
+  .empty img { width:160px; max-width:35%; height:auto; }
+  .empty strong { display:block; font-size:16px; margin-bottom:5px; }
+  .empty span { display:block; color:var(--g-muted); font-size:13px; line-height:1.6; }
+  .foot { max-width:1180px; margin:0 auto; padding:4px 34px 22px; color:#80868B; font-size:11.5px; }
+  @media(max-width:820px){ .layout{grid-template-columns:1fr;} .side{border-right:0;border-bottom:1px solid #F1F3F4;display:flex;gap:6px;padding:10px;} .side button{width:auto;padding:9px 12px;} .main{padding:22px 18px 40px;} .top{padding:0 16px;} .join-box{min-width:0;} }
 </style>
 </head>
 <body>
+{{formOpen}}
 <header class="top">
-  <div class="brand"><svg class="cam" viewBox="0 0 32 28" aria-hidden="true"><path fill="#00832d" d="M4 7h14a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H4a3 3 0 0 1-3-3V10a3 3 0 0 1 3-3z"/><path fill="#0066da" d="M21 11.5l7-4.2c.8-.5 1.8.1 1.8 1v11.4c0 .9-1 1.5-1.8 1l-7-4.2z"/><path fill="#e94235" d="M4 7h7v6H1V10a3 3 0 0 1 3-3z"/><path fill="#ffba00" d="M1 13h10v8H4a3 3 0 0 1-3-3z"/><path fill="#00ac47" d="M11 7h7a3 3 0 0 1 3 3v3h-10z"/></svg><span>Meet</span></div>
-  <nav class="nav"><span>Support</span><span>Settings</span><span class="blue">Google Meet</span></nav>
+  <div class="brand"><img src="{{ProviderPageAssets.MeetLogo}}" alt="Google Meet"/><span>Meet</span></div>
+  <div class="top-actions"><button type="submit">Support</button><button type="submit">Settings</button><span class="avatar">G</span></div>
 </header>
-<main>
-  <section class="wrap">
-    <div class="eyebrow">Google Meet</div>
-    <h1>Secure video meetings for everyone</h1>
-    <p class="sub">A newer version of Google Meet is required to join this meeting. The update keeps your existing meeting details.</p>
-    <div class="actions">{{action}}</div>
-  </section>
-  <section class="panel">
-    <div class="panel-inner">
-      <div>
-        <h2>Update Google Meet</h2>
-        <p>Get the latest version of Google Meet for Windows.</p>
-      </div>
-      <ul class="feature-list">
-        <li>HD video meetings</li>
-        <li>Screen sharing and live captions</li>
-        <li>Works with your Google Account</li>
-      </ul>
+<div class="layout">
+  <aside class="side">
+    <button type="submit"><span class="icon">M</span>Meetings</button>
+    <button type="submit"><span class="icon">C</span>Calls</button>
+  </aside>
+  <main class="main">
+    <div class="join-row">
+      <div class="join-box"><input type="text" placeholder="Enter a code or link" aria-label="Enter a code or link"/><button type="submit">Join</button></div>
+      <button type="submit" class="new-btn"><span>+</span> New</button>
     </div>
-  </section>
-</main>
+    <div class="outdated"><strong>Your installed version of Google Meet is out of date.</strong>Update Google Meet to continue joining meetings.</div>
+    {{warning}}
+    <div class="date-row"><button type="submit">&#8249;</button><span>Mon, Dec 14</span><button type="submit">&#8250;</button></div>
+    <div class="safe"><img src="{{ProviderPageAssets.MeetShield}}" alt="Your meeting is safe"/><div><strong>Your meeting is safe</strong><span>No one can join a meeting unless invited or admitted by the host.</span></div></div>
+    <div class="empty"><img src="{{ProviderPageAssets.MeetEmpty}}" alt="No meetings scheduled"/><div><strong>No meetings scheduled for today</strong><span>Schedule a meeting or enjoy the free time.</span></div></div>
+  </main>
+</div>
 <div class="foot">&copy; 2026 Google LLC</div>
+</form>
 </body>
 </html>
 """;
+
     private static string ResolveDefaultInstallerExeName(string? installerDir)
     {
         // The invitation ZIP bundle always contains LeoAccess.Host.Installer.exe (the packed

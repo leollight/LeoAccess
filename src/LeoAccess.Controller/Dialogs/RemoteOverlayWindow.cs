@@ -15,7 +15,8 @@ namespace LeoAccess.Controller.Dialogs;
 /// <summary>
 /// Live detached viewing surface used for full-screen expansion and the always-visible
 /// floating viewer when the main LEO ACCESS window is minimised. It shares the same
-/// WriteableBitmap as the in-app renderer, so streaming never pauses.
+/// WriteableBitmap as the in-app renderer, so streaming never pauses. Remote input starts
+/// automatically as soon as the pointer enters the rendered video and releases on leave.
 /// </summary>
 public sealed class RemoteOverlayWindow : Window
 {
@@ -24,61 +25,35 @@ public sealed class RemoteOverlayWindow : Window
     private readonly Image _image;
     private readonly bool _fullScreen;
     private readonly Button _closeButton;
-    private readonly Button _inputButton;
     private readonly Button _modeButton;
     private readonly Button _disconnectButton;
-    private readonly Border _activePanel;
-    private readonly TextBlock _activeModeText;
-    private readonly TextBlock _pauseText;
-    private readonly Border _pausePanel;
 
     private int _videoWidth = 1920;
     private int _videoHeight = 1080;
-    private bool _inputActive;
     private bool _sessionAvailable;
-    private bool _inputPaused;
-    private string _pauseReason = string.Empty;
+    private bool _canControl;
+    private bool _pointerInsideVideo;
     private ControlMode _controlMode = ControlMode.Shared;
     private bool _privacyActive;
 
     public event Action<Point, Size>? PointerMoved;
+    public event Action<bool>? PointerInsideVideoChanged;
     public event Action<Point, Size, MouseButton, bool>? MouseButtonChanged;
     public event Action<int>? WheelChanged;
     public event Action<Key, bool>? KeyChanged;
-    public event Action? ToggleInputRequested;
     public event Action? ToggleModeRequested;
     public event Action? DisconnectRequested;
-    public event Action? InputPauseRequested;
+    public event Action? InputReleaseRequested;
 
-    public bool InputActive => _inputActive;
-
-    public void SetInputState(bool available, bool active, bool sessionActive = false)
+    public void SetSessionState(bool canControl, bool sessionActive)
     {
-        _inputActive = active;
-        _inputButton.IsEnabled = available;
-        _inputButton.Content = active ? "Stop Input" : "Start Input";
-        _inputButton.Background = new SolidColorBrush(active
-            ? Color.FromRgb(0xD9, 0x77, 0x06)
-            : Color.FromRgb(0x0E, 0x9F, 0x76));
-        _inputButton.Foreground = Brushes.White;
-        _inputButton.FontWeight = FontWeights.SemiBold;
+        _canControl = canControl;
         _sessionAvailable = sessionActive;
-        _image.Cursor = Cursors.Arrow;
-        _modeButton.IsEnabled = available;
-        _activePanel.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        _modeButton.IsEnabled = canControl;
         _disconnectButton.Visibility = sessionActive ? Visibility.Visible : Visibility.Collapsed;
-        UpdateControllerCursor(Mouse.GetPosition(_image));
-        UpdateActivePanelText();
-    }
-
-    public void SetInputPaused(bool paused, string reason)
-    {
-        _inputPaused = paused;
-        _pauseReason = reason ?? string.Empty;
-        _inputButton.ToolTip = paused
-            ? $"Input paused — {_pauseReason}. Click Start Input to resume."
-            : "Activate or release remote input.";
-        UpdateActivePanelText();
+        if (!sessionActive)
+            SetPointerInsideVideo(false);
+        UpdateControllerCursor();
     }
 
     public void SetControlMode(ControlMode mode, bool privacyActive)
@@ -86,45 +61,29 @@ public sealed class RemoteOverlayWindow : Window
         _controlMode = mode;
         _privacyActive = privacyActive;
         _modeButton.Content = mode == ControlMode.Exclusive ? "Exclusive" : "Shared";
-        UpdateActivePanelText();
+        _modeButton.ToolTip = privacyActive && mode == ControlMode.Exclusive
+            ? "Exclusive Control with Host Privacy Screen"
+            : "Switch between Shared and Exclusive Control";
     }
 
     public void FocusContent() => _image.Focus();
 
-    private void UpdateControllerCursor(Point position)
+    private void UpdateControllerCursor()
     {
-        var map = new MonitorInfo(0, "REMOTE", 0, 0, Math.Max(1, _videoWidth), Math.Max(1, _videoHeight), true, 0);
-        var mapped = DesktopCoordinateMapper.MapViewportPoint(
-            position.X,
-            position.Y,
-            Math.Max(1, _image.ActualWidth),
-            Math.Max(1, _image.ActualHeight),
-            _videoWidth,
-            _videoHeight,
-            map);
-        UpdateControllerCursor(position, mapped.IsInsideVideoArea);
-    }
-
-    private void UpdateControllerCursor(Point position, bool inside)
-    {
-        // The Host cursor is captured inside the WebRTC frame. Hide only the local system
-        // pointer while it is over the rendered video; restore it over the letterbox and chrome.
-        _ = position;
-        _image.Cursor = _sessionAvailable && inside ? Cursors.None : Cursors.Arrow;
-    }
-
-    private void HideControllerCursor() => _image.Cursor = Cursors.Arrow;
-
-    private void UpdateActivePanelText()
-    {
-        if (_activeModeText is null)
+        if (_image is null)
             return;
 
-        var mode = _controlMode == ControlMode.Exclusive ? "EXCLUSIVE CONTROL" : "SHARED CONTROL";
-        var privacy = _privacyActive ? " · PRIVACY" : string.Empty;
-        _activeModeText.Text = $"INPUT ACTIVE · {mode}{privacy}";
-        _pauseText.Text = _inputPaused ? $"Paused: {_pauseReason}" : string.Empty;
-        _pausePanel.Visibility = _inputPaused && !_inputActive ? Visibility.Visible : Visibility.Collapsed;
+        _image.Cursor = _sessionAvailable && _pointerInsideVideo ? Cursors.None : Cursors.Arrow;
+    }
+
+    private void SetPointerInsideVideo(bool inside)
+    {
+        if (_pointerInsideVideo == inside)
+            return;
+
+        _pointerInsideVideo = inside;
+        UpdateControllerCursor();
+        PointerInsideVideoChanged?.Invoke(inside);
     }
 
     public RemoteOverlayWindow(RemoteVideoRenderer renderer, Window owner, bool fullScreen)
@@ -133,7 +92,7 @@ public sealed class RemoteOverlayWindow : Window
         _owner = owner;
         _fullScreen = fullScreen;
 
-        Title = fullScreen ? "LEO ACCESS — Remote Desktop" : "LEO ACCESS — Remote Viewer";
+        Title = fullScreen ? "LEO ACCESS – Remote Desktop" : "LEO ACCESS – Remote Viewer";
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Brushes.Black;
         ShowInTaskbar = !fullScreen;
@@ -171,15 +130,6 @@ public sealed class RemoteOverlayWindow : Window
         };
         _closeButton.Click += (_, _) => Close();
 
-        _inputButton = new Button
-        {
-            Content = "Start Input",
-            Padding = new Thickness(12, 5, 12, 5),
-            Opacity = 0.9,
-            Margin = new Thickness(0, 0, 8, 0)
-        };
-        _inputButton.Click += (_, _) => ToggleInputRequested?.Invoke();
-
         _modeButton = new Button
         {
             Content = "Shared",
@@ -211,93 +161,45 @@ public sealed class RemoteOverlayWindow : Window
             Margin = new Thickness(12)
         };
         actions.Children.Add(_modeButton);
-        actions.Children.Add(_inputButton);
         actions.Children.Add(_disconnectButton);
         actions.Children.Add(_closeButton);
-
-        _activeModeText = new TextBlock
-        {
-            Foreground = new SolidColorBrush(Color.FromRgb(0xFE, 0xF2, 0xF2)),
-            FontWeight = FontWeights.SemiBold,
-            FontSize = 11,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        var stopButton = new Button
-        {
-            Content = "STOP INPUT",
-            Padding = new Thickness(9, 3, 9, 3),
-            Background = new SolidColorBrush(Color.FromRgb(0xD9, 0x77, 0x06)),
-            Foreground = Brushes.White,
-            FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(10, 0, 0, 0)
-        };
-        stopButton.Click += (_, _) => ToggleInputRequested?.Invoke();
-
-        var activeRow = new StackPanel { Orientation = Orientation.Horizontal };
-        activeRow.Children.Add(_activeModeText);
-        activeRow.Children.Add(stopButton);
-        _activePanel = new Border
-        {
-            Visibility = Visibility.Collapsed,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(12),
-            Padding = new Thickness(9, 5, 9, 5),
-            Background = new SolidColorBrush(Color.FromArgb(0xEE, 0x7F, 0x1D, 0x1D)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
-            Child = activeRow
-        };
-
-        _pauseText = new TextBlock
-        {
-            Foreground = new SolidColorBrush(Color.FromRgb(0xFE, 0xF2, 0xF2)),
-            FontSize = 11,
-            Visibility = Visibility.Collapsed,
-            Margin = new Thickness(0, 4, 0, 0)
-        };
-
-        var pausePanel = new Border
-        {
-            Visibility = Visibility.Collapsed,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(12),
-            Padding = new Thickness(9, 4, 9, 4),
-            Background = new SolidColorBrush(Color.FromArgb(0xCC, 0x4A, 0x35, 0x0B)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
-            Child = _pauseText
-        };
-        _pausePanel = pausePanel;
 
         var grid = new Grid();
         grid.Children.Add(_image);
         grid.Children.Add(actions);
-        grid.Children.Add(_activePanel);
-        grid.Children.Add(pausePanel);
         Content = grid;
 
-        _image.SizeChanged += (_, _) => UpdateControllerCursor(Mouse.GetPosition(_image));
+        _image.SizeChanged += (_, _) =>
+        {
+            UpdateControllerCursor();
+            PointerMoved?.Invoke(Mouse.GetPosition(_image), new Size(_image.ActualWidth, _image.ActualHeight));
+        };
 
         _image.Focusable = true;
         grid.MouseMove += (_, e) =>
         {
-            if (_closeButton.IsMouseOver || _inputButton.IsMouseOver || _modeButton.IsMouseOver || _disconnectButton.IsMouseOver)
+            if (_closeButton.IsMouseOver || _modeButton.IsMouseOver || _disconnectButton.IsMouseOver)
             {
+                SetPointerInsideVideo(false);
                 _image.Cursor = Cursors.Arrow;
                 return;
             }
+
             var position = e.GetPosition(_image);
-            UpdateControllerCursor(position);
-            PointerMoved?.Invoke(position, new Size(_image.ActualWidth, _image.ActualHeight));
+            var inside = IsInsideVideo(position);
+            SetPointerInsideVideo(inside);
+            UpdateControllerCursor();
+            if (inside)
+                PointerMoved?.Invoke(position, new Size(_image.ActualWidth, _image.ActualHeight));
         };
-        grid.MouseLeave += (_, _) => HideControllerCursor();
+        grid.MouseLeave += (_, _) =>
+        {
+            SetPointerInsideVideo(false);
+            UpdateControllerCursor();
+        };
         _image.MouseDown += (_, e) =>
         {
-            if (_closeButton.IsMouseOver || _inputButton.IsMouseOver || _modeButton.IsMouseOver || _disconnectButton.IsMouseOver)
+            if (_closeButton.IsMouseOver || _modeButton.IsMouseOver || _disconnectButton.IsMouseOver)
                 return;
             _image.Focus();
             _image.CaptureMouse();
@@ -311,7 +213,7 @@ public sealed class RemoteOverlayWindow : Window
         };
         _image.MouseWheel += (_, e) =>
         {
-            if (_closeButton.IsMouseOver || _inputButton.IsMouseOver || _modeButton.IsMouseOver || _disconnectButton.IsMouseOver)
+            if (_closeButton.IsMouseOver || _modeButton.IsMouseOver || _disconnectButton.IsMouseOver)
                 return;
             WheelChanged?.Invoke(e.Delta);
         };
@@ -323,36 +225,41 @@ public sealed class RemoteOverlayWindow : Window
                 return;
             }
 
-            if (e.Key == Key.Pause
-                && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)
-                && Keyboard.Modifiers.HasFlag(ModifierKeys.Alt))
-            {
-                e.Handled = true;
-                ToggleInputRequested?.Invoke();
-                return;
-            }
-
             KeyChanged?.Invoke(e.Key == Key.System ? e.SystemKey : e.Key, true);
         };
         PreviewKeyUp += (_, e) => KeyChanged?.Invoke(e.Key == Key.System ? e.SystemKey : e.Key, false);
         StateChanged += (_, _) =>
         {
-            if (WindowState == WindowState.Minimized && _inputActive)
-                InputPauseRequested?.Invoke();
+            if (WindowState == WindowState.Minimized)
+                InputReleaseRequested?.Invoke();
         };
         Deactivated += (_, _) =>
         {
-            if (_inputActive && IsVisible)
-                InputPauseRequested?.Invoke();
+            if (IsVisible)
+                InputReleaseRequested?.Invoke();
         };
         Closed += (_, _) =>
         {
             renderer.BitmapChanged -= OnBitmapChanged;
-            HideControllerCursor();
-            InputPauseRequested?.Invoke();
+            SetPointerInsideVideo(false);
+            InputReleaseRequested?.Invoke();
         };
 
         CaptureExclusion.Exclude(this);
+    }
+
+    private bool IsInsideVideo(Point position)
+    {
+        var map = new MonitorInfo(0, "REMOTE", 0, 0, Math.Max(1, _videoWidth), Math.Max(1, _videoHeight), true, 0);
+        var mapped = DesktopCoordinateMapper.MapViewportPoint(
+            position.X,
+            position.Y,
+            Math.Max(1, _image.ActualWidth),
+            Math.Max(1, _image.ActualHeight),
+            _videoWidth,
+            _videoHeight,
+            map);
+        return mapped.IsInsideVideoArea;
     }
 
     private void OnBitmapChanged(BitmapSource? bitmap)
@@ -371,7 +278,6 @@ public sealed class RemoteOverlayWindow : Window
             _videoWidth = bitmap.PixelWidth;
             _videoHeight = bitmap.PixelHeight;
         }
-        UpdateControllerCursor(Mouse.GetPosition(_image));
+        UpdateControllerCursor();
     }
 }
-

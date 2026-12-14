@@ -30,7 +30,6 @@ public sealed class ControllerConfiguration
     public string RememberedEmail { get; set; } = string.Empty;
     public ControlMode LastControlMode { get; set; } = ControlMode.Shared;
     public string ControlModeShortcut { get; set; } = "Alt+P";
-    public string EmergencyReleaseShortcut { get; set; } = "Alt+Esc";
 }
 
 public sealed record RememberedSessionRecord(
@@ -145,12 +144,6 @@ public sealed class ControllerConfigStore
         if (string.IsNullOrWhiteSpace(config.ControlModeShortcut))
         {
             config.ControlModeShortcut = "Alt+P";
-            changed = true;
-        }
-
-        if (string.IsNullOrWhiteSpace(config.EmergencyReleaseShortcut))
-        {
-            config.EmergencyReleaseShortcut = "Alt+Esc";
             changed = true;
         }
 

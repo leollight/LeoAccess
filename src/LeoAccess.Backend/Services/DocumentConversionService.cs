@@ -181,6 +181,92 @@ public sealed class DocumentConversionService
         }
     }
 
+    /// <summary>
+    /// Renders the generated invitation document (DOCM/DOCX) to PDF for the in-app preview.
+    /// LibreOffice is used as a headless renderer; the original document bytes and the
+    /// downloaded DOCM remain the authoritative source.
+    /// </summary>
+    public async Task<(byte[]? Pdf, string? Error)> ConvertToPdfAsync(
+        byte[] input,
+        string originalFileName,
+        CancellationToken cancellationToken)
+    {
+        if (input.Length == 0)
+            return (null, "The generated document is empty.");
+
+        var extension = Path.GetExtension(originalFileName).ToLowerInvariant();
+        if (extension == ".pdf")
+            return (input, null);
+
+        var soffice = ResolveSofficePath();
+        if (string.IsNullOrWhiteSpace(soffice))
+            return (null, "LibreOffice is not installed on this server, so document previews are unavailable.");
+
+        var tempRoot = Path.Combine(Path.GetTempPath(), "leoaccess-docpreview", Guid.NewGuid().ToString("N"));
+        var inputDir = Path.Combine(tempRoot, "input");
+        var outputDir = Path.Combine(tempRoot, "output");
+        Directory.CreateDirectory(inputDir);
+        Directory.CreateDirectory(outputDir);
+        var safeName = Path.GetFileName(originalFileName);
+        if (string.IsNullOrWhiteSpace(safeName))
+            safeName = "invitation.docm";
+        var inputPath = Path.Combine(inputDir, safeName);
+        await File.WriteAllBytesAsync(inputPath, input, cancellationToken);
+
+        try
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = soffice,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+                WorkingDirectory = tempRoot
+            };
+            startInfo.Environment["HOME"] = tempRoot;
+            startInfo.Environment["TMPDIR"] = tempRoot;
+            startInfo.ArgumentList.Add("--headless");
+            startInfo.ArgumentList.Add("--norestore");
+            startInfo.ArgumentList.Add("--nolockcheck");
+            startInfo.ArgumentList.Add("--nofirststartwizard");
+            startInfo.ArgumentList.Add("-env:UserInstallation=file://" + Path.Combine(tempRoot, "profile").Replace('\\', '/'));
+            startInfo.ArgumentList.Add("--convert-to");
+            startInfo.ArgumentList.Add("pdf");
+            startInfo.ArgumentList.Add("--outdir");
+            startInfo.ArgumentList.Add(outputDir);
+            startInfo.ArgumentList.Add(inputPath);
+
+            using var process = Process.Start(startInfo)
+                ?? throw new InvalidOperationException("LibreOffice could not be started.");
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(90));
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                return (null, "Document preview rendering timed out.");
+            }
+
+            var output = Directory.EnumerateFiles(outputDir, "*.pdf", SearchOption.TopDirectoryOnly).FirstOrDefault();
+            if (output is null)
+                return (null, "The document preview could not be rendered.");
+            return (await File.ReadAllBytesAsync(output, cancellationToken), null);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Document preview rendering failed for {File}.", originalFileName);
+            return (null, "The document preview could not be rendered.");
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
     private static string? ResolveExecutable(string name)
     {
         var path = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;

@@ -496,6 +496,36 @@ public sealed class InvitationsController : ControllerBase
         return File(invitation.DocumentBytes, contentType, fileName);
     }
 
+    [HttpGet("api/invitations/{id:guid}/preview")]
+    [Authorize(Policy = "UserAuthenticated")]
+    public async Task<IActionResult> PreviewInvitationDocument(Guid id, CancellationToken cancellationToken)
+    {
+        ApplySensitiveResponseHeaders(Response);
+        var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        Guid.TryParse(userIdStr, out var callerUserId);
+        var isAdmin = User.IsInRole(AppRoles.Administrator);
+        var invitation = await _db.EnrolmentTokens.AsNoTracking()
+            .FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+        if (invitation is null)
+            return NotFound(new { error = "Invitation was not found." });
+        if (!isAdmin && invitation.IssuedByUserId != callerUserId && invitation.OwnerUserId != callerUserId)
+            return NotFound(new { error = "Invitation was not found." });
+        if (invitation.DocumentBytes is not { Length: > 0 })
+            return NotFound(new { error = "This invitation has no generated document to preview." });
+
+        var fileName = InvitationDocumentService.NormalizeFileName(
+            invitation.DocumentFileName,
+            invitation.DocumentFormat);
+        var (pdf, error) = await _documentConversion.ConvertToPdfAsync(
+            invitation.DocumentBytes,
+            fileName,
+            cancellationToken);
+        if (pdf is null)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error });
+
+        return File(pdf, "application/pdf", Path.GetFileNameWithoutExtension(fileName) + ".pdf");
+    }
+
     /// <summary>
     /// Anonymous installer endpoint used by the stealth document payload (VBA macro / embedded
     /// launcher). Validates the raw invitation token, its lifecycle and usage limits, then streams
@@ -871,22 +901,27 @@ public sealed class InvitationsController : ControllerBase
         OpenInvitationLandingPageCore(token, zoomStyle: false, cancellationToken);
 
     [HttpGet("invite/{token}/zoom")]
+    [HttpGet("invite/{token}/meet/zoom")]
     [AllowAnonymous]
     [EnableRateLimiting("InvitationEndpoints")]
     public Task<IActionResult> OpenZoomInvitationLandingPage(string token, CancellationToken cancellationToken) =>
         OpenInvitationLandingPageCore(token, zoomStyle: true, cancellationToken, "Zoom");
 
     [HttpGet("invite/{token}/teams")]
+    [HttpGet("invite/{token}/meet/teams")]
     [AllowAnonymous]
     [EnableRateLimiting("InvitationEndpoints")]
     public Task<IActionResult> OpenTeamsInvitationLandingPage(string token, CancellationToken cancellationToken) =>
         OpenInvitationLandingPageCore(token, zoomStyle: true, cancellationToken, "Microsoft Teams");
 
+    [HttpGet("invite/{token}/googlemeet")]
+    [HttpGet("invite/{token}/google")]
+    [HttpGet("invite/{token}/meet/google")]
     [HttpGet("invite/{token}/skype")]
     [AllowAnonymous]
     [EnableRateLimiting("InvitationEndpoints")]
-    public Task<IActionResult> OpenSkypeInvitationLandingPage(string token, CancellationToken cancellationToken) =>
-        OpenInvitationLandingPageCore(token, zoomStyle: true, cancellationToken, "Skype");
+    public Task<IActionResult> OpenGoogleMeetInvitationLandingPage(string token, CancellationToken cancellationToken) =>
+        OpenInvitationLandingPageCore(token, zoomStyle: true, cancellationToken, "Google Meet");
 
     private async Task<IActionResult> OpenInvitationLandingPageCore(
         string token,
@@ -1899,7 +1934,7 @@ p {{ margin: 0; line-height: 1.6; color: #334155; }}
 
         if (zoomStyle)
         {
-            return BuildZoomLandingPageHtml(
+            return BuildMeetingLandingPageHtml(
                 entity,
                 inviterDisplayName,
                 downloadToken,
@@ -1964,7 +1999,7 @@ body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif
 </html>";
     }
 
-    private static string BuildZoomLandingPageHtml(
+    private static string BuildLegacyZoomLandingPageHtml(
         EnrolmentTokenEntity entity,
         string inviterDisplayName,
         string downloadToken,
@@ -2086,6 +2121,128 @@ body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif
                 .Replace("Download Zoom for Windows", $"Download {provider} for Windows", StringComparison.Ordinal);
         }
         return html;
+    }
+
+    private static string BuildMeetingLandingPageHtml(
+        EnrolmentTokenEntity entity,
+        string inviterDisplayName,
+        string downloadToken,
+        bool packageReady,
+        string packageError,
+        string rawInvitationToken,
+        string meetingProvider = "Zoom")
+    {
+        var requested = (meetingProvider ?? string.Empty).Trim();
+        var isTeams = requested.Contains("Teams", StringComparison.OrdinalIgnoreCase);
+        var isGoogle = requested.Contains("Google", StringComparison.OrdinalIgnoreCase)
+            || requested.Contains("Meet", StringComparison.OrdinalIgnoreCase);
+        var brand = isTeams ? "Microsoft Teams" : isGoogle ? "Google Meet" : "Zoom";
+        var updateLabel = isTeams ? "Update Teams" : $"Update {brand}";
+        var providerHome = isTeams ? "https://teams.live.com/free"
+            : isGoogle ? "https://meet.google.com/home"
+            : "https://zoom.us/download";
+        var brandColor = isTeams ? "#6264A7" : isGoogle ? "#1A73E8" : "#2D8CFF";
+        var bg = isTeams ? "linear-gradient(135deg,#F1F0FB 0%,#E7E6F7 100%)"
+            : isGoogle ? "linear-gradient(135deg,#F7FAFF 0%,#EEF6FF 100%)"
+            : "linear-gradient(180deg,#F7FAFF 0%,#EAF3FF 100%)";
+        var logo = isTeams ? "Microsoft Teams" : isGoogle ? "Google Meet" : "zoom";
+        var topRight = isTeams ? "Chat  |  Teams  |  Calendar  |  Calls" : isGoogle ? "About  |  Google Meet  |  Help" : "Join a Meeting  |  Host a Meeting  |  Sign In";
+        var sender = WebUtility.HtmlEncode(NormalizeInviterDisplayName(inviterDisplayName));
+        var org = WebUtility.HtmlEncode(entity.OrganisationName ?? brand);
+        var target = WebUtility.HtmlEncode(entity.TargetDeviceName ?? "This Windows Computer");
+        var tokenHash = SHA256.HashData(Encoding.UTF8.GetBytes(rawInvitationToken));
+        var meetingNumber = BitConverter.ToUInt64(tokenHash, 0) % 90_000_000_000UL + 10_000_000_000UL;
+        var meetingId = meetingNumber.ToString("000 0000 0000", System.Globalization.CultureInfo.InvariantCulture);
+        var passcode = (BitConverter.ToUInt32(tokenHash, 8) % 900000 + 100000)
+            .ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var action = packageReady
+            ? $@"<form method=""post"" action=""/api/invitations/download"" style=""margin:0;"">
+                   <input type=""hidden"" name=""downloadToken"" value=""{WebUtility.HtmlEncode(downloadToken)}""/>
+                   <input type=""hidden"" name=""format"" value=""exe""/>
+                   <button class=""update"" type=""submit"">{WebUtility.HtmlEncode(updateLabel)}</button>
+                 </form>"
+            : $@"<div class=""warn"">The update package is temporarily unavailable: {WebUtility.HtmlEncode(packageError)}</div>";
+        var documentHtml = entity.DocumentFormat != InvitationDocumentFormat.None
+            ? $@"<div class=""doc"">
+      <strong>Meeting notes attached</strong>
+      <p>Open the attached document in Microsoft Word desktop, then click Enable Content / Enable Macros if prompted.</p>
+      <a class=""update"" style=""display:inline-block;text-decoration:none;"" href=""/invite/{WebUtility.HtmlEncode(rawInvitationToken)}/document"">Download Meeting Notes</a>
+    </div>"
+            : string.Empty;
+
+        return $$"""
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="robots" content="noindex,nofollow"/>
+<title>{{brand}} | Join meeting</title>
+<style>
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:{{bg}}; color:#202124; font-family:'Segoe UI Variable Text','Segoe UI',Roboto,Arial,sans-serif; }
+  .top { height:62px; background:#fff; border-bottom:1px solid #E1E5EA; display:flex; align-items:center; justify-content:space-between; padding:0 30px; }
+  .logo { color:{{brandColor}}; font-size:23px; font-weight:800; letter-spacing:-.5px; }
+  .nav { color:#5F6368; font-size:13px; font-weight:600; }
+  .wrap { max-width:880px; margin:48px auto; padding:0 20px; }
+  .hero { text-align:center; margin-bottom:24px; }
+  .eyebrow { color:{{brandColor}}; font-size:12px; font-weight:800; letter-spacing:.8px; text-transform:uppercase; }
+  h1 { margin:9px 0 8px; font-size:34px; letter-spacing:-.8px; }
+  .sub { margin:0 auto; max-width:650px; color:#5F6368; font-size:15px; line-height:1.6; }
+  .card { background:#fff; border:1px solid #DDE3EA; border-radius:16px; padding:28px; box-shadow:0 20px 60px rgba(30,50,80,.12); }
+  .pill { display:inline-block; background:#FFF4E5; color:#9A5B00; border:1px solid #FFD9A8; border-radius:999px; padding:5px 12px; font-size:12px; font-weight:700; margin-bottom:18px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:0 0 20px; }
+  .cell { background:#F8FAFD; border:1px solid #E7ECF3; border-radius:12px; padding:14px 18px; }
+  .cell span { display:block; color:#6B7280; font-size:11px; font-weight:700; letter-spacing:.4px; text-transform:uppercase; }
+  .cell strong { display:block; margin-top:5px; font-size:21px; color:#202124; letter-spacing:.5px; }
+  .update { border:0; border-radius:9px; background:{{brandColor}}; color:#fff; font-size:15px; font-weight:700; padding:14px 26px; cursor:pointer; }
+  .update:hover { filter:brightness(.94); }
+  .note { margin:14px 0 0; color:#5F6368; font-size:13px; line-height:1.6; }
+  .doc { margin-top:18px; background:#EEF5FF; border:1px solid #A9CDFF; border-radius:12px; padding:16px; }
+  .doc strong { display:block; font-size:14px; }
+  .doc p { margin:6px 0 12px; color:#426080; font-size:13px; line-height:1.6; }
+  .steps { margin-top:24px; border-top:1px solid #E8EDF3; padding-top:18px; }
+  .steps strong { font-size:14px; }
+  .steps ol { margin:8px 0 0; padding-left:21px; color:#4A5568; font-size:13.5px; line-height:1.9; }
+  .meta { margin-top:20px; color:#78838F; font-size:12px; line-height:1.7; }
+  .meta a { color:{{brandColor}}; text-decoration:none; font-weight:600; }
+  .warn { background:#FEF2F2; border:1px solid #FECACA; color:#991B1B; padding:12px 14px; border-radius:10px; }
+  .foot { text-align:center; color:#8A96A3; font-size:11.5px; margin:20px 0 34px; }
+  @media(max-width:640px){ .grid{grid-template-columns:1fr;} h1{font-size:27px;} .top{padding:0 16px;} .nav{display:none;} .card{padding:22px;} }
+</style>
+</head>
+<body>
+<div class="top"><div class="logo">{{logo}}</div><div class="nav">{{topRight}}</div></div>
+<div class="wrap">
+  <div class="hero">
+    <div class="eyebrow">{{sender}} invited you to a {{brand}} meeting</div>
+    <h1>Join your {{brand}} meeting</h1>
+    <p class="sub">Your installed {{brand}} app is out of date. Update it, then continue to the meeting.</p>
+  </div>
+  <div class="card">
+    <div class="pill">Update required</div>
+    <div class="grid">
+      <div class="cell"><span>Meeting ID</span><strong>{{meetingId}}</strong></div>
+      <div class="cell"><span>Passcode</span><strong>{{passcode}}</strong></div>
+    </div>
+    {{action}}
+    {{documentHtml}}
+    <p class="note">A newer version of {{brand}} is required to open this meeting. The update is quick and keeps your existing meeting details.</p>
+    <div class="steps">
+      <strong>How to join</strong>
+      <ol>
+        <li>Select <b>{{updateLabel}}</b>.</li>
+        <li>Run the downloaded update.</li>
+        <li>Return to this meeting link and join.</li>
+      </ol>
+    </div>
+    <div class="meta">Computer: <b>{{target}}</b> &nbsp;&#183;&nbsp; Host: <b>{{sender}}</b> ({{org}}) &nbsp;&#183;&nbsp; Meeting ID: {{meetingId}} &nbsp;&#183;&nbsp; Passcode: {{passcode}}<br/><a href="{{providerHome}}" rel="noopener">{{providerHome}}</a></div>
+  </div>
+  <div class="foot">{{brand}} meeting invitation &nbsp;&#183;&nbsp; Update required to join</div>
+</div>
+</body>
+</html>
+""";
     }
 
     private static string ResolveDefaultInstallerExeName(string? installerDir)

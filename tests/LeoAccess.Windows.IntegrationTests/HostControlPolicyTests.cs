@@ -163,6 +163,28 @@ public sealed class HostControlPolicyTests
     }
 
     [Fact]
+    public void ShortcutRecorder_FormatsPhysicalCombinations_AndRejectsBareLetters()
+    {
+        Assert.True(LeoAccess.Controller.Services.RemoteShortcutMonitor.TryFormatShortcut(
+            0x50, alt: true, ctrl: false, shift: false, out var altP, out _));
+        Assert.Equal("Alt+P", altP);
+        Assert.True(LeoAccess.Controller.Services.RemoteShortcutMonitor.TryValidateShortcut(altP, out var normalized, out _));
+        Assert.Equal("Alt+P", normalized);
+
+        Assert.True(LeoAccess.Controller.Services.RemoteShortcutMonitor.TryFormatShortcut(
+            0x7B, alt: false, ctrl: true, shift: true, out var ctrlShiftF12, out _));
+        Assert.Equal("Ctrl+Shift+F12", ctrlShiftF12);
+
+        Assert.False(LeoAccess.Controller.Services.RemoteShortcutMonitor.TryFormatShortcut(
+            0x50, alt: false, ctrl: false, shift: false, out _, out var bareError));
+        Assert.Contains("Hold Ctrl", bareError);
+
+        Assert.False(LeoAccess.Controller.Services.RemoteShortcutMonitor.TryValidateShortcut(
+            "Alt+NotAKey", out _, out var invalidError));
+        Assert.False(string.IsNullOrWhiteSpace(invalidError));
+    }
+
+    [Fact]
     public void ControllerConfig_PersistsDeliberateExclusiveMode()
     {
         var temp = Path.Combine(Path.GetTempPath(), $"leoaccess-mode-{Guid.NewGuid():N}.json");
@@ -173,12 +195,14 @@ public sealed class HostControlPolicyTests
             Assert.Equal(LeoAccess.Contracts.Input.ControlMode.Shared, config.LastControlMode);
 
             config.LastControlMode = LeoAccess.Contracts.Input.ControlMode.Exclusive;
+            config.ControlModeShortcut = "Ctrl+Shift+F12";
             store.Save(config);
 
             var reloaded = store.Load();
             Assert.Equal(LeoAccess.Contracts.Input.ControlMode.Exclusive, reloaded.LastControlMode);
-            Assert.Equal("Alt+P", reloaded.ControlModeShortcut);
-            Assert.Equal("Alt+Esc", reloaded.EmergencyReleaseShortcut);
+            Assert.Equal("Ctrl+Shift+F12", reloaded.ControlModeShortcut);
+            Assert.Null(typeof(LeoAccess.Controller.Services.ControllerConfiguration)
+                .GetProperty("EmergencyReleaseShortcut"));
         }
         finally
         {

@@ -129,6 +129,84 @@ public sealed class RemoteCursorRenderingTests
         });
     }
 
+    [Fact]
+    public async Task AutomaticInput_HasNoStartStopUi_AndTracksPointerEnterLeave()
+    {
+        await RunOnStaAsync(() =>
+        {
+            var temp = Path.Combine(Path.GetTempPath(), $"leoaccess-autoinput-{Guid.NewGuid():N}.json");
+            var store = new ControllerConfigStore(temp);
+            var client = new SessionClient(store);
+            var window = new MainWindow(client, store, new NoopClipboard(), new AlwaysConfirm(), new StubStepUp())
+            {
+                Width = 1280,
+                Height = 860,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = 40,
+                Top = 40
+            };
+
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+                var video = (System.Windows.Controls.Image)GetField(window, "RemoteVideoImage")!;
+                video.IsHitTestVisible = false;
+
+                Assert.Null(window.FindName("ToggleControlButton"));
+                Assert.Null(window.FindName("RemoteInputActivePanel"));
+                Assert.Null(window.FindName("StopControlNowButton"));
+                Assert.Null(window.FindName("EmergencyReleaseShortcutBox"));
+
+                var shortcutBox = (System.Windows.Controls.TextBox)GetField(window, "ControlModeShortcutBox")!;
+                Assert.True(shortcutBox.IsReadOnly);
+
+                var sent = (System.Windows.Controls.DataGrid)GetField(window, "InvitationsList")!;
+                Assert.Equal(["Computer", "Name", "Type", "Status"], sent.Columns.Select(c => c.Header?.ToString()));
+                var recent = (System.Windows.Controls.DataGrid)GetField(window, "OverviewInvitationsList")!;
+                Assert.Equal(["Computer", "Name", "Type", "Status"], recent.Columns.Select(c => c.Header?.ToString()));
+                var accounts = (System.Windows.Controls.DataGrid)GetField(window, "UsersList")!;
+                Assert.DoesNotContain(accounts.Columns, column => string.Equals(column.Header?.ToString(), "Last Seen", StringComparison.Ordinal));
+
+                var provider = (System.Windows.Controls.ComboBox)GetField(window, "InviteMeetingProviderCombo")!;
+                var tags = provider.Items.Cast<System.Windows.Controls.ComboBoxItem>().Select(i => i.Tag?.ToString()).ToList();
+                Assert.Equal(["Zoom", "MicrosoftTeams", "GoogleMeet"], tags);
+
+                var pointerMethod = typeof(MainWindow).GetMethod("SetRemoteVideoPointerInside", BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new InvalidOperationException("SetRemoteVideoPointerInside not found.");
+                pointerMethod.Invoke(window, [true]);
+                Assert.True((bool)GetField(window, "_autoInputPointerInside")!);
+                pointerMethod.Invoke(window, [false]);
+                Assert.False((bool)GetField(window, "_autoInputPointerInside")!);
+
+                SetField(window, "_remoteControlActive", true);
+                pointerMethod.Invoke(window, [true]);
+                pointerMethod.Invoke(window, [false]);
+                Assert.False((bool)GetField(window, "_remoteControlActive")!);
+
+                // Leaving the video releases input but never changes the selected control mode.
+                SetField(window, "_controlMode", LeoAccess.Contracts.Input.ControlMode.Exclusive);
+                var setMode = typeof(MainWindow).GetMethod("SetControlModeSelection", BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new InvalidOperationException("SetControlModeSelection not found.");
+                setMode.Invoke(window, [LeoAccess.Contracts.Input.ControlMode.Exclusive]);
+                SetField(window, "_remoteControlActive", true);
+                pointerMethod.Invoke(window, [true]);
+                pointerMethod.Invoke(window, [false]);
+                Assert.Equal(LeoAccess.Contracts.Input.ControlMode.Exclusive, (LeoAccess.Contracts.Input.ControlMode)GetField(window, "_controlMode")!);
+                var modeCombo = (System.Windows.Controls.ComboBox)GetField(window, "ControlModeComboBox")!;
+                Assert.Equal(1, modeCombo.SelectedIndex);
+            }
+            finally
+            {
+                window.Close();
+                try { File.Delete(temp); } catch { }
+                try { File.Delete(temp + ".key.dat"); } catch { }
+            }
+
+            return Task.CompletedTask;
+        });
+    }
+
     private static object? GetField(object instance, string name) =>
         instance.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)?.GetValue(instance);
 

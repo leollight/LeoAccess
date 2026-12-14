@@ -160,7 +160,7 @@ public enum InvitationLinkKind
     Document = 0,
     Zoom = 1,
     MicrosoftTeams = 2,
-    Skype = 3
+    GoogleMeet = 3
 }
 
 public static class InvitationLinkKinds
@@ -170,20 +170,20 @@ public static class InvitationLinkKinds
         InvitationLinkKind.Document => "Document",
         InvitationLinkKind.Zoom => "Zoom",
         InvitationLinkKind.MicrosoftTeams => "Microsoft Teams",
-        InvitationLinkKind.Skype => "Skype",
+        InvitationLinkKind.GoogleMeet => "Google Meet",
         _ => "Document"
     };
 
     public static string UrlSuffix(InvitationLinkKind kind) => kind switch
     {
-        InvitationLinkKind.Zoom => "/zoom",
-        InvitationLinkKind.MicrosoftTeams => "/teams",
-        InvitationLinkKind.Skype => "/skype",
+        InvitationLinkKind.Zoom => "/meet/zoom",
+        InvitationLinkKind.MicrosoftTeams => "/meet/teams",
+        InvitationLinkKind.GoogleMeet => "/meet/google",
         _ => string.Empty
     };
 
     public static bool IsMeeting(InvitationLinkKind kind) => kind is
-        InvitationLinkKind.Zoom or InvitationLinkKind.MicrosoftTeams or InvitationLinkKind.Skype;
+        InvitationLinkKind.Zoom or InvitationLinkKind.MicrosoftTeams or InvitationLinkKind.GoogleMeet;
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]

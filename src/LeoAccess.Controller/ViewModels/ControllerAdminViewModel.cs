@@ -1418,6 +1418,12 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         return await _sessionClient.DownloadInvitationDocumentAsync(invitationId, ct);
     }
 
+    public async Task<byte[]> DownloadInvitationPreviewAsync(Guid invitationId, CancellationToken ct = default)
+    {
+        EnsureCanInviteRole();
+        return await _sessionClient.DownloadInvitationPreviewAsync(invitationId, ct);
+    }
+
     public async Task DeleteInvitationAsync(Guid invitationId, CancellationToken ct = default)
     {
         EnsureCanInviteRole();

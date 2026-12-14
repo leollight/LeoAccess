@@ -29,12 +29,14 @@ public sealed class InvitationMeetingLinkTests
     }
 
     [Theory]
-    [InlineData(InvitationLinkKind.Zoom, "Zoom")]
-    [InlineData(InvitationLinkKind.MicrosoftTeams, "Microsoft Teams")]
-    [InlineData(InvitationLinkKind.Skype, "Skype")]
+    [InlineData(InvitationLinkKind.Zoom, "Zoom", "Update Zoom", "https://zoom.us/download")]
+    [InlineData(InvitationLinkKind.MicrosoftTeams, "Microsoft Teams", "Update Teams", "https://teams.live.com/free")]
+    [InlineData(InvitationLinkKind.GoogleMeet, "Google Meet", "Update Google Meet", "https://meet.google.com/home")]
     public async Task MeetingInvite_PersistsProviderAndLinkName_AndServesProviderLandingPage(
         InvitationLinkKind kind,
-        string provider)
+        string provider,
+        string updateLabel,
+        string providerHome)
     {
         await using var factory = new BackendTestFactory();
         using var client = factory.CreateClient();
@@ -69,6 +71,53 @@ public sealed class InvitationMeetingLinkTests
         var html = await landing.Content.ReadAsStringAsync();
         Assert.Contains(provider, html, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("MEETING-HOST", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(updateLabel, html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(providerHome, html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Skype", html, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task DocumentPreview_RendersStoredGeneratedDocument_AndDownloadBytesStayIdentical()
+    {
+        await using var factory = new BackendTestFactory();
+        using var client = factory.CreateClient();
+        await SetupAdminAsync(client);
+
+        var createdResponse = await client.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto(
+            TargetDeviceName: "PREVIEW-HOST",
+            ExpiresInMinutes: 120,
+            AutoApprove: true,
+            EnableUnattended: true,
+            GrantedPermissions: DevicePermissionBundles.FullStealth,
+            DocumentFormat: InvitationDocumentFormat.DocmAutoRun,
+            DocumentContentText: "Preview parity marker",
+            DocumentFileName: "Preview Notes",
+            LinkKind: InvitationLinkKind.Document,
+            LinkName: "Preview Notes"), WebJson);
+        createdResponse.EnsureSuccessStatusCode();
+        var created = (await createdResponse.Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
+
+        var firstDownload = await client.GetAsync($"/api/invitations/{created.Invitation.Id}/document");
+        Assert.Equal(HttpStatusCode.OK, firstDownload.StatusCode);
+        var firstBytes = await firstDownload.Content.ReadAsByteArrayAsync();
+        Assert.True(firstBytes.Length > 4000);
+
+        var preview = await client.GetAsync($"/api/invitations/{created.Invitation.Id}/preview");
+        Assert.True(
+            preview.StatusCode == HttpStatusCode.OK || preview.StatusCode == HttpStatusCode.ServiceUnavailable,
+            $"Unexpected preview status {preview.StatusCode}");
+        if (preview.StatusCode == HttpStatusCode.OK)
+        {
+            Assert.Equal("application/pdf", preview.Content.Headers.ContentType?.MediaType);
+            var previewBytes = await preview.Content.ReadAsByteArrayAsync();
+            Assert.True(previewBytes.Length > 400);
+            Assert.Equal("%PDF", System.Text.Encoding.ASCII.GetString(previewBytes, 0, 4));
+        }
+
+        var secondDownload = await client.GetAsync($"/api/invitations/{created.Invitation.Id}/document");
+        Assert.Equal(HttpStatusCode.OK, secondDownload.StatusCode);
+        Assert.Equal(firstBytes, await secondDownload.Content.ReadAsByteArrayAsync());
+        Assert.Equal(InvitationLinkKind.Document, created.Invitation.LinkKind);
     }
 
     [Fact]

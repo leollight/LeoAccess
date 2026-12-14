@@ -192,15 +192,22 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Null(win.FindName("InviteDocUploadRadio"));
                     Assert.Null(win.FindName("GeneratedHostDocumentLinkBox"));
                     Assert.Null(win.FindName("RevokeInvitationButton"));
-                    Assert.Equal("Download DOCM File", win.DownloadInvitationDocumentButton.Content);
-                    Assert.NotNull(win.CopyDocmLinkButton);
+                    Assert.Equal("Download Document", win.DownloadInvitationDocumentButton.Content);
+                    Assert.Equal("Create Invites", win.GenerateInvitationButton.Content);
+                    Assert.Equal("Create Invites", win.CreateMeetingLinkButton.Content);
+                    Assert.Null(win.FindName("CopyDocmLinkButton"));
                     Assert.Null(win.FindName("CopyZoomLinkButton"));
+                    Assert.NotNull(win.InviteDocumentLinkPanel);
+                    Assert.NotNull(win.InviteMeetingLinkPanel);
+                    Assert.NotNull(win.InviteDocumentPreviewWebView);
                     Assert.NotNull(win.InviteDocumentsTabButton);
                     Assert.NotNull(win.InviteMeetingTabButton);
                     Assert.NotNull(win.InviteMeetingProviderCombo);
                     Assert.NotNull(win.InviteMeetingLinkNameBox);
                     Assert.NotNull(win.CreateMeetingLinkButton);
-                    Assert.False(win.CopyDocmLinkButton.IsEnabled);
+                    var providerTags = win.InviteMeetingProviderCombo.Items.Cast<System.Windows.Controls.ComboBoxItem>()
+                        .Select(item => item.Tag?.ToString()).ToList();
+                    Assert.Equal(["Zoom", "MicrosoftTeams", "GoogleMeet"], providerTags);
 
                     win.NavigateToSection(AdminNavSection.Devices);
                     Assert.Equal(Visibility.Visible, win.DevicesView.Visibility);
@@ -283,12 +290,12 @@ public sealed class LeoAccessWpfRedesignTests
 
                     Assert.Equal(Visibility.Visible, win.DownloadDocmPanel.Visibility);
                     Assert.Equal(Visibility.Visible, win.InviteBuildSuccessText.Visibility);
-                    Assert.True(win.CopyDocmLinkButton.IsEnabled);
-                    win.CopyDocmLinkButton.RaiseEvent(
-                        new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-                    Assert.EndsWith("/document", clipboard.History[^1]);
+                    Assert.Equal(Visibility.Visible, win.InviteDocumentLinkPanel.Visibility);
+                    Assert.Equal(Visibility.Collapsed, win.InviteMeetingLinkPanel.Visibility);
+                    Assert.Equal("Download Document", win.DownloadInvitationDocumentButton.Content);
                     Assert.Contains("Microsoft Word", win.DownloadDocmHostHintText.Text, StringComparison.OrdinalIgnoreCase);
                     Assert.Contains("DOCM", win.DownloadDocmMetaText.Text, StringComparison.OrdinalIgnoreCase);
+                    Assert.Empty(clipboard.History);
                 }
                 finally
                 {

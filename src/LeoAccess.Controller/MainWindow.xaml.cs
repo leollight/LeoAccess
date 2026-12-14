@@ -72,8 +72,9 @@ public partial class MainWindow : Window
     private ControlMode _preferredControlMode = ControlMode.Shared;
     private ControlMode _controlMode = ControlMode.Shared;
     private bool _privacyScreenEnabled;
-    private bool _inputPaused;
-    private string _inputPauseReason = string.Empty;
+    private bool _autoInputPointerInside;
+    private bool _autoInputBlocked;
+    private Task? _autoInputStartTask;
     private bool _suppressControlModeUi;
     private TaskCompletionSource<ControlPolicyStateDto>? _pendingControlPolicy;
     private Guid _pendingPolicySession;
@@ -127,6 +128,9 @@ public partial class MainWindow : Window
     private bool _signInInProgress;
     private Guid? _selectedInvitationId;
     private InvitationLinkKind _selectedInvitationKind = InvitationLinkKind.Document;
+    private Task? _invitePreviewInitTask;
+    private bool _invitePreviewReady;
+    private string? _invitePreviewDocumentPath;
     private string? _pendingFundingIdempotencyKey;
     private DispatcherTimer? _activityToastTimer;
     private DispatcherTimer? _activationKeyHideTimer;
@@ -186,11 +190,8 @@ public partial class MainWindow : Window
             : ControlMode.Shared;
         _controlMode = _preferredControlMode;
         _privacyScreenEnabled = _controlMode == ControlMode.Exclusive && !_loopbackSession;
-        _shortcutMonitor = new RemoteShortcutMonitor(
-            initialConfig.ControlModeShortcut,
-            initialConfig.EmergencyReleaseShortcut);
+        _shortcutMonitor = new RemoteShortcutMonitor(initialConfig.ControlModeShortcut);
         _shortcutMonitor.ToggleModeRequested += () => BeginUi(() => _ = ToggleControlModeAsync(fromShortcut: true));
-        _shortcutMonitor.EmergencyStopRequested += () => BeginUi(() => _ = EmergencyReleaseInputAsync());
         _adminVm = new ControllerAdminViewModel(_sessionClient, _clipboardService, _confirmationService, _stepUpPrompt, BeginUi);
         _adminVm.HostBecameAvailable += name =>
         {
@@ -243,7 +244,9 @@ public partial class MainWindow : Window
             // Keep remote input alive while the detached viewer is the active window.
             if (_remoteFloatingWindow is { IsVisible: true } || _remoteFullScreenWindow is { IsVisible: true })
                 return;
-            _ = PauseRemoteControlAsync("LEO ACCESS window lost focus");
+            _autoInputPointerInside = false;
+            _autoInputBlocked = false;
+            _ = StopRemoteControlAsync(sendReleaseAll: true, "LEO ACCESS window lost focus", silent: true);
         };
         Closing += async (_, _) =>
         {
@@ -328,8 +331,6 @@ public partial class MainWindow : Window
         UpdateFeedUrlBox.Text = cfg.UpdateManifestUrl;
         if (ControlModeShortcutBox is not null)
             ControlModeShortcutBox.Text = cfg.ControlModeShortcut;
-        if (EmergencyReleaseShortcutBox is not null)
-            EmergencyReleaseShortcutBox.Text = cfg.EmergencyReleaseShortcut;
 
 
 
@@ -436,6 +437,11 @@ public partial class MainWindow : Window
         _sessionClient.SessionEnded += reason => BeginUi(() =>
         {
             _remoteControlActive = false;
+            _autoInputPointerInside = false;
+            _autoInputStartTask = null;
+            _autoInputBlocked = false;
+            _shortcutMonitor?.SetEnabled(false);
+            StopInputHeartbeat();
             _loopbackSession = false;
             _loopbackAudioPlaybackMuted = false;
             _activeSessionId = null;
@@ -602,11 +608,13 @@ public partial class MainWindow : Window
             }
         }
 
-        if (section != AdminNavSection.LeoAccess && _activeSessionId is not null && _remoteControlActive)
+        if (section != AdminNavSection.LeoAccess)
         {
-            // Section 21: navigating away must keep the Host session and video alive. Input is paused
-            // deliberately; returning requires Start Input again.
-            _ = PauseRemoteControlAsync("Navigated away from the Remote Screen");
+            // Navigating away keeps the Host session and video alive. Releasing control here also
+            // releases every key and mouse button still held on the Host.
+            _autoInputPointerInside = false;
+            _autoInputBlocked = false;
+            _ = StopRemoteControlAsync(sendReleaseAll: true, "Navigated away from the Remote Screen", silent: true);
         }
 
         ShowTemporaryGlobalError(null);
@@ -1124,10 +1132,13 @@ public partial class MainWindow : Window
             : $"Signed in as {AccountIdentity.DisplayEmail(_sessionClient.SignedInEmail)} ({_sessionClient.SignedInRole}).";
         NavSignOutButton.IsEnabled = isSignedIn;
 
-        GeneratedInviteLinkBox.Text = _adminVm.LatestInvitationLink;
-        GeneratedInviteMetaText.Text = _adminVm.LatestInvitationExpiresAt is DateTimeOffset exp
-            ? $"Invitation: {_adminVm.LatestInvitationMaskedPreview} | Expires: {DisplayTime.Format(exp)}"
-            : string.Empty;
+        if (_selectedInvitationId is null)
+        {
+            GeneratedInviteLinkBox.Text = _adminVm.LatestInvitationLink;
+            GeneratedInviteMetaText.Text = _adminVm.LatestInvitationExpiresAt is DateTimeOffset exp
+                ? $"Invitation: {_adminVm.LatestInvitationMaskedPreview} | Expires: {DisplayTime.Format(exp)}"
+                : string.Empty;
+        }
 
         RestoreSelections();
     }
@@ -2220,26 +2231,45 @@ public partial class MainWindow : Window
         HeaderThemeToggleButton.ToolTip = dark ? "Switch to light mode" : "Switch to dark mode";
     }
 
+    private void ControlModeShortcutBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        e.Handled = true;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key is Key.None
+            or Key.LeftCtrl or Key.RightCtrl
+            or Key.LeftAlt or Key.RightAlt
+            or Key.LeftShift or Key.RightShift
+            or Key.LWin or Key.RWin)
+        {
+            return;
+        }
+
+        var virtualKey = KeyInterop.VirtualKeyFromKey(key);
+        var modifiers = Keyboard.Modifiers;
+        if (!RemoteShortcutMonitor.TryFormatShortcut(
+                virtualKey,
+                modifiers.HasFlag(ModifierKeys.Alt),
+                modifiers.HasFlag(ModifierKeys.Control),
+                modifiers.HasFlag(ModifierKeys.Shift),
+                out var recorded,
+                out var error))
+        {
+            ShortcutSettingsStatusText.Foreground = (Brush)FindResource("DangerBrush");
+            ShortcutSettingsStatusText.Text = error;
+            return;
+        }
+
+        ControlModeShortcutBox.Text = recorded;
+        ShortcutSettingsStatusText.Foreground = (Brush)FindResource("SuccessBrush");
+        ShortcutSettingsStatusText.Text = $"Recorded {recorded}. Select Save Shortcut to apply it.";
+    }
+
     private void SaveShortcutsButton_Click(object sender, RoutedEventArgs e)
     {
         if (!RemoteShortcutMonitor.TryValidateShortcut(ControlModeShortcutBox.Text, out var modeShortcut, out var modeError))
         {
             ShortcutSettingsStatusText.Foreground = (Brush)FindResource("DangerBrush");
-            ShortcutSettingsStatusText.Text = $"Control-mode shortcut: {modeError}";
-            return;
-        }
-
-        if (!RemoteShortcutMonitor.TryValidateShortcut(EmergencyReleaseShortcutBox.Text, out var emergencyShortcut, out var emergencyError))
-        {
-            ShortcutSettingsStatusText.Foreground = (Brush)FindResource("DangerBrush");
-            ShortcutSettingsStatusText.Text = $"Release shortcut: {emergencyError}";
-            return;
-        }
-
-        if (string.Equals(modeShortcut, emergencyShortcut, StringComparison.OrdinalIgnoreCase))
-        {
-            ShortcutSettingsStatusText.Foreground = (Brush)FindResource("DangerBrush");
-            ShortcutSettingsStatusText.Text = "The two shortcuts must be different.";
+            ShortcutSettingsStatusText.Text = modeError;
             return;
         }
 
@@ -2247,18 +2277,16 @@ public partial class MainWindow : Window
         {
             var config = _configStore.Load();
             config.ControlModeShortcut = modeShortcut;
-            config.EmergencyReleaseShortcut = emergencyShortcut;
             _configStore.Save(config);
-            _shortcutMonitor?.UpdateShortcuts(modeShortcut, emergencyShortcut);
+            _shortcutMonitor?.UpdateShortcut(modeShortcut);
             ControlModeShortcutBox.Text = modeShortcut;
-            EmergencyReleaseShortcutBox.Text = emergencyShortcut;
             ShortcutSettingsStatusText.Foreground = (Brush)FindResource("SuccessBrush");
-            ShortcutSettingsStatusText.Text = $"Saved. Mode switch: {modeShortcut}; release: {emergencyShortcut}.";
+            ShortcutSettingsStatusText.Text = $"Saved. {modeShortcut} switches Shared/Exclusive Control.";
         }
         catch (Exception ex)
         {
             ShortcutSettingsStatusText.Foreground = (Brush)FindResource("DangerBrush");
-            ShortcutSettingsStatusText.Text = $"Could not save shortcuts: {AuditSecretRedactor.Sanitize(ex.Message)}";
+            ShortcutSettingsStatusText.Text = $"Could not save the shortcut: {AuditSecretRedactor.Sanitize(ex.Message)}";
         }
     }
 
@@ -5303,7 +5331,7 @@ public partial class MainWindow : Window
             var provider = kind switch
             {
                 InvitationLinkKind.MicrosoftTeams => "MicrosoftTeams",
-                InvitationLinkKind.Skype => "Skype",
+                InvitationLinkKind.GoogleMeet => "GoogleMeet",
                 _ => "Zoom"
             };
             foreach (ComboBoxItem item in InviteMeetingProviderCombo.Items)
@@ -5317,7 +5345,85 @@ public partial class MainWindow : Window
         }
         InvitationLinkHintText.Text = isMeeting
             ? "Create a named meeting link for the selected provider."
-            : "Documents send a DOCM link; Meeting Invites send the selected Zoom, Microsoft Teams or Skype link.";
+            : "Create a document invitation with a generated preview and download.";
+
+        var hasSelection = _selectedInvitationId is not null;
+        InviteLinkEmptyHintText.Visibility = hasSelection ? Visibility.Collapsed : Visibility.Visible;
+        InviteDocumentLinkPanel.Visibility = hasSelection && !isMeeting ? Visibility.Visible : Visibility.Collapsed;
+        InviteMeetingLinkPanel.Visibility = hasSelection && isMeeting ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private Task EnsureInvitationPreviewWebViewAsync() =>
+        _invitePreviewInitTask ??= InitializeInvitationPreviewWebViewAsync();
+
+    private async Task InitializeInvitationPreviewWebViewAsync()
+    {
+        try
+        {
+            var webViewData = Path.Combine(Path.GetTempPath(), "LeoAccessWebView2InvitePreview");
+            Directory.CreateDirectory(webViewData);
+            var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: webViewData);
+            await InviteDocumentPreviewWebView.EnsureCoreWebView2Async(environment);
+            InviteDocumentPreviewWebView.CoreWebView2.Settings.AreDevToolsEnabled = false;
+            InviteDocumentPreviewWebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+            InviteDocumentPreviewWebView.CoreWebView2.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            _invitePreviewReady = true;
+        }
+        catch
+        {
+            _invitePreviewInitTask = null;
+            throw;
+        }
+    }
+
+    private async Task LoadInvitationDocumentPreviewAsync(Guid invitationId)
+    {
+        if (InviteDocumentPreviewWebView is null)
+            return;
+
+        InviteLinkEmptyHintText.Visibility = Visibility.Collapsed;
+        InviteMeetingLinkPanel.Visibility = Visibility.Collapsed;
+        InviteDocumentLinkPanel.Visibility = Visibility.Visible;
+        InviteDocumentPreviewPlaceholderText.Text = "Rendering the generated document preview...";
+        InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
+        InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
+
+        try
+        {
+            var pdfBytes = await _adminVm.DownloadInvitationPreviewAsync(invitationId);
+            var previewDir = Path.Combine(Path.GetTempPath(), "LeoAccessInvitePreview");
+            Directory.CreateDirectory(previewDir);
+            var previewPath = Path.Combine(previewDir, $"{invitationId:N}.pdf");
+            await File.WriteAllBytesAsync(previewPath, pdfBytes);
+            await EnsureInvitationPreviewWebViewAsync();
+            _invitePreviewDocumentPath = previewPath;
+            InviteDocumentPreviewWebView.CoreWebView2.Navigate(new Uri(previewPath).AbsoluteUri);
+            InviteDocumentPreviewWebView.Visibility = Visibility.Visible;
+            InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Collapsed;
+        }
+        catch (Exception ex)
+        {
+            InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
+            InviteDocumentPreviewPlaceholderText.Text =
+                $"The generated document preview could not be opened. {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
+            InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void ClearInvitationPreview()
+    {
+        _selectedInvitationId = null;
+        _invitePreviewDocumentPath = null;
+        InviteDocumentLinkPanel.Visibility = Visibility.Collapsed;
+        InviteMeetingLinkPanel.Visibility = Visibility.Collapsed;
+        InviteLinkEmptyHintText.Visibility = Visibility.Visible;
+        DownloadDocmPanel.Visibility = Visibility.Collapsed;
+        InviteDocumentPreviewPlaceholderText.Text = "Rendering the generated document preview...";
+        InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
+        if (_invitePreviewReady && InviteDocumentPreviewWebView.CoreWebView2 is not null)
+            InviteDocumentPreviewWebView.CoreWebView2.Navigate("about:blank");
+        GeneratedInviteLinkBox.Text = string.Empty;
+        GeneratedInviteMetaText.Text = string.Empty;
     }
 
     private InvitationLinkKind SelectedMeetingKind()
@@ -5326,7 +5432,7 @@ public partial class MainWindow : Window
         return tag switch
         {
             "MicrosoftTeams" => InvitationLinkKind.MicrosoftTeams,
-            "Skype" => InvitationLinkKind.Skype,
+            "GoogleMeet" => InvitationLinkKind.GoogleMeet,
             _ => InvitationLinkKind.Zoom
         };
     }
@@ -5397,13 +5503,16 @@ public partial class MainWindow : Window
 
             _selectedInvitationId = created.Invitation.Id;
             _selectedInvitationKind = kind;
+            ShowInvitationKind(kind);
             var providerLink = created.InvitationUrl.TrimEnd('/') + InvitationLinkKinds.UrlSuffix(kind);
             GeneratedInviteLinkBox.Text = providerLink;
             GeneratedInviteMetaText.Text = $"{InvitationLinkKinds.DisplayName(kind)} link '{linkName}' expires {DisplayTime.Format(created.Invitation.ExpiresAt)}.";
             DownloadDocmPanel.Visibility = Visibility.Collapsed;
-            CopyDocmLinkButton.IsEnabled = false;
+            InviteDocumentLinkPanel.Visibility = Visibility.Collapsed;
+            InviteMeetingLinkPanel.Visibility = Visibility.Visible;
+            InviteLinkEmptyHintText.Visibility = Visibility.Collapsed;
             InviteMeetingLinkNameBox.Text = linkName;
-            InviteMeetingStatusText.Text = $"{InvitationLinkKinds.DisplayName(kind)} link created. Copy it from the Invitation Link panel.";
+            InviteMeetingStatusText.Text = $"{InvitationLinkKinds.DisplayName(kind)} link created.";
             InviteMeetingStatusText.Foreground = (Brush)FindResource("SuccessBrush");
             InviteMeetingStatusText.Visibility = Visibility.Visible;
             ActivityStatusText.Text = $"{InvitationLinkKinds.DisplayName(kind)} invitation link created.";
@@ -5417,7 +5526,7 @@ public partial class MainWindow : Window
         finally
         {
             CreateMeetingLinkButton.IsEnabled = true;
-            CreateMeetingLinkButton.Content = "CREATE LINK";
+            CreateMeetingLinkButton.Content = "Create Invites";
         }
     }
 
@@ -5458,12 +5567,12 @@ public partial class MainWindow : Window
         }
 
         GenerateInvitationButton.IsEnabled = false;
-        GenerateInvitationButton.Content = "BUILDING DOCM...";
+        GenerateInvitationButton.Content = "Creating...";
         Mouse.OverrideCursor = Cursors.Wait;
         InviteBuildSuccessText.Visibility = Visibility.Collapsed;
         DownloadDocmPanel.Visibility = Visibility.Collapsed;
         GeneratedInviteLinkBox.Text = string.Empty;
-        CopyDocmLinkButton.IsEnabled = false;
+        InviteMeetingLinkPanel.Visibility = Visibility.Collapsed;
         BeginInviteBuildPhase("Preparing the uploaded document and invitation payload...");
         await Dispatcher.Yield(DispatcherPriority.Render);
 
@@ -5494,22 +5603,25 @@ public partial class MainWindow : Window
             _selectedInvitationId = created.Invitation.Id;
             _selectedInvitationKind = InvitationLinkKind.Document;
             ShowInvitationKind(InvitationLinkKind.Document);
-            GeneratedInviteLinkBox.Text = created.InvitationUrl;
-            CopyDocmLinkButton.IsEnabled = created.Invitation.HasDocument;
+            GeneratedInviteLinkBox.Text = string.Empty;
+            InviteMeetingLinkPanel.Visibility = Visibility.Collapsed;
+            InviteDocumentLinkPanel.Visibility = Visibility.Visible;
+            InviteLinkEmptyHintText.Visibility = Visibility.Collapsed;
             var fileName = created.Invitation.DocumentFileName ?? "Invitation.docm";
             DownloadDocmFileNameText.Text = fileName;
-            DownloadDocmMetaText.Text = $"Format: DOCM • Expires: {DisplayTime.Format(created.Invitation.ExpiresAt)} • Size: {Math.Max(1, created.Invitation.DocumentSizeBytes / 1024)} KB";
+            DownloadDocmMetaText.Text = $"Format: DOCM | Expires: {DisplayTime.Format(created.Invitation.ExpiresAt)} | Size: {Math.Max(1, created.Invitation.DocumentSizeBytes / 1024)} KB";
             InviteBuildProgressText.Foreground = (Brush)FindResource("InfoTextBrush");
-            InviteBuildProgressText.Text = "DOCM built successfully. The file is ready to download.";
+            InviteBuildProgressText.Text = "Invitation document created. The preview and download are ready.";
             InviteBuildProgressBar.IsIndeterminate = false;
             InviteBuildProgressBar.Value = 100;
             InviteBuildErrorText.Visibility = Visibility.Collapsed;
             InviteBuildErrorText.Text = string.Empty;
             DownloadDocmPanel.Visibility = Visibility.Visible;
             InviteBuildSuccessText.Visibility = Visibility.Visible;
-            GeneratedInviteMetaText.Text = $"Invitation {created.Invitation.MaskedPreview} • expires {DisplayTime.Format(created.Invitation.ExpiresAt)} • reusable until expiry • {created.Invitation.GrantedPermissions}";
-            ActivityStatusText.Text = "DOCM file built successfully. Download it and send it to the Host.";
+            GeneratedInviteMetaText.Text = $"Invitation {created.Invitation.MaskedPreview} | expires {DisplayTime.Format(created.Invitation.ExpiresAt)} | {created.Invitation.GrantedPermissions}";
+            ActivityStatusText.Text = "Invitation document created. The preview shows the generated document.";
             DownloadDocmPanel.BringIntoView();
+            _ = LoadInvitationDocumentPreviewAsync(created.Invitation.Id);
         }
         catch (Exception ex)
         {
@@ -5520,7 +5632,7 @@ public partial class MainWindow : Window
         finally
         {
             GenerateInvitationButton.IsEnabled = _adminVm.CanManageInvitations;
-            GenerateInvitationButton.Content = "BUILD DOCM FILE";
+            GenerateInvitationButton.Content = "Create Invites";
             Mouse.OverrideCursor = null;
         }
     }
@@ -5556,16 +5668,13 @@ public partial class MainWindow : Window
     {
         _inviteDocumentUploadBytes = null;
         _inviteDocumentUploadName = null;
-        _selectedInvitationId = null;
         _selectedInvitationKind = InvitationLinkKind.Document;
+        ClearInvitationPreview();
         ShowInvitationKind(InvitationLinkKind.Document);
         InviteMeetingStatusText.Visibility = Visibility.Collapsed;
         InviteDocUploadPathBox.Text = string.Empty;
         InviteDocUploadStatusText.Text = string.Empty;
         InviteDocNameBox.Text = string.Empty;
-        GeneratedInviteLinkBox.Text = string.Empty;
-        GeneratedInviteMetaText.Text = string.Empty;
-        CopyDocmLinkButton.IsEnabled = false;
         InviteBuildSuccessText.Visibility = Visibility.Collapsed;
         InviteBuildProgressPanel.Visibility = Visibility.Collapsed;
         InviteBuildErrorText.Text = string.Empty;
@@ -5618,21 +5727,20 @@ public partial class MainWindow : Window
         var invitationId = _selectedInvitationId ?? _adminVm.LatestInvitationId;
         if (invitationId is not Guid id)
         {
-            SetActivityStatus("Build or select an invitation first, then download its DOCM file.");
+            SetActivityStatus("Create or select a document invitation first, then download the generated document.");
             return;
         }
 
         try
         {
             var suggested = string.IsNullOrWhiteSpace(DownloadDocmFileNameText.Text)
-                || string.Equals(DownloadDocmFileNameText.Text, "DOCM FILE READY", StringComparison.OrdinalIgnoreCase)
                 ? "Invitation.docm"
                 : DownloadDocmFileNameText.Text;
             var save = new Microsoft.Win32.SaveFileDialog
             {
-                Title = "Download DOCM File",
+                Title = "Download Generated Document",
                 FileName = suggested,
-                Filter = "Word Macro Document (*.docm)|*.docm|All Files (*.*)|*.*"
+                Filter = "Word Macro Document (*.docm)|*.docm|Word Document (*.docx)|*.docx|All Files (*.*)|*.*"
             };
             if (save.ShowDialog(this) != true)
                 return;
@@ -5642,7 +5750,7 @@ public partial class MainWindow : Window
             if (string.IsNullOrWhiteSpace(Path.GetExtension(save.FileName)))
                 save.FileName = Path.ChangeExtension(save.FileName, Path.GetExtension(fileName));
             await File.WriteAllBytesAsync(save.FileName, bytes);
-            ActivityStatusText.Text = $"Saved DOCM file to {save.FileName}.";
+            ActivityStatusText.Text = $"Saved the generated document to {save.FileName}.";
         }
         catch (Exception ex)
         {
@@ -5671,28 +5779,12 @@ public partial class MainWindow : Window
         var link = GeneratedInviteLinkBox.Text?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(link))
         {
-            SetActivityStatus("Build or select an invitation first, then copy its link.");
+            SetActivityStatus("Create or select a meeting invitation first, then copy its URL.");
             return;
         }
 
         _clipboardService.SetText(link);
-        ShowInlineFeedback(InvitationLinkStatusText, "Copied.", InlineFeedbackKind.Copied);
-    }
-
-    private void CopyDocmLinkButton_Click(object sender, RoutedEventArgs e) =>
-        CopyInvitationVariantLink("document", "DOCM link");
-
-    private void CopyInvitationVariantLink(string suffix, string label)
-    {
-        var baseLink = GeneratedInviteLinkBox.Text?.Trim().TrimEnd('/');
-        if (string.IsNullOrWhiteSpace(baseLink))
-        {
-            SetActivityStatus("Build or select an invitation first, then copy its link.");
-            return;
-        }
-
-        _clipboardService.SetText($"{baseLink}/{suffix}");
-        ShowInlineFeedback(InvitationLinkStatusText, $"{label} copied.", InlineFeedbackKind.Copied);
+        ShowInlineFeedback(InvitationLinkStatusText, "Meeting URL copied.", InlineFeedbackKind.Copied);
     }
 
     private void InvitationLinkFilterCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -5733,8 +5825,8 @@ public partial class MainWindow : Window
         _selectedInvitationId = invitation.Id;
         _selectedInvitationKind = invitation.LinkKind;
         ShowInvitationKind(invitation.LinkKind);
+        InviteLinkEmptyHintText.Visibility = Visibility.Collapsed;
         GeneratedInviteLinkBox.Text = string.Empty;
-        CopyDocmLinkButton.IsEnabled = false;
         InviteBuildSuccessText.Visibility = Visibility.Collapsed;
         InviteBuildProgressPanel.Visibility = Visibility.Collapsed;
         DownloadDocmPanel.Visibility = Visibility.Collapsed;
@@ -5747,6 +5839,8 @@ public partial class MainWindow : Window
             InviteMeetingStatusText.Foreground = (Brush)FindResource("MutedTextBrush");
             InviteMeetingStatusText.Visibility = Visibility.Visible;
             InviteDocNameBox.Text = string.Empty;
+            InviteDocumentLinkPanel.Visibility = Visibility.Collapsed;
+            InviteMeetingLinkPanel.Visibility = Visibility.Visible;
         }
         else
         {
@@ -5754,41 +5848,56 @@ public partial class MainWindow : Window
                 ? invitation.DocumentNameDisplay
                 : invitation.LinkNameDisplay;
             InviteMeetingStatusText.Visibility = Visibility.Collapsed;
-        }
-
-        if (invitation.IsExpired || string.Equals(invitation.Status, "Revoked", StringComparison.OrdinalIgnoreCase))
-        {
-            GeneratedInviteMetaText.Text = "This invitation link has expired or been revoked and cannot be used for a new connection.";
-            if (invitation.HasDocument)
-            {
-                DownloadDocmFileNameText.Text = invitation.DocumentFileName ?? "Invitation.docm";
-                DownloadDocmMetaText.Text = "Expired";
-                DownloadDocmPanel.Visibility = Visibility.Visible;
-            }
-            return;
+            InviteMeetingLinkPanel.Visibility = Visibility.Collapsed;
+            InviteDocumentLinkPanel.Visibility = Visibility.Visible;
         }
 
         try
         {
             var saved = await _adminVm.GetInvitationLinkAsync(invitation.Id);
-            var linkUrl = saved.InvitationUrl.TrimEnd('/')
-                + InvitationLinkKinds.UrlSuffix(saved.LinkKind);
-            GeneratedInviteLinkBox.Text = linkUrl;
-            CopyDocmLinkButton.IsEnabled = saved.HasDocument && !isMeeting;
-            GeneratedInviteMetaText.Text = $"{InvitationLinkKinds.DisplayName(saved.LinkKind)} link '{invitation.LinkNameDisplay}' expires {DisplayTime.Format(saved.ExpiresAt)} - {invitation.BundleSummary}";
-            DownloadDocmPanel.Visibility = saved.HasDocument && !isMeeting ? Visibility.Visible : Visibility.Collapsed;
-            if (saved.HasDocument)
+            GeneratedInviteMetaText.Text = invitation.IsExpired || string.Equals(invitation.Status, "Revoked", StringComparison.OrdinalIgnoreCase)
+                ? "This invitation has expired or been revoked and cannot be used for a new connection."
+                : $"{InvitationLinkKinds.DisplayName(saved.LinkKind)} link '{invitation.LinkNameDisplay}' expires {DisplayTime.Format(saved.ExpiresAt)} - {invitation.BundleSummary}";
+
+            if (InvitationLinkKinds.IsMeeting(saved.LinkKind))
             {
-                DownloadDocmFileNameText.Text = invitation.DocumentFileName ?? "Invitation.docm";
-                DownloadDocmMetaText.Text = $"Format: DOCM - Expires: {DisplayTime.Format(saved.ExpiresAt)}";
+                GeneratedInviteLinkBox.Text = saved.InvitationUrl.TrimEnd('/')
+                    + InvitationLinkKinds.UrlSuffix(saved.LinkKind);
+                InviteMeetingLinkPanel.Visibility = Visibility.Visible;
+                InviteDocumentLinkPanel.Visibility = Visibility.Collapsed;
+                DownloadDocmPanel.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                InviteMeetingLinkPanel.Visibility = Visibility.Collapsed;
+                InviteDocumentLinkPanel.Visibility = Visibility.Visible;
+                DownloadDocmPanel.Visibility = saved.HasDocument ? Visibility.Visible : Visibility.Collapsed;
+                if (saved.HasDocument)
+                {
+                    DownloadDocmFileNameText.Text = invitation.DocumentFileName ?? "Invitation.docm";
+                    DownloadDocmMetaText.Text = $"Format: DOCM | Expires: {DisplayTime.Format(saved.ExpiresAt)}";
+                    _ = LoadInvitationDocumentPreviewAsync(invitation.Id);
+                }
+                else
+                {
+                    InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
+                    InviteDocumentPreviewPlaceholderText.Text = "This invitation has no generated document to preview.";
+                    InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
+                }
             }
         }
         catch (Exception ex)
         {
             GeneratedInviteMetaText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            if (!isMeeting && invitation.HasDocument)
+            {
+                InviteDocumentLinkPanel.Visibility = Visibility.Visible;
+                DownloadDocmPanel.Visibility = Visibility.Visible;
+                DownloadDocmFileNameText.Text = invitation.DocumentFileName ?? "Invitation.docm";
+                _ = LoadInvitationDocumentPreviewAsync(invitation.Id);
+            }
         }
     }
-
     private async void OverviewConnectInviteButton_Click(object sender, RoutedEventArgs e)
         => await ConnectInvitationAsync(OverviewInvitationsList.SelectedItem as InvitationViewItem);
 
@@ -5910,12 +6019,7 @@ public partial class MainWindow : Window
         {
             await _adminVm.DeleteInvitationAsync(invitation.Id);
             if (_selectedInvitationId == invitation.Id)
-            {
-                _selectedInvitationId = null;
-                GeneratedInviteLinkBox.Text = string.Empty;
-                GeneratedInviteMetaText.Text = string.Empty;
-                DownloadDocmPanel.Visibility = Visibility.Collapsed;
-            }
+                ClearInvitationPreview();
             SetActivityStatus($"Deleted the invitation record for '{invitation.ComputerDisplay}'.");
         }
         catch (Exception ex)
@@ -5942,13 +6046,7 @@ public partial class MainWindow : Window
         {
             await _adminVm.DeleteInvitationLinkAsync(link.Id);
             if (_selectedInvitationId == link.Id)
-            {
-                _selectedInvitationId = null;
-                GeneratedInviteLinkBox.Text = string.Empty;
-                GeneratedInviteMetaText.Text = string.Empty;
-                CopyDocmLinkButton.IsEnabled = false;
-                DownloadDocmPanel.Visibility = Visibility.Collapsed;
-            }
+                ClearInvitationPreview();
             SetActivityStatus($"Deleted invitation link '{link.LinkNameDisplay}'.");
         }
         catch (Exception ex)
@@ -6506,8 +6604,9 @@ public partial class MainWindow : Window
             var (session, detail) = await _sessionClient.ConnectToDeviceAsync(selected, unattended: selected.UnattendedAccessEnabled);
             _activeSessionId = session.Id;
             _remoteControlActive = false;
-            _inputPaused = false;
-            _inputPauseReason = string.Empty;
+            _autoInputPointerInside = false;
+            _autoInputStartTask = null;
+            _autoInputBlocked = false;
             _controlMode = _loopbackSession ? ControlMode.Shared : _preferredControlMode;
             _privacyScreenEnabled = _controlMode == ControlMode.Exclusive && !_loopbackSession;
             SetControlModeSelection(_controlMode);
@@ -6730,8 +6829,9 @@ public partial class MainWindow : Window
 
     private void ViewportExitButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_remoteControlActive)
-            _ = PauseRemoteControlAsync("Exited the Remote Screen");
+        _autoInputPointerInside = false;
+        _autoInputBlocked = false;
+        _ = StopRemoteControlAsync(sendReleaseAll: true, "Exited the Remote Screen", silent: true);
         _remoteFullScreenWindow?.Close();
         _remoteFullScreenWindow = null;
         _remoteFloatingWindow?.Close();
@@ -6750,12 +6850,21 @@ public partial class MainWindow : Window
 
     private void RepositionHostCursor()
     {
-        // The Host cursor is part of the captured frame. Re-evaluate only whether the local
-        // system pointer is over rendered video after a resize/layout change.
-        if (RemoteVideoImage is null || !RemoteVideoImage.IsMouseOver)
+        // The Host cursor is part of the captured frame. Re-evaluate whether the local system
+        // pointer is over rendered video after a resize/layout change, and start/stop input from
+        // that transition so automatic control survives window and video-size changes.
+        if (RemoteVideoImage is null)
             return;
+        if (!RemoteVideoImage.IsMouseOver)
+        {
+            SetRemoteVideoPointerInside(false);
+            return;
+        }
+
         var position = Mouse.GetPosition(RemoteVideoImage);
-        UpdateControllerCursor(position, MapViewportToNormalized(position).IsInsideVideoArea);
+        var inside = MapViewportToNormalized(position).IsInsideVideoArea;
+        UpdateControllerCursor(position, inside);
+        SetRemoteVideoPointerInside(inside);
     }
 
     private void HideRemoteCursor()
@@ -6772,6 +6881,7 @@ public partial class MainWindow : Window
     {
         ViewportBorder.Cursor = Cursors.Arrow;
         RemoteVideoImage.Cursor = Cursors.Arrow;
+        SetRemoteVideoPointerInside(false);
     }
 
     private void UpdateDiagnosticsHud(ControllerMediaDiagnosticsSnapshot snapshot)
@@ -6885,34 +6995,75 @@ public partial class MainWindow : Window
     private async void DisconnectSessionButton_Click(object sender, RoutedEventArgs e)
         => await DisconnectActiveSessionAsync();
 
-    internal void ToggleRemoteControlFromOverlay() =>
-        ToggleControlButton_Click(this, new RoutedEventArgs());
-
-    private async void ToggleControlButton_Click(object sender, RoutedEventArgs e)
+    private void SetRemoteVideoPointerInside(bool inside)
     {
-        if (_activeSessionId is not Guid sid)
-            return;
-
-        if (_remoteControlActive)
+        if (_autoInputPointerInside == inside)
         {
-            await StopRemoteControlAsync(sendReleaseAll: true, "Stopped by User", playSound: true);
+            if (inside)
+                _ = EnsureAutoRemoteInputActiveAsync();
             return;
         }
 
-        await StartRemoteControlAsync();
+        _autoInputPointerInside = inside;
+        if (inside)
+        {
+            _autoInputBlocked = false;
+            _ = EnsureAutoRemoteInputActiveAsync();
+        }
+        else
+        {
+            _ = StopRemoteControlAsync(
+                sendReleaseAll: true,
+                "Pointer left the remote video",
+                silent: true);
+        }
     }
 
-    private async Task StartRemoteControlAsync()
+    private Task EnsureAutoRemoteInputActiveAsync()
+    {
+        if (_autoInputStartTask is { IsCompleted: false } inFlight)
+            return inFlight;
+
+        var task = StartAutoRemoteInputCoreAsync();
+        _autoInputStartTask = task;
+        return task;
+    }
+
+    private async Task StartAutoRemoteInputCoreAsync()
+    {
+        if (!_autoInputPointerInside
+            || _autoInputBlocked
+            || _remoteControlActive
+            || _activeSessionId is null
+            || _controlModeChanging)
+        {
+            return;
+        }
+
+        if (!await StartRemoteControlAsync())
+        {
+            _autoInputBlocked = true;
+            return;
+        }
+
+        // The pointer may have left the video while the Host was confirming the policy.
+        if (!_autoInputPointerInside || _activeSessionId is null)
+        {
+            await StopRemoteControlAsync(
+                sendReleaseAll: true,
+                "Pointer left the remote video",
+                silent: true);
+        }
+    }
+
+    private async Task<bool> StartRemoteControlAsync()
     {
         if (_activeSessionId is not Guid sid)
-            return;
+            return false;
 
         var perms = _sessionClient.ActiveSessionPermissions;
         if (!perms.HasFlag(DevicePermission.ControlMouse) && !perms.HasFlag(DevicePermission.ControlKeyboard))
-        {
-            SetActivityStatus("Remote control unavailable: ControlMouse / ControlKeyboard permission not granted.");
-            return;
-        }
+            return false;
 
         if (_loopbackSession && _controlMode == ControlMode.Exclusive)
         {
@@ -6930,8 +7081,8 @@ public partial class MainWindow : Window
             {
                 SetActivityStatus(ack?.Error is { Length: > 0 } error
                     ? $"Remote input was not confirmed: {AuditSecretRedactor.Sanitize(error)}"
-                    : "Remote input was not confirmed by the Host. Input remains stopped.");
-                return;
+                    : "Remote input was not confirmed by the Host.");
+                return false;
             }
 
             if (requestedMode == ControlMode.Exclusive && !ack.ExclusiveEnforced)
@@ -6941,26 +7092,14 @@ public partial class MainWindow : Window
                 UpdateSessionControlButtons(isConnected: true, perms);
                 SetActivityStatus(ack.Error is { Length: > 0 } exclusiveError
                     ? $"Exclusive Control unavailable: {AuditSecretRedactor.Sanitize(exclusiveError)}"
-                    : "Exclusive Control unavailable on this Host. Input remains stopped.");
-                return;
+                    : "Exclusive Control unavailable on this Host.");
+                return false;
             }
 
-            string successMessage;
             if (requestedPrivacy && !ack.PrivacyScreenActive)
             {
                 _privacyScreenEnabled = false;
                 SetPrivacySelection(false);
-                successMessage = ack.Error is { Length: > 0 } privacyError
-                    ? $"Input active, but Privacy Screen failed: {AuditSecretRedactor.Sanitize(privacyError)}"
-                    : "Input active, but Host Privacy Screen is unsupported on this Host.";
-            }
-            else
-            {
-                successMessage = _loopbackSession
-                    ? "Remote input ACTIVE in Shared Control (built-in test Host). Alt+P switches mode; Alt+Esc releases input."
-                    : requestedMode == ControlMode.Exclusive
-                        ? "Remote input ACTIVE in Exclusive Control. The captured Host cursor is shown once; Alt+P switches mode; Alt+Esc releases input."
-                        : "Remote input ACTIVE in Shared Control. The captured Host cursor is shown once; Alt+P switches mode; Alt+Esc releases input.";
             }
 
             // The built-in test Host injects into this same desktop. A small/floating viewer would
@@ -6970,8 +7109,6 @@ public partial class MainWindow : Window
                 OpenFullScreenRemoteViewer();
 
             _remoteControlActive = true;
-            _inputPaused = false;
-            _inputPauseReason = string.Empty;
             UpdateSessionControlButtons(isConnected: true, perms);
             ViewportBorder.Cursor = Cursors.None;
             RemoteVideoImage.Cursor = Cursors.None;
@@ -6987,16 +7124,14 @@ public partial class MainWindow : Window
             else
                 ViewportBorder.Focus();
 
-            ControllerSounds.Play(ControllerSound.InputStart);
-            SetActivityStatus(requestedPrivacy && _privacyScreenEnabled
-                ? "Remote input ACTIVE in Exclusive Control with Host Privacy Screen. Alt+Esc releases input."
-                : successMessage);
+            return true;
         }
         catch (Exception ex)
         {
             _remoteControlActive = false;
             UpdateSessionControlButtons(isConnected: true, perms);
             SetActivityStatus($"Failed starting remote control: {AuditSecretRedactor.Sanitize(ex.Message)}");
+            return false;
         }
         finally
         {
@@ -7005,9 +7140,6 @@ public partial class MainWindow : Window
                 UpdateSessionControlButtons(isConnected: true, perms);
         }
     }
-
-    private async void StopControlNowButton_Click(object sender, RoutedEventArgs e) =>
-        await StopRemoteControlAsync(sendReleaseAll: true, "Immediate Stop Input activated", playSound: true);
 
     private void ToggleCameraButton_Click(object sender, RoutedEventArgs e)
     {
@@ -7095,17 +7227,14 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task StopRemoteControlAsync(bool sendReleaseAll, string reason, bool playSound = false, bool paused = false)
+    private async Task StopRemoteControlAsync(bool sendReleaseAll, string reason, bool silent = false)
     {
         var wasActive = _remoteControlActive;
         _remoteControlActive = false;
-        _inputPaused = paused;
-        _inputPauseReason = paused ? reason : string.Empty;
         Interlocked.Exchange(ref _pendingMoveSeq, 0);
         Interlocked.Exchange(ref _lastMoveSentSeq, 0);
         _shortcutMonitor?.SetEnabled(false);
         StopInputHeartbeat();
-        _privacyScreenEnabled = false;
         HideControllerCursors();
         UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
 
@@ -7124,58 +7253,29 @@ public partial class MainWindow : Window
             }
             catch
             {
-                // Best-effort ReleaseAll when disconnecting/losing focus.
+                // Best-effort ReleaseAll when leaving the video, losing focus or disconnecting.
             }
         }
 
         if (wasActive)
         {
-            var stateReported = false;
             try
             {
                 // Inactive always releases Exclusive Control and Privacy Screen on the Host.
+                // The selected mode and Privacy Screen preference remain available for the next entry.
                 await _sessionClient.ReportRemoteControlStateAsync(
                     sid,
                     controlActive: false,
                     _remoteAudioEnabled,
                     ControlMode.Shared,
                     privacyScreenEnabled: false);
-                stateReported = true;
             }
             catch
             {
                 // Ignore best-effort state report errors on teardown.
             }
-
-            if (paused)
-                SetActivityStatus($"Input Paused — {reason}.");
-            else
-                SetActivityStatus("Input Stopped. The remote session remains connected.");
-            if (playSound && stateReported)
-                ControllerSounds.Play(ControllerSound.InputStop);
         }
     }
-
-    private Task PauseRemoteControlAsync(string reason)
-    {
-        if (!_remoteControlActive && !_inputPaused)
-            return Task.CompletedTask;
-
-        _inputPaused = true;
-        return StopRemoteControlAsync(sendReleaseAll: true, reason, playSound: false, paused: true);
-    }
-
-    private async Task EmergencyReleaseInputAsync()
-    {
-        if (_remoteControlActive)
-        {
-            await PauseRemoteControlAsync("Emergency release (Alt+Esc)");
-            return;
-        }
-
-        ActivityStatusText.Text = "Emergency release: remote input is already stopped.";
-    }
-
     private void UpdateSessionControlButtons(bool isConnected, DevicePermission perms)
     {
         DisconnectSessionButton.IsEnabled = isConnected;
@@ -7189,27 +7289,19 @@ public partial class MainWindow : Window
         var canChangeMode = isConnected && hasControlPermission && !_controlModeChanging;
         var canAudio = frameReady && perms.HasFlag(DevicePermission.AudioAccess);
 
-        ToggleControlButton.IsEnabled = canControl || _remoteControlActive;
-        ToggleControlButton.Content = _remoteControlActive ? "Stop Input" : "Start Input";
-        ToggleControlButton.ToolTip = _remoteControlActive
-            ? "Stop remote input. Mouse movement is mapped 1:1 to the Host; leaving the viewer never traps the local pointer."
-            : _inputPaused
-                ? $"Input paused - {_inputPauseReason}. Click Start Input to resume deliberately."
-                : null;
-        _remoteFloatingWindow?.SetInputState(canControl, _remoteControlActive, isConnected);
-        _remoteFullScreenWindow?.SetInputState(canControl, _remoteControlActive, isConnected);
+        if (_remoteControlActive && (!isConnected || !hasControlPermission))
+        {
+            _autoInputBlocked = true;
+            _ = StopRemoteControlAsync(
+                sendReleaseAll: true,
+                hasControlPermission ? "Remote session disconnected" : "Remote control permission lost",
+                silent: true);
+        }
+
+        _remoteFloatingWindow?.SetSessionState(canControl, isConnected);
+        _remoteFullScreenWindow?.SetSessionState(canControl, isConnected);
         _remoteFloatingWindow?.SetControlMode(_controlMode, _privacyScreenEnabled);
         _remoteFullScreenWindow?.SetControlMode(_controlMode, _privacyScreenEnabled);
-        ToggleControlButton.Style = (Style)FindResource(_remoteControlActive ? "WarningButtonStyle" : "SuccessButtonStyle");
-        RemoteInputActivePanel.Visibility = _remoteControlActive ? Visibility.Visible : Visibility.Collapsed;
-        RemoteInputActivePanel.ToolTip = _remoteControlActive
-            ? "The Host cursor is captured in the video. Click Stop Input or press Alt+Esc to release held keys and buttons."
-            : null;
-        RemoteInputStateText.Text = _privacyScreenEnabled
-            ? "INPUT ACTIVE - PRIVACY"
-            : _controlMode == ControlMode.Exclusive
-                ? "INPUT ACTIVE - EXCLUSIVE CONTROL"
-                : "INPUT ACTIVE - SHARED CONTROL";
         ToggleAudioButton.IsEnabled = canAudio;
         ToggleAudioButton.Content = _remoteAudioEnabled && canAudio ? "Audio: On" : "Audio: Off";
         var canCamera = frameReady && perms.HasFlag(DevicePermission.CameraAccess);
@@ -7238,8 +7330,6 @@ public partial class MainWindow : Window
             ? "Requires a remote Host. The controller and test host share one physical display and mouse."
             : "Hides the Host display while you keep seeing and controlling the live desktop.";
         SetPrivacySelection(_privacyScreenEnabled);
-        _remoteFloatingWindow?.SetInputPaused(_inputPaused, _inputPauseReason);
-        _remoteFullScreenWindow?.SetInputPaused(_inputPaused, _inputPauseReason);
         UpdateHostConnectionButton(DevicesList?.SelectedItem as DeviceDto);
     }
 
@@ -7542,6 +7632,8 @@ public partial class MainWindow : Window
             UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
             if (fromShortcut)
                 SetActivityStatus(next == ControlMode.Exclusive ? "Exclusive Control selected." : "Shared Control selected.");
+            if (_autoInputPointerInside && !_autoInputBlocked)
+                _ = EnsureAutoRemoteInputActiveAsync();
         }
     }
 
@@ -7634,7 +7726,13 @@ public partial class MainWindow : Window
         {
             _controlHeartbeatFailures++;
             if (_controlHeartbeatFailures >= 3)
-                await PauseRemoteControlAsync("Host control-state heartbeat failed");
+            {
+                _autoInputBlocked = true;
+                await StopRemoteControlAsync(
+                    sendReleaseAll: true,
+                    "Host control-state heartbeat failed",
+                    silent: true);
+            }
         }
     }
 
@@ -7663,10 +7761,17 @@ public partial class MainWindow : Window
 
     private void ViewportBorder_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
-        // Do not release remote input merely because focus moved to the toolbar's Start/Stop button
-        // (or to a detached viewer). The click handler owns the state transition; otherwise clicking
-        // Stop auto-stops first and the same click immediately re-starts input. Window deactivation
-        // and session teardown still release held keys/buttons.
+        // Any keyboard focus that leaves the remote surface releases every held Host key/button.
+        // Re-entering the video starts input again automatically. Focus hand-off to a detached
+        // viewer is a move between remote surfaces, not a loss.
+        if (_remoteFullScreenWindow is { IsVisible: true } || _remoteFloatingWindow is { IsVisible: true })
+            return;
+
+        _autoInputBlocked = false;
+        _ = StopRemoteControlAsync(
+            sendReleaseAll: true,
+            "Remote surface lost keyboard focus",
+            silent: true);
     }
 
     private void ViewportBorder_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
@@ -7677,6 +7782,7 @@ public partial class MainWindow : Window
         var pos = e.GetPosition(RemoteVideoImage);
         var mapped = MapViewportToNormalized(pos);
         UpdateControllerCursor(pos, mapped.IsInsideVideoArea);
+        SetRemoteVideoPointerInside(mapped.IsInsideVideoArea);
         if (!_remoteControlActive || _activeSessionId is not Guid sid || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
             return;
 
@@ -7764,14 +7870,18 @@ public partial class MainWindow : Window
     {
         if (_injectedInput.IsInjectedMouse())
             return;
-        if (!_remoteControlActive || _activeSessionId is not Guid sid || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
-            return;
 
         var mapped = MapViewportToNormalized(e.GetPosition(RemoteVideoImage));
         if (!mapped.IsInsideVideoArea)
             return;
 
         ViewportBorder.Focus();
+        if (!_remoteControlActive)
+            await EnsureAutoRemoteInputActiveAsync();
+
+        if (!_remoteControlActive || _activeSessionId is not Guid sid || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
+            return;
+
         var btn = MapWpfMouseButton(e.ChangedButton);
         if (btn == RemoteMouseButton.None)
             return;
@@ -7844,15 +7954,6 @@ public partial class MainWindow : Window
             return;
 
         var actualKey = e.Key == Key.System ? e.SystemKey : e.Key;
-        if (actualKey == Key.Pause
-            && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)
-            && Keyboard.Modifiers.HasFlag(ModifierKeys.Alt))
-        {
-            e.Handled = true;
-            await PauseRemoteControlAsync("Escape hotkey Ctrl+Alt+Pause");
-            return;
-        }
-
         var vk = (ushort)Math.Clamp(KeyInterop.VirtualKeyFromKey(actualKey), 0, 0xFE);
         if (vk == 0)
             return;
@@ -7905,25 +8006,36 @@ public partial class MainWindow : Window
     private void WireRemoteOverlayInput(RemoteOverlayWindow overlay)
     {
         overlay.PointerMoved += SendOverlayPointerMove;
+        overlay.PointerInsideVideoChanged += inside =>
+        {
+            if (isActiveOverride(overlay))
+                SetRemoteVideoPointerInside(inside);
+        };
         overlay.MouseButtonChanged += (point, size, button, down) => _ = SendOverlayMouseButtonAsync(point, size, button, down);
         overlay.WheelChanged += delta => _ = SendOverlayWheelAsync(delta);
         overlay.KeyChanged += (key, down) => _ = SendOverlayKeyAsync(key, down);
-        overlay.ToggleInputRequested += () =>
-        {
-            ToggleRemoteControlFromOverlay();
-            overlay.FocusContent();
-        };
         overlay.ToggleModeRequested += () =>
         {
             _ = ToggleControlModeAsync(fromShortcut: true);
             overlay.FocusContent();
         };
         overlay.DisconnectRequested += () => DisconnectSessionButton_Click(overlay, new RoutedEventArgs());
-        overlay.InputPauseRequested += () => _ = PauseRemoteControlAsync("Remote viewer lost focus, minimised, or was closed");
+        overlay.InputReleaseRequested += () =>
+        {
+            if (isActiveOverride(overlay))
+                SetRemoteVideoPointerInside(false);
+        };
 
         overlay.SetControlMode(_controlMode, _privacyScreenEnabled);
-        overlay.SetInputState(_activeSessionId is not null, _remoteControlActive, _activeSessionId is not null);
-        overlay.SetInputPaused(_inputPaused, _inputPauseReason);
+        overlay.SetSessionState(
+            _activeSessionId is not null
+                && (_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse)
+                    || _sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlKeyboard)),
+            _activeSessionId is not null);
+
+        bool isActiveOverride(RemoteOverlayWindow candidate) =>
+            ReferenceEquals(candidate, _remoteFullScreenWindow)
+            || ReferenceEquals(candidate, _remoteFloatingWindow);
     }
 
     private ViewportPointMappingResult MapOverlayPoint(Point point, Size size)
@@ -7956,12 +8068,14 @@ public partial class MainWindow : Window
     {
         if (_injectedInput.IsInjectedMouse())
             return;
+        if (!_remoteControlActive && down)
+            await EnsureAutoRemoteInputActiveAsync();
         if (!_remoteControlActive || _activeSessionId is not Guid sid
             || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
             return;
         var mapped = MapOverlayPoint(point, size);
         var btn = MapWpfMouseButton(button);
-        if (btn == RemoteMouseButton.None)
+        if (btn == RemoteMouseButton.None || (down && !mapped.IsInsideVideoArea))
             return;
         await DispatchInputSafeAsync(new RemoteInputEventDto(
             sid,

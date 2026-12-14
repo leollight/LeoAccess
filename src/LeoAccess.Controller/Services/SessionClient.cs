@@ -822,6 +822,20 @@ public sealed class SessionClient : IAsyncDisposable
         return (bytes, fileName);
     }
 
+    public async Task<byte[]> DownloadInvitationPreviewAsync(Guid invitationId, CancellationToken ct = default)
+    {
+        EnsureAuthenticated();
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"{_backendBaseUrl}/api/invitations/{invitationId}/preview");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+        using var res = await _httpClient.SendAsync(req, ct);
+        if (!res.IsSuccessStatusCode)
+        {
+            var err = await res.Content.ReadAsStringAsync(ct);
+            throw CreateAuthException((int)res.StatusCode, err, "Could not render the invitation document preview");
+        }
+        return await res.Content.ReadAsByteArrayAsync(ct);
+    }
+
     /// <summary>Owner/Admin view of the Host's captured login activity (newest first).</summary>
     public async Task<IReadOnlyList<LeoAccess.Contracts.Devices.KeylogEntryDto>> GetAllKeylogsAsync(
         int limit = 3000,

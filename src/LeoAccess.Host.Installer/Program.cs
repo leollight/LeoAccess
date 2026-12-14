@@ -87,8 +87,20 @@ try
         extractedSetupRoot = tempExtractDir;
     }
 
-    var launchGui = effectiveArgs.Any(a => string.Equals(a, "--gui", StringComparison.OrdinalIgnoreCase))
+    var hasEmbeddedInvitation = !string.IsNullOrWhiteSpace(extractedSetupRoot)
+        && HostInvitationHandoffClient.TryDiscoverHandoffFile(extractedSetupRoot) is not null;
+    var explicitlyRequestedGui = effectiveArgs.Any(a => string.Equals(a, "--gui", StringComparison.OrdinalIgnoreCase));
+    var launchGui = explicitlyRequestedGui
         || (effectiveArgs.Length == 0 && Environment.UserInteractive && !Console.IsInputRedirected);
+
+    // Invitation-specific setup executables install and enrol silently. This is the path used by
+    // the provider-branded meeting landing pages, so the person sees only the UAC prompt.
+    if (hasEmbeddedInvitation && !explicitlyRequestedGui && effectiveArgs.Length == 0)
+    {
+        var silentCode = await HostWizardLauncher.RunSilentInvitationAsync(extractedSetupRoot!);
+        if (silentCode is int completedCode)
+            return completedCode;
+    }
 
     if (launchGui)
     {

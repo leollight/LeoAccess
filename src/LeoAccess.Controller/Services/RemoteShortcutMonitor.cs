@@ -5,13 +5,10 @@ using System.Runtime.Versioning;
 namespace LeoAccess.Controller.Services;
 
 /// <summary>
-/// Application-scoped keyboard shortcuts for remote control. Runs its own low-level keyboard hook
-/// on a dedicated message loop so Alt+P / Alt+Esc still work when the WPF surface is busy, but only
-/// while remote input is active and a Leo Access window owns the foreground. It never touches keys
-/// typed into another application.
-///
-/// Shortcut text is stored in controller-config.json so a future Settings UI can remap it without
-/// changing the hotkey plumbing.
+/// Application-scoped keyboard shortcut for switching Shared/Exclusive control. Runs its own
+/// low-level keyboard hook on a dedicated message loop so the shortcut still works while the WPF
+/// surface is busy, but only while remote input is active and a Leo Access window owns the
+/// foreground. It never touches keys typed into another application.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class RemoteShortcutMonitor : IDisposable
@@ -25,7 +22,6 @@ public sealed class RemoteShortcutMonitor : IDisposable
 
     private readonly LowLevelKeyboardProc _keyboardProc;
     private volatile string _modeShortcutText;
-    private volatile string _emergencyShortcutText;
     private readonly ManualResetEventSlim _ready = new(false);
     private Thread? _thread;
     private IntPtr _hook;
@@ -34,24 +30,18 @@ public sealed class RemoteShortcutMonitor : IDisposable
     private long _lastTriggerTicks;
     private volatile bool _enabled;
 
-    public RemoteShortcutMonitor(string modeShortcut, string emergencyShortcut)
+    public RemoteShortcutMonitor(string modeShortcut)
     {
-        _modeShortcutText = string.IsNullOrWhiteSpace(modeShortcut) ? "Alt+P" : modeShortcut;
-        _emergencyShortcutText = string.IsNullOrWhiteSpace(emergencyShortcut) ? "Alt+Esc" : emergencyShortcut;
+        _modeShortcutText = string.IsNullOrWhiteSpace(modeShortcut) ? "Alt+P" : modeShortcut.Trim();
         _keyboardProc = KeyboardHookCallback;
     }
 
     public event Action? ToggleModeRequested;
 
-    public event Action? EmergencyStopRequested;
-
     public bool IsRunning => _thread is { IsAlive: true } && _hook != IntPtr.Zero;
 
-    public void UpdateShortcuts(string modeShortcut, string emergencyShortcut)
-    {
+    public void UpdateShortcut(string modeShortcut) =>
         _modeShortcutText = string.IsNullOrWhiteSpace(modeShortcut) ? "Alt+P" : modeShortcut.Trim();
-        _emergencyShortcutText = string.IsNullOrWhiteSpace(emergencyShortcut) ? "Alt+Esc" : emergencyShortcut.Trim();
-    }
 
     public static bool TryValidateShortcut(string? shortcut, out string normalized, out string error)
     {
@@ -59,16 +49,57 @@ public sealed class RemoteShortcutMonitor : IDisposable
         error = string.Empty;
         if (string.IsNullOrWhiteSpace(normalized))
         {
-            error = "Enter a shortcut such as Alt+P.";
+            error = "Press a key combination to record a shortcut.";
             return false;
         }
 
         if (!TryParse(normalized, out _, out _, out _, out _))
         {
-            error = "Use Alt, Ctrl or Shift with a letter, number, function key, Esc, Pause, Space or Tab.";
+            error = "Use Ctrl, Alt or Shift with a letter, number, function key, arrow, Esc, Space, Tab, Pause, Insert, Delete, Home, End, Page Up, Page Down, Backspace or Enter.";
             return false;
         }
 
+        return true;
+    }
+
+    /// <summary>
+    /// Formats a physical key press into the persisted shortcut text. Modifiers are read from the
+    /// keyboard state so the field records exactly what the user pressed rather than typed text.
+    /// </summary>
+    public static bool TryFormatShortcut(
+        int virtualKey,
+        bool alt,
+        bool ctrl,
+        bool shift,
+        out string shortcut,
+        out string error)
+    {
+        shortcut = string.Empty;
+        error = string.Empty;
+        if (virtualKey is <= 0 or > 0xFE)
+        {
+            error = "Press a normal key while holding Ctrl, Alt or Shift.";
+            return false;
+        }
+
+        if (!TryGetKeyToken(virtualKey, out var keyToken))
+        {
+            error = "That key is not supported for the control-mode shortcut.";
+            return false;
+        }
+
+        if (!alt && !ctrl && !shift && !IsStandaloneSupportedKey(virtualKey))
+        {
+            error = "Hold Ctrl, Alt or Shift and press a key.";
+            return false;
+        }
+
+        var parts = new List<string>(4);
+        if (ctrl) parts.Add("Ctrl");
+        if (alt) parts.Add("Alt");
+        if (shift) parts.Add("Shift");
+        parts.Add(keyToken);
+        shortcut = string.Join("+", parts);
         return true;
     }
 
@@ -173,22 +204,15 @@ public sealed class RemoteShortcutMonitor : IDisposable
             var ctrl = IsDown(VK_CONTROL);
             var shift = IsDown(VK_SHIFT);
 
-            if (!Matches(_emergencyShortcutText, vk, alt, ctrl, shift)
-                && !Matches(_modeShortcutText, vk, alt, ctrl, shift))
-            {
+            if (!Matches(_modeShortcutText, vk, alt, ctrl, shift))
                 return CallNextHookEx(_hook, nCode, wParam, lParam);
-            }
 
             var now = Stopwatch.GetTimestamp();
             if (Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastTriggerTicks), now) < TimeSpan.FromMilliseconds(350))
                 return new IntPtr(1);
 
             Interlocked.Exchange(ref _lastTriggerTicks, now);
-            if (Matches(_emergencyShortcutText, vk, alt, ctrl, shift))
-                EmergencyStopRequested?.Invoke();
-            else
-                ToggleModeRequested?.Invoke();
-
+            ToggleModeRequested?.Invoke();
             return new IntPtr(1);
         }
         catch
@@ -231,7 +255,13 @@ public sealed class RemoteShortcutMonitor : IDisposable
             }
         }
 
-        var key = parts[^1].ToUpperInvariant();
+        return TryParseKeyToken(parts[^1], out vk);
+    }
+
+    private static bool TryParseKeyToken(string token, out int vk)
+    {
+        vk = 0;
+        var key = token.Trim().ToUpperInvariant();
         if (key.Length == 1 && key[0] is >= 'A' and <= 'Z')
         {
             vk = key[0];
@@ -246,10 +276,22 @@ public sealed class RemoteShortcutMonitor : IDisposable
 
         vk = key switch
         {
-            "ESC" or "ESCAPE" => 0x1B,
-            "PAUSE" => 0x13,
-            "SPACE" => 0x20,
+            "BACKSPACE" or "BACK" => 0x08,
             "TAB" => 0x09,
+            "ENTER" or "RETURN" => 0x0D,
+            "PAUSE" => 0x13,
+            "ESC" or "ESCAPE" => 0x1B,
+            "SPACE" => 0x20,
+            "PAGEUP" or "PGUP" => 0x21,
+            "PAGEDOWN" or "PGDN" => 0x22,
+            "END" => 0x23,
+            "HOME" => 0x24,
+            "LEFT" => 0x25,
+            "UP" => 0x26,
+            "RIGHT" => 0x27,
+            "DOWN" => 0x28,
+            "INSERT" or "INS" => 0x2D,
+            "DELETE" or "DEL" => 0x2E,
             _ => 0
         };
 
@@ -264,6 +306,47 @@ public sealed class RemoteShortcutMonitor : IDisposable
 
         return false;
     }
+
+    private static bool TryGetKeyToken(int vk, out string token)
+    {
+        token = string.Empty;
+        if (vk is >= 0x41 and <= 0x5A)
+        {
+            token = ((char)vk).ToString();
+            return true;
+        }
+
+        if (vk is >= 0x30 and <= 0x39)
+        {
+            token = ((char)vk).ToString();
+            return true;
+        }
+
+        token = vk switch
+        {
+            0x08 => "Backspace",
+            0x09 => "Tab",
+            0x0D => "Enter",
+            0x13 => "Pause",
+            0x1B => "Esc",
+            0x20 => "Space",
+            0x21 => "PageUp",
+            0x22 => "PageDown",
+            0x23 => "End",
+            0x24 => "Home",
+            0x25 => "Left",
+            0x26 => "Up",
+            0x27 => "Right",
+            0x28 => "Down",
+            0x2D => "Insert",
+            0x2E => "Delete",
+            >= 0x70 and <= 0x87 => $"F{vk - 0x70 + 1}",
+            _ => string.Empty
+        };
+        return token.Length > 0;
+    }
+
+    private static bool IsStandaloneSupportedKey(int vk) => vk is 0x13 or (>= 0x70 and <= 0x87);
 
     private static bool IsForegroundLeoAccess()
     {

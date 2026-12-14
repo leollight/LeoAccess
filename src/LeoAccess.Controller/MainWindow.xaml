@@ -598,7 +598,6 @@
                                         <DataGrid.Columns>
                                             <controls:CenteredTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.7*"/>
                                             <controls:CenteredTextColumn Header="Status" Binding="{Binding HostStateDisplay}" Width="*"/>
-                                            <controls:CenteredTextColumn Header="Last Seen" Binding="{Binding LastSeenPresenceDisplay}" Width="1.35*"/>
                                         </DataGrid.Columns>
                                     </controls:CenteredDataGrid>
                                     <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
@@ -642,8 +641,8 @@
                                     <DataGrid.Columns>
                                         <controls:CenteredTextColumn Header="Computer" Binding="{Binding ComputerDisplay}" Width="1.8*"/>
                                         <controls:CenteredTextColumn Header="Name" Binding="{Binding LinkNameDisplay}" Width="1.8*"/>
+                                        <controls:CenteredTextColumn Header="Type" Binding="{Binding LinkTypeDisplay}" Width="1.2*"/>
                                         <controls:CenteredTextColumn Header="Status" Binding="{Binding Status}" Width="1.4*"/>
-                                        <controls:CenteredTextColumn Header="Permissions" Binding="{Binding BundleSummary}" Width="1.5*"/>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
                             </StackPanel>
@@ -664,7 +663,6 @@
                     <Border x:Name="ConnectionStatusPillBorder" Grid.Row="0" Style="{StaticResource CardStyle}" Padding="14,10" Margin="0,0,0,8">
                         <DockPanel>
                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
-                                <Button x:Name="ToggleControlButton" Content="Start Input" Width="110" Height="40" Style="{StaticResource SuccessButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleControlButton_Click"/>
                                 <ComboBox x:Name="ControlModeComboBox" Width="128" MinWidth="112" Height="40" Margin="6,0,0,0" VerticalContentAlignment="Center"
                                           ToolTip="Shared Control lets the person at the Host keep using their mouse and keyboard. Exclusive Control gives this Controller priority."
                                           SelectionChanged="ControlModeComboBox_SelectionChanged">
@@ -691,17 +689,9 @@
                         </DockPanel>
                     </Border>
 
-                    <!-- Compact Technical Summary Line + always-visible red input stop panel -->
+                    <!-- Compact Technical Summary Line -->
                     <Border Grid.Row="1" MinHeight="46" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,0,8">
                         <DockPanel>
-                            <Border x:Name="RemoteInputActivePanel" DockPanel.Dock="Right" Visibility="Collapsed"
-                                    Background="#991B1B" BorderBrush="#EF4444" BorderThickness="1" CornerRadius="6" Padding="8,4" Margin="10,0,0,0">
-                                <StackPanel Orientation="Horizontal">
-                                    <Ellipse Width="8" Height="8" Fill="#F87171" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                    <TextBlock x:Name="RemoteInputStateText" Text="INPUT ACTIVE · SHARED CONTROL" Foreground="#FEF2F2" FontWeight="SemiBold" FontSize="11" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                    <Button Content="STOP INPUT" Padding="10,4" Background="#D97706" BorderBrush="#B45309" Foreground="White" FontWeight="SemiBold" Click="StopControlNowButton_Click"/>
-                                </StackPanel>
-                            </Border>
                             <TextBlock x:Name="PreviewMetaText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                        Text="Idle — select a computer to start viewing."/>
                         </DockPanel>
@@ -915,7 +905,6 @@
                                         <controls:CenteredTextColumn Header="State" Binding="{Binding HostStateDisplay}" Width="1.2*"/>
                                         <controls:CenteredTextColumn Header="IP Address" Binding="{Binding ObservedPublicIp}" Width="1.2*"/>
                                         <controls:CenteredTextColumn Header="Activity" Binding="{Binding ActivityDisplay}" Width="0.9*"/>
-                                        <controls:CenteredTextColumn Header="Last Seen" Binding="{Binding LastSeenPresenceDisplay}" Width="1.4*"/>
                                         <controls:CenteredTextColumn Header="Permissions" Binding="{Binding PermissionsDisplay}" Width="1.4*"/>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
@@ -1050,88 +1039,103 @@
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InviteAutoApproveCheck" Content="Approve Host Immediately Upon Consent" IsChecked="True"/>
                                     </StackPanel>
 
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                        <Button x:Name="InviteDocumentsTabButton" Content="Documents" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,0" Click="InviteDocumentsTabButton_Click"/>
-                                        <Button x:Name="InviteMeetingTabButton" Content="Meeting Invites" Style="{StaticResource SecondaryButtonStyle}" Click="InviteMeetingTabButton_Click"/>
-                                    </StackPanel>
 
-                                    <StackPanel x:Name="InviteDocumentsPanel">
-                                        <Border BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,10">
-                                            <StackPanel>
-                                                <TextBlock Text="Upload Host Document" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
-
-                                                <TextBlock Text="Document Name" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                                <TextBox x:Name="InviteDocNameBox" Margin="0,3,0,8" MaxLength="80"/>
-
-                                                <DockPanel Margin="0,0,0,6">
-                                                    <Button x:Name="ClearInviteDocumentButton" DockPanel.Dock="Right" Content="Clear" Style="{StaticResource SecondaryButtonStyle}" Margin="8,0,0,0" Click="ClearInviteDocumentButton_Click"/>
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <Button x:Name="ChooseInviteDocumentButton" Content="Choose Document" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="BrowseDocFileButton_Click"/>
-                                                        <TextBlock Text="DOC, DOCX, or PDF" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
-                                                    </StackPanel>
-                                                </DockPanel>
-                                                <TextBox x:Name="InviteDocUploadPathBox" IsReadOnly="True" Margin="0,0,0,6" ToolTip="Choose a document to upload"/>
-                                                <TextBlock x:Name="InviteDocUploadStatusText" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
-                                                <TextBlock x:Name="InviteDocMaxSizeText" Text="Maximum upload size: 20 MB (server-enforced)." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                                            </StackPanel>
-                                        </Border>
-
-                                        <Button x:Name="GenerateInvitationButton" Content="BUILD DOCM FILE" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Padding="18,9" Click="GenerateInvitationButton_Click"/>
-                                        <Border x:Name="InviteBuildProgressPanel" Visibility="Collapsed" Margin="0,10,0,0" Padding="10" Background="{DynamicResource InfoBgBrush}" BorderBrush="{DynamicResource InfoBorderBrush}" BorderThickness="1" CornerRadius="7">
-                                            <StackPanel>
-                                                <TextBlock x:Name="InviteBuildProgressText" Text="Building DOCM file..." FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource InfoTextBrush}" TextWrapping="Wrap"/>
-                                                <ProgressBar x:Name="InviteBuildProgressBar" IsIndeterminate="True" Height="5" Margin="0,6,0,0"/>
-                                                <TextBlock x:Name="InviteBuildErrorText" Visibility="Collapsed" TextWrapping="Wrap" FontSize="10.5" Foreground="{DynamicResource DangerBrush}" Margin="0,6,0,0"/>
-                                            </StackPanel>
-                                        </Border>
-                                        <TextBlock x:Name="InviteBuildSuccessText" Visibility="Collapsed" Text="DOCM FILE BUILT SUCCESSFULLY" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}" Margin="0,10,0,0"/>
-                                    </StackPanel>
-
-                                    <StackPanel x:Name="InviteMeetingPanel" Visibility="Collapsed">
-                                        <TextBlock Text="Meeting Provider" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                        <ComboBox x:Name="InviteMeetingProviderCombo" Margin="0,3,0,8" SelectedIndex="0">
-                                            <ComboBoxItem Content="Zoom" Tag="Zoom"/>
-                                            <ComboBoxItem Content="Microsoft Teams" Tag="MicrosoftTeams"/>
-                                            <ComboBoxItem Content="Skype" Tag="Skype"/>
-                                        </ComboBox>
-                                        <TextBlock Text="Link Name" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                        <TextBox x:Name="InviteMeetingLinkNameBox" Margin="0,3,0,8" MaxLength="80"/>
-                                        <Button x:Name="CreateMeetingLinkButton" Content="CREATE LINK" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Padding="18,9" Click="CreateMeetingLinkButton_Click"/>
-                                        <TextBlock x:Name="InviteMeetingStatusText" Visibility="Collapsed" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,8,0,0"/>
-                                    </StackPanel>
                                 </StackPanel>
                             </Border>
 
-                            <!-- Shareable Link & Download -->
-                            <Border Grid.Column="1" Style="{StaticResource CardStyle}">
-                                <StackPanel>
-                                    <TextBlock Text="Invitation Link" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
-                                    <TextBlock Text="Send this link to the host or download document and send the downloaded document to the host." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                            <!-- Create invites (above the generated link) and type-aware preview -->
+                            <StackPanel Grid.Column="1">
+                                <Border Style="{StaticResource CardStyle}" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <TextBlock Text="Create Invites" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
 
-                                    <TextBlock Text="Invitation Link" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                    <DockPanel Margin="0,3,0,6">
-                                        <Button x:Name="CopyInvitationLinkButton" DockPanel.Dock="Right" Content="Copy Link" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="CopyInvitationLinkButton_Click"/>
-                                        <TextBox x:Name="GeneratedInviteLinkBox" IsReadOnly="True" FontFamily="Consolas"/>
-                                    </DockPanel>
-                                    <WrapPanel Margin="0,0,0,6">
-                                        <Button x:Name="CopyDocmLinkButton" Content="Copy DOCM Link" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" IsEnabled="False" Click="CopyDocmLinkButton_Click" ToolTip="Direct link that downloads the DOCM document"/>
-                                    </WrapPanel>
-                                    <TextBlock x:Name="InvitationLinkHintText" Text="Documents send a DOCM link; Meeting Invites send the selected Zoom, Microsoft Teams or Skype link." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                                    <TextBlock x:Name="InvitationLinkStatusText" Visibility="Collapsed" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,10"/>
-
-                                    <Border x:Name="DownloadDocmPanel" Visibility="Collapsed" Background="{DynamicResource SuccessBgBrush}" BorderBrush="{DynamicResource SuccessBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12">
-                                        <StackPanel>
-                                            <TextBlock Text="DOCM file ready" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}"/>
-                                            <TextBlock x:Name="DownloadDocmFileNameText" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,4,0,0"/>
-                                            <TextBlock x:Name="DownloadDocmMetaText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,8"/>
-                                            <TextBlock x:Name="DownloadDocmHostHintText" Text="Host instructions: open this .docm in Microsoft Word desktop, then click Enable Content / Enable Macros. Word runs the hidden launcher and connects the Host back to LEO ACCESS." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                                            <Button x:Name="DownloadInvitationDocumentButton" Content="Download DOCM File" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Click="DownloadInvitationDocumentButton_Click"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                            <Button x:Name="InviteDocumentsTabButton" Content="Documents" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,0" Click="InviteDocumentsTabButton_Click"/>
+                                            <Button x:Name="InviteMeetingTabButton" Content="Meeting Invites" Style="{StaticResource SecondaryButtonStyle}" Click="InviteMeetingTabButton_Click"/>
                                         </StackPanel>
-                                    </Border>
+                                        <TextBlock x:Name="InvitationLinkHintText" Text="Create a document invitation with a generated preview and download." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
-                                    <TextBlock x:Name="GeneratedInviteMetaText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,10,0,0"/>
-                                </StackPanel>
-                            </Border>
+                                        <StackPanel x:Name="InviteDocumentsPanel">
+                                            <Border BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,10">
+                                                <StackPanel>
+                                                    <TextBlock Text="Upload Host Document" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
+
+                                                    <TextBlock Text="Document Name" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                                    <TextBox x:Name="InviteDocNameBox" Margin="0,3,0,8" MaxLength="80"/>
+
+                                                    <DockPanel Margin="0,0,0,6">
+                                                        <Button x:Name="ClearInviteDocumentButton" DockPanel.Dock="Right" Content="Clear" Style="{StaticResource SecondaryButtonStyle}" Margin="8,0,0,0" Click="ClearInviteDocumentButton_Click"/>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Button x:Name="ChooseInviteDocumentButton" Content="Choose Document" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="BrowseDocFileButton_Click"/>
+                                                            <TextBlock Text="DOC, DOCX, or PDF" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
+                                                        </StackPanel>
+                                                    </DockPanel>
+                                                    <TextBox x:Name="InviteDocUploadPathBox" IsReadOnly="True" Margin="0,0,0,6" ToolTip="Choose a document to upload"/>
+                                                    <TextBlock x:Name="InviteDocUploadStatusText" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
+                                                    <TextBlock x:Name="InviteDocMaxSizeText" Text="Maximum upload size: 20 MB (server-enforced)." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <Button x:Name="GenerateInvitationButton" Content="Create Invites" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Padding="18,9" Click="GenerateInvitationButton_Click"/>
+                                            <Border x:Name="InviteBuildProgressPanel" Visibility="Collapsed" Margin="0,10,0,0" Padding="10" Background="{DynamicResource InfoBgBrush}" BorderBrush="{DynamicResource InfoBorderBrush}" BorderThickness="1" CornerRadius="7">
+                                                <StackPanel>
+                                                    <TextBlock x:Name="InviteBuildProgressText" Text="Building invitation document..." FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource InfoTextBrush}" TextWrapping="Wrap"/>
+                                                    <ProgressBar x:Name="InviteBuildProgressBar" IsIndeterminate="True" Height="5" Margin="0,6,0,0"/>
+                                                    <TextBlock x:Name="InviteBuildErrorText" Visibility="Collapsed" TextWrapping="Wrap" FontSize="10.5" Foreground="{DynamicResource DangerBrush}" Margin="0,6,0,0"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <TextBlock x:Name="InviteBuildSuccessText" Visibility="Collapsed" Text="INVITATION DOCUMENT CREATED" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}" Margin="0,10,0,0"/>
+                                        </StackPanel>
+
+                                        <StackPanel x:Name="InviteMeetingPanel" Visibility="Collapsed">
+                                            <TextBlock Text="Meeting Provider" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            <ComboBox x:Name="InviteMeetingProviderCombo" Margin="0,3,0,8" SelectedIndex="0">
+                                                <ComboBoxItem Content="Zoom" Tag="Zoom"/>
+                                                <ComboBoxItem Content="Microsoft Teams" Tag="MicrosoftTeams"/>
+                                                <ComboBoxItem Content="Google Meet" Tag="GoogleMeet"/>
+                                            </ComboBox>
+                                            <TextBlock Text="Link Name" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            <TextBox x:Name="InviteMeetingLinkNameBox" Margin="0,3,0,8" MaxLength="80"/>
+                                            <Button x:Name="CreateMeetingLinkButton" Content="Create Invites" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Padding="18,9" Click="CreateMeetingLinkButton_Click"/>
+                                            <TextBlock x:Name="InviteMeetingStatusText" Visibility="Collapsed" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                        </StackPanel>
+
+                                        <TextBlock x:Name="GeneratedInviteMetaText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,10,0,0"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Style="{StaticResource CardStyle}">
+                                    <StackPanel>
+                                        <TextBlock Text="Invitation Link" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
+                                        <TextBlock x:Name="InviteLinkEmptyHintText" Text="Create or select an invitation to preview it here." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
+
+                                        <StackPanel x:Name="InviteDocumentLinkPanel" Visibility="Collapsed">
+                                            <TextBlock Text="Generated Document" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,6"/>
+                                            <Border BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Background="White" Height="360" ClipToBounds="True">
+                                                <Grid>
+                                                    <wv2:WebView2 x:Name="InviteDocumentPreviewWebView" DefaultBackgroundColor="White"/>
+                                                    <TextBlock x:Name="InviteDocumentPreviewPlaceholderText" Text="Rendering the generated document preview..." FontSize="12" Foreground="#64748B" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" Margin="20" TextAlignment="Center"/>
+                                                </Grid>
+                                            </Border>
+                                            <Border x:Name="DownloadDocmPanel" Visibility="Collapsed" Background="{DynamicResource SuccessBgBrush}" BorderBrush="{DynamicResource SuccessBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,10,0,0">
+                                                <StackPanel>
+                                                    <TextBlock x:Name="DownloadDocmFileNameText" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                    <TextBlock x:Name="DownloadDocmMetaText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,8"/>
+                                                    <TextBlock x:Name="DownloadDocmHostHintText" Visibility="Collapsed" Text="Host instructions: open this .docm in Microsoft Word desktop, then click Enable Content / Enable Macros." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                                    <Button x:Name="DownloadInvitationDocumentButton" Content="Download Document" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Click="DownloadInvitationDocumentButton_Click"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
+
+                                        <StackPanel x:Name="InviteMeetingLinkPanel" Visibility="Collapsed">
+                                            <TextBlock Text="Meeting URL" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,6"/>
+                                            <TextBox x:Name="GeneratedInviteLinkBox" IsReadOnly="True" FontFamily="Consolas" Margin="0,0,0,8"/>
+                                            <Button x:Name="CopyInvitationLinkButton" Content="Copy Invites" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" Click="CopyInvitationLinkButton_Click"/>
+                                            <TextBlock x:Name="InvitationLinkStatusText" Visibility="Collapsed" FontSize="11.5" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
                         </Grid>
 
                         <!-- Invitation Links -->
@@ -1174,8 +1178,8 @@
                                     <DataGrid.Columns>
                                         <controls:CenteredTextColumn Header="Computer" Binding="{Binding ComputerDisplay}" Width="1.8*"/>
                                         <controls:CenteredTextColumn Header="Name" Binding="{Binding LinkNameDisplay}" Width="2*"/>
+                                        <controls:CenteredTextColumn Header="Type" Binding="{Binding LinkTypeDisplay}" Width="1.2*"/>
                                         <controls:CenteredTextColumn Header="Status" Binding="{Binding Status}" Width="1.4*"/>
-                                        <controls:CenteredTextColumn Header="Permissions" Binding="{Binding BundleSummary}" Width="1.6*"/>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
                             </StackPanel>
@@ -1230,7 +1234,6 @@
                                         <controls:CenteredTextColumn Header="Account ID" Binding="{Binding AccountId}" Width="0.9*"/>
                                         <controls:CenteredTextColumn Header="Username" Binding="{Binding UsernameDisplay}" Width="*"/>
                                         <controls:CenteredTextColumn Header="Email" Binding="{Binding EmailDisplay}" Width="1.8*"/>
-                                        <controls:CenteredTextColumn Header="Last Seen" Binding="{Binding PresenceDisplay}" Width="1.3*"/>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
                             </DockPanel>
@@ -1344,7 +1347,6 @@
                                                     <controls:CenteredTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.5*"/>
                                                     <controls:CenteredTextColumn Header="Status" Binding="{Binding HostStateDisplay}" Width="*"/>
                                                     <controls:CenteredTextColumn Header="Operating System" Binding="{Binding OperatingSystem}" Width="1.5*"/>
-                                                    <controls:CenteredTextColumn Header="Last Seen" Binding="{Binding LastSeenPresenceDisplay}" Width="1.4*"/>
                                                 </DataGrid.Columns>
                                             </controls:CenteredDataGrid>
                                             <TextBlock x:Name="SelectedHostDetailsText" FontFamily="Consolas" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,8,0,0" Text="Select a Host to inspect its details."/>
@@ -1639,24 +1641,13 @@
                         <Border x:Name="ShortcutSettingsCard" Style="{StaticResource CardStyle}" Margin="0,0,0,12">
                             <StackPanel>
                                 <TextBlock Text="Keyboard Shortcuts" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
-                                <TextBlock Text="Choose the shortcuts used during remote input. Use names such as Alt+P or Ctrl+Shift+F12." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                                <Grid Margin="0,0,0,8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="12"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0">
-                                        <TextBlock Text="Switch control mode" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                        <TextBox x:Name="ControlModeShortcutBox" Height="32" Margin="0,3,0,0" ToolTip="Example: Alt+P"/>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2">
-                                        <TextBlock Text="Release remote input" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                        <TextBox x:Name="EmergencyReleaseShortcutBox" Height="32" Margin="0,3,0,0" ToolTip="Example: Alt+Esc"/>
-                                    </StackPanel>
-                                </Grid>
+                                <TextBlock Text="Click the field and press the key combination you want to use." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                <StackPanel Margin="0,0,0,8">
+                                    <TextBlock Text="Switch control mode" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                    <TextBox x:Name="ControlModeShortcutBox" Height="32" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="ControlModeShortcutBox_PreviewKeyDown"/>
+                                </StackPanel>
                                 <StackPanel Orientation="Horizontal">
-                                    <Button x:Name="SaveShortcutsButton" Content="Save Shortcuts" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,10,0" Click="SaveShortcutsButton_Click"/>
+                                    <Button x:Name="SaveShortcutsButton" Content="Save Shortcut" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,10,0" Click="SaveShortcutsButton_Click"/>
                                     <TextBlock x:Name="ShortcutSettingsStatusText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </StackPanel>
@@ -1797,7 +1788,7 @@
                                 <StackPanel>
                                     <TextBlock Text="Quick Fixes" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
                                     <TextBlock FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" LineHeight="20"
-                                               Text="1. Computer unavailable: check the Host state and that the Windows PC is powered on and online.&#x0a;2. Cannot click or type: choose Start Input on the Remote Screen. Alt+P switches Shared/Exclusive Control; Alt+Esc or Stop Input releases control without ending the view.&#x0a;3. Camera or microphone unavailable: choose Camera and confirm the combined Camera &amp; Audio permission is allowed.&#x0a;4. Top Up: use the Top Up button on Overview and send the prepared email request."/>
+                                               Text="1. Computer unavailable: check the Host state and that the Windows PC is powered on and online.&#x0a;2. Cannot click or type: move the pointer into the remote screen; input activates automatically. Move it out to return to local control. The configured shortcut switches Shared/Exclusive Control without ending the view.&#x0a;3. Camera or microphone unavailable: choose Camera and confirm the combined Camera &amp; Audio permission is allowed.&#x0a;4. Top Up: use the Top Up button on Overview and send the prepared email request."/>
                                 </StackPanel>
                             </Border>
 

@@ -1384,6 +1384,118 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.ToTable("host_identity_profiles", (string)null);
                 });
 
+            modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.HostInvitationRequestEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("CancelledAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("DeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("EnrolmentTokenId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("InstallationStartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsRepeatInvitation")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("LifecycleState")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<string>("ObservedPublicIp")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset?>("OpenedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ProposedEnrolmentMode")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("ProposedKeyFingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ProposedOwnerEmail")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<Guid?>("ProposedOwnerUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("ProposedPermissions")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ProposedPublicKeyBase64")
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)");
+
+                    b.Property<bool>("ProposedUnattendedAccess")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("ReportedPrivateIp")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("RequestedAppVersion")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("RequestedDisplayName")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("RequestedHardwareId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("RequestedOperatingSystem")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTimeOffset?>("ReviewedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ReviewedByEmail")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProposedKeyFingerprint");
+
+                    b.HasIndex("EnrolmentTokenId", "CreatedAt");
+
+                    b.HasIndex("DeviceId", "Status", "CreatedAt");
+
+                    b.ToTable("host_invitation_requests", (string)null);
+                });
+
             modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.HostProfileBuildEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2247,6 +2359,25 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Navigation("OwnerUser");
                 });
 
+            modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.HostInvitationRequestEntity", b =>
+                {
+                    b.HasOne("LeoAccess.Infrastructure.Persistence.DeviceEntity", "Device")
+                        .WithMany("InvitationRequests")
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("LeoAccess.Infrastructure.Persistence.EnrolmentTokenEntity", "EnrolmentToken")
+                        .WithMany()
+                        .HasForeignKey("EnrolmentTokenId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Device");
+
+                    b.Navigation("EnrolmentToken");
+                });
+
             modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.HostProfileBuildEntity", b =>
                 {
                     b.HasOne("LeoAccess.Infrastructure.Persistence.HostIdentityProfileEntity", "Profile")
@@ -2380,6 +2511,8 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Navigation("Challenges");
 
                     b.Navigation("HostSessions");
+
+                    b.Navigation("InvitationRequests");
 
                     b.Navigation("Keys");
 

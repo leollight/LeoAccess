@@ -725,6 +725,17 @@ public sealed class ControlPlaneNotifier
     public Task NotifyInvitationUpdatedAsync(InvitationSummaryDto invitation, CancellationToken ct) =>
         _hubContext.Clients.Group(SignallingHub.ControlPlaneGroup).SendAsync("InvitationUpdated", invitation, ct);
 
+    public Task NotifyRepeatInvitationPendingAsync(DeviceDto pendingItem, CancellationToken ct) =>
+        _hubContext.Clients.Group(SignallingHub.ControlPlaneGroup).SendAsync("RepeatInvitationPending", pendingItem, ct);
+
+    public async Task NotifyRepeatInvitationResolvedAsync(Guid deviceId, RepeatInvitationResolutionDto resolution, CancellationToken ct)
+    {
+        await _hubContext.Clients.Group(SignallingHub.DeviceGroupName(deviceId))
+            .SendAsync("RepeatInvitationResolved", resolution, ct);
+        await _hubContext.Clients.Group(SignallingHub.ControlPlaneGroup)
+            .SendAsync("RepeatInvitationResolved", resolution, ct);
+    }
+
     public Task NotifyUserNotificationAsync(Guid userId, UserNotificationDto notification, CancellationToken ct) =>
         _hubContext.Clients.Group(SignallingHub.UserGroupName(userId))
             .SendAsync("NotificationCreated", notification, ct);
@@ -882,7 +893,9 @@ public static class EntityMappers
         TimeSpan? heartbeatTimeout = null,
         DevicePermission effectivePermissions = DevicePermission.None,
         string? enrolmentLinkName = null,
-        string? enrolmentTokenPreview = null)
+        string? enrolmentTokenPreview = null,
+        Guid? pendingInvitationRequestId = null,
+        bool isRepeatInvitationApproval = false)
     {
         var fp = activeFingerprint
             ?? device.Keys.OrderByDescending(k => k.CreatedAt).FirstOrDefault(k => k.RevokedAt == null)?.Fingerprint
@@ -951,8 +964,94 @@ public static class EntityMappers
             HostState: ResolveHostState(device, presence, hasActiveConnection),
             EffectivePermissions: effectivePermissions,
             EnrolmentLinkName: enrolmentLinkName,
-            EnrolmentTokenPreview: enrolmentTokenPreview);
+            EnrolmentTokenPreview: enrolmentTokenPreview,
+            PendingInvitationRequestId: pendingInvitationRequestId,
+            IsRepeatInvitationApproval: isRepeatInvitationApproval);
     }
+
+    public static DeviceDto ToPendingQueueDto(
+        HostInvitationRequestEntity req,
+        DeviceEntity device,
+        EnrolmentTokenEntity? token,
+        bool includeNetworkAddresses = false,
+        bool includePublicIpOnly = false)
+    {
+        var linkName = token?.LinkName
+            ?? (token?.DocumentFileName is { Length: > 0 } documentName
+                ? System.IO.Path.GetFileNameWithoutExtension(documentName)
+                : null);
+
+        return new DeviceDto(
+            device.Id,
+            string.IsNullOrWhiteSpace(req.RequestedDisplayName) ? device.DisplayName : req.RequestedDisplayName!,
+            string.IsNullOrWhiteSpace(req.RequestedOperatingSystem) ? device.OperatingSystem : req.RequestedOperatingSystem!,
+            string.IsNullOrWhiteSpace(req.RequestedAppVersion) ? device.AppVersion : req.RequestedAppVersion!,
+            req.ProposedKeyFingerprint ?? string.Empty,
+            DeviceStatus.PendingApproval,
+            IsApproved: false,
+            IsRevoked: false,
+            UnattendedAccessEnabled: req.ProposedUnattendedAccess,
+            RegisteredAt: req.CreatedAt,
+            LastOnlineAt: device.LastOnlineAt,
+            Capabilities: new DeviceCapabilitiesDto(
+                device.MonitorCount,
+                device.SupportsWindowsGraphicsCapture,
+                device.SupportsDxgiDuplication,
+                device.PreferredEncoder,
+                device.SupportsHardwareEncoding,
+                device.SupportsAudioCapture),
+            OwnerUserId: req.ProposedOwnerUserId ?? device.OwnerUserId,
+            OwnerEmail: req.ProposedOwnerEmail ?? device.OwnerEmail,
+            MachineHardwareId: device.MachineHardwareId,
+            EnrolmentMode: req.ProposedEnrolmentMode,
+            ObservedPublicIp: (includeNetworkAddresses || includePublicIpOnly) ? req.ObservedPublicIp : null,
+            ReportedPrivateIp: includeNetworkAddresses ? req.ReportedPrivateIp : null,
+            ConsentedPermissions: req.ProposedPermissions,
+            ConsentedUnattendedAccess: req.ProposedUnattendedAccess,
+            LastHeartbeatAt: device.LastSeenAt ?? device.LastOnlineAt,
+            AvailabilityDetail: "Repeat invitation awaiting approval (existing Host stays active).",
+            HostState: HostState.PendingApproval,
+            EffectivePermissions: req.ProposedPermissions,
+            EnrolmentLinkName: linkName,
+            EnrolmentTokenPreview: token?.TokenPreview,
+            PendingInvitationRequestId: req.Id,
+            IsRepeatInvitationApproval: req.IsRepeatInvitation);
+    }
+
+    public static HostInvitationRequestDto ToDto(
+        HostInvitationRequestEntity req,
+        DeviceEntity? device,
+        EnrolmentTokenEntity? token) =>
+        new(
+            req.Id,
+            req.DeviceId,
+            req.EnrolmentTokenId,
+            req.Status,
+            req.IsRepeatInvitation,
+            string.IsNullOrWhiteSpace(req.RequestedDisplayName)
+                ? (device?.DisplayName ?? "Unknown Host")
+                : req.RequestedDisplayName!,
+            token?.LinkName
+                ?? (token?.DocumentFileName is { Length: > 0 } documentName
+                    ? System.IO.Path.GetFileNameWithoutExtension(documentName)
+                    : null),
+            token?.TokenPreview,
+            req.ProposedOwnerUserId,
+            req.ProposedOwnerEmail,
+            req.ProposedPermissions,
+            req.ProposedUnattendedAccess,
+            req.ProposedEnrolmentMode,
+            req.ObservedPublicIp,
+            req.ReportedPrivateIp,
+            req.LifecycleState,
+            req.CreatedAt,
+            req.OpenedAt,
+            req.InstallationStartedAt,
+            req.CancelledAt,
+            req.CompletedAt,
+            req.ReviewedAt,
+            req.ReviewedByEmail,
+            req.Notes);
 
     public static HostState ResolveHostState(
         DeviceEntity device,
@@ -1081,9 +1180,18 @@ public static class EntityMappers
         {
             if (enrolledDevice.IsRevoked)
                 effectiveState = InvitationLifecycleState.Failed;
-            else if (enrolledDevice.Status is DeviceStatus.Online or DeviceStatus.InSession)
+            else if (effectiveState is InvitationLifecycleState.Failed
+                or InvitationLifecycleState.EnrolmentPending
+                or InvitationLifecycleState.AwaitingHostConsent
+                or InvitationLifecycleState.InstallationStarted)
+            {
+                // Preserve pending repeat approvals and rejected invitations accurately rather than
+                // letting the already-connected Host device mask them as Active.
+            }
+            else if (enrolledDevice.Status is DeviceStatus.Online or DeviceStatus.InSession
+                     && (!enrolledDevice.EnrolledViaTokenId.HasValue || enrolledDevice.EnrolledViaTokenId.Value == entity.Id))
                 effectiveState = InvitationLifecycleState.Active;
-            else if (enrolledDevice.IsApproved && effectiveState is InvitationLifecycleState.EnrolmentPending or InvitationLifecycleState.Consumed)
+            else if (enrolledDevice.IsApproved && effectiveState == InvitationLifecycleState.Consumed)
                 effectiveState = InvitationLifecycleState.Approved;
         }
 

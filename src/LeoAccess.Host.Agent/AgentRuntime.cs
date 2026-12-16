@@ -66,6 +66,7 @@ public sealed class AgentRuntime
     private Guid? _activeSessionId;
     private DevicePermission _activeSessionPermissions = DevicePermission.None;
     private bool _revoked;
+    private volatile bool _expectingKeyRotationReconnect;
     private EventWaitHandle? _shutdownEvent;
 
     public AgentRuntime(AgentOptions options, AgentLogger log)
@@ -117,6 +118,12 @@ public sealed class AgentRuntime
                 }
 
                 await EnrolWithRetryAsync(_config.PendingEnrolmentToken, _cts.Token);
+            }
+            else if (!string.IsNullOrWhiteSpace(_config.PendingEnrolmentToken))
+            {
+                var existingDeviceId = _config.DeviceId.Value;
+                var pendingToken = _config.PendingEnrolmentToken;
+                _ = Task.Run(() => SubmitRepeatEnrolmentWithRetryAsync(pendingToken, existingDeviceId, _cts.Token));
             }
 
             MarkInstalled();
@@ -251,6 +258,140 @@ public sealed class AgentRuntime
         _log.Info($"Enrolled successfully. DeviceId={device.Id}, Fingerprint={_config.PublicKeyFingerprint}.");
     }
 
+    private async Task SubmitRepeatEnrolmentWithRetryAsync(string enrolmentToken, Guid existingDeviceId, CancellationToken ct)
+    {
+        var backoff = MinBackoff;
+        while (!ct.IsCancellationRequested && !_revoked)
+        {
+            try
+            {
+                await SubmitRepeatEnrolmentAsync(enrolmentToken, existingDeviceId, ct);
+                return;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (HttpRequestException httpEx) when (httpEx.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.BadRequest or HttpStatusCode.Conflict)
+            {
+                _log.Warn($"Repeat invitation request was not accepted ({httpEx.Message}); keeping existing approved device identity.");
+                _config.PendingEnrolmentToken = null;
+                _store.Save(_config);
+                return;
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Repeat invitation submission failed ({ex.Message}); retrying in {backoff.TotalSeconds:F0}s while keeping active device operational.");
+            }
+
+            await Task.Delay(backoff, ct);
+            backoff = TimeSpan.FromSeconds(Math.Min(backoff.TotalSeconds * 2, MaxBackoff.TotalSeconds));
+        }
+    }
+
+    private async Task SubmitRepeatEnrolmentAsync(string enrolmentToken, Guid existingDeviceId, CancellationToken ct)
+    {
+        _log.Info($"Submitting repeat invitation request for existing DeviceId={existingDeviceId}.");
+        var (publicKeyBase64, protectedPrivateKey, fingerprint) = _identity.CreateKeyPair();
+
+        var registration = new DeviceRegistrationDto(
+            DisplayName: Environment.MachineName,
+            OperatingSystem: RuntimeInformation.OSDescription,
+            AppVersion: GetAgentVersion(),
+            PublicKeyBase64: publicKeyBase64,
+            EnrolmentToken: enrolmentToken,
+            Capabilities: new DeviceCapabilitiesDto(
+                MonitorCount: 1,
+                SupportsWindowsGraphicsCapture: true,
+                SupportsDxgiDuplication: true,
+                PreferredEncoder: "Software VP8",
+                SupportsHardwareEncoding: false,
+                SupportsAudioCapture: true),
+            MachineHardwareId: WindowsAclSecurity.GetHashedMachineHardwareId(),
+            ExistingDeviceId: existingDeviceId);
+
+        using var response = await _http.PostAsJsonAsync("/api/devices/enrol", registration, AgentJson.Options, ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            var body = await response.Content.ReadAsStringAsync(ct);
+            throw new HttpRequestException($"Repeat enrolment failed ({(int)response.StatusCode}): {body}", null, response.StatusCode);
+        }
+
+        var dto = await response.Content.ReadFromJsonAsync<DeviceDto>(AgentJson.Options, ct);
+        Directory.CreateDirectory(_store.SecretsDir);
+
+        if (dto is not null && !dto.IsRepeatInvitationApproval && dto.IsApproved)
+        {
+            // Device was re-activated immediately (not a pending repeat request); switch key immediately.
+            await File.WriteAllBytesAsync(_store.IdentityPath, protectedPrivateKey, ct);
+            _config.DeviceId = dto.Id;
+            _config.DeviceDisplayName = dto.DisplayName;
+            _config.PublicKeyFingerprint = string.IsNullOrWhiteSpace(dto.PublicKeyFingerprint) ? fingerprint : dto.PublicKeyFingerprint;
+            _config.IdentityFilePath = _store.IdentityPath;
+            _config.StagedIdentityFilePath = null;
+            _config.StagedKeyFingerprint = null;
+            _config.PendingEnrolmentToken = null;
+            _store.Save(_config);
+            return;
+        }
+
+        // Preserve existing DeviceId and device-identity.dat while awaiting approval!
+        await File.WriteAllBytesAsync(_store.StagedIdentityPath, protectedPrivateKey, ct);
+        _config.StagedIdentityFilePath = _store.StagedIdentityPath;
+        _config.StagedKeyFingerprint = fingerprint;
+        _config.PendingEnrolmentToken = null;
+        _store.Save(_config);
+        _log.Info($"Repeat invitation submitted and awaiting approval (DeviceId={existingDeviceId}, StagedFp={fingerprint[..12]}…). Existing credentials remain operational.");
+    }
+
+    private void PromoteStagedIdentityIfAvailable(string? expectedFingerprint = null)
+    {
+        try
+        {
+            var stagedPath = _config.StagedIdentityFilePath ?? _store.StagedIdentityPath;
+            if (!File.Exists(stagedPath))
+                return;
+
+            if (!string.IsNullOrWhiteSpace(expectedFingerprint)
+                && !string.IsNullOrWhiteSpace(_config.StagedKeyFingerprint)
+                && !string.Equals(expectedFingerprint, _config.StagedKeyFingerprint, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            Directory.CreateDirectory(_store.SecretsDir);
+            File.Copy(stagedPath, _store.IdentityPath, overwrite: true);
+            File.Delete(stagedPath);
+            _config.IdentityFilePath = _store.IdentityPath;
+            if (!string.IsNullOrWhiteSpace(_config.StagedKeyFingerprint))
+                _config.PublicKeyFingerprint = _config.StagedKeyFingerprint;
+            _config.StagedIdentityFilePath = null;
+            _config.StagedKeyFingerprint = null;
+            _config.PendingEnrolmentToken = null;
+            _store.Save(_config);
+            _log.Info("Promoted approved repeat-invitation identity key.");
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Failed promoting staged identity key: {ex.Message}");
+        }
+    }
+
+    private void ClearStagedIdentity()
+    {
+        try
+        {
+            var stagedPath = _config.StagedIdentityFilePath ?? _store.StagedIdentityPath;
+            if (File.Exists(stagedPath))
+                File.Delete(stagedPath);
+        }
+        catch { }
+
+        _config.StagedIdentityFilePath = null;
+        _config.StagedKeyFingerprint = null;
+        _store.Save(_config);
+    }
+
     // ------------------------------------------------------------------ authentication
 
     private async Task AuthenticateAsync(bool force, CancellationToken ct)
@@ -282,26 +423,31 @@ public sealed class AgentRuntime
             var challenge = await challengeRes.Content.ReadFromJsonAsync<DeviceChallengeDto>(AgentJson.Options, ct)
                 ?? throw new InvalidOperationException("Empty challenge response.");
 
-            var protectedKey = await File.ReadAllBytesAsync(_config.IdentityFilePath, ct);
-            var signature = _identity.SignChallenge(protectedKey, Convert.FromBase64String(challenge.NonceBase64));
-
-            using var authRes = await _http.PostAsJsonAsync(
-                "/api/devices/authenticate",
-                new DeviceChallengeResponseDto(deviceId, challenge.NonceBase64, Convert.ToBase64String(signature)),
-                AgentJson.Options,
-                ct);
-
-            if (authRes.StatusCode == System.Net.HttpStatusCode.Forbidden)
+            var auth = await TryAuthenticateWithKeyAsync(deviceId, _config.IdentityFilePath, challenge.NonceBase64, ct);
+            if (auth is null
+                && !string.IsNullOrWhiteSpace(_config.StagedIdentityFilePath)
+                && File.Exists(_config.StagedIdentityFilePath))
             {
-                var body = await authRes.Content.ReadAsStringAsync(ct);
-                if (body.Contains("revoked", StringComparison.OrdinalIgnoreCase))
-                    _revoked = true;
-                throw new InvalidOperationException($"Device authentication rejected: {body}");
+                // Repeat invitation may have been approved while offline; attempt staged key and promote on success.
+                using var retryChallengeRes = await _http.PostAsJsonAsync(
+                    "/api/devices/challenge",
+                    new DeviceChallengeRequestDto(deviceId),
+                    AgentJson.Options,
+                    ct);
+                if (retryChallengeRes.IsSuccessStatusCode)
+                {
+                    var retryChallenge = await retryChallengeRes.Content.ReadFromJsonAsync<DeviceChallengeDto>(AgentJson.Options, ct);
+                    if (retryChallenge is not null)
+                    {
+                        auth = await TryAuthenticateWithKeyAsync(deviceId, _config.StagedIdentityFilePath, retryChallenge.NonceBase64, ct);
+                        if (auth is not null)
+                            PromoteStagedIdentityIfAvailable();
+                    }
+                }
             }
 
-            authRes.EnsureSuccessStatusCode();
-            var auth = await authRes.Content.ReadFromJsonAsync<DeviceAuthResponseDto>(AgentJson.Options, ct)
-                ?? throw new InvalidOperationException("Empty authentication response.");
+            if (auth is null)
+                throw new InvalidOperationException("Device authentication rejected.");
 
             _accessToken = auth.AccessToken;
             _tokenExpiresAt = auth.ExpiresAt;
@@ -311,6 +457,36 @@ public sealed class AgentRuntime
         {
             _authLock.Release();
         }
+    }
+
+    private async Task<DeviceAuthResponseDto?> TryAuthenticateWithKeyAsync(
+        Guid deviceId,
+        string identityFilePath,
+        string nonceBase64,
+        CancellationToken ct)
+    {
+        var protectedKey = await File.ReadAllBytesAsync(identityFilePath, ct);
+        var signature = _identity.SignChallenge(protectedKey, Convert.FromBase64String(nonceBase64));
+
+        using var authRes = await _http.PostAsJsonAsync(
+            "/api/devices/authenticate",
+            new DeviceChallengeResponseDto(deviceId, nonceBase64, Convert.ToBase64String(signature)),
+            AgentJson.Options,
+            ct);
+
+        if (authRes.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized)
+        {
+            var body = await authRes.Content.ReadAsStringAsync(ct);
+            if (body.Contains("revoked", StringComparison.OrdinalIgnoreCase)
+                && (string.IsNullOrWhiteSpace(_config.StagedIdentityFilePath) || !File.Exists(_config.StagedIdentityFilePath)))
+            {
+                _revoked = true;
+            }
+            return null;
+        }
+
+        authRes.EnsureSuccessStatusCode();
+        return await authRes.Content.ReadFromJsonAsync<DeviceAuthResponseDto>(AgentJson.Options, ct);
     }
 
     // ------------------------------------------------------------------ SignalR control plane
@@ -652,9 +828,44 @@ public sealed class AgentRuntime
 
         hub.On<SessionTerminationDto>("DeviceRevoked", termination =>
         {
+            if (_expectingKeyRotationReconnect
+                || termination.Reason.Contains("Repeat invitation", StringComparison.OrdinalIgnoreCase))
+            {
+                _log.Info($"Existing key closed due to approved repeat invitation ({termination.Reason}); reconnecting with updated identity.");
+                _expectingKeyRotationReconnect = false;
+                return Task.CompletedTask;
+            }
+
             _log.Warn($"Device revoked by control plane: {termination.Reason}.");
             _revoked = true;
             _cts.Cancel();
+            return Task.CompletedTask;
+        });
+
+        hub.On<RepeatInvitationResolutionDto>("RepeatInvitationResolved", resolution =>
+        {
+            if (resolution.Approved)
+            {
+                _log.Info($"Repeat invitation approved (request={resolution.RequestId}); promoting updated key and reconnecting.");
+                _expectingKeyRotationReconnect = true;
+                PromoteStagedIdentityIfAvailable(resolution.ApprovedKeyFingerprint);
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        _accessToken = null;
+                        _tokenExpiresAt = DateTimeOffset.MinValue;
+                        if (_hub is { } activeHub)
+                            await activeHub.StopAsync(_cts.Token);
+                    }
+                    catch { }
+                });
+            }
+            else
+            {
+                _log.Info($"Repeat invitation rejected (request={resolution.RequestId}); keeping existing approved identity.");
+                ClearStagedIdentity();
+            }
             return Task.CompletedTask;
         });
 

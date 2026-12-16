@@ -45,33 +45,15 @@ public static class AgentInstaller
             if (!File.Exists(agentExe))
                 throw new FileNotFoundException("The agent payload is missing LeoAccess.Host.Agent.exe.", agentExe);
 
-            // Per-user config: backend URL + one-time enrolment token (consumed on first launch).
+            // Per-user config: backend URL + enrolment token (consumed on launch).
+            // Never delete an existing device identity when applying a new invitation: preserve the
+            // active DeviceId and device-identity.dat so already-connected hosts stay operational
+            // while a repeat invitation awaits approval.
             var config = store.Load();
             if (!string.IsNullOrWhiteSpace(options.ServerUrl))
                 config.BackendBaseUrl = options.ServerUrl.TrimEnd('/');
             if (!string.IsNullOrWhiteSpace(options.EnrolmentToken))
-            {
                 config.PendingEnrolmentToken = options.EnrolmentToken.Trim();
-
-                // A new invitation is a fresh enrolment: clear the previous device identity so the
-                // agent consumes the new token. Keeping the old identity made the agent silently
-                // reuse its previous credentials, leaving the new invitation stuck at
-                // InstallationStarted forever and the dashboard unable to confirm completion.
-                config.DeviceId = null;
-                config.DeviceDisplayName = null;
-                config.PublicKeyFingerprint = null;
-                config.EnrolledAt = null;
-                config.IdentityFilePath = null;
-                try
-                {
-                    if (File.Exists(store.IdentityPath))
-                        File.Delete(store.IdentityPath);
-                }
-                catch (Exception ex)
-                {
-                    log.Warn($"Could not clear the previous device identity: {ex.Message}");
-                }
-            }
             store.Save(config);
 
             RegisterStartAtLogon(agentExe);

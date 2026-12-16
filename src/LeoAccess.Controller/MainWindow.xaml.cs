@@ -6085,7 +6085,7 @@ public partial class MainWindow : Window
 
         try
         {
-            await _adminVm.ApproveDeviceAsync(pending.Id);
+            await _adminVm.ApprovePendingQueueItemAsync(pending);
         }
         catch (Exception ex)
         {
@@ -6100,7 +6100,7 @@ public partial class MainWindow : Window
 
         try
         {
-            await _adminVm.RejectDeviceAsync(pending.Id);
+            await _adminVm.RejectPendingQueueItemAsync(pending);
         }
         catch (OperationCanceledException)
         {

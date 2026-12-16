@@ -38,7 +38,9 @@ public sealed record DeviceDto(
     HostState HostState = HostState.Unknown,
     DevicePermission EffectivePermissions = DevicePermission.None,
     string? EnrolmentLinkName = null,
-    string? EnrolmentTokenPreview = null)
+    string? EnrolmentTokenPreview = null,
+    Guid? PendingInvitationRequestId = null,
+    bool IsRepeatInvitationApproval = false)
 {
     /// <summary>Friendly label for the controller Computers list (never serialized).</summary>
     [JsonIgnore]
@@ -148,7 +150,53 @@ public sealed record DeviceRegistrationDto(
     string EnrolmentToken,
     DeviceCapabilitiesDto Capabilities,
     string? MachineHardwareId = null,
-    string? ReportedPrivateIp = null);
+    string? ReportedPrivateIp = null,
+    Guid? ExistingDeviceId = null);
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum HostInvitationRequestStatus
+{
+    PendingApproval = 0,
+    Approved = 1,
+    Rejected = 2,
+    Superseded = 3,
+    Cancelled = 4
+}
+
+public sealed record HostInvitationRequestDto(
+    Guid Id,
+    Guid DeviceId,
+    Guid EnrolmentTokenId,
+    HostInvitationRequestStatus Status,
+    bool IsRepeatInvitation,
+    string DisplayName,
+    string? EnrolmentLinkName,
+    string? EnrolmentTokenPreview,
+    Guid? ProposedOwnerUserId,
+    string? ProposedOwnerEmail,
+    DevicePermission ProposedPermissions,
+    bool ProposedUnattendedAccess,
+    string ProposedEnrolmentMode,
+    string? ObservedPublicIp,
+    string? ReportedPrivateIp,
+    InvitationLifecycleState LifecycleState,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? OpenedAt,
+    DateTimeOffset? InstallationStartedAt,
+    DateTimeOffset? CancelledAt,
+    DateTimeOffset? CompletedAt,
+    DateTimeOffset? ReviewedAt,
+    string? ReviewedByEmail,
+    string? Notes);
+
+public sealed record RepeatInvitationResolutionDto(
+    Guid RequestId,
+    Guid DeviceId,
+    Guid EnrolmentTokenId,
+    bool Approved,
+    string? ApprovedKeyFingerprint = null,
+    string? Reason = null,
+    DateTimeOffset ResolvedAtUtc = default);
 
 public sealed record EnrolmentTokenDto(
     Guid Id,

@@ -658,12 +658,16 @@ public sealed class DevicesController : ControllerBase
             ? null
             : request.MachineHardwareId.Trim();
 
-        if (await _db.DeviceKeys.AnyAsync(k => k.Fingerprint == fingerprint, cancellationToken))
+        if (await _db.DeviceKeys.AnyAsync(k => k.Fingerprint == fingerprint, cancellationToken)
+            || await _db.HostInvitationRequests.AnyAsync(
+                r => r.ProposedKeyFingerprint == fingerprint && r.Status == HostInvitationRequestStatus.PendingApproval,
+                cancellationToken))
         {
-            return Conflict(new { error = "A device with this cryptographic public key fingerprint is already enrolled." });
+            return Conflict(new { error = "A device with this cryptographic public key fingerprint is already enrolled or pending approval." });
         }
 
         DeviceEntity device;
+        HostInvitationRequestEntity? pendingRepeatRequest;
         List<AuditEventEntity> audits;
         List<SessionEntity> terminatedSessions;
         bool isReEnrol;
@@ -682,29 +686,30 @@ public sealed class DevicesController : ControllerBase
                 return StatusCode(StatusCodes.Status403Forbidden, new { error = "Invalid, expired, revoked, or already-used enrolment token." });
             }
 
-            if (tokenEntity.TargetDeviceId is null && cleanHardwareId is not null)
-            {
-                var duplicateHardware = await _db.Devices
-                    .FirstOrDefaultAsync(d => d.MachineHardwareId == cleanHardwareId && !d.IsRevoked, cancellationToken);
-                if (duplicateHardware is not null)
-                {
-                    // The same physical machine is being installed again (for example after a local
-                    // uninstall while the backend was unreachable). Reuse the existing device row and
-                    // re-enrol it instead of failing with a duplicate-hardware conflict.
-                    tokenEntity.TargetDeviceId = duplicateHardware.Id;
-                }
-            }
+            var matchedExistingDevice = await ResolveExistingDeviceForEnrolmentAsync(
+                tokenEntity.TargetDeviceId,
+                request.ExistingDeviceId,
+                cleanHardwareId,
+                cancellationToken);
+            if (matchedExistingDevice is not null && tokenEntity.TargetDeviceId is null)
+                tokenEntity.TargetDeviceId = matchedExistingDevice.Id;
 
-            var targetDeviceId = tokenEntity.TargetDeviceId ?? Guid.NewGuid();
+            var targetDeviceId = matchedExistingDevice?.Id ?? tokenEntity.TargetDeviceId ?? Guid.NewGuid();
+            var isRepeatOnApprovedDevice = matchedExistingDevice is not null
+                && matchedExistingDevice.IsApproved
+                && !matchedExistingDevice.IsRevoked;
+
             var expectedUsedCount = tokenEntity.UsedCount;
             var nextUsedCount = expectedUsedCount + 1;
             var maxUses = Math.Max(1, tokenEntity.MaxUses);
             var fullyConsumed = nextUsedCount >= maxUses;
-            // Reusable invitations stay reusable until expiry/revoke/delete, but the summary must
-            // still reflect the most recent enrolment instead of remaining "InstallationStarted".
-            var postEnrolState = fullyConsumed
-                ? (tokenEntity.AutoApproveOnEnrol ? InvitationLifecycleState.Consumed : InvitationLifecycleState.EnrolmentPending)
-                : (tokenEntity.AutoApproveOnEnrol ? InvitationLifecycleState.Approved : InvitationLifecycleState.EnrolmentPending);
+            // Repeat invitations on already-approved computers ALWAYS require explicit approval again
+            // before replacing the active invitation or activating new permissions.
+            var postEnrolState = isRepeatOnApprovedDevice
+                ? InvitationLifecycleState.EnrolmentPending
+                : fullyConsumed
+                    ? (tokenEntity.AutoApproveOnEnrol ? InvitationLifecycleState.Consumed : InvitationLifecycleState.EnrolmentPending)
+                    : (tokenEntity.AutoApproveOnEnrol ? InvitationLifecycleState.Approved : InvitationLifecycleState.EnrolmentPending);
             DateTimeOffset? nextUsedAt = fullyConsumed ? now : null;
 
             var claimed = await _db.EnrolmentTokens
@@ -732,7 +737,7 @@ public sealed class DevicesController : ControllerBase
             tokenEntity.LifecycleState = postEnrolState;
             consumedTokenEntity = tokenEntity;
 
-            (device, audits, terminatedSessions, isReEnrol, ownerPermission) = await ApplyEnrolmentMutationAsync(
+            (device, pendingRepeatRequest, audits, terminatedSessions, isReEnrol, ownerPermission) = await ApplyEnrolmentMutationAsync(
                 tokenEntity, targetDeviceId, request, fingerprint, cleanHardwareId, now, cancellationToken);
             await _db.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
@@ -751,17 +756,19 @@ public sealed class DevicesController : ControllerBase
                     return StatusCode(StatusCodes.Status403Forbidden, new { error = "Invalid, expired, revoked, or already-used enrolment token." });
                 }
 
-                if (tokenEntity.TargetDeviceId is null && cleanHardwareId is not null)
-                {
-                    var duplicateHardware = await _db.Devices
-                        .FirstOrDefaultAsync(d => d.MachineHardwareId == cleanHardwareId && !d.IsRevoked, cancellationToken);
-                    if (duplicateHardware is not null)
-                    {
-                        tokenEntity.TargetDeviceId = duplicateHardware.Id;
-                    }
-                }
+                var matchedExistingDevice = await ResolveExistingDeviceForEnrolmentAsync(
+                    tokenEntity.TargetDeviceId,
+                    request.ExistingDeviceId,
+                    cleanHardwareId,
+                    cancellationToken);
+                if (matchedExistingDevice is not null && tokenEntity.TargetDeviceId is null)
+                    tokenEntity.TargetDeviceId = matchedExistingDevice.Id;
 
-                var targetDeviceId = tokenEntity.TargetDeviceId ?? Guid.NewGuid();
+                var targetDeviceId = matchedExistingDevice?.Id ?? tokenEntity.TargetDeviceId ?? Guid.NewGuid();
+                var isRepeatOnApprovedDevice = matchedExistingDevice is not null
+                    && matchedExistingDevice.IsApproved
+                    && !matchedExistingDevice.IsRevoked;
+
                 var maxUses = Math.Max(1, tokenEntity.MaxUses);
                 tokenEntity.UsedCount += 1;
                 var fullyConsumed = tokenEntity.UsedCount >= maxUses;
@@ -769,12 +776,14 @@ public sealed class DevicesController : ControllerBase
                 tokenEntity.UsedByDeviceId = targetDeviceId;
                 tokenEntity.CompletedAt = now;
                 tokenEntity.LifecycleUpdatedAt = now;
-                tokenEntity.LifecycleState = fullyConsumed
-                    ? (tokenEntity.AutoApproveOnEnrol ? InvitationLifecycleState.Consumed : InvitationLifecycleState.EnrolmentPending)
-                    : (tokenEntity.AutoApproveOnEnrol ? InvitationLifecycleState.Approved : InvitationLifecycleState.EnrolmentPending);
+                tokenEntity.LifecycleState = isRepeatOnApprovedDevice
+                    ? InvitationLifecycleState.EnrolmentPending
+                    : fullyConsumed
+                        ? (tokenEntity.AutoApproveOnEnrol ? InvitationLifecycleState.Consumed : InvitationLifecycleState.EnrolmentPending)
+                        : (tokenEntity.AutoApproveOnEnrol ? InvitationLifecycleState.Approved : InvitationLifecycleState.EnrolmentPending);
                 consumedTokenEntity = tokenEntity;
 
-                (device, audits, terminatedSessions, isReEnrol, ownerPermission) = await ApplyEnrolmentMutationAsync(
+                (device, pendingRepeatRequest, audits, terminatedSessions, isReEnrol, ownerPermission) = await ApplyEnrolmentMutationAsync(
                     tokenEntity, targetDeviceId, request, fingerprint, cleanHardwareId, now, cancellationToken);
                 await _db.SaveChangesAsync(cancellationToken);
             }
@@ -784,7 +793,7 @@ public sealed class DevicesController : ControllerBase
             }
         }
 
-        if (isReEnrol)
+        if (isReEnrol && pendingRepeatRequest is null)
         {
             await _notifier.DisconnectObsoleteDeviceConnectionsAsync(
                 device.Id,
@@ -812,20 +821,30 @@ public sealed class DevicesController : ControllerBase
             cancellationToken: cancellationToken);
         await _db.SaveChangesAsync(cancellationToken);
 
-        var dto = EntityMappers.ToDto(device, fingerprint);
-        await _notifier.NotifyDeviceUpdatedAsync(dto, cancellationToken);
-        if (ownerPermission is not null)
+        DeviceDto dto;
+        if (pendingRepeatRequest is not null)
         {
-            await _notifier.NotifyPermissionUpdatedAsync(
-                new PermissionDto(
-                    ownerPermission.Id,
-                    ownerPermission.UserId,
-                    ownerPermission.DeviceId,
-                    ownerPermission.Permissions,
-                    ownerPermission.AllowUnattendedAccess,
-                    ownerPermission.GrantedAt),
-                cancellationToken);
+            dto = EntityMappers.ToPendingQueueDto(pendingRepeatRequest, device, consumedTokenEntity, includeNetworkAddresses: true);
+            await _notifier.NotifyRepeatInvitationPendingAsync(dto, cancellationToken);
         }
+        else
+        {
+            dto = EntityMappers.ToDto(device, fingerprint);
+            await _notifier.NotifyDeviceUpdatedAsync(dto, cancellationToken);
+            if (ownerPermission is not null)
+            {
+                await _notifier.NotifyPermissionUpdatedAsync(
+                    new PermissionDto(
+                        ownerPermission.Id,
+                        ownerPermission.UserId,
+                        ownerPermission.DeviceId,
+                        ownerPermission.Permissions,
+                        ownerPermission.AllowUnattendedAccess,
+                        ownerPermission.GrantedAt),
+                    cancellationToken);
+            }
+        }
+
         if (consumedTokenEntity is not null)
             await _notifier.NotifyInvitationUpdatedAsync(EntityMappers.ToInvitationSummaryDto(consumedTokenEntity, device, now), cancellationToken);
         foreach (var audit in audits)
@@ -1064,9 +1083,21 @@ public sealed class DevicesController : ControllerBase
             OccurredAt = DateTimeOffset.UtcNow
         };
         _db.AuditEvents.Add(audit);
+        var approveTimestamp = DateTimeOffset.UtcNow;
+        var pendingReq = await _db.HostInvitationRequests
+            .Where(r => r.DeviceId == device.Id && r.Status == HostInvitationRequestStatus.PendingApproval)
+            .OrderByDescending(r => r.CreatedAt)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (pendingReq is not null)
+        {
+            pendingReq.Status = HostInvitationRequestStatus.Approved;
+            pendingReq.LifecycleState = InvitationLifecycleState.Approved;
+            pendingReq.ReviewedAt = approveTimestamp;
+            pendingReq.ReviewedByEmail = email;
+        }
         await _db.SaveChangesAsync(cancellationToken);
 
-        await SyncInvitationLifecycleForDeviceAsync(device, DateTimeOffset.UtcNow, cancellationToken);
+        await SyncInvitationLifecycleForDeviceAsync(device, approveTimestamp, cancellationToken);
         var dto = EntityMappers.ToDto(device);
         await _notifier.NotifyDeviceUpdatedAsync(dto, cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
@@ -1097,6 +1128,18 @@ public sealed class DevicesController : ControllerBase
         await InvalidatePendingDeviceChallengesAsync(device.Id, now, cancellationToken);
 
         var email = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
+        var pendingReqs = await _db.HostInvitationRequests
+            .Where(r => r.DeviceId == device.Id && r.Status == HostInvitationRequestStatus.PendingApproval)
+            .ToListAsync(cancellationToken);
+        foreach (var req in pendingReqs)
+        {
+            req.Status = HostInvitationRequestStatus.Rejected;
+            req.LifecycleState = InvitationLifecycleState.Failed;
+            req.ReviewedAt = now;
+            req.ReviewedByEmail = email;
+            req.Notes = "Pending device rejected by administrator.";
+        }
+
         var audit = new AuditEventEntity
         {
             Id = Guid.NewGuid(),
@@ -1114,6 +1157,358 @@ public sealed class DevicesController : ControllerBase
         await _notifier.NotifyDeviceUpdatedAsync(dto, cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
         return Ok(dto);
+    }
+
+    [HttpGet("pending-invitation-requests")]
+    [Authorize(Policy = "UserAuthenticated")]
+    public async Task<ActionResult<IReadOnlyList<DeviceDto>>> ListPendingInvitationRequests(CancellationToken cancellationToken)
+    {
+        var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        Guid.TryParse(userIdStr, out var callerId);
+        var isAdmin = User.IsInRole(AppRoles.Administrator);
+
+        var query = _db.HostInvitationRequests
+            .Include(r => r.Device)
+            .Include(r => r.EnrolmentToken)
+            .AsNoTracking()
+            .Where(r => r.Status == HostInvitationRequestStatus.PendingApproval
+                && r.IsRepeatInvitation
+                && !r.Device.IsRevoked);
+
+        if (!isAdmin)
+        {
+            query = query.Where(r => r.Device.OwnerUserId == callerId || r.ProposedOwnerUserId == callerId);
+        }
+
+        var pending = await query
+            .OrderByDescending(r => r.CreatedAt)
+            .ToListAsync(cancellationToken);
+
+        return Ok(pending
+            .Select(r => EntityMappers.ToPendingQueueDto(
+                r,
+                r.Device,
+                r.EnrolmentToken,
+                includeNetworkAddresses: isAdmin,
+                includePublicIpOnly: !isAdmin))
+            .ToList());
+    }
+
+    [HttpGet("{id:guid}/invitation-history")]
+    [Authorize(Policy = "UserAuthenticated")]
+    public async Task<ActionResult<IReadOnlyList<HostInvitationRequestDto>>> GetDeviceInvitationHistory(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var device = await _db.Devices.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
+        if (device is null) return NotFound(new { error = "Device not found." });
+        if (!CallerCanManageDevice(device)) return Forbid();
+
+        var history = await _db.HostInvitationRequests
+            .Include(r => r.EnrolmentToken)
+            .AsNoTracking()
+            .Where(r => r.DeviceId == id)
+            .OrderByDescending(r => r.CreatedAt)
+            .ToListAsync(cancellationToken);
+
+        return Ok(history.Select(r => EntityMappers.ToDto(r, device, r.EnrolmentToken)).ToList());
+    }
+
+    [HttpPost("{id:guid}/invitation-requests/{requestId:guid}/approve")]
+    [Authorize(Policy = "UserAuthenticated")]
+    public async Task<ActionResult<DeviceDto>> ApproveRepeatInvitationRequest(
+        Guid id,
+        Guid requestId,
+        CancellationToken cancellationToken)
+    {
+        var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        Guid.TryParse(userIdStr, out var callerId);
+        var email = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
+        var now = DateTimeOffset.UtcNow;
+
+        DeviceEntity? device = null;
+        HostInvitationRequestEntity? req = null;
+        EnrolmentTokenEntity? token = null;
+        DevicePermissionEntity? ownerPermission = null;
+        AuditEventEntity? audit = null;
+        bool rotatedKey = false;
+
+        async Task<ActionResult?> ExecuteApprovalAsync()
+        {
+            device = await _db.Devices.Include(d => d.Keys).FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
+            if (device is null) return NotFound(new { error = "Device not found." });
+            if (device.IsRevoked) return Conflict(new { error = "Revoked devices cannot approve repeat invitations." });
+
+            req = await _db.HostInvitationRequests.FirstOrDefaultAsync(
+                r => r.Id == requestId && r.DeviceId == id,
+                cancellationToken);
+            if (req is null) return NotFound(new { error = "Invitation request not found." });
+            if (!CallerCanManageDevice(device) && !(req.ProposedOwnerUserId.HasValue && req.ProposedOwnerUserId == callerId))
+                return Forbid();
+            if (req.Status != HostInvitationRequestStatus.PendingApproval)
+                return Conflict(new { error = $"Invitation request is already {req.Status}." });
+
+            token = await _db.EnrolmentTokens.FirstOrDefaultAsync(t => t.Id == req.EnrolmentTokenId, cancellationToken);
+
+            // Preserve device.Id, registration timestamp, DeviceCameraMediaEntity, KeystrokeEntity, and stored files.
+            req.Status = HostInvitationRequestStatus.Approved;
+            req.ReviewedAt = now;
+            req.ReviewedByEmail = email;
+
+            if (!string.IsNullOrWhiteSpace(req.RequestedDisplayName))
+                device.DisplayName = req.RequestedDisplayName;
+            if (!string.IsNullOrWhiteSpace(req.RequestedOperatingSystem))
+                device.OperatingSystem = req.RequestedOperatingSystem;
+            if (!string.IsNullOrWhiteSpace(req.RequestedAppVersion))
+                device.AppVersion = req.RequestedAppVersion;
+            if (!string.IsNullOrWhiteSpace(req.RequestedHardwareId))
+                device.MachineHardwareId = req.RequestedHardwareId;
+
+            device.EnrolmentMode = req.ProposedEnrolmentMode;
+            device.EnrolledViaTokenId = req.EnrolmentTokenId;
+            device.IsRevoked = false;
+            device.IsApproved = true;
+            device.UnattendedAccessEnabled = req.ProposedUnattendedAccess;
+            device.ConsentedUnattendedAccess = req.ProposedUnattendedAccess;
+
+            var targetPerms = DevicePermissionGroups.Normalize(req.ProposedPermissions);
+            var targetOwnerId = req.ProposedOwnerUserId ?? device.OwnerUserId;
+            if (req.ProposedOwnerUserId.HasValue)
+            {
+                device.OwnerUserId = req.ProposedOwnerUserId;
+                if (!string.IsNullOrWhiteSpace(req.ProposedOwnerEmail))
+                    device.OwnerEmail = req.ProposedOwnerEmail;
+            }
+
+            if (targetOwnerId is Guid ownerGuid && ownerGuid != Guid.Empty)
+            {
+                var ownerUser = await _db.Users.AsNoTracking()
+                    .FirstOrDefaultAsync(u => u.Id == ownerGuid && !u.IsDisabled, cancellationToken);
+                if (ownerUser is not null)
+                {
+                    targetPerms = DevicePermissionGroups.Normalize(
+                        targetPerms & UserPermissionPolicy.Effective(
+                            (DevicePermission)ownerUser.PermissionCeiling,
+                            (DevicePermission)ownerUser.PermissionSelection));
+
+                    var perm = await _db.DevicePermissions
+                        .FirstOrDefaultAsync(p => p.UserId == ownerGuid && p.DeviceId == device.Id, cancellationToken);
+                    if (perm is null)
+                    {
+                        perm = new DevicePermissionEntity
+                        {
+                            Id = Guid.NewGuid(),
+                            UserId = ownerGuid,
+                            DeviceId = device.Id,
+                            Permissions = targetPerms,
+                            AllowUnattendedAccess = req.ProposedUnattendedAccess,
+                            GrantedAt = now
+                        };
+                        _db.DevicePermissions.Add(perm);
+                    }
+                    else
+                    {
+                        perm.Permissions = targetPerms;
+                        perm.AllowUnattendedAccess = req.ProposedUnattendedAccess;
+                        perm.GrantedAt = now;
+                    }
+                    ownerPermission = perm;
+                }
+            }
+
+            device.ConsentedPermissions = targetPerms;
+
+            if (!string.IsNullOrWhiteSpace(req.ProposedPublicKeyBase64)
+                && !string.IsNullOrWhiteSpace(req.ProposedKeyFingerprint))
+            {
+                foreach (var oldKey in device.Keys.Where(k => k.RevokedAt == null && k.Fingerprint != req.ProposedKeyFingerprint))
+                    oldKey.RevokedAt = now;
+
+                if (!device.Keys.Any(k => k.Fingerprint == req.ProposedKeyFingerprint))
+                {
+                    _db.DeviceKeys.Add(new DeviceKeyEntity
+                    {
+                        Id = Guid.NewGuid(),
+                        DeviceId = device.Id,
+                        PublicKeyBase64 = req.ProposedPublicKeyBase64,
+                        Fingerprint = req.ProposedKeyFingerprint,
+                        CreatedAt = now
+                    });
+                }
+
+                await RevokeTrackedDeviceCredentialsAsync(
+                    device.Id,
+                    "Repeat invitation approved and cryptographic key updated",
+                    now,
+                    validFingerprintToKeep: req.ProposedKeyFingerprint,
+                    explicitJtiToRevoke: null,
+                    cancellationToken);
+                await InvalidatePendingDeviceChallengesAsync(device.Id, now, cancellationToken);
+                rotatedKey = true;
+            }
+
+            var hasLiveConn = _tracker.HasActiveDeviceConnection(device.Id);
+            req.LifecycleState = hasLiveConn ? InvitationLifecycleState.Active : InvitationLifecycleState.Approved;
+            if (token is not null)
+            {
+                token.UsedByDeviceId = device.Id;
+                token.LifecycleState = req.LifecycleState;
+                token.LifecycleUpdatedAt = now;
+            }
+
+            audit = new AuditEventEntity
+            {
+                Id = Guid.NewGuid(),
+                EventType = "RepeatInvitationApproved",
+                ActorUserId = callerId == Guid.Empty ? null : callerId,
+                ActorEmail = email,
+                TargetDeviceId = device.Id,
+                Summary = $"Approved repeat invitation request {req.Id} for {device.DisplayName}; preserved existing device identity and stored files.",
+                OccurredAt = now
+            };
+            _db.AuditEvents.Add(audit);
+            await _db.SaveChangesAsync(cancellationToken);
+            return null;
+        }
+
+        if (_db.Database.IsRelational())
+        {
+            await using var tx = await _db.Database.BeginTransactionAsync(cancellationToken);
+            var early = await ExecuteApprovalAsync();
+            if (early is not null)
+                return early;
+            await tx.CommitAsync(cancellationToken);
+        }
+        else
+        {
+            await InMemoryEnrolLock.WaitAsync(cancellationToken);
+            try
+            {
+                var early = await ExecuteApprovalAsync();
+                if (early is not null)
+                    return early;
+            }
+            finally
+            {
+                InMemoryEnrolLock.Release();
+            }
+        }
+
+        var resolution = new RepeatInvitationResolutionDto(
+            req!.Id,
+            device!.Id,
+            req.EnrolmentTokenId,
+            Approved: true,
+            ApprovedKeyFingerprint: req.ProposedKeyFingerprint,
+            Reason: "Repeat invitation approved.",
+            ResolvedAtUtc: now);
+        await _notifier.NotifyRepeatInvitationResolvedAsync(device.Id, resolution, cancellationToken);
+
+        if (rotatedKey && !string.IsNullOrWhiteSpace(req.ProposedKeyFingerprint))
+        {
+            await _notifier.DisconnectObsoleteDeviceConnectionsAsync(
+                device.Id,
+                req.ProposedKeyFingerprint,
+                "Repeat invitation approved with updated device key",
+                cancellationToken);
+        }
+
+        var dto = EntityMappers.ToDto(
+            device,
+            req.ProposedKeyFingerprint,
+            includeNetworkAddresses: true,
+            presence: _tracker.GetDevicePresence(device.Id),
+            hasActiveConnection: _tracker.HasActiveDeviceConnection(device.Id),
+            effectivePermissions: device.ConsentedPermissions,
+            enrolmentLinkName: token?.LinkName,
+            enrolmentTokenPreview: token?.TokenPreview);
+        await _notifier.NotifyDeviceUpdatedAsync(dto, cancellationToken);
+        if (ownerPermission is not null)
+        {
+            await _notifier.NotifyPermissionUpdatedAsync(
+                new PermissionDto(
+                    ownerPermission.Id,
+                    ownerPermission.UserId,
+                    ownerPermission.DeviceId,
+                    ownerPermission.Permissions,
+                    ownerPermission.AllowUnattendedAccess,
+                    ownerPermission.GrantedAt),
+                cancellationToken);
+        }
+        if (token is not null)
+            await _notifier.NotifyInvitationUpdatedAsync(EntityMappers.ToInvitationSummaryDto(token, device, now), cancellationToken);
+        await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit!), cancellationToken);
+        return Ok(dto);
+    }
+
+    [HttpPost("{id:guid}/invitation-requests/{requestId:guid}/reject")]
+    [Authorize(Policy = "UserAuthenticated")]
+    public async Task<ActionResult<HostInvitationRequestDto>> RejectRepeatInvitationRequest(
+        Guid id,
+        Guid requestId,
+        CancellationToken cancellationToken)
+    {
+        var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        Guid.TryParse(userIdStr, out var callerId);
+
+        var device = await _db.Devices.Include(d => d.Keys).FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
+        if (device is null) return NotFound(new { error = "Device not found." });
+
+        var req = await _db.HostInvitationRequests.FirstOrDefaultAsync(
+            r => r.Id == requestId && r.DeviceId == id,
+            cancellationToken);
+        if (req is null) return NotFound(new { error = "Invitation request not found." });
+        if (!CallerCanManageDevice(device) && !(req.ProposedOwnerUserId.HasValue && req.ProposedOwnerUserId == callerId))
+            return Forbid();
+        if (req.Status != HostInvitationRequestStatus.PendingApproval)
+            return Conflict(new { error = $"Invitation request is already {req.Status}." });
+
+        // Rejecting a repeat invitation NEVER revokes or disables the existing approved computer,
+        // its keys, active sessions, permissions, or stored files.
+        var now = DateTimeOffset.UtcNow;
+        var email = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
+        req.Status = HostInvitationRequestStatus.Rejected;
+        req.LifecycleState = InvitationLifecycleState.Failed;
+        req.ReviewedAt = now;
+        req.ReviewedByEmail = email;
+        req.Notes = "Repeat invitation request rejected; existing approved computer preserved.";
+
+        var token = await _db.EnrolmentTokens.FirstOrDefaultAsync(t => t.Id == req.EnrolmentTokenId, cancellationToken);
+        if (token is not null)
+        {
+            token.LifecycleState = InvitationLifecycleState.Failed;
+            token.LastLifecycleError = "Repeat invitation request rejected by administrator.";
+            token.LifecycleUpdatedAt = now;
+        }
+
+        var audit = new AuditEventEntity
+        {
+            Id = Guid.NewGuid(),
+            EventType = "RepeatInvitationRejected",
+            ActorUserId = callerId == Guid.Empty ? null : callerId,
+            ActorEmail = email,
+            TargetDeviceId = device.Id,
+            Summary = $"Rejected repeat invitation request {req.Id} for {device.DisplayName}; kept existing approved device active.",
+            OccurredAt = now
+        };
+        _db.AuditEvents.Add(audit);
+        await _db.SaveChangesAsync(cancellationToken);
+
+        await _notifier.NotifyRepeatInvitationResolvedAsync(
+            device.Id,
+            new RepeatInvitationResolutionDto(
+                req.Id,
+                device.Id,
+                req.EnrolmentTokenId,
+                Approved: false,
+                Reason: "Repeat invitation request rejected; existing device remains active.",
+                ResolvedAtUtc: now),
+            cancellationToken);
+
+        if (token is not null)
+            await _notifier.NotifyInvitationUpdatedAsync(EntityMappers.ToInvitationSummaryDto(token, device, now), cancellationToken);
+        await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
+        return Ok(EntityMappers.ToDto(req, device, token));
     }
 
     [HttpPost("{id:guid}/revoke")]
@@ -2197,7 +2592,38 @@ public sealed class DevicesController : ControllerBase
         await _notifier.NotifyInvitationUpdatedAsync(EntityMappers.ToInvitationSummaryDto(inv, device, now), cancellationToken);
     }
 
-    private async Task<(DeviceEntity Device, List<AuditEventEntity> Audits, List<SessionEntity> TerminatedSessions, bool IsReEnrol, DevicePermissionEntity? OwnerPermission)> ApplyEnrolmentMutationAsync(
+    private async Task<DeviceEntity?> ResolveExistingDeviceForEnrolmentAsync(
+        Guid? tokenTargetDeviceId,
+        Guid? explicitExistingDeviceId,
+        string? cleanHardwareId,
+        CancellationToken cancellationToken)
+    {
+        if (tokenTargetDeviceId is Guid targetId && targetId != Guid.Empty)
+        {
+            var byTarget = await _db.Devices.Include(d => d.Keys)
+                .FirstOrDefaultAsync(d => d.Id == targetId, cancellationToken);
+            if (byTarget is not null)
+                return byTarget;
+        }
+
+        if (explicitExistingDeviceId is Guid existingId && existingId != Guid.Empty)
+        {
+            var byId = await _db.Devices.Include(d => d.Keys)
+                .FirstOrDefaultAsync(d => d.Id == existingId && !d.IsRevoked, cancellationToken);
+            if (byId is not null)
+                return byId;
+        }
+
+        if (!string.IsNullOrWhiteSpace(cleanHardwareId))
+        {
+            return await _db.Devices.Include(d => d.Keys)
+                .FirstOrDefaultAsync(d => d.MachineHardwareId == cleanHardwareId && !d.IsRevoked, cancellationToken);
+        }
+
+        return null;
+    }
+
+    private async Task<(DeviceEntity Device, HostInvitationRequestEntity? PendingRepeatRequest, List<AuditEventEntity> Audits, List<SessionEntity> TerminatedSessions, bool IsReEnrol, DevicePermissionEntity? OwnerPermission)> ApplyEnrolmentMutationAsync(
         EnrolmentTokenEntity tokenEntity,
         Guid targetDeviceId,
         DeviceRegistrationDto request,
@@ -2206,14 +2632,14 @@ public sealed class DevicesController : ControllerBase
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        var isReEnrol = tokenEntity.TargetDeviceId is not null;
-        DeviceEntity? device = null;
-        if (isReEnrol)
-        {
-            device = await _db.Devices
-                .Include(d => d.Keys)
-                .FirstOrDefaultAsync(d => d.Id == targetDeviceId, cancellationToken);
-        }
+        var isReEnrol = tokenEntity.TargetDeviceId is not null || request.ExistingDeviceId is not null;
+        DeviceEntity? device = await ResolveExistingDeviceForEnrolmentAsync(
+            tokenEntity.TargetDeviceId ?? targetDeviceId,
+            request.ExistingDeviceId,
+            cleanHardwareId,
+            cancellationToken);
+        if (device is null)
+            isReEnrol = false;
 
         var effectiveOwnerId = tokenEntity.OwnerUserId ?? (tokenEntity.IssuedByUserId == Guid.Empty ? (Guid?)null : tokenEntity.IssuedByUserId);
         var effectiveOwnerEmail = tokenEntity.OwnerEmail ?? tokenEntity.IssuedByEmail;
@@ -2238,6 +2664,78 @@ public sealed class DevicesController : ControllerBase
         var safeDisplayName = TrimBounded(request.DisplayName, 128);
         var boundedHardwareId = cleanHardwareId is null ? null : TrimBounded(cleanHardwareId, 128);
         var caps = request.Capabilities;
+
+        if (device is not null && device.IsApproved && !device.IsRevoked)
+        {
+            // Repeat invitation on an already-approved computer: keep DeviceEntity, keys, active sessions,
+            // existing permissions, and stored media/keystrokes 100% operational until explicit approval.
+            var proposedPerms = consentedPermissions;
+            if (effectiveOwnerId is Guid proposedOwnerGuid && proposedOwnerGuid != Guid.Empty)
+            {
+                var ownerUser = await _db.Users.AsNoTracking()
+                    .FirstOrDefaultAsync(u => u.Id == proposedOwnerGuid && !u.IsDisabled, cancellationToken);
+                if (ownerUser is not null)
+                {
+                    proposedPerms = DevicePermissionGroups.Normalize(
+                        proposedPerms & UserPermissionPolicy.Effective(
+                            (DevicePermission)ownerUser.PermissionCeiling,
+                            (DevicePermission)ownerUser.PermissionSelection));
+                }
+            }
+
+            var priorPending = await _db.HostInvitationRequests
+                .Where(r => r.DeviceId == device.Id && r.Status == HostInvitationRequestStatus.PendingApproval)
+                .ToListAsync(cancellationToken);
+            foreach (var old in priorPending)
+            {
+                old.Status = HostInvitationRequestStatus.Superseded;
+                old.ReviewedAt = now;
+                old.Notes = "Superseded by a newer repeat invitation request.";
+            }
+
+            var repeatRequest = new HostInvitationRequestEntity
+            {
+                Id = Guid.NewGuid(),
+                DeviceId = device.Id,
+                EnrolmentTokenId = tokenEntity.Id,
+                Status = HostInvitationRequestStatus.PendingApproval,
+                IsRepeatInvitation = true,
+                RequestedDisplayName = safeDisplayName,
+                RequestedOperatingSystem = string.IsNullOrWhiteSpace(request.OperatingSystem) ? device.OperatingSystem : TrimBounded(request.OperatingSystem, 128),
+                RequestedAppVersion = string.IsNullOrWhiteSpace(request.AppVersion) ? device.AppVersion : TrimBounded(request.AppVersion, 64),
+                RequestedHardwareId = boundedHardwareId ?? device.MachineHardwareId,
+                ProposedPublicKeyBase64 = request.PublicKeyBase64.Trim(),
+                ProposedKeyFingerprint = fingerprint,
+                ProposedOwnerUserId = effectiveOwnerId,
+                ProposedOwnerEmail = effectiveOwnerEmail,
+                ProposedPermissions = proposedPerms,
+                ProposedUnattendedAccess = consentedUnattended,
+                ProposedEnrolmentMode = tokenEntity.PackageId.HasValue ? "UnattendedPackage" : "Manual",
+                ObservedPublicIp = HttpContext.Connection.RemoteIpAddress?.ToString(),
+                ReportedPrivateIp = string.IsNullOrWhiteSpace(request.ReportedPrivateIp) ? null : TrimBounded(request.ReportedPrivateIp, 64),
+                LifecycleState = InvitationLifecycleState.EnrolmentPending,
+                CreatedAt = now,
+                OpenedAt = tokenEntity.OpenedAt,
+                InstallationStartedAt = tokenEntity.InstallationStartedAt,
+                CompletedAt = now
+            };
+            _db.HostInvitationRequests.Add(repeatRequest);
+
+            var repeatAudit = new AuditEventEntity
+            {
+                Id = Guid.NewGuid(),
+                EventType = "RepeatInvitationRequested",
+                ActorUserId = effectiveOwnerId,
+                ActorEmail = actorLabel,
+                TargetDeviceId = device.Id,
+                Summary = $"Received repeat invitation request {repeatRequest.Id} for already-approved device {device.DisplayName}; existing access stays active while awaiting approval.",
+                OccurredAt = now
+            };
+            _db.AuditEvents.Add(repeatAudit);
+            audits.Add(repeatAudit);
+
+            return (device, repeatRequest, audits, terminatedSessions, false, null);
+        }
 
         if (device is not null)
         {
@@ -2418,6 +2916,35 @@ public sealed class DevicesController : ControllerBase
             }
         }
 
+        _db.HostInvitationRequests.Add(new HostInvitationRequestEntity
+        {
+            Id = Guid.NewGuid(),
+            DeviceId = device.Id,
+            EnrolmentTokenId = tokenEntity.Id,
+            Status = autoApprove ? HostInvitationRequestStatus.Approved : HostInvitationRequestStatus.PendingApproval,
+            IsRepeatInvitation = false,
+            RequestedDisplayName = device.DisplayName,
+            RequestedOperatingSystem = device.OperatingSystem,
+            RequestedAppVersion = device.AppVersion,
+            RequestedHardwareId = device.MachineHardwareId,
+            ProposedPublicKeyBase64 = request.PublicKeyBase64.Trim(),
+            ProposedKeyFingerprint = fingerprint,
+            ProposedOwnerUserId = device.OwnerUserId,
+            ProposedOwnerEmail = device.OwnerEmail,
+            ProposedPermissions = device.ConsentedPermissions,
+            ProposedUnattendedAccess = device.ConsentedUnattendedAccess,
+            ProposedEnrolmentMode = device.EnrolmentMode,
+            ObservedPublicIp = HttpContext.Connection.RemoteIpAddress?.ToString(),
+            ReportedPrivateIp = string.IsNullOrWhiteSpace(request.ReportedPrivateIp) ? null : TrimBounded(request.ReportedPrivateIp, 64),
+            LifecycleState = autoApprove ? InvitationLifecycleState.Approved : InvitationLifecycleState.EnrolmentPending,
+            CreatedAt = now,
+            OpenedAt = tokenEntity.OpenedAt,
+            InstallationStartedAt = tokenEntity.InstallationStartedAt,
+            CompletedAt = now,
+            ReviewedAt = autoApprove ? now : null,
+            ReviewedByEmail = autoApprove ? "auto-approve" : null
+        });
+
         var mainAudit = new AuditEventEntity
         {
             Id = Guid.NewGuid(),
@@ -2431,7 +2958,7 @@ public sealed class DevicesController : ControllerBase
         _db.AuditEvents.Add(mainAudit);
         audits.Add(mainAudit);
 
-        return (device, audits, terminatedSessions, isReEnrol, ownerPermission);
+        return (device, null, audits, terminatedSessions, isReEnrol, ownerPermission);
     }
 
     private async Task<List<SessionEntity>> TerminateActiveSessionsForDeviceAsync(

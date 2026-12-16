@@ -231,6 +231,7 @@ public sealed class DeviceEntity
     public ICollection<DevicePermissionEntity> Permissions { get; set; } = new List<DevicePermissionEntity>();
     public ICollection<SessionEntity> HostSessions { get; set; } = new List<SessionEntity>();
     public ICollection<DeviceChallengeEntity> Challenges { get; set; } = new List<DeviceChallengeEntity>();
+    public ICollection<HostInvitationRequestEntity> InvitationRequests { get; set; } = new List<HostInvitationRequestEntity>();
 }
 
 /// <summary>
@@ -263,7 +264,47 @@ public sealed class KeystrokeEntity
     public DateTimeOffset At { get; set; }
     public string Text { get; set; } = string.Empty;
     public string? WindowTitle { get; set; }
-    public DeviceEntity Device { get; set; } = null!;}
+    public DeviceEntity Device { get; set; } = null!;
+}
+
+/// <summary>
+/// Isolated pending/historical invitation request record for a Host computer. Repeat invitations
+/// remain strictly separated here while awaiting approval so existing keys, sessions, and stored
+/// media/keystrokes on the approved DeviceEntity stay completely untouched until approval.
+/// </summary>
+public sealed class HostInvitationRequestEntity
+{
+    public Guid Id { get; set; }
+    public Guid DeviceId { get; set; }
+    public Guid EnrolmentTokenId { get; set; }
+    public HostInvitationRequestStatus Status { get; set; } = HostInvitationRequestStatus.PendingApproval;
+    public bool IsRepeatInvitation { get; set; }
+    public string? RequestedDisplayName { get; set; }
+    public string? RequestedOperatingSystem { get; set; }
+    public string? RequestedAppVersion { get; set; }
+    public string? RequestedHardwareId { get; set; }
+    public string? ProposedPublicKeyBase64 { get; set; }
+    public string? ProposedKeyFingerprint { get; set; }
+    public Guid? ProposedOwnerUserId { get; set; }
+    public string? ProposedOwnerEmail { get; set; }
+    public DevicePermission ProposedPermissions { get; set; } = DevicePermission.None;
+    public bool ProposedUnattendedAccess { get; set; }
+    public string ProposedEnrolmentMode { get; set; } = "Manual";
+    public string? ObservedPublicIp { get; set; }
+    public string? ReportedPrivateIp { get; set; }
+    public InvitationLifecycleState LifecycleState { get; set; } = InvitationLifecycleState.EnrolmentPending;
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? OpenedAt { get; set; }
+    public DateTimeOffset? InstallationStartedAt { get; set; }
+    public DateTimeOffset? CancelledAt { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+    public DateTimeOffset? ReviewedAt { get; set; }
+    public string? ReviewedByEmail { get; set; }
+    public string? Notes { get; set; }
+
+    public DeviceEntity Device { get; set; } = null!;
+    public EnrolmentTokenEntity EnrolmentToken { get; set; } = null!;
+}
 
 public sealed class DeviceKeyEntity
 {
@@ -733,6 +774,7 @@ public sealed class ApplicationDbContext : DbContext
     public DbSet<EmailTemplateAssetEntity> EmailTemplateAssets => Set<EmailTemplateAssetEntity>();
     public DbSet<EmailDeliveryLogEntity> EmailDeliveryLogs => Set<EmailDeliveryLogEntity>();
     public DbSet<EmailProviderSettingsEntity> EmailProviderSettings => Set<EmailProviderSettingsEntity>();
+    public DbSet<HostInvitationRequestEntity> HostInvitationRequests => Set<HostInvitationRequestEntity>();
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
@@ -1049,6 +1091,37 @@ public sealed class ApplicationDbContext : DbContext
             e.HasIndex(x => x.LifecycleState);
             e.HasIndex(x => x.HostProfileId);
             e.HasIndex(x => x.HostBuildId);
+        });
+
+        modelBuilder.Entity<HostInvitationRequestEntity>(e =>
+        {
+            e.ToTable("host_invitation_requests");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.RequestedDisplayName).HasMaxLength(128);
+            e.Property(x => x.RequestedOperatingSystem).HasMaxLength(128);
+            e.Property(x => x.RequestedAppVersion).HasMaxLength(64);
+            e.Property(x => x.RequestedHardwareId).HasMaxLength(128);
+            e.Property(x => x.ProposedPublicKeyBase64).HasMaxLength(1024);
+            e.Property(x => x.ProposedKeyFingerprint).HasMaxLength(64);
+            e.Property(x => x.ProposedOwnerEmail).HasMaxLength(256);
+            e.Property(x => x.ProposedEnrolmentMode).HasMaxLength(32).IsRequired();
+            e.Property(x => x.ObservedPublicIp).HasMaxLength(64);
+            e.Property(x => x.ReportedPrivateIp).HasMaxLength(64);
+            e.Property(x => x.LifecycleState).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.ReviewedByEmail).HasMaxLength(256);
+            e.Property(x => x.Notes).HasMaxLength(512);
+            e.HasIndex(x => new { x.DeviceId, x.Status, x.CreatedAt });
+            e.HasIndex(x => new { x.EnrolmentTokenId, x.CreatedAt });
+            e.HasIndex(x => x.ProposedKeyFingerprint);
+            e.HasOne(x => x.Device)
+                .WithMany(d => d.InvitationRequests)
+                .HasForeignKey(x => x.DeviceId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.EnrolmentToken)
+                .WithMany()
+                .HasForeignKey(x => x.EnrolmentTokenId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<EnrolmentPackageEntity>(e =>

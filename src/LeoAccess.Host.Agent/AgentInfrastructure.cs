@@ -53,6 +53,8 @@ public sealed class AgentConfig
     public string? IdentityFilePath { get; set; }
     public DateTimeOffset? EnrolledAt { get; set; }
     public string? PendingEnrolmentToken { get; set; }
+    public string? StagedIdentityFilePath { get; set; }
+    public string? StagedKeyFingerprint { get; set; }
 }
 
 /// <summary>Per-user agent configuration and secrets (no machine-wide state, no admin rights).</summary>
@@ -66,6 +68,7 @@ public sealed class AgentConfigStore
     public string ConfigPath => Path.Combine(RootDir, "agent-config.json");
     public string SecretsDir => Path.Combine(RootDir, "HostSecrets");
     public string IdentityPath => Path.Combine(SecretsDir, "device-identity.dat");
+    public string StagedIdentityPath => Path.Combine(SecretsDir, "staged-identity.dat");
 
     public AgentConfigStore()
     {

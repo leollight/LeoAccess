@@ -231,6 +231,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private readonly object _collectionSync = new();
 
     private readonly List<DeviceDto> _allDevices = new();
+    private readonly List<DeviceDto> _pendingInvitationRequests = new();
     private readonly List<EnrolmentTokenDto> _allTokens = new();
     private readonly List<InvitationSummaryDto> _allInvitationSummaries = new();
     private readonly List<SessionDto> _allSessions = new();
@@ -373,6 +374,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         _sessionClient.AuditCreated += a => _dispatchUi(() => PrependAudit(a));
         _sessionClient.ControllerDeviceUpdated += c => _dispatchUi(() => UpsertControllerDevice(c));
         _sessionClient.InvitationUpdated += inv => _dispatchUi(() => UpsertInvitationSummary(inv));
+        _sessionClient.RepeatInvitationPendingReceived += req => _dispatchUi(() => UpsertPendingInvitationRequest(req));
+        _sessionClient.RepeatInvitationResolvedReceived += res => _dispatchUi(() => RemovePendingInvitationRequest(res.RequestId));
     _sessionClient.NotificationCreated += notification => _dispatchUi(() =>
     {
         var existing = Notifications.FirstOrDefault(n => n.Id == notification.Id);
@@ -602,12 +605,27 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         try
         {
             var devices = (await _sessionClient.GetAuthorisedDevicesAsync(ct)).ToList();
+            List<DeviceDto>? pendingRepeatRequests = null;
+            try
+            {
+                pendingRepeatRequests = (await _sessionClient.GetPendingInvitationRequestsAsync(ct)).ToList();
+            }
+            catch
+            {
+                // Keep previously loaded requests if endpoint is momentarily unreachable.
+            }
+
             _dispatchUi(() =>
             {
                 lock (_collectionSync)
                 {
                     _allDevices.Clear();
                     _allDevices.AddRange(devices);
+                    if (pendingRepeatRequests is not null)
+                    {
+                        _pendingInvitationRequests.Clear();
+                        _pendingInvitationRequests.AddRange(pendingRepeatRequests);
+                    }
                     AllDevices.Clear();
                     foreach (var d in _allDevices.OrderBy(d => d.DisplayName, StringComparer.OrdinalIgnoreCase))
                         AllDevices.Add(d);
@@ -627,7 +645,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public int OnlineDevicesCount => _allDevices.Count(d => d.Status is DeviceStatus.Online or DeviceStatus.InSession);
     public int OfflineDevicesCount => _allDevices.Count(d => d.Status is DeviceStatus.Offline or DeviceStatus.Sleeping or DeviceStatus.Unreachable);
     public int SleepingOrUnreachableDevicesCount => _allDevices.Count(d => d.Status is DeviceStatus.Sleeping or DeviceStatus.Unreachable);
-    public int PendingDevicesCount => _allDevices.Count(d => d.Status == DeviceStatus.PendingApproval);
+    public int PendingDevicesCount => _allDevices.Count(d => d.Status == DeviceStatus.PendingApproval && !d.IsRevoked) + _pendingInvitationRequests.Count;
     public int RevokedDevicesCount => _allDevices.Count(d => d.Status == DeviceStatus.Revoked || d.IsRevoked);
     public int ActiveSessionsCount => _allSessions.Count(s => !SessionStateTransitions.IsTerminal(s.State));
 
@@ -873,6 +891,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public void ClearAllState()
     {
         _allDevices.Clear();
+        _pendingInvitationRequests.Clear();
         _allTokens.Clear();
         _allInvitationSummaries.Clear();
         _allSessions.Clear();
@@ -998,6 +1017,22 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             }
 
             ApplyOverviewData(overview, fullTokens, authEvents, fullInvitations, activationKeys);
+
+            try
+            {
+                var pendingRepeatRequests = (await _sessionClient.GetPendingInvitationRequestsAsync(ct)).ToList();
+                _dispatchUi(() =>
+                {
+                    lock (_collectionSync)
+                    {
+                        _pendingInvitationRequests.Clear();
+                        _pendingInvitationRequests.AddRange(pendingRepeatRequests);
+                        ApplyDeviceFilters();
+                        RaiseDashboardCountProperties();
+                    }
+                });
+            }
+            catch { }
 
             try
             {
@@ -1473,6 +1508,59 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             RaiseDashboardCountProperties();
         }
         StatusBannerText = "Invitation cancelled cleanly. It can no longer be opened or used.";
+    }
+
+    public Task<DeviceDto> ApprovePendingQueueItemAsync(DeviceDto pending, CancellationToken ct = default)
+    {
+        if (pending.PendingInvitationRequestId is Guid requestId)
+            return ApproveRepeatInvitationAsync(pending.Id, requestId, ct);
+
+        return ApproveDeviceAsync(pending.Id, ct);
+    }
+
+    public async Task RejectPendingQueueItemAsync(DeviceDto pending, CancellationToken ct = default)
+    {
+        if (pending.PendingInvitationRequestId is Guid requestId)
+        {
+            await RejectRepeatInvitationAsync(pending.Id, requestId, pending.DisplayName, ct);
+            return;
+        }
+
+        await RejectDeviceAsync(pending.Id, ct);
+    }
+
+    public async Task<DeviceDto> ApproveRepeatInvitationAsync(Guid deviceId, Guid requestId, CancellationToken ct = default)
+    {
+        EnsureCanInviteRole();
+        var updated = await _sessionClient.ApproveRepeatInvitationAsync(deviceId, requestId, ct);
+        lock (_collectionSync)
+        {
+            _pendingInvitationRequests.RemoveAll(r => r.PendingInvitationRequestId == requestId || r.Id == deviceId);
+        }
+        UpsertDevice(updated);
+        StatusBannerText = $"Approved repeat invitation for '{updated.DisplayName}'.";
+        return updated;
+    }
+
+    public async Task<HostInvitationRequestDto> RejectRepeatInvitationAsync(
+        Guid deviceId,
+        Guid requestId,
+        string? displayName = null,
+        CancellationToken ct = default)
+    {
+        EnsureCanInviteRole();
+        if (!_confirm.Confirm(
+            "Reject Repeat Invitation",
+            $"Reject this repeat invitation request for '{displayName ?? "computer"}'? The existing approved computer and active sessions will remain operational.",
+            isDestructive: false))
+        {
+            throw new OperationCanceledException("Repeat invitation rejection cancelled.");
+        }
+
+        var result = await _sessionClient.RejectRepeatInvitationAsync(deviceId, requestId, ct);
+        RemovePendingInvitationRequest(requestId);
+        StatusBannerText = $"Rejected repeat invitation for '{result.DisplayName}'; existing computer access preserved.";
+        return result;
     }
 
     public async Task<DeviceDto> ApproveDeviceAsync(Guid deviceId, CancellationToken ct = default)
@@ -2150,6 +2238,31 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         DevicesRefreshed?.Invoke();
     }
 
+    private void UpsertPendingInvitationRequest(DeviceDto request)
+    {
+        lock (_collectionSync)
+        {
+            _pendingInvitationRequests.RemoveAll(r =>
+                (request.PendingInvitationRequestId.HasValue && r.PendingInvitationRequestId == request.PendingInvitationRequestId)
+                || r.Id == request.Id);
+            _pendingInvitationRequests.Insert(0, request);
+            ApplyDeviceFilters();
+            RaiseDashboardCountProperties();
+        }
+    }
+
+    private void RemovePendingInvitationRequest(Guid requestId)
+    {
+        lock (_collectionSync)
+        {
+            if (_pendingInvitationRequests.RemoveAll(r => r.PendingInvitationRequestId == requestId) > 0)
+            {
+                ApplyDeviceFilters();
+                RaiseDashboardCountProperties();
+            }
+        }
+    }
+
     private void UpsertDevice(DeviceDto device)
     {
         lock (_collectionSync)
@@ -2306,7 +2419,11 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             FilteredDevices.Add(d);
 
         PendingApprovalDevices.Clear();
-        foreach (var d in _allDevices.Where(d => d.Status == DeviceStatus.PendingApproval && !d.IsRevoked).OrderByDescending(d => d.RegisteredAt))
+        var pendingItems = _allDevices
+            .Where(d => d.Status == DeviceStatus.PendingApproval && !d.IsRevoked)
+            .Concat(_pendingInvitationRequests.Where(r => !r.IsRevoked))
+            .OrderByDescending(d => d.RegisteredAt);
+        foreach (var d in pendingItems)
             PendingApprovalDevices.Add(d);
 
         OnlineDevices.Clear();

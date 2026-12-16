@@ -173,6 +173,8 @@ public sealed class SessionClient : IAsyncDisposable
     public event Action<AuditEventDto>? AuditCreated;
     public event Action<ControllerDeviceDto>? ControllerDeviceUpdated;
     public event Action<InvitationSummaryDto>? InvitationUpdated;
+    public event Action<DeviceDto>? RepeatInvitationPendingReceived;
+    public event Action<RepeatInvitationResolutionDto>? RepeatInvitationResolvedReceived;
     public event Action<UserNotificationDto>? NotificationCreated;
     public event Action<HubConnectionState>? HubStateChanged;
     public event Action<CaptureFramePreviewDto>? CapturedFrameReceived;
@@ -1459,6 +1461,18 @@ public sealed class SessionClient : IAsyncDisposable
 
     public Task<DeviceDto> RejectDeviceAsync(Guid deviceId, CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<DeviceDto>(HttpMethod.Post, $"/api/devices/{deviceId}/reject", payload: null, ct);
+
+    public Task<IReadOnlyList<DeviceDto>> GetPendingInvitationRequestsAsync(CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<IReadOnlyList<DeviceDto>>(HttpMethod.Get, "/api/devices/pending-invitation-requests", payload: null, ct);
+
+    public Task<IReadOnlyList<HostInvitationRequestDto>> GetDeviceInvitationHistoryAsync(Guid deviceId, CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<IReadOnlyList<HostInvitationRequestDto>>(HttpMethod.Get, $"/api/devices/{deviceId}/invitation-history", payload: null, ct);
+
+    public Task<DeviceDto> ApproveRepeatInvitationAsync(Guid deviceId, Guid requestId, CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<DeviceDto>(HttpMethod.Post, $"/api/devices/{deviceId}/invitation-requests/{requestId}/approve", payload: null, ct);
+
+    public Task<HostInvitationRequestDto> RejectRepeatInvitationAsync(Guid deviceId, Guid requestId, CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<HostInvitationRequestDto>(HttpMethod.Post, $"/api/devices/{deviceId}/invitation-requests/{requestId}/reject", payload: null, ct);
 
     public Task<DeviceDto> RevokeDeviceAsync(Guid deviceId, CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<DeviceDto>(HttpMethod.Post, $"/api/devices/{deviceId}/revoke", payload: null, ct);
@@ -3126,6 +3140,8 @@ public sealed class SessionClient : IAsyncDisposable
         });
         _hubConnection.On<AuditEventDto>("AuditCreated", audit => AuditCreated?.Invoke(audit));
         _hubConnection.On<InvitationSummaryDto>("InvitationUpdated", inv => InvitationUpdated?.Invoke(inv));
+        _hubConnection.On<DeviceDto>("RepeatInvitationPending", item => RepeatInvitationPendingReceived?.Invoke(item));
+        _hubConnection.On<RepeatInvitationResolutionDto>("RepeatInvitationResolved", res => RepeatInvitationResolvedReceived?.Invoke(res));
         _hubConnection.On<UserNotificationDto>("NotificationCreated", notification => NotificationCreated?.Invoke(notification));
         _hubConnection.On<ControllerDeviceDto>("ControllerDeviceUpdated", ctrl =>
         {

@@ -554,21 +554,30 @@ public sealed class Stage2G12AcceptanceTests
                 (await devClient.PatchAsJsonAsync($"/api/devices/{devId}/status", new UpdateDeviceStatusDto(DeviceStatus.Online), WebJson)).EnsureSuccessStatusCode();
             }
 
-            // Simulate backend restart and verify PostgreSQL persistence of Active invitation + consumed link rejection
-            await using var factory2 = new RealPostgresBackendFactory(testDbConn);
-            using var anon2 = factory2.CreateClient();
-            Assert.Equal(HttpStatusCode.Gone, (await anon2.GetAsync($"/invite/{Uri.EscapeDataString(rawToken)}")).StatusCode);
+            // Simulate backend restart and verify PostgreSQL persistence of reusable Active invitation + downloads
+            await using (var factory2 = new RealPostgresBackendFactory(testDbConn))
+            {
+                using var anon2 = factory2.CreateClient();
+                Assert.Equal(HttpStatusCode.OK, (await anon2.GetAsync($"/invite/{Uri.EscapeDataString(rawToken)}")).StatusCode);
 
-            var login2 = await anon2.PostAsJsonAsync("/api/auth/login", new LoginRequestDto("pg-2g12@test.local", "AcceptPass#2026!", null), WebJson);
-            login2.EnsureSuccessStatusCode();
-            var jwt2 = (await login2.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!.AccessToken;
+                var login2 = await anon2.PostAsJsonAsync("/api/auth/login", new LoginRequestDto("pg-2g12@test.local", "AcceptPass#2026!", null), WebJson);
+                login2.EnsureSuccessStatusCode();
+                var jwt2 = (await login2.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!.AccessToken;
 
-            using var admin2 = factory2.CreateClient();
-            admin2.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", jwt2);
-            var persistedInv = Assert.Single((await admin2.GetFromJsonAsync<IReadOnlyList<InvitationSummaryDto>>("/api/invitations", WebJson))!, x => x.Id == invId);
-            Assert.Equal(InvitationLifecycleState.Active, persistedInv.LifecycleState);
-            Assert.Equal(2, persistedInv.DownloadCount);
-            Assert.Equal(devId, persistedInv.EnrolledDeviceId);
+                using var admin2 = factory2.CreateClient();
+                admin2.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", jwt2);
+                var persistedInv = Assert.Single((await admin2.GetFromJsonAsync<IReadOnlyList<InvitationSummaryDto>>("/api/invitations", WebJson))!, x => x.Id == invId);
+                Assert.Equal(InvitationLifecycleState.Active, persistedInv.LifecycleState);
+                Assert.Equal(2, persistedInv.DownloadCount);
+                Assert.Equal(devId, persistedInv.EnrolledDeviceId);
+
+                // Revoking the invitation persists across another backend restart and immediately yields 410 Gone
+                (await admin2.PostAsync($"/api/invitations/{invId}/revoke", null)).EnsureSuccessStatusCode();
+            }
+
+            await using var factory3 = new RealPostgresBackendFactory(testDbConn);
+            using var anon3 = factory3.CreateClient();
+            Assert.Equal(HttpStatusCode.Gone, (await anon3.GetAsync($"/invite/{Uri.EscapeDataString(rawToken)}")).StatusCode);
         }
         finally
         {

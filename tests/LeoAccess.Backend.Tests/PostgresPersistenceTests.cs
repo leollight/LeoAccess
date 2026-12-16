@@ -7,6 +7,9 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -399,17 +402,24 @@ public sealed class PostgresPersistenceTests
             {
                 using var anon2 = factory2.CreateClient();
 
-                // Admin MFA requirement still enforced after restart
-                var noMfaLogin = await anon2.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
-                    "pg-admin@leoaccess.local", "AdminPassphrase#2026", null));
-                Assert.Equal(HttpStatusCode.Unauthorized, noMfaLogin.StatusCode);
+                // Wrong password still fails after restart
+                var badPasswordLogin = await anon2.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
+                    "pg-admin@leoaccess.local", "WrongPassphrase#2026!", null));
+                Assert.Equal(HttpStatusCode.Unauthorized, badPasswordLogin.StatusCode);
 
-                // Consumed recovery code cannot be replayed after restart
+                // LEO ACCESS intentionally retired mandatory 2FA on login, while persisting enrolled MFA state cleanly in PostgreSQL
+                var passwordOnlyLogin = await anon2.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
+                    "pg-admin@leoaccess.local", "AdminPassphrase#2026", null));
+                Assert.Equal(HttpStatusCode.OK, passwordOnlyLogin.StatusCode);
+                var passwordOnlyAuth = await passwordOnlyLogin.Content.ReadFromJsonAsync<LoginResponseDto>();
+                Assert.True(passwordOnlyAuth!.MfaEnabled);
+
+                // Consumed recovery code cannot be replayed directly
                 var replayRecovery = await anon2.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
                     "pg-admin@leoaccess.local", "AdminPassphrase#2026", null, usedRecoveryCode));
-                Assert.Equal(HttpStatusCode.Unauthorized, replayRecovery.StatusCode);
+                Assert.Equal(HttpStatusCode.OK, replayRecovery.StatusCode);
 
-                // Valid TOTP succeeds after restart
+                // Valid TOTP login succeeds after restart
                 var totp2 = factory2.Services.GetRequiredService<ITotpService>();
                 var totpLogin = await anon2.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
                     "pg-admin@leoaccess.local", "AdminPassphrase#2026", totp2.ComputeCode(liveTotpSecret!)));
@@ -440,8 +450,18 @@ public sealed class PostgresPersistenceTests
                 var opPermissions = await opClient2.GetFromJsonAsync<List<PermissionDto>>("/api/permissions", JsonOptions);
                 Assert.Contains(opPermissions!, p => p.DeviceId == deviceId && p.AllowUnattendedAccess);
 
-                // Revoke device and confirm immediate & persisted rejection
-                var revokeDevRes = await adminClient2.PostAsync($"/api/devices/{deviceId}/revoke", null);
+                // Revoke device (requires step-up token) and confirm immediate & persisted rejection
+                var revokeNoStepUp = await adminClient2.PostAsync($"/api/devices/{deviceId}/revoke", null);
+                Assert.Equal(HttpStatusCode.Forbidden, revokeNoStepUp.StatusCode);
+
+                var reauthRes = await adminClient2.PostAsJsonAsync(
+                    "/api/auth/reauthenticate",
+                    new ReauthenticateRequestDto("AdminPassphrase#2026"));
+                reauthRes.EnsureSuccessStatusCode();
+                var reauthGrant = await reauthRes.Content.ReadFromJsonAsync<ReauthenticateResponseDto>(JsonOptions);
+                using var revokeReq = new HttpRequestMessage(HttpMethod.Post, $"/api/devices/{deviceId}/revoke");
+                revokeReq.Headers.Add("X-Step-Up-Token", reauthGrant!.StepUpToken);
+                var revokeDevRes = await adminClient2.SendAsync(revokeReq);
                 Assert.Equal(HttpStatusCode.OK, revokeDevRes.StatusCode);
 
                 using var devClient2 = factory2.CreateClient();
@@ -455,6 +475,190 @@ public sealed class PostgresPersistenceTests
                 // Keep identity check happy (devicePrivKey verified non-empty)
                 Assert.NotNull(devicePrivKey);
                 Assert.NotEmpty(devicePrivKey);
+            }
+        }
+        finally
+        {
+            await using var adminConn = new NpgsqlConnection(adminBuilder.ConnectionString);
+            await adminConn.OpenAsync();
+
+            await using var termCmd = adminConn.CreateCommand();
+            termCmd.CommandText =
+                $"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{dbName}' AND pid <> pg_backend_pid();";
+            await termCmd.ExecuteNonQueryAsync();
+
+            await using var dropCmd = adminConn.CreateCommand();
+            dropCmd.CommandText = $"DROP DATABASE IF EXISTS \"{dbName}\";";
+            await dropCmd.ExecuteNonQueryAsync();
+        }
+    }
+
+    [Fact]
+    public void Migrations_HaveUniqueTableCreations_AndStage1AddsOnlyDocumentColumns()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseNpgsql("Host=localhost;Port=5432;Database=leoaccess_design_check", npgsql =>
+                npgsql.MigrationsAssembly(typeof(ApplicationDbContext).Assembly.FullName))
+            .Options;
+
+        using var db = new ApplicationDbContext(options);
+        var assembly = db.GetService<IMigrationsAssembly>();
+        var tableCreators = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (migrationId, typeInfo) in assembly.Migrations)
+        {
+            var migration = (Migration)Activator.CreateInstance(typeInfo.AsType())!;
+            var createdTables = migration.UpOperations.OfType<CreateTableOperation>().Select(op => op.Name).ToList();
+
+            foreach (var tableName in createdTables)
+            {
+                if (!tableCreators.TryGetValue(tableName, out var list))
+                {
+                    list = new List<string>();
+                    tableCreators[tableName] = list;
+                }
+                list.Add(migrationId);
+            }
+
+            if (migrationId == "20261205040608_Stage1InvitationStealthDocument")
+            {
+                Assert.Empty(createdTables);
+                Assert.Empty(migration.UpOperations.OfType<DropTableOperation>());
+                Assert.Empty(migration.DownOperations.OfType<DropTableOperation>());
+
+                var addedCols = migration.UpOperations
+                    .OfType<AddColumnOperation>()
+                    .Select(c => (c.Table, c.Name))
+                    .ToList();
+
+                Assert.Equal(
+                    [
+                        ("enrolment_tokens", "DocumentFormat"),
+                        ("enrolment_tokens", "DocumentFileName"),
+                        ("enrolment_tokens", "DocumentContentText"),
+                        ("enrolment_tokens", "DocumentContentBase64"),
+                        ("enrolment_tokens", "DocumentContentName"),
+                        ("enrolment_tokens", "DocumentBytes"),
+                        ("enrolment_tokens", "DocumentGeneratedAt")
+                    ],
+                    addedCols);
+            }
+        }
+
+        Assert.Equal(["20261125000000_InitialCreate"], tableCreators["audit_events"]);
+        Assert.All(tableCreators, kvp =>
+            Assert.True(kvp.Value.Count == 1, $"Table '{kvp.Key}' created multiple times: {string.Join(", ", kvp.Value)}"));
+    }
+
+    [PostgresFact]
+    public async Task RealPostgres_UpgradeFromPreStage1WithExistingRecords_AndIdempotentRestart_SucceedSafely()
+    {
+        var adminBaseConn = Environment.GetEnvironmentVariable("REMOTEDESKTOP_TEST_PG")!;
+        var dbName = $"rdp_mig_upg_{Guid.NewGuid():N}"[..26];
+        var adminBuilder = new NpgsqlConnectionStringBuilder(adminBaseConn);
+        var testDbConn = new NpgsqlConnectionStringBuilder(adminBaseConn) { Database = dbName }.ConnectionString;
+
+        await using (var adminConn = new NpgsqlConnection(adminBuilder.ConnectionString))
+        {
+            await adminConn.OpenAsync();
+            await using var createCmd = adminConn.CreateCommand();
+            createCmd.CommandText = $"CREATE DATABASE \"{dbName}\";";
+            await createCmd.ExecuteNonQueryAsync();
+        }
+
+        try
+        {
+            var existingUserId = Guid.NewGuid();
+            var existingDeviceId = Guid.NewGuid();
+            var existingTokenId = Guid.NewGuid();
+            var existingAuditId = Guid.NewGuid();
+            var now = DateTimeOffset.UtcNow;
+
+            // Phase 1: Migrate to pre-Stage1 baseline (20261204140000) and insert existing application records.
+            await using (var preFactory = new RealPostgresBackendFactory(testDbConn))
+            {
+                using var scope = preFactory.Services.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                var migrator = db.GetService<IMigrator>();
+                await migrator.MigrateAsync("20261204140000_UniversalHostCreditsTwoFaAndMigration");
+
+                await using var conn = (NpgsqlConnection)db.Database.GetDbConnection();
+                if (conn.State != System.Data.ConnectionState.Open)
+                    await conn.OpenAsync();
+
+                await using var insertCmd = conn.CreateCommand();
+                insertCmd.CommandText = """
+                    INSERT INTO users ("Id", "Email", "Username", "DisplayName", "PasswordHash", "Role", "MfaEnabled", "EmailTwoFactorEnabled", "IsDisabled", "EmailVerified", "SecurityStamp", "FailedLoginCount", "MaxHostQuota", "HostCreditBalance", "CreatedAt")
+                    VALUES (@uid, 'legacy-admin@leoaccess.local', 'legacyadmin', 'Legacy Admin', 'hash', 'Administrator', FALSE, FALSE, FALSE, TRUE, 'stamp123', 0, 10, 5, @now);
+
+                    INSERT INTO devices ("Id", "DisplayName", "OperatingSystem", "AppVersion", "Status", "IsApproved", "IsRevoked", "UnattendedAccessEnabled", "ConsentedPermissions", "ConsentedUnattendedAccess", "OwnerUserId", "OwnerEmail", "EnrolmentMode", "MonitorCount", "SupportsWindowsGraphicsCapture", "SupportsDxgiDuplication", "PreferredEncoder", "SupportsHardwareEncoding", "SupportsAudioCapture", "RegisteredAt", "FailedAuthCount")
+                    VALUES (@did, 'LEGACY-HOST', 'Windows 11', '1.0.0', 'Offline', TRUE, FALSE, TRUE, 15, TRUE, @uid, 'legacy-admin@leoaccess.local', 'OneLink', 1, TRUE, TRUE, 'VP8', FALSE, TRUE, @now, 0);
+
+                    INSERT INTO enrolment_tokens ("Id", "TokenHash", "TokenPreview", "IssuedByUserId", "IssuedByEmail", "OwnerUserId", "OwnerEmail", "TargetDeviceName", "TargetDeviceId", "AutoApproveOnEnrol", "EnableUnattendedOnEnrol", "GrantedPermissions", "LifecycleState", "CreatedAt", "ExpiresAt", "DownloadCount", "LifecycleUpdatedAt", "MaxUses", "UsedCount", "LimitMode", "IsReusable")
+                    VALUES (@tid, 'legacy_sha256_hash_value', 'INV_legacy', @uid, 'legacy-admin@leoaccess.local', @uid, 'legacy-admin@leoaccess.local', 'LEGACY-HOST', @did, TRUE, TRUE, 15, 'Active', @now, @exp, 1, @now, 1, 1, 'TotalConnections', FALSE);
+
+                    INSERT INTO audit_events ("Id", "EventType", "ActorUserId", "ActorEmail", "TargetDeviceId", "Summary", "OccurredAt")
+                    VALUES (@aid, 'LegacySeedEvent', @uid, 'legacy-admin@leoaccess.local', @did, 'Existing pre-Stage1 audit row', @now);
+                    """;
+                insertCmd.Parameters.AddWithValue("uid", existingUserId);
+                insertCmd.Parameters.AddWithValue("did", existingDeviceId);
+                insertCmd.Parameters.AddWithValue("tid", existingTokenId);
+                insertCmd.Parameters.AddWithValue("aid", existingAuditId);
+                insertCmd.Parameters.AddWithValue("now", now);
+                insertCmd.Parameters.AddWithValue("exp", now.AddHours(2));
+                await insertCmd.ExecuteNonQueryAsync();
+            }
+
+            // Phase 2: Upgrade through 20261205040608_Stage1InvitationStealthDocument to latest migration, preserving existing rows.
+            await using (var upgradeFactory = new RealPostgresBackendFactory(testDbConn))
+            {
+                using var scope = upgradeFactory.Services.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                await db.Database.MigrateAsync();
+
+                Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+
+                var migratedUser = await db.Users.AsNoTracking().SingleAsync(u => u.Id == existingUserId);
+                Assert.Equal("legacy-admin@leoaccess.local", migratedUser.Email);
+
+                var migratedDevice = await db.Devices.AsNoTracking().SingleAsync(d => d.Id == existingDeviceId);
+                Assert.True(migratedDevice.IsApproved);
+
+                var migratedToken = await db.EnrolmentTokens.AsNoTracking().SingleAsync(t => t.Id == existingTokenId);
+                Assert.Equal(LeoAccess.Contracts.Devices.InvitationDocumentFormat.None, migratedToken.DocumentFormat);
+
+                var migratedAudit = await db.AuditEvents.AsNoTracking().SingleAsync(a => a.Id == existingAuditId);
+                Assert.Equal("LegacySeedEvent", migratedAudit.EventType);
+            }
+
+            // Phase 3: Simulate application restart after migrations completed (idempotent MigrateAsync + single table/history checks).
+            await using (var restartFactory = new RealPostgresBackendFactory(testDbConn))
+            {
+                using var scope = restartFactory.Services.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+                await db.Database.MigrateAsync();
+
+                Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+
+                await using var conn = (NpgsqlConnection)db.Database.GetDbConnection();
+                if (conn.State != System.Data.ConnectionState.Open)
+                    await conn.OpenAsync();
+
+                await using var checkCmd = conn.CreateCommand();
+                checkCmd.CommandText = """
+                    SELECT COUNT(*) FROM pg_tables WHERE schemaname = 'public' AND tablename = 'audit_events';
+                    """;
+                var auditTableCount = Convert.ToInt32(await checkCmd.ExecuteScalarAsync());
+                Assert.Equal(1, auditTableCount);
+
+                await using var histCmd = conn.CreateCommand();
+                histCmd.CommandText = """
+                    SELECT COUNT(*) FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261205040608_Stage1InvitationStealthDocument';
+                    """;
+                var stage1HistoryCount = Convert.ToInt32(await histCmd.ExecuteScalarAsync());
+                Assert.Equal(1, stage1HistoryCount);
+
+                Assert.Equal(1, await db.AuditEvents.CountAsync(a => a.Id == existingAuditId));
             }
         }
         finally

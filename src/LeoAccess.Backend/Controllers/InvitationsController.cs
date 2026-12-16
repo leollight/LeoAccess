@@ -838,7 +838,13 @@ public sealed class InvitationsController : ControllerBase
                 device.UnattendedAccessEnabled = false;
                 device.LastDisconnectedAt = now;
                 revokedSessions = await _db.Sessions
-                    .Where(s => s.HostDeviceId == device.Id && !SessionStateTransitions.IsTerminal(s.State))
+                    .Where(s => s.HostDeviceId == device.Id
+                        && s.State != SessionState.Completed
+                        && s.State != SessionState.Rejected
+                        && s.State != SessionState.TimedOut
+                        && s.State != SessionState.Cancelled
+                        && s.State != SessionState.Failed
+                        && s.State != SessionState.Revoked)
                     .ToListAsync(cancellationToken);
                 foreach (var session in revokedSessions)
                 {

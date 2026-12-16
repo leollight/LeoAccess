@@ -253,12 +253,21 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                 if (exclusiveRequested && !exclusiveEnforced)
                     error = "Exclusive Control is unavailable: the Host input authority is not installed.";
 
-                if (state.ControlActive && state.PrivacyScreenEnabled)
+                var hasInputPermission = _permissions.HasFlag(DevicePermission.ControlMouse)
+                    || _permissions.HasFlag(DevicePermission.ControlKeyboard);
+                if (state.PrivacyScreenEnabled)
                 {
-                    var result = await _privacyScreen!.EnableAsync();
-                    privacyActive = result.Active;
-                    if (!result.Success)
-                        error = AppendError(error, result.Error ?? "Host Privacy Screen could not be enabled.");
+                    if (!hasInputPermission)
+                    {
+                        error = AppendError(error, "Host Privacy Screen is unavailable: remote control permission is missing.");
+                    }
+                    else
+                    {
+                        var result = await _privacyScreen!.EnableAsync();
+                        privacyActive = result.Active;
+                        if (!result.Success)
+                            error = AppendError(error, result.Error ?? "Host Privacy Screen could not be enabled.");
+                    }
                 }
                 else
                 {
@@ -273,7 +282,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
             }
 
             _controlMode = effectiveMode;
-            _privacyRequested = state.ControlActive && privacyActive;
+            _privacyRequested = privacyActive;
             _controlActive = state.ControlActive;
 
             if (_controlActive && state.SessionId == _sessionId)

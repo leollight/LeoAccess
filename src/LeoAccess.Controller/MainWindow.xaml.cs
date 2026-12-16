@@ -70,6 +70,7 @@ public partial class MainWindow : Window
     private bool _loopbackSession;
     private bool _loopbackAudioPlaybackMuted;
     private ControlMode _preferredControlMode = ControlMode.Shared;
+    private bool _preferredPrivacyScreenEnabled;
     private ControlMode _controlMode = ControlMode.Shared;
     private bool _privacyScreenEnabled;
     private bool _autoInputPointerInside;
@@ -203,8 +204,9 @@ public partial class MainWindow : Window
         _preferredControlMode = Enum.IsDefined(initialConfig.LastControlMode)
             ? initialConfig.LastControlMode
             : ControlMode.Shared;
+        _preferredPrivacyScreenEnabled = initialConfig.LastPrivacyScreenEnabled;
         _controlMode = _preferredControlMode;
-        _privacyScreenEnabled = _controlMode == ControlMode.Exclusive && !_loopbackSession;
+        _privacyScreenEnabled = false;
         _shortcutMonitor = new RemoteShortcutMonitor(initialConfig.ControlModeShortcut);
         _shortcutMonitor.ToggleModeRequested += () => BeginUi(() => _ = ToggleControlModeAsync(fromShortcut: true));
         _adminVm = new ControllerAdminViewModel(_sessionClient, _clipboardService, _confirmationService, _stepUpPrompt, BeginUi);
@@ -277,7 +279,7 @@ public partial class MainWindow : Window
             _shortcutMonitor?.Dispose();
             _remoteFloatingWindow?.Close();
             _remoteFullScreenWindow?.Close();
-            await StopRemoteControlAsync(sendReleaseAll: true, "LEO ACCESS window closing");
+            await StopRemoteControlAsync(sendReleaseAll: true, "LEO ACCESS window closing", releasePrivacy: true);
             await _testHostManager.DisposeAsync();
             _videoRenderer.Dispose();
             _injectedInput.Dispose();
@@ -357,10 +359,12 @@ public partial class MainWindow : Window
         DiagnosticsHudPanel.Visibility = Visibility.Collapsed;
         ToggleHudButton.Content = "Diagnostics: Off";
         _preferredControlMode = Enum.IsDefined(cfg.LastControlMode) ? cfg.LastControlMode : ControlMode.Shared;
+        _preferredPrivacyScreenEnabled = cfg.LastPrivacyScreenEnabled;
         _controlMode = _preferredControlMode;
-        _privacyScreenEnabled = _controlMode == ControlMode.Exclusive && !_loopbackSession;
+        _privacyScreenEnabled = false;
         SetControlModeSelection(_controlMode);
-        SetPrivacySelection(_privacyScreenEnabled);
+        SetPrivacySelection(false);
+        SyncPreConnectionControlPreferencesUi();
         UpdateSessionControlButtons(isConnected: false, DevicePermission.None);
         UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.Idle));
         HelpDiagnosticsOutputBox.Text = _adminVm.BuildRedactedDiagnosticsReport(currentVer);
@@ -4883,7 +4887,7 @@ public partial class MainWindow : Window
         UpdateHostConnectionButton(DevicesList?.SelectedItem as DeviceDto);
         try
         {
-            await StopRemoteControlAsync(sendReleaseAll: true, "Session disconnecting");
+            await StopRemoteControlAsync(sendReleaseAll: true, "Session disconnecting", releasePrivacy: true);
             _activeSessionId = null;
             _hasRenderedWebRtcFrame = false;
             _lastInputDiag = null;
@@ -6786,9 +6790,10 @@ public partial class MainWindow : Window
             _autoInputStartTask = null;
             _autoInputBlocked = false;
             _controlMode = _loopbackSession ? ControlMode.Shared : _preferredControlMode;
-            _privacyScreenEnabled = _controlMode == ControlMode.Exclusive && !_loopbackSession;
+            // Never mark Privacy Screen active until the connected Host confirms activation.
+            _privacyScreenEnabled = false;
             SetControlModeSelection(_controlMode);
-            SetPrivacySelection(_privacyScreenEnabled);
+            SetPrivacySelection(false);
             _remoteAudioEnabled = !_loopbackSession
                 && _sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.AudioAccess);
             _lastInputDiag = null;
@@ -6845,6 +6850,11 @@ public partial class MainWindow : Window
                 }
 
                 NavigateToSection(AdminNavSection.LeoAccess);
+            }
+
+            if (!_loopbackSession && _preferredPrivacyScreenEnabled)
+            {
+                await ApplyPrivacyAsync(requested: true);
             }
 
             UpdateHostConnectionButton(DevicesList?.SelectedItem as DeviceDto);
@@ -7285,7 +7295,7 @@ public partial class MainWindow : Window
 
             var entryEpoch = Interlocked.Read(ref _controlStateEpoch);
             var requestedMode = _controlMode;
-            var requestedPrivacy = _privacyScreenEnabled && !_loopbackSession;
+            var requestedPrivacy = (_privacyScreenEnabled || _preferredPrivacyScreenEnabled) && !_loopbackSession;
             _controlModeChanging = true;
             try
             {
@@ -7353,10 +7363,13 @@ public partial class MainWindow : Window
                     }
                 }
 
+                _privacyScreenEnabled = requestedPrivacy && ack.PrivacyScreenActive;
+                SetPrivacySelection(_privacyScreenEnabled);
                 if (requestedPrivacy && !ack.PrivacyScreenActive)
                 {
-                    _privacyScreenEnabled = false;
-                    SetPrivacySelection(false);
+                    SetActivityStatus(ack.Error is { Length: > 0 } privacyError
+                        ? $"Privacy Screen unsupported: {AuditSecretRedactor.Sanitize(privacyError)}"
+                        : "Privacy Screen is unsupported on this Host. The physical display was not hidden.");
                 }
 
                 _remoteControlActive = true;
@@ -7517,10 +7530,15 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task StopRemoteControlAsync(bool sendReleaseAll, string reason, bool silent = false)
+    private async Task StopRemoteControlAsync(bool sendReleaseAll, string reason, bool silent = false, bool releasePrivacy = false)
     {
         var wasActive = _remoteControlActive;
         _remoteControlActive = false;
+        if (releasePrivacy)
+        {
+            _privacyScreenEnabled = false;
+            SetPrivacySelection(false);
+        }
         Interlocked.Increment(ref _controlStateEpoch);
         CancelControlPolicyWait();
         Interlocked.Exchange(ref _pendingMoveSeq, 0);
@@ -7528,7 +7546,8 @@ public partial class MainWindow : Window
         _moveFlushTimer?.Stop();
         _activePressedMouseButtons.Clear();
         _shortcutMonitor?.SetEnabled(false);
-        StopInputHeartbeat();
+        if (releasePrivacy || !_privacyScreenEnabled)
+            StopInputHeartbeat();
         HideControllerCursors();
         UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
 
@@ -7554,18 +7573,17 @@ public partial class MainWindow : Window
                 }
             }
 
-            if (wasActive)
+            if (wasActive || releasePrivacy)
             {
                 try
                 {
-                    // Inactive always releases Exclusive Control and Privacy Screen on the Host.
-                    // The selected mode and Privacy Screen preference remain available for the next entry.
+                    var keepPrivacy = !releasePrivacy && _privacyScreenEnabled && !_loopbackSession;
                     await _sessionClient.ReportRemoteControlStateAsync(
                         sid,
                         controlActive: false,
                         _remoteAudioEnabled,
                         ControlMode.Shared,
-                        privacyScreenEnabled: false);
+                        privacyScreenEnabled: keepPrivacy);
                 }
                 catch
                 {
@@ -7692,7 +7710,7 @@ public partial class MainWindow : Window
         }
         catch (OperationCanceledException)
         {
-            if (!_autoInputPointerInside || _isClosing || _activeSessionId != sessionId)
+            if ((controlActive && !privacyScreenEnabled && !_autoInputPointerInside) || _isClosing || _activeSessionId != sessionId)
                 return null;
 
             SetActivityStatus("The Host did not confirm the control state in time. Input remains stopped or unchanged.");
@@ -7765,7 +7783,7 @@ public partial class MainWindow : Window
             SetActivityStatus("Host reported that Exclusive Control is no longer enforced. Shared Control retained.");
         }
 
-        if (_privacyScreenEnabled && !policy.PrivacyScreenActive && policy.ControlActive)
+        if (_privacyScreenEnabled && !policy.PrivacyScreenActive)
         {
             _privacyScreenEnabled = false;
             SetPrivacySelection(false);
@@ -7792,14 +7810,6 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (selected == ControlMode.Exclusive && !_loopbackSession)
-        {
-            // Choosing Exclusive Control is an explicit request to hide the Host display.
-            // Privacy remains on until the user turns this toggle off.
-            _privacyScreenEnabled = true;
-            SetPrivacySelection(true);
-        }
-
         if (_remoteControlActive)
         {
             _ = SwitchControlModeAsync(selected);
@@ -7809,6 +7819,56 @@ public partial class MainWindow : Window
         _controlMode = selected;
         SavePreferredControlMode(selected);
         UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
+    }
+
+    private void PreConnectControlModeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressControlModeUi || sender is not ComboBox combo)
+            return;
+
+        var selected = (combo.SelectedItem as ComboBoxItem)?.Tag as string == "Exclusive"
+            ? ControlMode.Exclusive
+            : ControlMode.Shared;
+
+        SavePreferredControlMode(selected);
+        if (_activeSessionId is null)
+        {
+            _controlMode = selected;
+            SetControlModeSelection(selected);
+        }
+        else if (selected != _controlMode)
+        {
+            if (_loopbackSession && selected == ControlMode.Exclusive)
+            {
+                SyncPreConnectionControlPreferencesUi();
+                SetActivityStatus("Exclusive Control requires a remote Host. The built-in test host shares this PC's mouse and keyboard.");
+                return;
+            }
+
+            if (_remoteControlActive)
+            {
+                _ = SwitchControlModeAsync(selected);
+            }
+            else
+            {
+                _controlMode = selected;
+                SetControlModeSelection(selected);
+                UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
+            }
+        }
+    }
+
+    private async void PreConnectPrivacyCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressControlModeUi || sender is not CheckBox check)
+            return;
+
+        var requested = check.IsChecked == true;
+        SavePreferredPrivacyScreen(requested);
+        if (_activeSessionId is not null && !_loopbackSession)
+        {
+            await ApplyPrivacyAsync(requested);
+        }
     }
 
     private async void PrivacyScreenToggle_Changed(object sender, RoutedEventArgs e)
@@ -7824,10 +7884,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!_remoteControlActive)
+        if (_activeSessionId is null)
         {
-            _privacyScreenEnabled = requested;
-            UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
+            SetPrivacySelection(false);
             return;
         }
 
@@ -7838,6 +7897,7 @@ public partial class MainWindow : Window
     {
         if (_activeSessionId is not Guid sid)
         {
+            _privacyScreenEnabled = false;
             SetPrivacySelection(false);
             return;
         }
@@ -7848,10 +7908,10 @@ public partial class MainWindow : Window
         _controlModeChanging = true;
         try
         {
-            var mode = _controlMode;
-            var ack = await SendAndAwaitControlPolicyAsync(sid, controlActive: true, mode, requested, TimeSpan.FromSeconds(6));
-            if (ack is null || !ack.ControlActive
-                || (mode == ControlMode.Exclusive && !ack.ExclusiveEnforced))
+            var activeControl = _remoteControlActive;
+            var mode = activeControl ? _controlMode : ControlMode.Shared;
+            var ack = await SendAndAwaitControlPolicyAsync(sid, controlActive: activeControl, mode, requested, TimeSpan.FromSeconds(6));
+            if (ack is null || (activeControl && (!ack.ControlActive || (mode == ControlMode.Exclusive && !ack.ExclusiveEnforced))))
             {
                 _privacyScreenEnabled = false;
                 SetPrivacySelection(false);
@@ -7873,10 +7933,14 @@ public partial class MainWindow : Window
                 return;
             }
 
-            _privacyScreenEnabled = requested;
-            SetPrivacySelection(requested);
+            _privacyScreenEnabled = ack.PrivacyScreenActive;
+            SetPrivacySelection(_privacyScreenEnabled);
+            if (_privacyScreenEnabled || _remoteControlActive)
+                StartInputHeartbeat();
+            else
+                StopInputHeartbeat();
             UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
-            SetActivityStatus(requested ? "Host Privacy Screen active." : "Host Privacy Screen disabled.");
+            SetActivityStatus(_privacyScreenEnabled ? "Host Privacy Screen active." : "Host Privacy Screen disabled.");
         }
         finally
         {
@@ -7990,12 +8054,6 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (next == ControlMode.Exclusive && !_loopbackSession)
-        {
-            _privacyScreenEnabled = true;
-            SetPrivacySelection(true);
-        }
-
         if (_remoteControlActive)
         {
             await SwitchControlModeAsync(next);
@@ -8054,6 +8112,7 @@ public partial class MainWindow : Window
     private void SavePreferredControlMode(ControlMode mode)
     {
         _preferredControlMode = mode;
+        SyncPreConnectionControlPreferencesUi();
         try
         {
             var config = _configStore.Load();
@@ -8063,6 +8122,43 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             SetActivityStatus($"Could not save the control-mode preference: {AuditSecretRedactor.Sanitize(ex.Message)}");
+        }
+    }
+
+    private void SavePreferredPrivacyScreen(bool enabled)
+    {
+        _preferredPrivacyScreenEnabled = enabled;
+        SyncPreConnectionControlPreferencesUi();
+        try
+        {
+            var config = _configStore.Load();
+            config.LastPrivacyScreenEnabled = enabled;
+            _configStore.Save(config);
+        }
+        catch (Exception ex)
+        {
+            SetActivityStatus($"Could not save the Privacy Screen preference: {AuditSecretRedactor.Sanitize(ex.Message)}");
+        }
+    }
+
+    private void SyncPreConnectionControlPreferencesUi()
+    {
+        _suppressControlModeUi = true;
+        try
+        {
+            var modeIndex = _preferredControlMode == ControlMode.Exclusive ? 1 : 0;
+            if (OverviewControlModeComboBox is not null && OverviewControlModeComboBox.SelectedIndex != modeIndex)
+                OverviewControlModeComboBox.SelectedIndex = modeIndex;
+            if (DevicesControlModeComboBox is not null && DevicesControlModeComboBox.SelectedIndex != modeIndex)
+                DevicesControlModeComboBox.SelectedIndex = modeIndex;
+            if (OverviewPrivacyScreenCheckBox is not null && OverviewPrivacyScreenCheckBox.IsChecked != _preferredPrivacyScreenEnabled)
+                OverviewPrivacyScreenCheckBox.IsChecked = _preferredPrivacyScreenEnabled;
+            if (DevicesPrivacyScreenCheckBox is not null && DevicesPrivacyScreenCheckBox.IsChecked != _preferredPrivacyScreenEnabled)
+                DevicesPrivacyScreenCheckBox.IsChecked = _preferredPrivacyScreenEnabled;
+        }
+        finally
+        {
+            _suppressControlModeUi = false;
         }
     }
 
@@ -8085,16 +8181,16 @@ public partial class MainWindow : Window
 
     private async Task SendInputHeartbeatAsync()
     {
-        if (!_remoteControlActive || _activeSessionId is not Guid sid)
+        if ((!_remoteControlActive && !_privacyScreenEnabled) || _activeSessionId is not Guid sid)
             return;
 
         try
         {
             await _sessionClient.ReportRemoteControlStateAsync(
                 sid,
-                controlActive: true,
+                controlActive: _remoteControlActive,
                 _remoteAudioEnabled,
-                _controlMode,
+                _remoteControlActive ? _controlMode : ControlMode.Shared,
                 _privacyScreenEnabled);
             _controlHeartbeatFailures = 0;
         }

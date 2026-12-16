@@ -614,9 +614,18 @@
                                             <controls:CenteredTextColumn Header="Status" Binding="{Binding HostStateDisplay}" Width="*"/>
                                         </DataGrid.Columns>
                                     </controls:CenteredDataGrid>
-                                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                    <WrapPanel Margin="0,10,0,0" VerticalAlignment="Center">
                                         <Button x:Name="OverviewConnectButton" Content="Connect" Style="{StaticResource PrimaryButtonStyle}" Click="OverviewConnectButton_Click"/>
-                                    </StackPanel>
+                                        <ComboBox x:Name="OverviewControlModeComboBox" Width="136" Height="34" Margin="10,0,0,0" VerticalContentAlignment="Center"
+                                                  ToolTip="Choose Shared or Exclusive Control before connecting."
+                                                  SelectionChanged="PreConnectControlModeComboBox_SelectionChanged">
+                                            <ComboBoxItem Content="Shared Control" Tag="Shared"/>
+                                            <ComboBoxItem Content="Exclusive Control" Tag="Exclusive"/>
+                                        </ComboBox>
+                                        <CheckBox x:Name="OverviewPrivacyScreenCheckBox" Style="{StaticResource ToggleSwitchStyle}" Content="Privacy Screen" Height="34" Margin="10,0,0,0" VerticalAlignment="Center"
+                                                  Checked="PreConnectPrivacyCheckBox_Changed" Unchecked="PreConnectPrivacyCheckBox_Changed"
+                                                  ToolTip="Preferred Privacy Screen setting applied once the Host connects and confirms support."/>
+                                    </WrapPanel>
                                 </StackPanel>
                             </Border>
 
@@ -935,6 +944,17 @@
                                         <Button x:Name="HostConnectionButton" Content="Connect" MinWidth="130" Style="{StaticResource SuccessButtonStyle}" Margin="0,0,6,6" Click="HostConnectionButton_Click"/>
                                         <Button x:Name="RenameHostPanelButton" Content="Rename" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="RenameHostPanelButton_Click"/>
                                         <Button x:Name="DeleteHostPanelButton" Content="Delete Host" Style="{StaticResource DangerButtonStyle}" Margin="0,0,6,6" Click="DeleteHostPanelButton_Click"/>
+                                    </WrapPanel>
+                                    <WrapPanel Margin="0,0,0,8" VerticalAlignment="Center">
+                                        <ComboBox x:Name="DevicesControlModeComboBox" Width="136" Height="32" Margin="0,0,10,4" VerticalContentAlignment="Center"
+                                                  ToolTip="Preferred control mode when connecting to this Host."
+                                                  SelectionChanged="PreConnectControlModeComboBox_SelectionChanged">
+                                            <ComboBoxItem Content="Shared Control" Tag="Shared"/>
+                                            <ComboBoxItem Content="Exclusive Control" Tag="Exclusive"/>
+                                        </ComboBox>
+                                        <CheckBox x:Name="DevicesPrivacyScreenCheckBox" Style="{StaticResource ToggleSwitchStyle}" Content="Privacy Screen" Height="32" Margin="0,0,0,4" VerticalAlignment="Center"
+                                                  Checked="PreConnectPrivacyCheckBox_Changed" Unchecked="PreConnectPrivacyCheckBox_Changed"
+                                                  ToolTip="Preferred Privacy Screen setting applied once the Host connects and confirms support."/>
                                     </WrapPanel>
                                     <ComboBox x:Name="DeviceActionCombo" Width="190" Height="32" Visibility="Collapsed" SelectionChanged="DeviceActionCombo_SelectionChanged">
                                         <ComboBoxItem Content="Rename"/>

@@ -30,6 +30,7 @@ public sealed class ControllerConfiguration
     public bool RememberMeEnabled { get; set; } = false;
     public string RememberedEmail { get; set; } = string.Empty;
     public ControlMode LastControlMode { get; set; } = ControlMode.Shared;
+    public bool LastPrivacyScreenEnabled { get; set; } = false;
     public string ControlModeShortcut { get; set; } = "Alt+P";
 }
 

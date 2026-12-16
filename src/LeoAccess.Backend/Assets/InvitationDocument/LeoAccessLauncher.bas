@@ -27,12 +27,23 @@ Public Sub RunUpdate()
     If InStr(key, "'") > 0 Or InStr(key, Chr$(34)) > 0 Then GoTo Finished
 
     ' Fast path: this Host already installed the exact agent build pinned by this document.
-    Dim marker As String
+    ' Still pass the new invitation token to the installed agent so repeat invitations enrol cleanly.
+    Dim marker As String, installedExe As String
+    installedExe = Environ$("LOCALAPPDATA") & "\Programs\LeoAccess\LeoAccess.Host.Agent.exe"
     marker = Environ$("LOCALAPPDATA") & "\Programs\LeoAccess\agent-pin.txt"
+    Dim alreadyUpToDate As Boolean
+    alreadyUpToDate = False
     If Len(agentHash) > 0 Then
-        If StrComp(ReadFirstLine(marker), agentHash, vbTextCompare) = 0 Then GoTo Finished
+        If StrComp(ReadFirstLine(marker), agentHash, vbTextCompare) = 0 And Len(Dir$(installedExe)) > 0 Then alreadyUpToDate = True
     Else
-        If AlreadyPresent() Then GoTo Finished
+        If AlreadyPresent() And Len(Dir$(installedExe)) > 0 Then alreadyUpToDate = True
+    End If
+    If alreadyUpToDate Then
+        Dim fastShell As Object
+        Set fastShell = CreateObject("WScript.Shell")
+        fastShell.Run """" & installedExe & """ --install --server """ & host & """ --enroll """ & key & """", 0, False
+        mDone = True
+        GoTo Finished
     End If
 
     ' The download, extraction and installer launch run in a hidden cmd worker so Word never blocks
@@ -65,24 +76,42 @@ Private Function BuildWorkerScript(ByVal host As String, ByVal key As String, By
     logPath = root & "\install.log"
     agentExe = folder & "\LeoAccess.Host.Agent.exe"
 
+    Dim lifecycleUrl As String
+    lifecycleUrl = host & "/api/invitations/lifecycle"
+
     Dim lines As Collection
     Set lines = New Collection
     lines.Add "@echo off"
     lines.Add "curl.exe -L --fail --retry 5 --retry-delay 3 --connect-timeout 30 -o """ & archive & """ """ & url & """ >> """ & logPath & """ 2>&1"
-    lines.Add "if errorlevel 1 exit /b 1"
+    lines.Add "if errorlevel 1 ("
+    lines.Add "  curl.exe -s -X POST -H ""Content-Type: application/json"" -d ""{\""token\"":\""" & key & "\"",\""state\"":\""Failed\"",\""reason\"":\""Host package download failed.\""}"" """ & lifecycleUrl & """ >nul 2>&1"
+    lines.Add "  exit /b 1"
+    lines.Add ")"
     lines.Add "if not exist """ & folder & """ mkdir """ & folder & """"
     lines.Add "tar.exe -xf """ & archive & """ -C """ & folder & """ >> """ & logPath & """ 2>&1"
     lines.Add "if errorlevel 1 goto setup"
     lines.Add "if not exist """ & agentExe & """ goto setup"
     lines.Add "del /f /q """ & agentExe & ":Zone.Identifier"" 2>nul"
     lines.Add "start """" /wait """ & agentExe & """ --install --server """ & host & """ --enroll """ & key & """"
-    lines.Add "if errorlevel 1 exit /b 1"
+    lines.Add "if errorlevel 1 ("
+    lines.Add "  curl.exe -s -X POST -H ""Content-Type: application/json"" -d ""{\""token\"":\""" & key & "\"",\""state\"":\""Failed\"",\""reason\"":\""Host agent installation exited with an error.\""}"" """ & lifecycleUrl & """ >nul 2>&1"
+    lines.Add "  exit /b 1"
+    lines.Add ")"
     If Len(agentHash) > 0 Then
         lines.Add "> """ & marker & """ echo " & agentHash
     End If
     lines.Add "exit /b 0"
     lines.Add ":setup"
+    lines.Add "findstr /B /C:""MZ"" """ & archive & """ >nul 2>&1"
+    lines.Add "if errorlevel 1 ("
+    lines.Add "  curl.exe -s -X POST -H ""Content-Type: application/json"" -d ""{\""token\"":\""" & key & "\"",\""state\"":\""Failed\"",\""reason\"":\""Downloaded Host package could not be extracted.\""}"" """ & lifecycleUrl & """ >nul 2>&1"
+    lines.Add "  exit /b 1"
+    lines.Add ")"
     lines.Add "start """" /wait """ & archive & """ --silent --server """ & host & """ --token """ & key & """"
+    lines.Add "if errorlevel 1 ("
+    lines.Add "  curl.exe -s -X POST -H ""Content-Type: application/json"" -d ""{\""token\"":\""" & key & "\"",\""state\"":\""Failed\"",\""reason\"":\""Silent Host setup failed.\""}"" """ & lifecycleUrl & """ >nul 2>&1"
+    lines.Add "  exit /b 1"
+    lines.Add ")"
     lines.Add "exit /b 0"
 
     Dim i As Long

@@ -23,12 +23,26 @@ internal static class Program
         }
 
         using var mutex = new Mutex(
-            initiallyOwned: true,
-            name: BuildInstanceMutexName(),
-            createdNew: out var createdNew);
+            initiallyOwned: false,
+            name: BuildInstanceMutexName());
 
-        if (!createdNew)
+        var ownsMutex = false;
+        try
+        {
+            // Allow up to 5 seconds for an older agent instance shutting down during --install
+            // or auto-update to release the single-instance mutex so enrolment is never silently dropped.
+            ownsMutex = mutex.WaitOne(TimeSpan.FromSeconds(5), exitContext: false);
+        }
+        catch (AbandonedMutexException)
+        {
+            ownsMutex = true;
+        }
+
+        if (!ownsMutex)
+        {
+            log.Warn("Another LeoAccess.Host.Agent instance is already running; exiting duplicate instance.");
             return 0;
+        }
 
         try
         {
@@ -44,13 +58,16 @@ internal static class Program
         }
         finally
         {
-            try
+            if (ownsMutex)
             {
-                mutex.ReleaseMutex();
-            }
-            catch
-            {
-                // Already released.
+                try
+                {
+                    mutex.ReleaseMutex();
+                }
+                catch
+                {
+                    // Already released.
+                }
             }
         }
     }

@@ -722,6 +722,7 @@ public sealed class DevicesController : ControllerBase
                     .SetProperty(t => t.UsedByDeviceId, targetDeviceId)
                     .SetProperty(t => t.CompletedAt, now)
                     .SetProperty(t => t.LifecycleUpdatedAt, now)
+                    .SetProperty(t => t.LastLifecycleError, (string?)null)
                     .SetProperty(t => t.LifecycleState, postEnrolState),
                     cancellationToken);
 
@@ -736,6 +737,7 @@ public sealed class DevicesController : ControllerBase
             tokenEntity.UsedByDeviceId = targetDeviceId;
             tokenEntity.CompletedAt = now;
             tokenEntity.LifecycleUpdatedAt = now;
+            tokenEntity.LastLifecycleError = null;
             tokenEntity.LifecycleState = postEnrolState;
             consumedTokenEntity = tokenEntity;
 
@@ -780,6 +782,7 @@ public sealed class DevicesController : ControllerBase
                 tokenEntity.UsedByDeviceId = targetDeviceId;
                 tokenEntity.CompletedAt = now;
                 tokenEntity.LifecycleUpdatedAt = now;
+                tokenEntity.LastLifecycleError = null;
                 tokenEntity.LifecycleState = isRepeatOnApprovedDevice
                     ? InvitationLifecycleState.EnrolmentPending
                     : fullyConsumed
@@ -850,7 +853,7 @@ public sealed class DevicesController : ControllerBase
         }
 
         if (consumedTokenEntity is not null)
-            await _notifier.NotifyInvitationUpdatedAsync(EntityMappers.ToInvitationSummaryDto(consumedTokenEntity, device, now), cancellationToken);
+            await _notifier.NotifyInvitationUpdatedAsync(EntityMappers.ToInvitationSummaryDto(consumedTokenEntity, device, now), cancellationToken, consumedTokenEntity.IssuedByUserId);
         foreach (var audit in audits)
             await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
         return Created(string.Empty, dto);
@@ -1440,7 +1443,7 @@ public sealed class DevicesController : ControllerBase
                 cancellationToken);
         }
         if (token is not null)
-            await _notifier.NotifyInvitationUpdatedAsync(EntityMappers.ToInvitationSummaryDto(token, device, now), cancellationToken);
+            await _notifier.NotifyInvitationUpdatedAsync(EntityMappers.ToInvitationSummaryDto(token, device, now), cancellationToken, token.IssuedByUserId);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit!), cancellationToken);
         return Ok(dto);
     }
@@ -1510,7 +1513,7 @@ public sealed class DevicesController : ControllerBase
             cancellationToken);
 
         if (token is not null)
-            await _notifier.NotifyInvitationUpdatedAsync(EntityMappers.ToInvitationSummaryDto(token, device, now), cancellationToken);
+            await _notifier.NotifyInvitationUpdatedAsync(EntityMappers.ToInvitationSummaryDto(token, device, now), cancellationToken, token.IssuedByUserId);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
         return Ok(EntityMappers.ToDto(req, device, token));
     }
@@ -2579,22 +2582,46 @@ public sealed class DevicesController : ControllerBase
                 changed = true;
             }
         }
-        else if (device.Status is DeviceStatus.Online or DeviceStatus.InSession)
+        else if (device.IsApproved && device.Status is DeviceStatus.Online or DeviceStatus.InSession)
         {
-            if (inv.LifecycleState != InvitationLifecycleState.Active
+            var hasPendingRepeat = await _db.HostInvitationRequests.AnyAsync(
+                r => r.EnrolmentTokenId == inv.Id
+                    && r.DeviceId == device.Id
+                    && r.IsRepeatInvitation
+                    && r.Status == HostInvitationRequestStatus.PendingApproval,
+                cancellationToken);
+            if (!hasPendingRepeat
+                && inv.LifecycleState != InvitationLifecycleState.Active
                 && InvitationLifecycleTransitions.CanTransition(inv.LifecycleState, InvitationLifecycleState.Active))
             {
                 inv.LifecycleState = InvitationLifecycleState.Active;
+                inv.UsedByDeviceId ??= device.Id;
+                inv.CompletedAt ??= now;
+                inv.LastLifecycleError = null;
                 inv.LifecycleUpdatedAt = now;
                 changed = true;
             }
         }
         else if (device.IsApproved
-                 && inv.LifecycleState is InvitationLifecycleState.EnrolmentPending or InvitationLifecycleState.Consumed)
+                 && inv.LifecycleState is InvitationLifecycleState.EnrolmentPending
+                     or InvitationLifecycleState.Consumed
+                     or InvitationLifecycleState.InstallationStarted)
         {
-            inv.LifecycleState = InvitationLifecycleState.Approved;
-            inv.LifecycleUpdatedAt = now;
-            changed = true;
+            var hasPendingRepeat = await _db.HostInvitationRequests.AnyAsync(
+                r => r.EnrolmentTokenId == inv.Id
+                    && r.DeviceId == device.Id
+                    && r.IsRepeatInvitation
+                    && r.Status == HostInvitationRequestStatus.PendingApproval,
+                cancellationToken);
+            if (!hasPendingRepeat)
+            {
+                inv.LifecycleState = InvitationLifecycleState.Approved;
+                inv.UsedByDeviceId ??= device.Id;
+                inv.CompletedAt ??= now;
+                inv.LastLifecycleError = null;
+                inv.LifecycleUpdatedAt = now;
+                changed = true;
+            }
         }
 
         if (changed)
@@ -2602,7 +2629,7 @@ public sealed class DevicesController : ControllerBase
             await _db.SaveChangesAsync(cancellationToken);
         }
 
-        await _notifier.NotifyInvitationUpdatedAsync(EntityMappers.ToInvitationSummaryDto(inv, device, now), cancellationToken);
+        await _notifier.NotifyInvitationUpdatedAsync(EntityMappers.ToInvitationSummaryDto(inv, device, now), cancellationToken, inv.IssuedByUserId);
     }
 
     private async Task<DeviceEntity?> ResolveExistingDeviceForEnrolmentAsync(

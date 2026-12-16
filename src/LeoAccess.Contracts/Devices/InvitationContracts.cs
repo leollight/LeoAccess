@@ -23,6 +23,17 @@ public enum InvitationLifecycleState
 
 public static class InvitationLifecycleTransitions
 {
+    public const string ProgressReasonPrefix = "Progress:";
+    public const string ConnectionLostReasonPrefix = "Connection lost:";
+
+    public static bool IsPreEnrolmentState(InvitationLifecycleState state) => state is
+        InvitationLifecycleState.Created or
+        InvitationLifecycleState.Delivered or
+        InvitationLifecycleState.Opened or
+        InvitationLifecycleState.Downloaded or
+        InvitationLifecycleState.AwaitingHostConsent or
+        InvitationLifecycleState.InstallationStarted;
+
     public static bool IsEnrolablePreState(InvitationLifecycleState state) => state is
         InvitationLifecycleState.Created or
         InvitationLifecycleState.Delivered or
@@ -43,7 +54,8 @@ public static class InvitationLifecycleTransitions
             return from is
                 InvitationLifecycleState.Opened or
                 InvitationLifecycleState.Downloaded or
-                InvitationLifecycleState.AwaitingHostConsent;
+                InvitationLifecycleState.AwaitingHostConsent or
+                InvitationLifecycleState.InstallationStarted;
         }
 
         return (from, to) switch
@@ -94,6 +106,8 @@ public static class InvitationLifecycleTransitions
 
             (InvitationLifecycleState.InstallationStarted, InvitationLifecycleState.AwaitingHostConsent) => true,
             (InvitationLifecycleState.InstallationStarted, InvitationLifecycleState.EnrolmentPending) => true,
+            (InvitationLifecycleState.InstallationStarted, InvitationLifecycleState.Approved) => true,
+            (InvitationLifecycleState.InstallationStarted, InvitationLifecycleState.Active) => true,
             (InvitationLifecycleState.InstallationStarted, InvitationLifecycleState.Consumed) => true,
             (InvitationLifecycleState.InstallationStarted, InvitationLifecycleState.Failed) => true,
             (InvitationLifecycleState.InstallationStarted, InvitationLifecycleState.Revoked) => true,
@@ -101,6 +115,7 @@ public static class InvitationLifecycleTransitions
 
             // Post-enrolment progress (token already consumed; cannot be used for another enrolment)
             (InvitationLifecycleState.EnrolmentPending, InvitationLifecycleState.Approved) => true,
+            (InvitationLifecycleState.EnrolmentPending, InvitationLifecycleState.Active) => true,
             (InvitationLifecycleState.EnrolmentPending, InvitationLifecycleState.Failed) => true,
 
             (InvitationLifecycleState.Consumed, InvitationLifecycleState.Approved) => true,
@@ -272,7 +287,8 @@ public sealed record InvitationSummaryDto(
     int DocumentSizeBytes = 0,
     string? EnrolledDeviceName = null,
     InvitationLinkKind LinkKind = InvitationLinkKind.Document,
-    string? LinkName = null)
+    string? LinkName = null,
+    DateTimeOffset? LifecycleUpdatedAt = null)
 {
     public bool HasDocument => DocumentFormat != InvitationDocumentFormat.None;
 

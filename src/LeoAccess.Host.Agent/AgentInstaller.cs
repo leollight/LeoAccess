@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using LeoAccess.Contracts.Devices;
 using Microsoft.Win32;
 
 namespace LeoAccess.Host.Agent;
@@ -18,6 +19,12 @@ public static class AgentInstaller
     {
         try
         {
+            InvitationLifecycleReporter.ReportBestEffortSync(
+                options.ServerUrl,
+                options.EnrolmentToken,
+                InvitationLifecycleState.InstallationStarted,
+                "Installing Host Agent files");
+
             var store = new AgentConfigStore();
             store.EnsureDirectories();
 
@@ -67,6 +74,12 @@ public static class AgentInstaller
                 key.SetValue("InstalledAt", DateTimeOffset.UtcNow.ToString("u"), RegistryValueKind.String);
             }
 
+            InvitationLifecycleReporter.ReportBestEffortSync(
+                config.BackendBaseUrl,
+                options.EnrolmentToken,
+                InvitationLifecycleState.InstallationStarted,
+                "Starting Host Agent service");
+
             StartAgent(agentExe);
             ScheduleCleanup(sourceDir);
 
@@ -76,6 +89,11 @@ public static class AgentInstaller
         catch (Exception ex)
         {
             log.Error($"Install failed: {ex}");
+            InvitationLifecycleReporter.ReportBestEffortSync(
+                options.ServerUrl,
+                options.EnrolmentToken,
+                InvitationLifecycleState.Failed,
+                $"Host Agent installation failed: {ex.Message}");
             return 1;
         }
     }

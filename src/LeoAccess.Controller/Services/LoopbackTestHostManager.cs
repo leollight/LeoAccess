@@ -7,6 +7,7 @@ using System.Text.Json;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Signalling;
+using LeoAccess.Windows;
 
 namespace LeoAccess.Controller.Services;
 
@@ -19,6 +20,7 @@ namespace LeoAccess.Controller.Services;
 public sealed class LoopbackTestHostManager : IAsyncDisposable
 {
     private readonly SessionClient _session;
+    private readonly Func<string>? _emergencyShortcutProvider;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly string _root;
     private readonly string _payloadDir;
@@ -28,9 +30,10 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
     private Guid? _deviceId;
     private long _lastAgentBytes;
 
-    public LoopbackTestHostManager(SessionClient session)
+    public LoopbackTestHostManager(SessionClient session, Func<string>? emergencyShortcutProvider = null)
     {
         _session = session;
+        _emergencyShortcutProvider = emergencyShortcutProvider;
         _root = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "LeoAccess",
@@ -62,18 +65,29 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
 
             var exe = Path.Combine(_payloadDir, "LeoAccess.Host.Agent.exe");
             var configPath = Path.Combine(_agentRoot, "agent-config.json");
-            var remoteManifest = await _session.GetHostAgentManifestAsync(ct);
-            var remoteSha = remoteManifest?.Sha256;
 
-            if (Directory.Exists(_payloadDir)
-                && File.Exists(exe)
-                && remoteSha is { Length: 64 }
-                && !PayloadStampMatches(remoteSha))
+            // Allow an explicit local agent binary (for isolated verification) or a colocated
+            // build alongside the Controller to be used without needing a production VPS deployment.
+            var localOverrideExe = ResolveLocalAgentOverride();
+            if (!string.IsNullOrWhiteSpace(localOverrideExe))
             {
-                Status("Refreshing the test host agent to match the backend Host package…");
-                await StopAgentAsync();
-                TryDeleteDirectory(_payloadDir);
-                try { File.Delete(_versionStampPath); } catch { }
+                exe = localOverrideExe;
+            }
+            else
+            {
+                var remoteManifest = await _session.GetHostAgentManifestAsync(ct);
+                var remoteSha = remoteManifest?.Sha256;
+
+                if (Directory.Exists(_payloadDir)
+                    && File.Exists(exe)
+                    && remoteSha is { Length: 64 }
+                    && !PayloadStampMatches(remoteSha))
+                {
+                    Status("Refreshing the test host agent to match the backend Host package…");
+                    await StopAgentAsync();
+                    TryDeleteDirectory(_payloadDir);
+                    try { File.Delete(_versionStampPath); } catch { }
+                }
             }
 
             if (File.Exists(exe) && TryReadDeviceId(configPath) is Guid existingDeviceId)
@@ -107,22 +121,25 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
                     DocumentFormat: InvitationDocumentFormat.None),
                 ct);
 
-            Directory.CreateDirectory(_root);
-            var zipPath = Path.Combine(_root, "LeoAccess.Host.Agent.zip");
-            Status("Downloading the current Host agent (about 70 MB, first use only)…");
-            var bytes = await DownloadAgentAsync(invitation.RawToken, zipPath, ct);
-            Interlocked.Exchange(ref _lastAgentBytes, bytes);
-            Status($"Downloaded {bytes:N0} bytes. Extracting the test Host agent…");
+            if (string.IsNullOrWhiteSpace(localOverrideExe))
+            {
+                Directory.CreateDirectory(_root);
+                var zipPath = Path.Combine(_root, "LeoAccess.Host.Agent.zip");
+                Status("Downloading the current Host agent (about 70 MB, first use only)…");
+                var bytes = await DownloadAgentAsync(invitation.RawToken, zipPath, ct);
+                Interlocked.Exchange(ref _lastAgentBytes, bytes);
+                Status($"Downloaded {bytes:N0} bytes. Extracting the test Host agent…");
 
-            TryDeleteDirectory(_payloadDir);
-            var zipHash = ComputeFileSha256(zipPath);
-            ZipFile.ExtractToDirectory(zipPath, _payloadDir, overwriteFiles: true);
-            try { File.Delete(zipPath); } catch { }
-            try { File.WriteAllText(_versionStampPath, zipHash); } catch { }
+                TryDeleteDirectory(_payloadDir);
+                var zipHash = ComputeFileSha256(zipPath);
+                ZipFile.ExtractToDirectory(zipPath, _payloadDir, overwriteFiles: true);
+                try { File.Delete(zipPath); } catch { }
+                try { File.WriteAllText(_versionStampPath, zipHash); } catch { }
 
-            exe = Path.Combine(_payloadDir, "LeoAccess.Host.Agent.exe");
-            if (!File.Exists(exe))
-                throw new FileNotFoundException("The downloaded Host package did not contain LeoAccess.Host.Agent.exe.", exe);
+                exe = Path.Combine(_payloadDir, "LeoAccess.Host.Agent.exe");
+                if (!File.Exists(exe))
+                    throw new FileNotFoundException("The downloaded Host package did not contain LeoAccess.Host.Agent.exe.", exe);
+            }
 
             Status("Starting and enrolling the test Host agent…");
             StartAgent(exe, _session.BackendBaseUrl, invitation.RawToken);
@@ -198,21 +215,39 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
         }
     }
 
+    private static string? ResolveLocalAgentOverride()
+    {
+        var configured = Environment.GetEnvironmentVariable("LEOACCESS_TEST_HOST_AGENT_PATH");
+        if (!string.IsNullOrWhiteSpace(configured) && File.Exists(configured.Trim()))
+            return Path.GetFullPath(configured.Trim());
+
+        var sibling = Path.Combine(AppContext.BaseDirectory, "HostAgent", "LeoAccess.Host.Agent.exe");
+        if (File.Exists(sibling))
+            return sibling;
+
+        return null;
+    }
+
     private void StartAgent(string exe, string? serverUrl, string? enrolmentToken)
     {
         if (IsAgentRunning)
             return;
+
+        var emergencyShortcut = _emergencyShortcutProvider?.Invoke();
+        if (string.IsNullOrWhiteSpace(emergencyShortcut) || !ControlShortcutParser.TryParse(emergencyShortcut, out _))
+            emergencyShortcut = ControlShortcutParser.DefaultControlShortcut;
 
         var startInfo = new ProcessStartInfo(exe)
         {
             UseShellExecute = false,
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden,
-            WorkingDirectory = _payloadDir
+            WorkingDirectory = Path.GetDirectoryName(exe) ?? _payloadDir
         };
         startInfo.Environment["LEOACCESS_AGENT_ROOT"] = _agentRoot;
         startInfo.Environment["LEOACCESS_AGENT_INSTANCE"] = "TestHost";
         startInfo.Environment["LEOACCESS_LOOPBACK_CONTROLLER_PID"] = Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        startInfo.Environment["LEOACCESS_EMERGENCY_SHORTCUT"] = emergencyShortcut;
 
         if (!string.IsNullOrWhiteSpace(serverUrl))
         {
@@ -231,6 +266,10 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
 
     private async Task StopAgentAsync()
     {
+        // Immediately trigger local emergency release so any active Exclusive Control hooks are
+        // unhooked cleanly before stopping or terminating the test Host agent process.
+        EmergencyReleaseSignal.Trigger();
+
         var agent = _agent;
         _agent = null;
         if (agent is not null)

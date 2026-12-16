@@ -106,9 +106,20 @@ public sealed class InvitationsController : ControllerBase
             .Select(e => e.UsedByDeviceId!.Value)
             .Distinct()
             .ToList();
+        var tokenIdsWithoutDevice = entities
+            .Where(e => !e.UsedByDeviceId.HasValue)
+            .Select(e => e.Id)
+            .ToList();
 
         var devicesById = deviceIds.Count > 0
             ? await _db.Devices.AsNoTracking().Where(d => deviceIds.Contains(d.Id)).ToDictionaryAsync(d => d.Id, cancellationToken)
+            : new Dictionary<Guid, DeviceEntity>();
+        var devicesByTokenId = tokenIdsWithoutDevice.Count > 0
+            ? (await _db.Devices.AsNoTracking()
+                .Where(d => d.EnrolledViaTokenId.HasValue && tokenIdsWithoutDevice.Contains(d.EnrolledViaTokenId.Value))
+                .ToListAsync(cancellationToken))
+                .GroupBy(d => d.EnrolledViaTokenId!.Value)
+                .ToDictionary(g => g.Key, g => g.OrderByDescending(d => d.LastSeenAt ?? d.RegisteredAt).First())
             : new Dictionary<Guid, DeviceEntity>();
 
         var issuerIds = entities
@@ -161,6 +172,8 @@ public sealed class InvitationsController : ControllerBase
             DeviceEntity? dev = null;
             if (e.UsedByDeviceId is Guid devId)
                 devicesById.TryGetValue(devId, out dev);
+            else
+                devicesByTokenId.TryGetValue(e.Id, out dev);
             issuerNamesById.TryGetValue(e.IssuedByUserId, out var fallbackName);
             var activeSim = activeSimByToken.GetValueOrDefault(e.Id);
             return EntityMappers.ToInvitationSummaryDto(e, dev, now, fallbackName, activeSim);
@@ -623,19 +636,28 @@ public sealed class InvitationsController : ControllerBase
             }
         }
 
-        // Best-effort lifecycle marker: the host has started installing.
+        // Best-effort lifecycle marker: the host has started downloading/installing.
         try
         {
             var tracked = await _db.EnrolmentTokens.FirstOrDefaultAsync(t => t.Id == invitation.Id, cancellationToken);
-            if (tracked is not null
-                && InvitationLifecycleTransitions.CanTransition(tracked.LifecycleState, InvitationLifecycleState.InstallationStarted))
+            if (tracked is not null)
             {
-                tracked.LifecycleState = InvitationLifecycleState.InstallationStarted;
-                tracked.InstallationStartedAt ??= now;
-                tracked.LifecycleUpdatedAt = now;
-                await _db.SaveChangesAsync(cancellationToken);
-                await _notifier.NotifyInvitationUpdatedAsync(
-                    EntityMappers.ToInvitationSummaryDto(tracked, null, now), cancellationToken);
+                var canStart = InvitationLifecycleTransitions.CanTransition(tracked.LifecycleState, InvitationLifecycleState.InstallationStarted)
+                    || (tracked.IsReusable && tracked.UsedAt is null && tracked.LifecycleState == InvitationLifecycleState.Failed);
+                if (canStart)
+                {
+                    tracked.LifecycleState = InvitationLifecycleState.InstallationStarted;
+                    tracked.DownloadedAt ??= now;
+                    tracked.DownloadCount += 1;
+                    tracked.InstallationStartedAt ??= now;
+                    tracked.LifecycleUpdatedAt = now;
+                    tracked.LastLifecycleError = $"{InvitationLifecycleTransitions.ProgressReasonPrefix} Downloading Host installer package...";
+                    await _db.SaveChangesAsync(cancellationToken);
+                    await _notifier.NotifyInvitationUpdatedAsync(
+                        EntityMappers.ToInvitationSummaryDto(tracked, null, now),
+                        cancellationToken,
+                        tracked.IssuedByUserId);
+                }
             }
         }
         catch
@@ -1655,6 +1677,8 @@ public sealed class InvitationsController : ControllerBase
             return Conflict(new { error = $"Invalid invitation transition from {entity.LifecycleState} to {request.State}." });
 
         var previousState = entity.LifecycleState;
+        var isProgressHeartbeat = previousState == InvitationLifecycleState.InstallationStarted
+            && request.State == InvitationLifecycleState.InstallationStarted;
         entity.LifecycleState = request.State;
         entity.LifecycleUpdatedAt = now;
         if (request.State == InvitationLifecycleState.AwaitingHostConsent)
@@ -1664,36 +1688,58 @@ public sealed class InvitationsController : ControllerBase
                 entity.LastLifecycleError = AuditSecretRedactor.Sanitize(TrimBounded(request.Reason, 500));
         }
         else if (request.State == InvitationLifecycleState.InstallationStarted)
+        {
             entity.InstallationStartedAt ??= now;
+            if (!string.IsNullOrWhiteSpace(request.Reason))
+            {
+                var cleanProgress = AuditSecretRedactor.Sanitize(TrimBounded(request.Reason, 450));
+                entity.LastLifecycleError = cleanProgress.StartsWith(InvitationLifecycleTransitions.ProgressReasonPrefix, StringComparison.OrdinalIgnoreCase)
+                    ? cleanProgress
+                    : $"{InvitationLifecycleTransitions.ProgressReasonPrefix} {cleanProgress}";
+            }
+            else if (entity.LastLifecycleError is not null
+                && entity.LastLifecycleError.StartsWith(InvitationLifecycleTransitions.ConnectionLostReasonPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                entity.LastLifecycleError = null;
+            }
+        }
         else if (request.State == InvitationLifecycleState.Failed)
+        {
             entity.LastLifecycleError = AuditSecretRedactor.Sanitize(TrimBounded(request.Reason ?? "Host declined or cancelled installation.", 500));
+        }
 
-        var eventType = request.State switch
+        AuditEventEntity? audit = null;
+        if (!isProgressHeartbeat)
         {
-            InvitationLifecycleState.AwaitingHostConsent when previousState == InvitationLifecycleState.InstallationStarted => "InvitationInstallCancelled",
-            InvitationLifecycleState.AwaitingHostConsent => "InvitationConsentPrompted",
-            InvitationLifecycleState.InstallationStarted => "InvitationInstallStarted",
-            _ => "InvitationFailed"
-        };
+            var eventType = request.State switch
+            {
+                InvitationLifecycleState.AwaitingHostConsent when previousState == InvitationLifecycleState.InstallationStarted => "InvitationInstallCancelled",
+                InvitationLifecycleState.AwaitingHostConsent => "InvitationConsentPrompted",
+                InvitationLifecycleState.InstallationStarted => "InvitationInstallStarted",
+                _ => "InvitationFailed"
+            };
 
-        var audit = new AuditEventEntity
-        {
-            Id = Guid.NewGuid(),
-            EventType = eventType,
-            ActorEmail = entity.OwnerEmail ?? entity.IssuedByEmail,
-            Summary = request.State == InvitationLifecycleState.Failed
-                ? $"Invitation {entity.TokenPreview} stopped: {entity.LastLifecycleError}"
-                : eventType == "InvitationInstallCancelled"
-                    ? $"Invitation {entity.TokenPreview} installation cancelled without consuming invitation: {entity.LastLifecycleError}"
-                    : $"Invitation {entity.TokenPreview} transitioned to {request.State}.",
-            OccurredAt = now
-        };
-        _db.AuditEvents.Add(audit);
+            audit = new AuditEventEntity
+            {
+                Id = Guid.NewGuid(),
+                EventType = eventType,
+                ActorEmail = entity.OwnerEmail ?? entity.IssuedByEmail,
+                Summary = request.State == InvitationLifecycleState.Failed
+                    ? $"Invitation {entity.TokenPreview} stopped: {entity.LastLifecycleError}"
+                    : eventType == "InvitationInstallCancelled"
+                        ? $"Invitation {entity.TokenPreview} installation cancelled without consuming invitation: {entity.LastLifecycleError}"
+                        : $"Invitation {entity.TokenPreview} transitioned to {request.State}.",
+                OccurredAt = now
+            };
+            _db.AuditEvents.Add(audit);
+        }
+
         await _db.SaveChangesAsync(cancellationToken);
 
         var summary = EntityMappers.ToInvitationSummaryDto(entity, null, now);
-        await _notifier.NotifyInvitationUpdatedAsync(summary, cancellationToken);
-        await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
+        await _notifier.NotifyInvitationUpdatedAsync(summary, cancellationToken, entity.IssuedByUserId);
+        if (audit is not null)
+            await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
         return Ok(summary);
     }
 

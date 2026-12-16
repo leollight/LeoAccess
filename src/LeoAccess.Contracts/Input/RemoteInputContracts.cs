@@ -76,7 +76,8 @@ public sealed record RemoteControlStateDto(
     DevicePermission RequestedCapabilities,
     DateTimeOffset UpdatedAtUtc,
     ControlMode Mode = ControlMode.Shared,
-    bool PrivacyScreenEnabled = false);
+    bool PrivacyScreenEnabled = false,
+    string? EmergencyShortcut = null);
 
 /// <summary>
 /// Host confirmation of the applied control policy. The Controller must not show "Input ACTIVE"

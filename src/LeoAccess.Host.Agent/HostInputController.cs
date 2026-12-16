@@ -4,6 +4,7 @@ using LeoAccess.Contracts.Permissions;
 using LeoAccess.Media;
 using LeoAccess.Media.Input;
 using LeoAccess.Media.Windows;
+using LeoAccess.Windows;
 
 namespace LeoAccess.Host.Agent;
 
@@ -19,24 +20,31 @@ public sealed class HostInputController : IAsyncDisposable
 {
     private readonly AgentLogger _log;
     private readonly RemoteInputSessionGuard _remoteInput;
+    private readonly TimeSpan? _leaseOverride;
     private HostInputMonitor? _monitor;
     private DevicePermission _permissions;
     private Guid _sessionId;
     private HostPhysicalPointerSample? _lastPointer;
+    private string _emergencyShortcut;
     private int _disposed;
 
-    public HostInputController(AgentLogger log)
+    public HostInputController(AgentLogger log, TimeSpan? exclusiveLeaseDuration = null)
     {
         _log = log;
+        _leaseOverride = exclusiveLeaseDuration;
         _remoteInput = new RemoteInputSessionGuard(new Win32SendInputExecutor());
+        _emergencyShortcut = ResolveInitialEmergencyShortcut();
     }
 
     public event Action<HostPhysicalPointerSample>? PointerMoved;
     public event Action<DateTimeOffset>? PhysicalActivity;
     public event Action? EmergencyReleaseRequested;
+    public event Action<string>? EmergencyReleaseWithReason;
+    public event Action<string>? LeaseExpired;
 
     public bool IsInstalled => _monitor?.IsInstalled == true;
     public bool IsExclusive => _monitor?.IsExclusive == true;
+    public bool AreSuppressionHooksActive => _monitor?.AreSuppressionHooksActive == true;
     public HostPhysicalPointerSample? LastPointer => _lastPointer;
     public long InjectedEvents => _remoteInput.InjectedEvents;
     public long RejectedEvents => _remoteInput.RejectedEvents;
@@ -51,13 +59,32 @@ public sealed class HostInputController : IAsyncDisposable
 
     public bool TryEnqueue(RemoteInputEventDto input) => _remoteInput.TryEnqueue(input);
 
+    public void SetEmergencyShortcut(string? shortcut)
+    {
+        if (string.IsNullOrWhiteSpace(shortcut) || !ControlShortcutParser.TryParse(shortcut, out _))
+            return;
+
+        _emergencyShortcut = shortcut.Trim();
+        _monitor?.SetEmergencyShortcut(_emergencyShortcut);
+    }
+
     /// <summary>Applies the mode atomically to the physical-input hook and reports enforcement.</summary>
     public bool SetExclusive(bool exclusive)
     {
         var monitor = _monitor;
-        monitor?.SetExclusive(exclusive);
-        return !exclusive || monitor?.IsExclusive == true;
+        if (monitor is null)
+            return !exclusive;
+
+        if (!exclusive)
+        {
+            monitor.SetExclusive(false);
+            return true;
+        }
+
+        return monitor.SetExclusive(true, _leaseOverride);
     }
+
+    public void RenewLease() => _monitor?.RenewLease(_leaseOverride);
 
     public HostPhysicalPointerSample? GetCurrentPointer() =>
         _monitor?.GetCurrentSample() ?? _lastPointer;
@@ -84,7 +111,13 @@ public sealed class HostInputController : IAsyncDisposable
         {
             var loopbackPidRaw = Environment.GetEnvironmentVariable("LEOACCESS_LOOPBACK_CONTROLLER_PID");
             int? loopbackPid = int.TryParse(loopbackPidRaw, out var parsedPid) && parsedPid > 0 ? parsedPid : null;
-            var monitor = new HostInputMonitor(Win32MonitorEnumerator.ResolveMonitor(0), loopbackPid);
+            var leaseDuration = _leaseOverride ?? ResolveConfiguredLeaseDuration();
+
+            var monitor = new HostInputMonitor(
+                Win32MonitorEnumerator.ResolveMonitor(0),
+                loopbackPid,
+                _emergencyShortcut,
+                leaseDuration);
             if (!monitor.IsInstalled)
             {
                 _log.Warn("Host input hook did not install; Exclusive Control and cursor tracking are unavailable.");
@@ -95,9 +128,11 @@ public sealed class HostInputController : IAsyncDisposable
             monitor.PhysicalPointerMoved += OnPointerMoved;
             monitor.PhysicalActivity += OnPhysicalActivity;
             monitor.EmergencyReleaseRequested += OnEmergencyReleaseRequested;
+            monitor.EmergencyReleaseWithReason += OnEmergencyReleaseWithReason;
+            monitor.LeaseExpired += OnLeaseExpired;
             _monitor = monitor;
             _lastPointer = monitor.LastSample ?? monitor.GetCurrentSample();
-            _log.Info($"Host input authority ready; hook installed={monitor.IsInstalled}.");
+            _log.Info($"Host input authority ready; hook installed={monitor.IsInstalled}, shortcut={monitor.EmergencyShortcut}, lease={leaseDuration.TotalSeconds:F1}s, loopbackPid={loopbackPid?.ToString() ?? "none"}.");
         }
         catch (Exception ex)
         {
@@ -115,7 +150,26 @@ public sealed class HostInputController : IAsyncDisposable
         monitor.PhysicalPointerMoved -= OnPointerMoved;
         monitor.PhysicalActivity -= OnPhysicalActivity;
         monitor.EmergencyReleaseRequested -= OnEmergencyReleaseRequested;
+        monitor.EmergencyReleaseWithReason -= OnEmergencyReleaseWithReason;
+        monitor.LeaseExpired -= OnLeaseExpired;
         try { monitor.Dispose(); } catch { }
+    }
+
+    private static string ResolveInitialEmergencyShortcut()
+    {
+        var fromEnv = Environment.GetEnvironmentVariable("LEOACCESS_EMERGENCY_SHORTCUT");
+        return ControlShortcutParser.TryParse(fromEnv, out _)
+            ? fromEnv!.Trim()
+            : ControlShortcutParser.DefaultControlShortcut;
+    }
+
+    private static TimeSpan ResolveConfiguredLeaseDuration()
+    {
+        var raw = Environment.GetEnvironmentVariable("LEOACCESS_EXCLUSIVE_LEASE_MS");
+        if (int.TryParse(raw, out var ms) && ms is >= 500 and <= 60000)
+            return TimeSpan.FromMilliseconds(ms);
+
+        return HostInputMonitor.DefaultExclusiveLeaseDuration;
     }
 
     private void OnPointerMoved(HostPhysicalPointerSample sample)
@@ -132,6 +186,16 @@ public sealed class HostInputController : IAsyncDisposable
     private void OnEmergencyReleaseRequested()
     {
         EmergencyReleaseRequested?.Invoke();
+    }
+
+    private void OnEmergencyReleaseWithReason(string reason)
+    {
+        EmergencyReleaseWithReason?.Invoke(reason);
+    }
+
+    private void OnLeaseExpired(string reason)
+    {
+        LeaseExpired?.Invoke(reason);
     }
 
     public async ValueTask DisposeAsync()

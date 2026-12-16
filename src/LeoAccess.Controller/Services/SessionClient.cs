@@ -2454,7 +2454,8 @@ public sealed class SessionClient : IAsyncDisposable
         bool audioEnabled,
         ControlMode mode = ControlMode.Shared,
         bool privacyScreenEnabled = false,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? emergencyShortcut = null)
     {
         EnsureAuthenticated();
         await EnsureControlHubConnectedAsync(ct);
@@ -2469,7 +2470,8 @@ public sealed class SessionClient : IAsyncDisposable
                 _activeSessionPermissions,
                 DateTimeOffset.UtcNow,
                 mode,
-                privacyScreenEnabled),
+                privacyScreenEnabled,
+                emergencyShortcut),
             ct);
     }
 

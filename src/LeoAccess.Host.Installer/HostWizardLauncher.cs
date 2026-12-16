@@ -88,6 +88,15 @@ public static class HostWizardLauncher
         var tempBootstrap = Path.Combine(Path.GetTempPath(), $"rd-bootstrap-{Guid.NewGuid():N}.json");
         try
         {
+            await HostInvitationHandoffClient.ReportLifecycleAsync(
+                http,
+                result.Handoff.BackendBaseUrl,
+                result.Handoff.EnrolmentToken,
+                InvitationLifecycleState.InstallationStarted,
+                "Running silent Host installation",
+                allowLoopbackHttp: true,
+                CancellationToken.None);
+
             await File.WriteAllTextAsync(tempBootstrap, JsonSerializer.Serialize(bootstrap));
             var args = new List<string> { "--bootstrap", tempBootstrap, "--silent" };
             var payloadDir = Path.Combine(packageRootDirectory, "Payload");
@@ -102,8 +111,49 @@ public static class HostWizardLauncher
             {
                 try { File.Delete(handoffPath); } catch { }
             }
+            else if (code == WindowsUacElevationLauncher.ErrorCancelled)
+            {
+                await HostInvitationHandoffClient.ReportLifecycleAsync(
+                    http,
+                    result.Handoff.BackendBaseUrl,
+                    result.Handoff.EnrolmentToken,
+                    InvitationLifecycleState.Failed,
+                    "Installation cancelled by user at UAC prompt.",
+                    allowLoopbackHttp: true,
+                    CancellationToken.None);
+            }
+            else
+            {
+                await HostInvitationHandoffClient.ReportLifecycleAsync(
+                    http,
+                    result.Handoff.BackendBaseUrl,
+                    result.Handoff.EnrolmentToken,
+                    InvitationLifecycleState.Failed,
+                    $"Silent Host installation failed with exit code {code}.",
+                    allowLoopbackHttp: true,
+                    CancellationToken.None);
+            }
 
             return code;
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                await HostInvitationHandoffClient.ReportLifecycleAsync(
+                    http,
+                    result.Handoff.BackendBaseUrl,
+                    result.Handoff.EnrolmentToken,
+                    InvitationLifecycleState.Failed,
+                    $"Silent Host installation failed: {ex.Message}",
+                    allowLoopbackHttp: true,
+                    CancellationToken.None);
+            }
+            catch
+            {
+                // Best-effort failure telemetry.
+            }
+            throw;
         }
         finally
         {

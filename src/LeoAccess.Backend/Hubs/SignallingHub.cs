@@ -135,6 +135,40 @@ public sealed class SignallingHub : Hub
                             EntityMappers.ToDto(device, presence: _tracker.GetDevicePresence(deviceId)),
                             Context.ConnectionAborted);
 
+                        // Reconcile the enrolling invitation to Active as soon as the approved Host connects.
+                        if (device.EnrolledViaTokenId is Guid enrolledTokenId
+                            && device.Status is DeviceStatus.Online or DeviceStatus.InSession)
+                        {
+                            var inv = await _db.EnrolmentTokens
+                                .FirstOrDefaultAsync(t => t.Id == enrolledTokenId, Context.ConnectionAborted);
+                            if (inv is not null
+                                && inv.RevokedAt is null
+                                && inv.LifecycleState != InvitationLifecycleState.Revoked
+                                && inv.LifecycleState != InvitationLifecycleState.Active)
+                            {
+                                var hasPendingRepeat = await _db.HostInvitationRequests.AnyAsync(
+                                    r => r.EnrolmentTokenId == inv.Id
+                                        && r.DeviceId == device.Id
+                                        && r.IsRepeatInvitation
+                                        && r.Status == HostInvitationRequestStatus.PendingApproval,
+                                    Context.ConnectionAborted);
+                                if (!hasPendingRepeat
+                                    && InvitationLifecycleTransitions.CanTransition(inv.LifecycleState, InvitationLifecycleState.Active))
+                                {
+                                    inv.LifecycleState = InvitationLifecycleState.Active;
+                                    inv.UsedByDeviceId ??= device.Id;
+                                    inv.CompletedAt ??= now;
+                                    inv.LastLifecycleError = null;
+                                    inv.LifecycleUpdatedAt = now;
+                                    await _db.SaveChangesAsync(Context.ConnectionAborted);
+                                    await _notifier.NotifyInvitationUpdatedAsync(
+                                        EntityMappers.ToInvitationSummaryDto(inv, device, now),
+                                        Context.ConnectionAborted,
+                                        inv.IssuedByUserId);
+                                }
+                            }
+                        }
+
                         var stagedPackage = _hostPackages.TryGetCurrentPackage();
                         if (stagedPackage is not null
                             && VersionCompatibilityHelper.Compare(stagedPackage.Notification.Version, device.AppVersion) > 0)
@@ -943,12 +977,41 @@ public sealed class SignallingHub : Hub
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
-        _tracker.RemoveConnection(Context.ConnectionId);
+        var removedMemberships = _tracker.RemoveConnectionWithMemberships(Context.ConnectionId);
         ValidatedDeviceConnections.TryRemove(Context.ConnectionId, out _);
         foreach (var key in SessionVerifications.Keys)
         {
             if (string.Equals(key.ConnectionId, Context.ConnectionId, StringComparison.Ordinal))
                 SessionVerifications.TryRemove(key, out _);
+        }
+
+        // Fail-safe: when a Controller disconnects (crash, forced termination, or dropped connection),
+        // immediately instruct the Host(s) in every active session to release Exclusive Control and
+        // restore physical input/display without waiting for the lease timeout.
+        foreach (var (sessionId, role) in removedMemberships)
+        {
+            if (!string.Equals(role, "ControllerUser", StringComparison.Ordinal))
+                continue;
+
+            try
+            {
+                var group = Clients.OthersInGroup(SessionGroupName(sessionId));
+                await group.SendAsync("ControllerDisconnected", sessionId);
+                await group.SendAsync(
+                    "ReceiveRemoteControlState",
+                    new RemoteControlStateDto(
+                        sessionId,
+                        ControlActive: false,
+                        AudioEnabled: false,
+                        RequestedCapabilities: LeoAccess.Contracts.Permissions.DevicePermission.None,
+                        UpdatedAtUtc: DateTimeOffset.UtcNow,
+                        Mode: ControlMode.Shared,
+                        PrivacyScreenEnabled: false));
+            }
+            catch
+            {
+                // Best-effort fail-safe notification; Host lease watchdog still guarantees recovery.
+            }
         }
         var participantType = Context.User?.FindFirst("participant_type")?.Value;
         if (string.Equals(participantType, "user", StringComparison.OrdinalIgnoreCase))

@@ -507,6 +507,14 @@ public sealed class SignallingConnectionTracker
         return connections.IsEmpty;
     }
 
+    public IReadOnlyList<(Guid SessionId, string ParticipantRole)> RemoveConnectionWithMemberships(string connectionId)
+    {
+        _invalidatedConnections.TryRemove(connectionId, out _);
+        if (_memberships.TryRemove(connectionId, out var sessions) && !sessions.IsEmpty)
+            return sessions.Select(kvp => (kvp.Key, kvp.Value)).ToList();
+        return Array.Empty<(Guid, string)>();
+    }
+
     public void RemoveConnection(string connectionId)
     {
         _memberships.TryRemove(connectionId, out _);
@@ -724,8 +732,28 @@ public sealed class ControlPlaneNotifier
     public Task NotifyControllerDeviceUpdatedAsync(ControllerDeviceDto device, CancellationToken ct) =>
         _hubContext.Clients.Group(SignallingHub.ControlPlaneGroup).SendAsync("ControllerDeviceUpdated", device, ct);
 
-    public Task NotifyInvitationUpdatedAsync(InvitationSummaryDto invitation, CancellationToken ct) =>
-        _hubContext.Clients.Group(SignallingHub.ControlPlaneGroup).SendAsync("InvitationUpdated", invitation, ct);
+    public async Task NotifyInvitationUpdatedAsync(
+        InvitationSummaryDto invitation,
+        CancellationToken ct,
+        Guid? issuedByUserId = null)
+    {
+        await _hubContext.Clients.Group(SignallingHub.ControlPlaneGroup)
+            .SendAsync("InvitationUpdated", invitation, ct);
+
+        if (invitation.OwnerUserId is Guid ownerId && ownerId != Guid.Empty)
+        {
+            await _hubContext.Clients.Group(SignallingHub.UserGroupName(ownerId))
+                .SendAsync("InvitationUpdated", invitation, ct);
+        }
+
+        if (issuedByUserId is Guid issuerId
+            && issuerId != Guid.Empty
+            && issuerId != invitation.OwnerUserId)
+        {
+            await _hubContext.Clients.Group(SignallingHub.UserGroupName(issuerId))
+                .SendAsync("InvitationUpdated", invitation, ct);
+        }
+    }
 
     public Task NotifyRepeatInvitationPendingAsync(DeviceDto pendingItem, CancellationToken ct) =>
         _hubContext.Clients.Group(SignallingHub.ControlPlaneGroup).SendAsync("RepeatInvitationPending", pendingItem, ct);
@@ -1178,7 +1206,9 @@ public static class EntityMappers
         {
             effectiveState = InvitationLifecycleState.Revoked;
         }
-        else if (entity.ExpiresAt <= now && InvitationLifecycleTransitions.IsEnrolablePreState(effectiveState))
+        else if (entity.ExpiresAt <= now
+                 && entity.UsedByDeviceId is null
+                 && InvitationLifecycleTransitions.IsPreEnrolmentState(effectiveState))
         {
             effectiveState = InvitationLifecycleState.Expired;
         }
@@ -1188,11 +1218,21 @@ public static class EntityMappers
                 effectiveState = InvitationLifecycleState.Failed;
             else if (effectiveState is InvitationLifecycleState.Failed
                 or InvitationLifecycleState.EnrolmentPending
-                or InvitationLifecycleState.AwaitingHostConsent
-                or InvitationLifecycleState.InstallationStarted)
+                or InvitationLifecycleState.AwaitingHostConsent)
             {
                 // Preserve pending repeat approvals and rejected invitations accurately rather than
                 // letting the already-connected Host device mask them as Active.
+            }
+            else if (effectiveState == InvitationLifecycleState.InstallationStarted)
+            {
+                // Only reconcile InstallationStarted when this exact invitation actually enrolled and
+                // approved the device (avoid masking a brand-new repeat invitation before approval).
+                if (enrolledDevice.IsApproved && enrolledDevice.EnrolledViaTokenId == entity.Id)
+                {
+                    effectiveState = enrolledDevice.Status is DeviceStatus.Online or DeviceStatus.InSession
+                        ? InvitationLifecycleState.Active
+                        : InvitationLifecycleState.Approved;
+                }
             }
             else if (enrolledDevice.Status is DeviceStatus.Online or DeviceStatus.InSession
                      && (!enrolledDevice.EnrolledViaTokenId.HasValue || enrolledDevice.EnrolledViaTokenId.Value == entity.Id))
@@ -1245,7 +1285,8 @@ public static class EntityMappers
             entity.DocumentBytes?.Length ?? 0,
             enrolledDevice?.DisplayName,
             entity.LinkKind,
-            entity.LinkName);
+            entity.LinkName,
+            entity.LifecycleUpdatedAt);
     }
 }
 

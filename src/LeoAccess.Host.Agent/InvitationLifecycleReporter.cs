@@ -1,0 +1,108 @@
+using System.Net.Http;
+using System.Net.Http.Json;
+using LeoAccess.Contracts.Devices;
+
+namespace LeoAccess.Host.Agent;
+
+/// <summary>
+/// Best-effort lifecycle telemetry reporter for Host Agent installation and enrolment.
+/// Keeps the backend and Controller informed of real progress, permanent failures, and
+/// cancellations so invitations never remain silently stuck at "Installation started".
+/// </summary>
+public static class InvitationLifecycleReporter
+{
+    public static async Task<bool> ReportAsync(
+        HttpClient? existingClient,
+        string? serverUrl,
+        string? token,
+        InvitationLifecycleState state,
+        string? reason,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+            return false;
+
+        HttpClient? ownedClient = null;
+        try
+        {
+            HttpClient client;
+            Uri endpoint;
+            if (existingClient is not null && existingClient.BaseAddress is not null)
+            {
+                client = existingClient;
+                endpoint = new Uri(existingClient.BaseAddress, "/api/invitations/lifecycle");
+            }
+            else
+            {
+                if (string.IsNullOrWhiteSpace(serverUrl)
+                    || !Uri.TryCreate(serverUrl.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var baseUri)
+                    || baseUri.Scheme is not ("http" or "https"))
+                {
+                    return false;
+                }
+
+                ownedClient = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+                client = ownedClient;
+                endpoint = new Uri(baseUri, "api/invitations/lifecycle");
+            }
+
+            var payload = new InvitationLifecycleReportDto(token.Trim(), state, reason);
+            for (var attempt = 1; attempt <= 2; attempt++)
+            {
+                try
+                {
+                    using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    attemptCts.CancelAfter(TimeSpan.FromSeconds(8));
+                    using var response = await client.PostAsJsonAsync(endpoint, payload, AgentJson.Options, attemptCts.Token);
+                    if (response.IsSuccessStatusCode)
+                        return true;
+
+                    // Do not retry permanent 4xx rejections.
+                    if ((int)response.StatusCode is >= 400 and < 500)
+                        return false;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    return false;
+                }
+                catch
+                {
+                    if (attempt == 1)
+                    {
+                        try { await Task.Delay(500, ct); } catch { return false; }
+                    }
+                }
+            }
+
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            ownedClient?.Dispose();
+        }
+    }
+
+    public static void ReportBestEffortSync(
+        string? serverUrl,
+        string? token,
+        InvitationLifecycleState state,
+        string? reason)
+    {
+        if (string.IsNullOrWhiteSpace(serverUrl) || string.IsNullOrWhiteSpace(token))
+            return;
+
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            ReportAsync(null, serverUrl, token, state, reason, cts.Token).GetAwaiter().GetResult();
+        }
+        catch
+        {
+            // Never block or crash installation if telemetry cannot be delivered.
+        }
+    }
+}

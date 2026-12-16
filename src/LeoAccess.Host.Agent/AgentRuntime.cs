@@ -123,7 +123,12 @@ public sealed class AgentRuntime
                     return;
                 }
 
-                await EnrolWithRetryAsync(_config.PendingEnrolmentToken, _cts.Token);
+                var enrolled = await EnrolWithRetryAsync(_config.PendingEnrolmentToken, _cts.Token);
+                if (!enrolled)
+                {
+                    _log.Error("Initial Host enrolment was permanently rejected by the server; agent exiting.");
+                    return;
+                }
             }
             else if (!string.IsNullOrWhiteSpace(_config.PendingEnrolmentToken))
             {
@@ -182,27 +187,70 @@ public sealed class AgentRuntime
     // ------------------------------------------------------------------ enrolment
 
     /// <summary>
-    /// Retries device enrolment with exponential backoff. A single transient network failure
-    /// (server restart, offline laptop, Wi-Fi switch) must never kill the agent process; the
-    /// per-user Run-at-logon registration would not relaunch it until the next logon.
+    /// Retries device enrolment with exponential backoff for transient errors (network outage,
+    /// server restart, 5xx), while immediately failing and reporting permanent 4xx rejections so
+    /// the invitation never sits indefinitely at "Installation started".
     /// </summary>
-    private async Task EnrolWithRetryAsync(string enrolmentToken, CancellationToken ct)
+    internal static bool IsPermanentEnrolmentStatus(HttpStatusCode? statusCode) =>
+        statusCode is HttpStatusCode.BadRequest
+            or HttpStatusCode.Unauthorized
+            or HttpStatusCode.Forbidden
+            or HttpStatusCode.NotFound
+            or HttpStatusCode.Conflict
+            or HttpStatusCode.Gone
+            or HttpStatusCode.UnprocessableEntity;
+
+    private async Task<bool> EnrolWithRetryAsync(string enrolmentToken, CancellationToken ct)
     {
+        await InvitationLifecycleReporter.ReportAsync(
+            _http,
+            _config.BackendBaseUrl,
+            enrolmentToken,
+            InvitationLifecycleState.InstallationStarted,
+            "Registering Host device with server",
+            ct);
+
         var backoff = MinBackoff;
+        var attempt = 0;
         while (true)
         {
+            attempt++;
             try
             {
                 await EnrolAsync(enrolmentToken, ct);
-                return;
+                return true;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 throw;
             }
+            catch (HttpRequestException httpEx) when (IsPermanentEnrolmentStatus(httpEx.StatusCode))
+            {
+                _log.Error($"Enrolment permanently rejected ({httpEx.StatusCode}): {httpEx.Message}");
+                await InvitationLifecycleReporter.ReportAsync(
+                    _http,
+                    _config.BackendBaseUrl,
+                    enrolmentToken,
+                    InvitationLifecycleState.Failed,
+                    $"Host registration rejected ({(int)httpEx.StatusCode!.Value}).",
+                    CancellationToken.None);
+                _config.PendingEnrolmentToken = null;
+                _store.Save(_config);
+                return false;
+            }
             catch (Exception ex)
             {
-                _log.Warn($"Enrolment attempt failed ({ex.Message}); retrying in {backoff.TotalSeconds:F0}s.");
+                _log.Warn($"Enrolment attempt #{attempt} failed ({ex.Message}); retrying in {backoff.TotalSeconds:F0}s.");
+                if (attempt == 1 || attempt % 3 == 0)
+                {
+                    await InvitationLifecycleReporter.ReportAsync(
+                        _http,
+                        _config.BackendBaseUrl,
+                        enrolmentToken,
+                        InvitationLifecycleState.InstallationStarted,
+                        $"Retrying Host registration (attempt {attempt + 1})",
+                        ct);
+                }
             }
 
             await Task.Delay(backoff, ct);
@@ -244,7 +292,7 @@ public sealed class AgentRuntime
         {
             var body = await response.Content.ReadAsStringAsync(ct);
             _log.Error($"Enrolment failed ({(int)response.StatusCode}): {body}");
-            throw new HttpRequestException($"Enrolment failed ({(int)response.StatusCode}).");
+            throw new HttpRequestException($"Enrolment failed ({(int)response.StatusCode}): {body}", null, response.StatusCode);
         }
 
         var device = await response.Content.ReadFromJsonAsync<DeviceDto>(AgentJson.Options, ct)
@@ -266,9 +314,19 @@ public sealed class AgentRuntime
 
     private async Task SubmitRepeatEnrolmentWithRetryAsync(string enrolmentToken, Guid existingDeviceId, CancellationToken ct)
     {
+        await InvitationLifecycleReporter.ReportAsync(
+            _http,
+            _config.BackendBaseUrl,
+            enrolmentToken,
+            InvitationLifecycleState.InstallationStarted,
+            "Submitting repeat invitation request",
+            ct);
+
         var backoff = MinBackoff;
+        var attempt = 0;
         while (!ct.IsCancellationRequested && !_revoked)
         {
+            attempt++;
             try
             {
                 await SubmitRepeatEnrolmentAsync(enrolmentToken, existingDeviceId, ct);
@@ -278,16 +336,33 @@ public sealed class AgentRuntime
             {
                 return;
             }
-            catch (HttpRequestException httpEx) when (httpEx.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.BadRequest or HttpStatusCode.Conflict)
+            catch (HttpRequestException httpEx) when (IsPermanentEnrolmentStatus(httpEx.StatusCode))
             {
                 _log.Warn($"Repeat invitation request was not accepted ({httpEx.Message}); keeping existing approved device identity.");
+                await InvitationLifecycleReporter.ReportAsync(
+                    _http,
+                    _config.BackendBaseUrl,
+                    enrolmentToken,
+                    InvitationLifecycleState.Failed,
+                    $"Repeat invitation rejected ({(int)httpEx.StatusCode!.Value}).",
+                    CancellationToken.None);
                 _config.PendingEnrolmentToken = null;
                 _store.Save(_config);
                 return;
             }
             catch (Exception ex)
             {
-                _log.Warn($"Repeat invitation submission failed ({ex.Message}); retrying in {backoff.TotalSeconds:F0}s while keeping active device operational.");
+                _log.Warn($"Repeat invitation submission attempt #{attempt} failed ({ex.Message}); retrying in {backoff.TotalSeconds:F0}s while keeping active device operational.");
+                if (attempt == 1 || attempt % 3 == 0)
+                {
+                    await InvitationLifecycleReporter.ReportAsync(
+                        _http,
+                        _config.BackendBaseUrl,
+                        enrolmentToken,
+                        InvitationLifecycleState.InstallationStarted,
+                        $"Retrying repeat invitation request (attempt {attempt + 1})",
+                        ct);
+                }
             }
 
             await Task.Delay(backoff, ct);
@@ -552,7 +627,15 @@ public sealed class AgentRuntime
 
         hub.Reconnecting += ex =>
         {
-            _log.Warn($"Hub reconnecting: {ex?.Message}");
+            _log.Warn($"Hub reconnecting: {ex?.Message}. Restoring Host input and display immediately.");
+            try
+            {
+                _media?.OnSignallingDisconnected();
+            }
+            catch (Exception restoreEx)
+            {
+                _log.Warn($"Host input/display restore on hub reconnecting failed: {restoreEx.Message}");
+            }
             return Task.CompletedTask;
         };
 
@@ -690,6 +773,16 @@ public sealed class AgentRuntime
         {
             if (_media is not null)
                 await _media.ApplyRemoteControlStateAsync(state);
+        });
+
+        hub.On<Guid>("ControllerDisconnected", sessionId =>
+        {
+            if (_media is not null && (_media.ActiveSessionId is null || _media.ActiveSessionId == sessionId))
+            {
+                _log.Warn($"Controller disconnected for session {sessionId}; restoring Host input and display immediately.");
+                _media.OnSignallingDisconnected();
+            }
+            return Task.CompletedTask;
         });
 
         hub.On<CameraStreamCommandDto>("StartCameraStream", async command =>

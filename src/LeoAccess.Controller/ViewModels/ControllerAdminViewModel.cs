@@ -298,6 +298,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private string _errorMessage = string.Empty;
     private string _statusBannerText = string.Empty;
     private bool _isDisconnected = true;
+    private HubConnectionState _lastHubState = HubConnectionState.Disconnected;
     private string _hubStatusText = "Disconnected";
     private string _backendHealthSummary = "Not queried";
     private bool _hasBackendWarning;
@@ -386,10 +387,19 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     });
         _sessionClient.HubStateChanged += st => _dispatchUi(() =>
         {
+            var previousState = _lastHubState;
+            _lastHubState = st;
             HubStatusText = st.ToString();
             IsDisconnected = !_sessionClient.IsSignedIn || st != HubConnectionState.Connected;
             OnPropertyChanged(nameof(TrustStatusBadgeText));
             ReevaluateLiveStatus();
+
+            if (st == HubConnectionState.Connected
+                && previousState != HubConnectionState.Connected
+                && _sessionClient.IsSignedIn)
+            {
+                _ = ReconcileAfterHubReconnectAsync();
+            }
         });
     }
 
@@ -638,6 +648,56 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         catch
         {
             // Best-effort presence polling; the live status evaluator already surfaces outages.
+        }
+    }
+
+    /// <summary>
+    /// Lightweight invitation status reconciliation used on periodic polling and SignalR reconnect
+    /// so Sent Invitations and Recent Invitations always match backend/Host truth.
+    /// </summary>
+    public async Task RefreshInvitationsAsync(CancellationToken ct = default)
+    {
+        if (!IsSignedIn || !CanManageInvitations)
+            return;
+
+        try
+        {
+            var scope = IsAdmin ? "mine" : null;
+            var latest = (await _sessionClient.ListInvitationsAsync(scope: scope, ct: ct)).ToList();
+            _dispatchUi(() =>
+            {
+                lock (_collectionSync)
+                {
+                    _allInvitationSummaries.Clear();
+                    _allInvitationSummaries.AddRange(latest);
+                    ApplyInvitationFilters();
+                    RaiseDashboardCountProperties();
+                }
+            });
+        }
+        catch
+        {
+            // Best-effort reconciliation; keep existing rows until connectivity returns.
+            _dispatchUi(() =>
+            {
+                lock (_collectionSync)
+                    ApplyInvitationFilters();
+            });
+        }
+    }
+
+    private async Task ReconcileAfterHubReconnectAsync()
+    {
+        try
+        {
+            if (CanManageInvitations)
+                await RefreshInvitationsAsync();
+            if (!IsAdmin)
+                await RefreshDevicesOnlyAsync();
+        }
+        catch
+        {
+            // Best-effort post-reconnect reconciliation.
         }
     }
 
@@ -2289,6 +2349,39 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             ApplySessionFilters();
             ApplyPermissionChoices();
             ApplyPermissionViews();
+
+            var invitationTouched = false;
+            for (var i = 0; i < _allInvitationSummaries.Count; i++)
+            {
+                var summary = _allInvitationSummaries[i];
+                if (summary.EnrolledDeviceId != device.Id)
+                    continue;
+
+                var updatedState = summary.LifecycleState;
+                if (device.IsRevoked)
+                {
+                    updatedState = InvitationLifecycleState.Failed;
+                }
+                else if (device.IsApproved
+                    && device.Status is DeviceStatus.Online or DeviceStatus.InSession
+                    && summary.LifecycleState is InvitationLifecycleState.Approved
+                        or InvitationLifecycleState.Consumed
+                        or InvitationLifecycleState.InstallationStarted)
+                {
+                    updatedState = InvitationLifecycleState.Active;
+                }
+
+                _allInvitationSummaries[i] = summary with
+                {
+                    EnrolledDeviceStatus = device.Status,
+                    EnrolledDeviceName = string.IsNullOrWhiteSpace(device.DisplayName) ? summary.EnrolledDeviceName : device.DisplayName,
+                    LifecycleState = updatedState
+                };
+                invitationTouched = true;
+            }
+            if (invitationTouched)
+                ApplyInvitationFilters();
+
             RaiseDashboardCountProperties();
         }
         DevicesRefreshed?.Invoke();
@@ -2546,28 +2639,131 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(InvitationsEmptyMessage));
     }
 
-    private InvitationViewItem MapInvitationSummary(InvitationSummaryDto summary)
+    internal static readonly TimeSpan InstallationProcessingIndicatorDelay = TimeSpan.FromSeconds(45);
+    internal static readonly TimeSpan InstallationNoResponseThreshold = TimeSpan.FromMinutes(3);
+
+    private InvitationViewItem MapInvitationSummary(InvitationSummaryDto summary) =>
+        MapInvitationSummary(summary, DateTimeOffset.UtcNow);
+
+    internal static InvitationViewItem MapInvitationSummary(InvitationSummaryDto summary, DateTimeOffset now)
     {
         var isRevoked = summary.RevokedAt is not null
             || summary.LifecycleState == InvitationLifecycleState.Revoked;
         var deviceActive = !isRevoked
             && summary.EnrolledDeviceStatus is DeviceStatus.Online or DeviceStatus.InSession;
-        var status = isRevoked
-            ? "Revoked"
-            : deviceActive
-                ? "Active"
-                : summary.LifecycleState == InvitationLifecycleState.Failed
-                    ? "Installation Cancelled"
-                    : summary.EnrolledDeviceId is not null
-                        || summary.UsedAt is not null
-                        || summary.LifecycleState is InvitationLifecycleState.Consumed
-                            or InvitationLifecycleState.Approved
-                            or InvitationLifecycleState.EnrolmentPending
-                        ? "Installation Completed"
-                        : summary.InstallationStartedAt is not null
-                            || summary.ConsentPromptedAt is not null
-                            ? "Installation Started"
-                            : "Installation Started";
+        var lastError = summary.LastLifecycleError?.Trim();
+        var isProgressNote = !string.IsNullOrWhiteSpace(lastError)
+            && lastError.StartsWith(InvitationLifecycleTransitions.ProgressReasonPrefix, StringComparison.OrdinalIgnoreCase);
+        var isConnectionLostNote = !string.IsNullOrWhiteSpace(lastError)
+            && lastError.StartsWith(InvitationLifecycleTransitions.ConnectionLostReasonPrefix, StringComparison.OrdinalIgnoreCase);
+        var progressDetail = isProgressNote
+            ? lastError![InvitationLifecycleTransitions.ProgressReasonPrefix.Length..].Trim()
+            : null;
+        var isUacOrExplicitCancel = summary.LifecycleState == InvitationLifecycleState.AwaitingHostConsent
+            && summary.InstallationStartedAt is not null
+            && !string.IsNullOrWhiteSpace(lastError)
+            && !isProgressNote;
+        var isFailedCancelled = summary.LifecycleState == InvitationLifecycleState.Failed
+            && (string.IsNullOrWhiteSpace(lastError)
+                || lastError.Contains("cancel", StringComparison.OrdinalIgnoreCase)
+                || lastError.Contains("declin", StringComparison.OrdinalIgnoreCase)
+                || lastError.Contains("rejected by", StringComparison.OrdinalIgnoreCase)
+                || lastError.Contains("abandon", StringComparison.OrdinalIgnoreCase));
+
+        var lastProgressAt = summary.LifecycleUpdatedAt ?? summary.InstallationStartedAt;
+        var installStartedElapsed = summary.InstallationStartedAt is DateTimeOffset startedAt
+            ? now - startedAt
+            : TimeSpan.Zero;
+        var sinceLastUpdate = lastProgressAt is DateTimeOffset updatedAt
+            ? now - updatedAt
+            : TimeSpan.Zero;
+
+        string status;
+        string lifecycleText;
+        string hostStatusText;
+
+        if (isRevoked)
+        {
+            status = "Revoked";
+            lifecycleText = "Revoked";
+            hostStatusText = "Revoked";
+        }
+        else if (deviceActive)
+        {
+            status = "Active";
+            lifecycleText = InvitationLifecycleTransitions.FormatFriendlyState(InvitationLifecycleState.Active);
+            hostStatusText = summary.EnrolledDeviceStatus?.ToString() ?? "Online";
+        }
+        else if (isUacOrExplicitCancel || isFailedCancelled
+                 || (summary.LifecycleState == InvitationLifecycleState.Expired && summary.InstallationStartedAt is not null))
+        {
+            status = "Installation Cancelled";
+            lifecycleText = !string.IsNullOrWhiteSpace(lastError) ? lastError! : "Installation cancelled";
+            hostStatusText = "Cancelled";
+        }
+        else if (summary.LifecycleState == InvitationLifecycleState.Failed)
+        {
+            status = "Installation Failed";
+            lifecycleText = !string.IsNullOrWhiteSpace(lastError) ? lastError! : "Installation failed";
+            hostStatusText = "Failed";
+        }
+        else if (summary.EnrolledDeviceId is not null
+                 || summary.UsedAt is not null
+                 || summary.LifecycleState is InvitationLifecycleState.Consumed
+                     or InvitationLifecycleState.Approved
+                     or InvitationLifecycleState.EnrolmentPending)
+        {
+            status = "Installation Completed";
+            lifecycleText = InvitationLifecycleTransitions.FormatFriendlyState(summary.LifecycleState);
+            hostStatusText = summary.EnrolledDeviceStatus?.ToString() ?? "Registered (connecting)";
+        }
+        else if (summary.LifecycleState == InvitationLifecycleState.InstallationStarted)
+        {
+            if (isConnectionLostNote || sinceLastUpdate >= InstallationNoResponseThreshold)
+            {
+                status = "Installation Started (No Response)";
+                lifecycleText = isConnectionLostNote
+                    ? lastError!
+                    : "No installation update received recently — connection may have been lost; waiting for Host.";
+                hostStatusText = "No response — waiting for Host";
+            }
+            else if (installStartedElapsed >= InstallationProcessingIndicatorDelay)
+            {
+                status = !string.IsNullOrWhiteSpace(progressDetail)
+                    ? $"Installation Started — {progressDetail}"
+                    : "Installation Started (Still Processing)";
+                lifecycleText = !string.IsNullOrWhiteSpace(progressDetail)
+                    ? progressDetail!
+                    : "Installation is still processing on the Host";
+                hostStatusText = "Installing...";
+            }
+            else
+            {
+                status = "Installation Started";
+                lifecycleText = !string.IsNullOrWhiteSpace(progressDetail)
+                    ? progressDetail!
+                    : InvitationLifecycleTransitions.FormatFriendlyState(summary.LifecycleState);
+                hostStatusText = "Installing...";
+            }
+        }
+        else if (summary.LifecycleState == InvitationLifecycleState.AwaitingHostConsent)
+        {
+            status = "Awaiting Consent";
+            lifecycleText = InvitationLifecycleTransitions.FormatFriendlyState(summary.LifecycleState);
+            hostStatusText = "Waiting for Host consent";
+        }
+        else if (summary.LifecycleState == InvitationLifecycleState.Expired)
+        {
+            status = "Expired";
+            lifecycleText = "Expired";
+            hostStatusText = "Expired";
+        }
+        else
+        {
+            status = InvitationLifecycleTransitions.FormatFriendlyState(summary.LifecycleState);
+            lifecycleText = status;
+            hostStatusText = summary.EnrolledDeviceStatus?.ToString() ?? "Waiting for Host";
+        }
 
         DateTimeOffset? activity = summary.InstallationStartedAt
             ?? summary.ConsentPromptedAt
@@ -2575,8 +2771,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         if (activity is null && summary.LifecycleState is InvitationLifecycleState.EnrolmentPending
             or InvitationLifecycleState.Approved
             or InvitationLifecycleState.Active
-            or InvitationLifecycleState.Consumed)
-            activity = summary.CreatedAt;
+            or InvitationLifecycleState.Consumed
+            or InvitationLifecycleState.Failed)
+            activity = summary.LifecycleUpdatedAt ?? summary.CreatedAt;
 
         return new InvitationViewItem(
             summary.Id,
@@ -2591,10 +2788,10 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             status,
             CanRevoke: !isRevoked,
             summary.LifecycleState,
-            InvitationLifecycleTransitions.FormatFriendlyState(summary.LifecycleState),
+            lifecycleText,
             summary.DownloadCount,
             summary.DownloadCount > 0 ? $"Downloaded ({summary.DownloadCount}x)" : "Not downloaded yet",
-            summary.EnrolledDeviceStatus?.ToString() ?? "Waiting for Host",
+            hostStatusText,
             deviceActive ? "Online" : "Not connected",
             summary.IssuedByDisplayName ?? "Leo Access Support",
             summary.IsReusable ? $"Reusable ({summary.UsedCount} used)" : $"Single-use ({summary.UsedCount}/1)",

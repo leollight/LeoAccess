@@ -26,7 +26,7 @@ namespace LeoAccess.Host.Agent;
 public sealed class AgentMediaBridge : IAsyncDisposable
 {
     private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
-    private static readonly TimeSpan ControlStateTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ControlStateTimeout = HostInputMonitor.DefaultExclusiveLeaseDuration;
 
     private readonly HttpClient _http;
     private readonly Func<string?> _accessToken;
@@ -76,7 +76,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
         _inputAuthority = new HostInputController(log);
         _inputAuthority.PointerMoved += OnPhysicalPointerMoved;
         _inputAuthority.PhysicalActivity += OnPhysicalActivity;
-        _inputAuthority.EmergencyReleaseRequested += () => _ = RestoreHostInputAfterEmergencyAsync();
+        _inputAuthority.EmergencyReleaseWithReason += reason => _ = RestoreHostInputAfterEmergencyAsync(reason);
         _privacyScreen = new PrivacyScreenController(log);
     }
 
@@ -159,7 +159,17 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                         captureManager,
                         sendAnswerAsync: (answer, _) => _sendAnswer(answer),
                         sendIceCandidateAsync: (candidate, _) => _sendIce(candidate),
-                        reportStateAsync: (state, _) => _reportState(state),
+                        reportStateAsync: async (state, _) =>
+                        {
+                            if (string.Equals(state.Phase, "failed", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(state.Phase, "closed", StringComparison.OrdinalIgnoreCase))
+                            {
+                                _inputAuthority.SetExclusive(false);
+                                _controlMode = ControlMode.Shared;
+                                _controlActive = false;
+                            }
+                            await _reportState(state);
+                        },
                         reportAdaptiveQualityAsync: (status, _) => _reportAdaptive(status),
                         logInfo: message => _log.Info($"[WebRTC] {message}"),
                         logWarning: message => _log.Warn($"[WebRTC] {message}"),
@@ -236,20 +246,33 @@ public sealed class AgentMediaBridge : IAsyncDisposable
         if (state is null || state.SessionId == Guid.Empty || state.SessionId != _sessionId)
             return;
 
+        if (!string.IsNullOrWhiteSpace(state.EmergencyShortcut))
+            _inputAuthority.SetEmergencyShortcut(state.EmergencyShortcut);
+
+        var requestedEffectiveMode = state.ControlActive ? state.Mode : ControlMode.Shared;
+        var exclusiveRequested = requestedEffectiveMode == ControlMode.Exclusive;
+
+        // Releasing Exclusive Control must NEVER wait behind an in-flight policy/privacy lock.
+        if (!exclusiveRequested)
+            _inputAuthority.SetExclusive(false);
+
         await _policyLock.WaitAsync();
         try
         {
             _lastControlStateUtc = DateTimeOffset.UtcNow;
 
-            var effectiveMode = state.ControlActive ? state.Mode : ControlMode.Shared;
-            var exclusiveRequested = effectiveMode == ControlMode.Exclusive;
             var error = (string?)null;
             var exclusiveEnforced = false;
             var privacyActive = false;
 
             try
             {
-                exclusiveEnforced = _inputAuthority.SetExclusive(exclusiveRequested);
+                exclusiveEnforced = exclusiveRequested
+                    ? _inputAuthority.SetExclusive(true)
+                    : !_inputAuthority.SetExclusive(false) && _inputAuthority.IsExclusive;
+                if (!exclusiveRequested)
+                    exclusiveEnforced = false;
+
                 if (exclusiveRequested && !exclusiveEnforced)
                     error = "Exclusive Control is unavailable: the Host input authority is not installed.";
 
@@ -281,7 +304,11 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                 _privacyScreen = new PrivacyScreenController(_log);
             }
 
-            _controlMode = effectiveMode;
+            // Report the ACTUAL enforced mode, never an unconfirmed request.
+            var confirmedMode = exclusiveRequested && exclusiveEnforced
+                ? ControlMode.Exclusive
+                : ControlMode.Shared;
+            _controlMode = confirmedMode;
             _privacyRequested = privacyActive;
             _controlActive = state.ControlActive;
 
@@ -290,7 +317,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
 
             await ReportPolicyAsync(
                 state.SessionId,
-                _controlMode,
+                confirmedMode,
                 _controlActive,
                 exclusiveEnforced,
                 privacyActive,
@@ -383,12 +410,19 @@ public sealed class AgentMediaBridge : IAsyncDisposable
         }
     }
 
-    private async Task RestoreHostInputAfterEmergencyAsync()
+    private async Task RestoreHostInputAfterEmergencyAsync(string reason)
     {
-        await _policyLock.WaitAsync();
+        // Always release local input suppression immediately BEFORE waiting on any lock.
+        try { _inputAuthority.SetExclusive(false); } catch { }
+        _controlActive = false;
+        _privacyRequested = false;
+        _controlMode = ControlMode.Shared;
+
+        var acquired = false;
         try
         {
-            _log.Warn("Host emergency input release requested (Ctrl+Alt+Shift+Esc); restoring physical input and display.");
+            acquired = await _policyLock.WaitAsync(TimeSpan.FromSeconds(2));
+            _log.Warn($"Host emergency/fail-safe release: {reason}");
             _inputAuthority.SetExclusive(false);
             if (_privacyScreen is not null)
                 await _privacyScreen.DisableAsync();
@@ -403,16 +437,17 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                     controlActive: false,
                     exclusiveEnforced: false,
                     privacyScreenActive: false,
-                    error: "Host emergency release: physical input and display restored.");
+                    error: reason);
             }
         }
         catch (Exception ex)
         {
-            _log.Warn($"Host emergency release failed: {ex.Message}");
+            _log.Warn($"Host emergency release cleanup encountered an error: {ex.Message}");
         }
         finally
         {
-            _policyLock.Release();
+            if (acquired)
+                _policyLock.Release();
         }
     }
 
@@ -527,25 +562,26 @@ public sealed class AgentMediaBridge : IAsyncDisposable
         var token = _controlWatchdogCts.Token;
         _ = Task.Run(async () =>
         {
-            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
             try
             {
                 while (await timer.WaitForNextTickAsync(token))
                 {
-                    if (!_controlActive && !_privacyRequested)
+                    if (!_controlActive && !_privacyRequested && !_inputAuthority.IsExclusive)
                         continue;
                     if (DateTimeOffset.UtcNow - _lastControlStateUtc < ControlStateTimeout)
                         continue;
 
-                    await _policyLock.WaitAsync(token);
+                    // Immediately release input hooks BEFORE taking _policyLock so a blocked lock
+                    // can never keep the Host trapped in Exclusive Control.
+                    _inputAuthority.SetExclusive(false);
+                    _controlActive = false;
+                    _controlMode = ControlMode.Shared;
+
+                    var acquired = await _policyLock.WaitAsync(TimeSpan.FromSeconds(2), token);
                     try
                     {
-                        if (!_controlActive && !_privacyRequested)
-                            continue;
-                        if (DateTimeOffset.UtcNow - _lastControlStateUtc < ControlStateTimeout)
-                            continue;
-
-                        _log.Warn("Controller control-state heartbeat timed out; restoring Host input and display.");
+                        _log.Warn("Controller control-state lease timed out; restoring Host input and display.");
                         _inputAuthority.SetExclusive(false);
                         if (_privacyScreen is not null)
                             await _privacyScreen.DisableAsync();
@@ -560,12 +596,13 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                                 controlActive: false,
                                 exclusiveEnforced: false,
                                 privacyScreenActive: false,
-                                error: "Controller control-state heartbeat timed out; Host input and display were restored.");
+                                error: "Controller control-state lease timed out; Host input and display were restored.");
                         }
                     }
                     finally
                     {
-                        _policyLock.Release();
+                        if (acquired)
+                            _policyLock.Release();
                     }
                 }
             }

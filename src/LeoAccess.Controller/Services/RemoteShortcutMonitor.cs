@@ -1,66 +1,101 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using LeoAccess.Windows;
 
 namespace LeoAccess.Controller.Services;
 
 /// <summary>
-/// Application-scoped keyboard shortcut for switching Shared/Exclusive control. Runs its own
-/// low-level keyboard hook on a dedicated message loop so the shortcut still works while the WPF
-/// surface is busy, but only while remote input is active and a Leo Access window owns the
-/// foreground. It never touches keys typed into another application.
+/// Control-mode and emergency-release shortcut monitor running on a dedicated non-UI STA thread.
+///
+/// Key safety properties:
+/// 1. Tracks physical Alt/Ctrl/Shift keydowns directly from raw non-injected WH_KEYBOARD_LL events
+///    so suppressed modifiers (whose GetAsyncKeyState() stays 0 under Windows) never break Alt+X.
+/// 2. While Exclusive Control is active, registers Win32 RegisterHotKey backups AND matches Alt+X,
+///    the configured shortcut, and Ctrl+Alt+Shift+Esc GLOBALLY regardless of foreground window.
+/// 3. Emergency release NEVER depends on the WPF UI thread or SignalR: it immediately triggers the
+///    local Windows named EmergencyReleaseSignal (<1 ms loopback/local Host release) and invokes
+///    EmergencyReleaseRequested on the ThreadPool.
+/// 4. While in Shared mode, only reacts when a Leo Access window owns the foreground and respects a
+///    post-emergency anti-bounce cooldown so releasing Exclusive can never accidentally re-enter it.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class RemoteShortcutMonitor : IDisposable
 {
     private const int WH_KEYBOARD_LL = 13;
     private const uint WM_QUIT = 0x0012;
+    private const uint WM_HOTKEY = 0x0312;
+    private const uint WM_SYNC_HOTKEYS = 0x8001; // WM_APP + 1
+    private const uint LLKHF_ALTDOWN = 0x00000020;
     private const uint LLKHF_INJECTED = 0x00000010;
-    private const int VK_MENU = 0x12;
-    private const int VK_CONTROL = 0x11;
-    private const int VK_SHIFT = 0x10;
+    private const uint LLKHF_UP = 0x00000080;
+
+    private const uint MOD_ALT = 0x0001;
+    private const uint MOD_CONTROL = 0x0002;
+    private const uint MOD_SHIFT = 0x0004;
+    private const uint MOD_NOREPEAT = 0x4000;
+
+    private const int HotKeyIdAltX = 0x4341;
+    private const int HotKeyIdCtrlAltShiftEsc = 0x4342;
+    private const int HotKeyIdCustom = 0x4343;
+
+    private static readonly TimeSpan ToggleDebounce = TimeSpan.FromMilliseconds(350);
+    private static readonly TimeSpan PostEmergencyCooldown = TimeSpan.FromMilliseconds(700);
 
     private readonly LowLevelKeyboardProc _keyboardProc;
-    private volatile string _modeShortcutText;
+    private readonly string? _emergencySignalChannelName;
     private readonly ManualResetEventSlim _ready = new(false);
+    private volatile string _modeShortcutText;
     private Thread? _thread;
     private IntPtr _hook;
     private int _threadId;
     private int _disposed;
     private long _lastTriggerTicks;
+    private long _lastEmergencyReleaseTicks;
     private volatile bool _enabled;
+    private volatile bool _exclusiveModeActive;
+    private bool _registeredAltXHotKey;
+    private bool _registeredFallbackHotKey;
+    private bool _registeredCustomHotKey;
 
-    public RemoteShortcutMonitor(string modeShortcut)
+    // Direct physical modifier tracking (unaffected by downstream WH_KEYBOARD_LL suppression).
+    private volatile bool _physAltLeft;
+    private volatile bool _physAltRight;
+    private volatile bool _physCtrlLeft;
+    private volatile bool _physCtrlRight;
+    private volatile bool _physShiftLeft;
+    private volatile bool _physShiftRight;
+
+    public RemoteShortcutMonitor(string modeShortcut, string? emergencySignalChannelName = null)
     {
-        _modeShortcutText = string.IsNullOrWhiteSpace(modeShortcut) ? "Alt+P" : modeShortcut.Trim();
+        _modeShortcutText = NormalizeShortcut(modeShortcut);
+        _emergencySignalChannelName = emergencySignalChannelName;
         _keyboardProc = KeyboardHookCallback;
     }
 
+    /// <summary>Fired (on ThreadPool) when user presses the control-mode shortcut in Shared mode.</summary>
     public event Action? ToggleModeRequested;
+
+    /// <summary>
+    /// Fired directly on ThreadPool (never blocked on WPF UI thread) when user presses Alt+X,
+    /// the configured shortcut, or Ctrl+Alt+Shift+Esc while Exclusive Control is active.
+    /// </summary>
+    public event Action<string>? EmergencyReleaseRequested;
 
     public bool IsRunning => _thread is { IsAlive: true } && _hook != IntPtr.Zero;
 
-    public void UpdateShortcut(string modeShortcut) =>
-        _modeShortcutText = string.IsNullOrWhiteSpace(modeShortcut) ? "Alt+P" : modeShortcut.Trim();
+    public bool IsExclusiveModeActive => _exclusiveModeActive;
 
-    public static bool TryValidateShortcut(string? shortcut, out string normalized, out string error)
+    public string CurrentShortcut => _modeShortcutText;
+
+    public void UpdateShortcut(string modeShortcut)
     {
-        normalized = (shortcut ?? string.Empty).Trim();
-        error = string.Empty;
-        if (string.IsNullOrWhiteSpace(normalized))
-        {
-            error = "Press a key combination to record a shortcut.";
-            return false;
-        }
-
-        if (!TryParse(normalized, out _, out _, out _, out _))
-        {
-            error = "Use Ctrl, Alt or Shift with a letter, number, function key, arrow, Esc, Space, Tab, Pause, Insert, Delete, Home, End, Page Up, Page Down, Backspace or Enter.";
-            return false;
-        }
-
-        return true;
+        _modeShortcutText = NormalizeShortcut(modeShortcut);
+        PostSyncHotKeys();
     }
+
+    public static bool TryValidateShortcut(string? shortcut, out string normalized, out string error) =>
+        ControlShortcutParser.TryValidate(shortcut, out normalized, out error);
 
     /// <summary>
     /// Formats a physical key press into the persisted shortcut text. Modifiers are read from the
@@ -72,45 +107,48 @@ public sealed class RemoteShortcutMonitor : IDisposable
         bool ctrl,
         bool shift,
         out string shortcut,
-        out string error)
-    {
-        shortcut = string.Empty;
-        error = string.Empty;
-        if (virtualKey is <= 0 or > 0xFE)
-        {
-            error = "Press a normal key while holding Ctrl, Alt or Shift.";
-            return false;
-        }
-
-        if (!TryGetKeyToken(virtualKey, out var keyToken))
-        {
-            error = "That key is not supported for the control-mode shortcut.";
-            return false;
-        }
-
-        if (!alt && !ctrl && !shift && !IsStandaloneSupportedKey(virtualKey))
-        {
-            error = "Hold Ctrl, Alt or Shift and press a key.";
-            return false;
-        }
-
-        var parts = new List<string>(4);
-        if (ctrl) parts.Add("Ctrl");
-        if (alt) parts.Add("Alt");
-        if (shift) parts.Add("Shift");
-        parts.Add(keyToken);
-        shortcut = string.Join("+", parts);
-        return true;
-    }
+        out string error) =>
+        ControlShortcutParser.TryFormat(virtualKey, alt, ctrl, shift, out shortcut, out error);
 
     public void SetEnabled(bool enabled)
     {
         _enabled = enabled;
         if (enabled)
+        {
             Start();
+            PostSyncHotKeys();
+        }
         else
+        {
+            _exclusiveModeActive = false;
+            ClearTrackedModifiers();
             Stop();
+        }
     }
+
+    /// <summary>
+    /// Arms or disarms global emergency-release mode. While active, Alt+X, the configured shortcut,
+    /// and Ctrl+Alt+Shift+Esc are honoured globally regardless of foreground window and backed by
+    /// Win32 RegisterHotKey.
+    /// </summary>
+    public void SetExclusiveMode(bool exclusiveActive)
+    {
+        _exclusiveModeActive = exclusiveActive;
+        if (exclusiveActive && !_enabled)
+        {
+            _enabled = true;
+            Start();
+        }
+
+        PostSyncHotKeys();
+    }
+
+    /// <summary>
+    /// Deterministic test seam executing the exact physical-key tracking and emergency/toggle
+    /// dispatch logic used by WH_KEYBOARD_LL.
+    /// </summary>
+    internal bool ProcessPhysicalKeyForTest(int vkCode, bool isKeyDown, uint flags = 0, bool? isForegroundOverride = null) =>
+        HandlePhysicalKeyEvent(vkCode, isKeyDown, flags, isForegroundOverride);
 
     private void Start()
     {
@@ -156,24 +194,65 @@ public sealed class RemoteShortcutMonitor : IDisposable
         }
     }
 
+    private void PostSyncHotKeys()
+    {
+        var threadId = Volatile.Read(ref _threadId);
+        if (threadId == 0)
+            return;
+
+        try
+        {
+            PostThreadMessage(unchecked((uint)threadId), WM_SYNC_HOTKEYS, IntPtr.Zero, IntPtr.Zero);
+        }
+        catch
+        {
+        }
+    }
+
     private void HookThreadMain()
     {
         _threadId = unchecked((int)GetCurrentThreadId());
         try
         {
+            PeekMessage(out _, IntPtr.Zero, 0, 0, 0);
             _hook = SetWindowsHookEx(WH_KEYBOARD_LL, _keyboardProc, GetModuleHandle(null), 0);
+            SyncEmergencyHotKeysOnHookThread();
             _ready.Set();
-            if (_hook == IntPtr.Zero)
+            if (_hook == IntPtr.Zero && !_exclusiveModeActive)
                 return;
 
             while (GetMessage(out var message, IntPtr.Zero, 0, 0) > 0)
             {
+                if (message.message == WM_SYNC_HOTKEYS)
+                {
+                    SyncEmergencyHotKeysOnHookThread();
+                    continue;
+                }
+
+                if (message.message == WM_HOTKEY)
+                {
+                    var hotKeyId = message.wParam.ToUInt64();
+                    if (_exclusiveModeActive && hotKeyId is HotKeyIdAltX or HotKeyIdCtrlAltShiftEsc or HotKeyIdCustom)
+                    {
+                        var label = hotKeyId switch
+                        {
+                            HotKeyIdAltX => "Alt+X",
+                            HotKeyIdCtrlAltShiftEsc => "Ctrl+Alt+Shift+Esc",
+                            _ => _modeShortcutText
+                        };
+                        TriggerEmergencyReleaseImmediate($"Emergency hotkey ({label}) pressed.");
+                        SyncEmergencyHotKeysOnHookThread();
+                    }
+                    continue;
+                }
+
                 TranslateMessage(ref message);
                 DispatchMessage(ref message);
             }
         }
         finally
         {
+            UnregisterEmergencyHotKeysOnHookThread();
             _ready.Set();
             if (_hook != IntPtr.Zero)
             {
@@ -185,6 +264,58 @@ public sealed class RemoteShortcutMonitor : IDisposable
         }
     }
 
+    private void SyncEmergencyHotKeysOnHookThread()
+    {
+        UnregisterEmergencyHotKeysOnHookThread();
+        if (!_exclusiveModeActive || Volatile.Read(ref _disposed) != 0)
+            return;
+
+        _registeredAltXHotKey = RegisterHotKey(
+            IntPtr.Zero,
+            HotKeyIdAltX,
+            MOD_ALT | MOD_NOREPEAT,
+            (uint)ControlShortcutParser.VkX);
+
+        _registeredFallbackHotKey = RegisterHotKey(
+            IntPtr.Zero,
+            HotKeyIdCtrlAltShiftEsc,
+            MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
+            (uint)ControlShortcutParser.VkEscape);
+
+        if (ControlShortcutParser.TryParse(_modeShortcutText, out var parsed))
+        {
+            var isAltX = parsed.VirtualKey == ControlShortcutParser.VkX && parsed.Alt && !parsed.Ctrl && !parsed.Shift;
+            var isFallback = parsed.VirtualKey == ControlShortcutParser.VkEscape && parsed.Alt && parsed.Ctrl && parsed.Shift;
+            if (!isAltX && !isFallback)
+            {
+                uint mods = MOD_NOREPEAT;
+                if (parsed.Alt) mods |= MOD_ALT;
+                if (parsed.Ctrl) mods |= MOD_CONTROL;
+                if (parsed.Shift) mods |= MOD_SHIFT;
+                _registeredCustomHotKey = RegisterHotKey(IntPtr.Zero, HotKeyIdCustom, mods, (uint)parsed.VirtualKey);
+            }
+        }
+    }
+
+    private void UnregisterEmergencyHotKeysOnHookThread()
+    {
+        if (_registeredAltXHotKey)
+        {
+            try { UnregisterHotKey(IntPtr.Zero, HotKeyIdAltX); } catch { }
+            _registeredAltXHotKey = false;
+        }
+        if (_registeredFallbackHotKey)
+        {
+            try { UnregisterHotKey(IntPtr.Zero, HotKeyIdCtrlAltShiftEsc); } catch { }
+            _registeredFallbackHotKey = false;
+        }
+        if (_registeredCustomHotKey)
+        {
+            try { UnregisterHotKey(IntPtr.Zero, HotKeyIdCustom); } catch { }
+            _registeredCustomHotKey = false;
+        }
+    }
+
     private IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
         if (nCode < 0)
@@ -192,161 +323,160 @@ public sealed class RemoteShortcutMonitor : IDisposable
 
         try
         {
-            if (!_enabled || !IsForegroundLeoAccess())
-                return CallNextHookEx(_hook, nCode, wParam, lParam);
-
             var data = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
-            if ((data.flags & LLKHF_INJECTED) != 0 || (data.flags & 0x80) != 0)
+            if ((data.flags & LLKHF_INJECTED) != 0)
                 return CallNextHookEx(_hook, nCode, wParam, lParam);
 
-            var vk = unchecked((int)data.vkCode);
-            var alt = IsDown(VK_MENU);
-            var ctrl = IsDown(VK_CONTROL);
-            var shift = IsDown(VK_SHIFT);
+            var isKeyDown = (data.flags & LLKHF_UP) == 0;
+            var handled = HandlePhysicalKeyEvent(
+                unchecked((int)data.vkCode),
+                isKeyDown,
+                data.flags,
+                isForegroundOverride: null);
 
-            if (!Matches(_modeShortcutText, vk, alt, ctrl, shift))
-                return CallNextHookEx(_hook, nCode, wParam, lParam);
-
-            var now = Stopwatch.GetTimestamp();
-            if (Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastTriggerTicks), now) < TimeSpan.FromMilliseconds(350))
+            if (handled)
                 return new IntPtr(1);
-
-            Interlocked.Exchange(ref _lastTriggerTicks, now);
-            ToggleModeRequested?.Invoke();
-            return new IntPtr(1);
         }
         catch
         {
-            return CallNextHookEx(_hook, nCode, wParam, lParam);
+            // Never destabilise the keyboard hook chain.
         }
+
+        return CallNextHookEx(_hook, nCode, wParam, lParam);
     }
 
-    private static bool Matches(string shortcut, int vk, bool alt, bool ctrl, bool shift)
+    private bool HandlePhysicalKeyEvent(int vk, bool isKeyDown, uint flags, bool? isForegroundOverride)
     {
-        if (!TryParse(shortcut, out var targetVk, out var needAlt, out var needCtrl, out var needShift))
-            return false;
-        return vk == targetVk && alt == needAlt && ctrl == needCtrl && shift == needShift;
-    }
+        // Always update physical modifier tracking FIRST — even before checking foreground/enabled
+        // and even when downstream hooks swallow modifier keydowns!
+        UpdateTrackedModifier(vk, isKeyDown);
 
-    private static bool TryParse(string shortcut, out int vk, out bool alt, out bool ctrl, out bool shift)
-    {
-        vk = 0;
-        alt = ctrl = shift = false;
-        var parts = shortcut.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (parts.Length == 0)
+        if (!isKeyDown)
             return false;
 
-        for (var i = 0; i < parts.Length - 1; i++)
+        if (!_enabled && !_exclusiveModeActive)
+            return false;
+
+        var alt = _physAltLeft || _physAltRight || (flags & LLKHF_ALTDOWN) != 0 || IsDown(ControlShortcutParser.VkMenu);
+        var ctrl = _physCtrlLeft || _physCtrlRight || IsDown(ControlShortcutParser.VkControl);
+        var shift = _physShiftLeft || _physShiftRight || IsDown(ControlShortcutParser.VkShift);
+
+        // Emergency escape path when Exclusive Control is active: works GLOBALLY regardless of
+        // foreground window and NEVER blocks on the WPF UI thread or SignalR.
+        if (_exclusiveModeActive)
         {
-            switch (parts[i].ToUpperInvariant())
+            string? matchedEmergency = null;
+            if (vk == ControlShortcutParser.VkX && alt && !ctrl && !shift)
+                matchedEmergency = "Alt+X";
+            else if (vk == ControlShortcutParser.VkEscape && ctrl && alt && shift)
+                matchedEmergency = "Ctrl+Alt+Shift+Esc";
+            else if (ControlShortcutParser.Matches(_modeShortcutText, vk, alt, ctrl, shift))
+                matchedEmergency = _modeShortcutText;
+
+            if (matchedEmergency is not null)
             {
-                case "ALT":
-                    alt = true;
-                    break;
-                case "CTRL":
-                case "CONTROL":
-                    ctrl = true;
-                    break;
-                case "SHIFT":
-                    shift = true;
-                    break;
-                default:
-                    return false;
+                TriggerEmergencyReleaseImmediate($"Emergency shortcut ({matchedEmergency}) pressed.");
+                PostSyncHotKeys();
+                return true;
             }
+
+            return false;
         }
 
-        return TryParseKeyToken(parts[^1], out vk);
+        // Normal Shared -> Exclusive toggle requires Leo Access in foreground and respects
+        // post-emergency anti-bounce cooldown so a release can never double-toggle back to Exclusive.
+        var isForeground = isForegroundOverride ?? IsForegroundLeoAccess();
+        if (!_enabled || !isForeground)
+            return false;
+
+        if (!ControlShortcutParser.Matches(_modeShortcutText, vk, alt, ctrl, shift))
+            return false;
+
+        var now = Stopwatch.GetTimestamp();
+        var lastEmergency = Interlocked.Read(ref _lastEmergencyReleaseTicks);
+        if (lastEmergency != 0 && Stopwatch.GetElapsedTime(lastEmergency, now) < PostEmergencyCooldown)
+            return true;
+
+        var lastTrigger = Interlocked.Read(ref _lastTriggerTicks);
+        if (lastTrigger != 0 && Stopwatch.GetElapsedTime(lastTrigger, now) < ToggleDebounce)
+            return true;
+
+        Interlocked.Exchange(ref _lastTriggerTicks, now);
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try { ToggleModeRequested?.Invoke(); } catch { }
+        });
+        return true;
     }
 
-    private static bool TryParseKeyToken(string token, out int vk)
+    private void TriggerEmergencyReleaseImmediate(string reason)
     {
-        vk = 0;
-        var key = token.Trim().ToUpperInvariant();
-        if (key.Length == 1 && key[0] is >= 'A' and <= 'Z')
+        var now = Stopwatch.GetTimestamp();
+        Interlocked.Exchange(ref _lastEmergencyReleaseTicks, now);
+        Interlocked.Exchange(ref _lastTriggerTicks, now);
+        _exclusiveModeActive = false;
+
+        // 1. Immediate out-of-band local Windows release signal (<1 ms, zero SignalR / UI thread dependency).
+        EmergencyReleaseSignal.Trigger(_emergencySignalChannelName);
+
+        // 2. Dispatch non-UI emergency release notification on ThreadPool.
+        ThreadPool.QueueUserWorkItem(_ =>
         {
-            vk = key[0];
-            return true;
-        }
-
-        if (key.Length == 1 && key[0] is >= '0' and <= '9')
-        {
-            vk = key[0];
-            return true;
-        }
-
-        vk = key switch
-        {
-            "BACKSPACE" or "BACK" => 0x08,
-            "TAB" => 0x09,
-            "ENTER" or "RETURN" => 0x0D,
-            "PAUSE" => 0x13,
-            "ESC" or "ESCAPE" => 0x1B,
-            "SPACE" => 0x20,
-            "PAGEUP" or "PGUP" => 0x21,
-            "PAGEDOWN" or "PGDN" => 0x22,
-            "END" => 0x23,
-            "HOME" => 0x24,
-            "LEFT" => 0x25,
-            "UP" => 0x26,
-            "RIGHT" => 0x27,
-            "DOWN" => 0x28,
-            "INSERT" or "INS" => 0x2D,
-            "DELETE" or "DEL" => 0x2E,
-            _ => 0
-        };
-
-        if (vk != 0)
-            return true;
-
-        if (key.StartsWith('F') && int.TryParse(key[1..], out var f) && f is >= 1 and <= 24)
-        {
-            vk = 0x70 + (f - 1);
-            return true;
-        }
-
-        return false;
+            try { EmergencyReleaseRequested?.Invoke(reason); } catch { }
+        });
     }
 
-    private static bool TryGetKeyToken(int vk, out string token)
+    private void UpdateTrackedModifier(int vk, bool isKeyDown)
     {
-        token = string.Empty;
-        if (vk is >= 0x41 and <= 0x5A)
+        switch (vk)
         {
-            token = ((char)vk).ToString();
-            return true;
+            case ControlShortcutParser.VkLMenu:
+                _physAltLeft = isKeyDown;
+                break;
+            case ControlShortcutParser.VkRMenu:
+                _physAltRight = isKeyDown;
+                break;
+            case ControlShortcutParser.VkMenu:
+                _physAltLeft = isKeyDown;
+                if (!isKeyDown) _physAltRight = false;
+                break;
+            case ControlShortcutParser.VkLControl:
+                _physCtrlLeft = isKeyDown;
+                break;
+            case ControlShortcutParser.VkRControl:
+                _physCtrlRight = isKeyDown;
+                break;
+            case ControlShortcutParser.VkControl:
+                _physCtrlLeft = isKeyDown;
+                if (!isKeyDown) _physCtrlRight = false;
+                break;
+            case ControlShortcutParser.VkLShift:
+                _physShiftLeft = isKeyDown;
+                break;
+            case ControlShortcutParser.VkRShift:
+                _physShiftRight = isKeyDown;
+                break;
+            case ControlShortcutParser.VkShift:
+                _physShiftLeft = isKeyDown;
+                if (!isKeyDown) _physShiftRight = false;
+                break;
         }
-
-        if (vk is >= 0x30 and <= 0x39)
-        {
-            token = ((char)vk).ToString();
-            return true;
-        }
-
-        token = vk switch
-        {
-            0x08 => "Backspace",
-            0x09 => "Tab",
-            0x0D => "Enter",
-            0x13 => "Pause",
-            0x1B => "Esc",
-            0x20 => "Space",
-            0x21 => "PageUp",
-            0x22 => "PageDown",
-            0x23 => "End",
-            0x24 => "Home",
-            0x25 => "Left",
-            0x26 => "Up",
-            0x27 => "Right",
-            0x28 => "Down",
-            0x2D => "Insert",
-            0x2E => "Delete",
-            >= 0x70 and <= 0x87 => $"F{vk - 0x70 + 1}",
-            _ => string.Empty
-        };
-        return token.Length > 0;
     }
 
-    private static bool IsStandaloneSupportedKey(int vk) => vk is 0x13 or (>= 0x70 and <= 0x87);
+    private void ClearTrackedModifiers()
+    {
+        _physAltLeft = false;
+        _physAltRight = false;
+        _physCtrlLeft = false;
+        _physCtrlRight = false;
+        _physShiftLeft = false;
+        _physShiftRight = false;
+    }
+
+    private static string NormalizeShortcut(string? shortcut) =>
+        ControlShortcutParser.TryParse(shortcut, out _)
+            ? shortcut!.Trim()
+            : ControlShortcutParser.DefaultControlShortcut;
 
     private static bool IsForegroundLeoAccess()
     {
@@ -364,6 +494,7 @@ public sealed class RemoteShortcutMonitor : IDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
+        _exclusiveModeActive = false;
         Stop();
         _ready.Dispose();
     }
@@ -401,6 +532,12 @@ public sealed class RemoteShortcutMonitor : IDisposable
     [DllImport("user32.dll")]
     private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
 
@@ -412,6 +549,9 @@ public sealed class RemoteShortcutMonitor : IDisposable
 
     [DllImport("user32.dll")]
     private static extern int GetMessage(out MSG message, IntPtr hWnd, uint min, uint max);
+
+    [DllImport("user32.dll")]
+    private static extern bool PeekMessage(out MSG message, IntPtr hWnd, uint min, uint max, uint removeMsg);
 
     [DllImport("user32.dll")]
     private static extern bool TranslateMessage(ref MSG message);

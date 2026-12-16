@@ -21,6 +21,7 @@ public sealed class StaleSessionCleanupService : BackgroundService, IStaleSessio
     private readonly TimeSpan _offlineActiveTimeout;
     private readonly TimeSpan _hostHeartbeatTimeout;
     private readonly TimeSpan _keystrokeRetention;
+    private readonly TimeSpan _invitationStallTimeout;
     private DateTimeOffset _lastKeystrokeCleanupUtc = DateTimeOffset.MinValue;
 
     public StaleSessionCleanupService(
@@ -36,6 +37,7 @@ public sealed class StaleSessionCleanupService : BackgroundService, IStaleSessio
         _signallingConnectTimeout = TimeSpan.FromSeconds(Math.Max(1, configuration.GetValue("Sessions:SignallingConnectTimeoutSeconds", 300)));
         _offlineActiveTimeout = TimeSpan.FromSeconds(Math.Max(1, configuration.GetValue("Sessions:OfflineActiveTimeoutSeconds", 300)));
         _hostHeartbeatTimeout = TimeSpan.FromSeconds(Math.Max(15, configuration.GetValue("Hosts:HeartbeatTimeoutSeconds", 90)));
+        _invitationStallTimeout = TimeSpan.FromSeconds(Math.Max(30, configuration.GetValue("Invitations:InstallationStallTimeoutSeconds", 180)));
         var retentionDays = Math.Clamp(configuration.GetValue("Keystrokes:RetentionDays", 30), 0, 3650);
         _keystrokeRetention = retentionDays == 0 ? TimeSpan.Zero : TimeSpan.FromDays(retentionDays);
     }
@@ -190,6 +192,7 @@ public sealed class StaleSessionCleanupService : BackgroundService, IStaleSessio
 
         if (cleaned.Count == 0)
         {
+            await ReconcileInvitationsAsync(db, notifier, tracker, now, cancellationToken);
             await CleanupOldKeystrokesAsync(db, now, cancellationToken);
             return 0;
         }
@@ -229,8 +232,150 @@ public sealed class StaleSessionCleanupService : BackgroundService, IStaleSessio
             }
         }
 
+        await ReconcileInvitationsAsync(db, notifier, tracker, now, cancellationToken);
         await CleanupOldKeystrokesAsync(db, now, cancellationToken);
         return cleaned.Count;
+    }
+
+    /// <summary>
+    /// Reconciles in-flight invitations with actual Host device state and flags installations
+    /// that stopped reporting progress past <see cref="_invitationStallTimeout"/> without ever
+    /// deleting records or falsely marking an unconfirmed communication drop as completed or cancelled.
+    /// </summary>
+    private async Task ReconcileInvitationsAsync(
+        ApplicationDbContext db,
+        ControlPlaneNotifier notifier,
+        SignallingConnectionTracker? tracker,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        try
+        {
+            var candidates = await db.EnrolmentTokens
+                .Where(t => t.RevokedAt == null
+                    && (t.LifecycleState == InvitationLifecycleState.InstallationStarted
+                        || t.LifecycleState == InvitationLifecycleState.EnrolmentPending
+                        || t.LifecycleState == InvitationLifecycleState.Approved
+                        || t.LifecycleState == InvitationLifecycleState.Consumed))
+                .ToListAsync(ct);
+
+            if (candidates.Count == 0)
+                return;
+
+            var tokenIds = candidates.Select(c => c.Id).ToList();
+            var usedDeviceIds = candidates
+                .Where(c => c.UsedByDeviceId.HasValue)
+                .Select(c => c.UsedByDeviceId!.Value)
+                .Distinct()
+                .ToList();
+
+            var devices = await db.Devices
+                .Where(d => (usedDeviceIds.Contains(d.Id))
+                    || (d.EnrolledViaTokenId.HasValue && tokenIds.Contains(d.EnrolledViaTokenId.Value)))
+                .ToListAsync(ct);
+
+            var pendingRepeatPairs = (await db.HostInvitationRequests.AsNoTracking()
+                .Where(r => tokenIds.Contains(r.EnrolmentTokenId)
+                    && r.IsRepeatInvitation
+                    && r.Status == HostInvitationRequestStatus.PendingApproval)
+                .Select(r => new { r.EnrolmentTokenId, r.DeviceId })
+                .ToListAsync(ct))
+                .Select(x => (x.EnrolmentTokenId, x.DeviceId))
+                .ToHashSet();
+
+            var updated = new List<(EnrolmentTokenEntity Token, DeviceEntity? Device)>();
+
+            foreach (var inv in candidates)
+            {
+                DeviceEntity? dev = inv.UsedByDeviceId is Guid devId
+                    ? devices.FirstOrDefault(d => d.Id == devId)
+                    : null;
+                dev ??= devices
+                    .Where(d => d.EnrolledViaTokenId == inv.Id)
+                    .OrderByDescending(d => d.LastSeenAt ?? d.RegisteredAt)
+                    .FirstOrDefault();
+
+                if (dev is not null && dev.IsApproved && !dev.IsRevoked && !pendingRepeatPairs.Contains((inv.Id, dev.Id)))
+                {
+                    var isOnline = dev.Status is DeviceStatus.Online or DeviceStatus.InSession
+                        || (tracker is not null && tracker.HasActiveDeviceConnection(dev.Id));
+                    if (isOnline
+                        && inv.LifecycleState != InvitationLifecycleState.Active
+                        && (!dev.EnrolledViaTokenId.HasValue || dev.EnrolledViaTokenId.Value == inv.Id)
+                        && InvitationLifecycleTransitions.CanTransition(inv.LifecycleState, InvitationLifecycleState.Active))
+                    {
+                        inv.LifecycleState = InvitationLifecycleState.Active;
+                        inv.UsedByDeviceId ??= dev.Id;
+                        inv.CompletedAt ??= now;
+                        inv.LastLifecycleError = null;
+                        inv.LifecycleUpdatedAt = now;
+                        updated.Add((inv, dev));
+                        continue;
+                    }
+
+                    if (!isOnline
+                        && inv.LifecycleState == InvitationLifecycleState.InstallationStarted
+                        && dev.EnrolledViaTokenId == inv.Id)
+                    {
+                        inv.LifecycleState = InvitationLifecycleState.Approved;
+                        inv.UsedByDeviceId ??= dev.Id;
+                        inv.CompletedAt ??= now;
+                        inv.LastLifecycleError = null;
+                        inv.LifecycleUpdatedAt = now;
+                        updated.Add((inv, dev));
+                        continue;
+                    }
+                }
+
+                if (inv.LifecycleState != InvitationLifecycleState.InstallationStarted || inv.UsedByDeviceId.HasValue)
+                    continue;
+
+                if (inv.ExpiresAt <= now)
+                {
+                    inv.LifecycleState = InvitationLifecycleState.Expired;
+                    inv.LastLifecycleError = "Invitation expired before Host installation completed.";
+                    inv.LifecycleUpdatedAt = now;
+                    updated.Add((inv, null));
+                    continue;
+                }
+
+                var lastUpdate = inv.LifecycleUpdatedAt != default
+                    ? inv.LifecycleUpdatedAt
+                    : (inv.InstallationStartedAt ?? inv.CreatedAt);
+                if (now - lastUpdate >= _invitationStallTimeout
+                    && (inv.LastLifecycleError is null
+                        || !inv.LastLifecycleError.StartsWith(InvitationLifecycleTransitions.ConnectionLostReasonPrefix, StringComparison.OrdinalIgnoreCase)))
+                {
+                    // Preserve LifecycleUpdatedAt so the UI and diagnostics retain the true last-contact time.
+                    inv.LastLifecycleError = $"{InvitationLifecycleTransitions.ConnectionLostReasonPrefix} No installation progress update received from Host. Waiting for Host to reconnect or complete.";
+                    updated.Add((inv, null));
+                }
+            }
+
+            if (updated.Count == 0)
+                return;
+
+            await db.SaveChangesAsync(ct);
+
+            foreach (var (token, dev) in updated)
+            {
+                try
+                {
+                    await notifier.NotifyInvitationUpdatedAsync(
+                        EntityMappers.ToInvitationSummaryDto(token, dev, now),
+                        ct,
+                        token.IssuedByUserId);
+                }
+                catch
+                {
+                    // Best-effort control-plane broadcast after DB commit.
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Invitation lifecycle reconciliation sweep encountered an error.");
+        }
     }
 
     /// <summary>

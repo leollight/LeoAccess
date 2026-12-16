@@ -694,8 +694,10 @@ public sealed class DevicesController : ControllerBase
             if (matchedExistingDevice is not null && tokenEntity.TargetDeviceId is null)
                 tokenEntity.TargetDeviceId = matchedExistingDevice.Id;
 
+            var isDirectAdminToken = IsDirectAdministrativeToken(tokenEntity);
             var targetDeviceId = matchedExistingDevice?.Id ?? tokenEntity.TargetDeviceId ?? Guid.NewGuid();
-            var isRepeatOnApprovedDevice = matchedExistingDevice is not null
+            var isRepeatOnApprovedDevice = !isDirectAdminToken
+                && matchedExistingDevice is not null
                 && matchedExistingDevice.IsApproved
                 && !matchedExistingDevice.IsRevoked;
 
@@ -764,8 +766,10 @@ public sealed class DevicesController : ControllerBase
                 if (matchedExistingDevice is not null && tokenEntity.TargetDeviceId is null)
                     tokenEntity.TargetDeviceId = matchedExistingDevice.Id;
 
+                var isDirectAdminToken = IsDirectAdministrativeToken(tokenEntity);
                 var targetDeviceId = matchedExistingDevice?.Id ?? tokenEntity.TargetDeviceId ?? Guid.NewGuid();
-                var isRepeatOnApprovedDevice = matchedExistingDevice is not null
+                var isRepeatOnApprovedDevice = !isDirectAdminToken
+                    && matchedExistingDevice is not null
                     && matchedExistingDevice.IsApproved
                     && !matchedExistingDevice.IsRevoked;
 
@@ -2625,6 +2629,10 @@ public sealed class DevicesController : ControllerBase
         return null;
     }
 
+    private static bool IsDirectAdministrativeToken(EnrolmentTokenEntity tokenEntity) =>
+        tokenEntity.TokenPreview.StartsWith("RENR-", StringComparison.Ordinal)
+        || tokenEntity.TokenPreview.StartsWith("ENR-", StringComparison.Ordinal);
+
     private async Task<(DeviceEntity Device, HostInvitationRequestEntity? PendingRepeatRequest, List<AuditEventEntity> Audits, List<SessionEntity> TerminatedSessions, bool IsReEnrol, DevicePermissionEntity? OwnerPermission)> ApplyEnrolmentMutationAsync(
         EnrolmentTokenEntity tokenEntity,
         Guid targetDeviceId,
@@ -2667,7 +2675,7 @@ public sealed class DevicesController : ControllerBase
         var boundedHardwareId = cleanHardwareId is null ? null : TrimBounded(cleanHardwareId, 128);
         var caps = request.Capabilities;
 
-        if (device is not null && device.IsApproved && !device.IsRevoked)
+        if (!IsDirectAdministrativeToken(tokenEntity) && device is not null && device.IsApproved && !device.IsRevoked)
         {
             // Repeat invitation on an already-approved computer: keep DeviceEntity, keys, active sessions,
             // existing permissions, and stored media/keystrokes 100% operational until explicit approval.

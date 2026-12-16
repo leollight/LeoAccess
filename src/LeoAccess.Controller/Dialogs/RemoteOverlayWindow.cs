@@ -126,6 +126,8 @@ public sealed class RemoteOverlayWindow : Window
         _image = new Image
         {
             Stretch = Stretch.Uniform,
+            UseLayoutRounding = true,
+            SnapsToDevicePixels = true,
             Source = renderer.CurrentBitmap
         };
         if (renderer.CurrentBitmap is { PixelWidth: > 0, PixelHeight: > 0 } current)

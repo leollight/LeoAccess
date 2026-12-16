@@ -532,9 +532,11 @@ public sealed class AdaptiveQualityController
 
         if (resetToDefaultRung)
         {
-            // Start at the sharpest rung the source supports and let real telemetry step down.
-            // The old 1280x720 start made every session begin visibly soft before upgrading.
-            _currentRungIndex = _resolutionLadder.Count - 1;
+            // Keep <= 1080p hosts 1:1 sharp immediately; for higher-DPI displays (>1080p, up to 4K),
+            // start at the 1080p-compatible rung so input stays responsive and step up adaptively when headroom permits.
+            var preferredIndex = _resolutionLadder.FindLastIndex(r =>
+                r.Width <= DefaultConservativeWidth && r.Height <= DefaultConservativeHeight);
+            _currentRungIndex = preferredIndex >= 0 ? preferredIndex : _resolutionLadder.Count - 1;
         }
         else
         {
@@ -581,9 +583,8 @@ public sealed class AdaptiveQualityController
             return 28;
 
         var normalized = Math.Clamp((double)(targetBitrateKbps - minBitrateKbps) / (maxBitrateKbps - minBitrateKbps), 0.0, 1.0);
-        // Higher bitrate => finer detail (lower VP8 quantizer); the 44..6 range keeps text crisp
-        // at the 6-8 Mbps ceiling instead of the old conservative ~12-40 range.
-        return Math.Clamp((int)Math.Round(44.0 - (normalized * 38.0)), 4, 63);
+        // Higher bitrate => finer detail (lower VP8 quantizer); the 42..4 range keeps desktop text crisp at high bitrates.
+        return Math.Clamp((int)Math.Round(42.0 - (normalized * 38.0)), 4, 63);
     }
 
     private static int MakeEven(int value)

@@ -24,7 +24,7 @@ public sealed class SignallingHub : Hub
 
     private const int MaxSdpBytes = 65_536;
     private const int MaxCandidateBytes = 4_096;
-    private const int MaxPreviewBase64Bytes = 160_000;
+    private const int MaxPreviewBase64Bytes = 465_000;
 
     // Command results are delivered asynchronously by the host; remember which caller is waiting.
     private static readonly ConcurrentDictionary<Guid, string> PendingDeviceCommandCallers = new();

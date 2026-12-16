@@ -16,7 +16,7 @@ namespace LeoAccess.Host.Agent;
 /// </summary>
 internal sealed class SessionPreviewPublisher : IAsyncDisposable
 {
-    public const int MaxPreviewJpegBytes = 150_000;
+    public const int MaxPreviewJpegBytes = 340_000;
 
     private readonly AgentLogger _log;
     private readonly Func<CaptureFramePreviewDto, Task> _sendAsync;
@@ -157,10 +157,10 @@ internal sealed class SessionPreviewPublisher : IAsyncDisposable
 
         ReadOnlySpan<(int MaxWidth, int Quality)> profiles =
         [
-            (1280, 62),
-            (960, 52),
-            (720, 44),
-            (480, 36)
+            (1920, 84),
+            (1600, 78),
+            (1280, 72),
+            (960, 62)
         ];
 
         foreach (var (maxWidth, quality) in profiles)

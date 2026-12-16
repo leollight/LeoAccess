@@ -127,28 +127,53 @@ public static class VideoFrameConverter
         {
             var srcWidth = frame.Width;
             var srcHeight = frame.Height;
+            var scaleX = (double)srcWidth / targetWidth;
+            var scaleY = (double)srcHeight / targetHeight;
 
             for (var y = 0; y < targetHeight; y += 2)
             {
-                var sy0 = (int)((long)y * srcHeight / targetHeight);
-                var sy1 = Math.Min(srcHeight - 1, (int)((long)(y + 1) * srcHeight / targetHeight));
-                var row0 = src.Slice(sy0 * stride, minRowBytes);
-                var row1 = src.Slice(sy1 * stride, minRowBytes);
+                var sy0f = y * scaleY;
+                var sy1f = (y + 1) * scaleY;
+                var y0a = Math.Clamp((int)sy0f, 0, srcHeight - 1);
+                var y0b = Math.Clamp(y0a + 1, 0, srcHeight - 1);
+                var y1a = Math.Clamp((int)sy1f, 0, srcHeight - 1);
+                var y1b = Math.Clamp(y1a + 1, 0, srcHeight - 1);
+
+                var row0a = src.Slice(y0a * stride, minRowBytes);
+                var row0b = src.Slice(y0b * stride, minRowBytes);
+                var row1a = src.Slice(y1a * stride, minRowBytes);
+                var row1b = src.Slice(y1b * stride, minRowBytes);
+
                 var yOut0 = ySpan.Slice(y * targetWidth, targetWidth);
                 var yOut1 = ySpan.Slice((y + 1) * targetWidth, targetWidth);
                 var uvRow = (y / 2) * uvWidth;
 
                 for (var x = 0; x < targetWidth; x += 2)
                 {
-                    var sx0 = (int)((long)x * srcWidth / targetWidth);
-                    var sx1 = Math.Min(srcWidth - 1, (int)((long)(x + 1) * srcWidth / targetWidth));
-                    var p0 = sx0 * 4;
-                    var p1 = sx1 * 4;
+                    var x0a = Math.Clamp((int)(x * scaleX), 0, srcWidth - 1);
+                    var x0b = Math.Clamp(x0a + 1, 0, srcWidth - 1);
+                    var x1a = Math.Clamp((int)((x + 1) * scaleX), 0, srcWidth - 1);
+                    var x1b = Math.Clamp(x1a + 1, 0, srcWidth - 1);
 
-                    int b00 = row0[p0], g00 = row0[p0 + 1], r00 = row0[p0 + 2];
-                    int b01 = row0[p1], g01 = row0[p1 + 1], r01 = row0[p1 + 2];
-                    int b10 = row1[p0], g10 = row1[p0 + 1], r10 = row1[p0 + 2];
-                    int b11 = row1[p1], g11 = row1[p1 + 1], r11 = row1[p1 + 2];
+                    // 2x2 area-averaged sampling preserves thin text stems and 1px UI lines during downscale.
+                    int p00a = x0a * 4, p00b = x0b * 4;
+                    int p01a = x1a * 4, p01b = x1b * 4;
+
+                    int b00 = (row0a[p00a] + row0a[p00b] + row0b[p00a] + row0b[p00b] + 2) >> 2;
+                    int g00 = (row0a[p00a + 1] + row0a[p00b + 1] + row0b[p00a + 1] + row0b[p00b + 1] + 2) >> 2;
+                    int r00 = (row0a[p00a + 2] + row0a[p00b + 2] + row0b[p00a + 2] + row0b[p00b + 2] + 2) >> 2;
+
+                    int b01 = (row0a[p01a] + row0a[p01b] + row0b[p01a] + row0b[p01b] + 2) >> 2;
+                    int g01 = (row0a[p01a + 1] + row0a[p01b + 1] + row0b[p01a + 1] + row0b[p01b + 1] + 2) >> 2;
+                    int r01 = (row0a[p01a + 2] + row0a[p01b + 2] + row0b[p01a + 2] + row0b[p01b + 2] + 2) >> 2;
+
+                    int b10 = (row1a[p00a] + row1a[p00b] + row1b[p00a] + row1b[p00b] + 2) >> 2;
+                    int g10 = (row1a[p00a + 1] + row1a[p00b + 1] + row1b[p00a + 1] + row1b[p00b + 1] + 2) >> 2;
+                    int r10 = (row1a[p00a + 2] + row1a[p00b + 2] + row1b[p00a + 2] + row1b[p00b + 2] + 2) >> 2;
+
+                    int b11 = (row1a[p01a] + row1a[p01b] + row1b[p01a] + row1b[p01b] + 2) >> 2;
+                    int g11 = (row1a[p01a + 1] + row1a[p01b + 1] + row1b[p01a + 1] + row1b[p01b + 1] + 2) >> 2;
+                    int r11 = (row1a[p01a + 2] + row1a[p01b + 2] + row1b[p01a + 2] + row1b[p01b + 2] + 2) >> 2;
 
                     yOut0[x] = RgbToY(r00, g00, b00);
                     yOut0[x + 1] = RgbToY(r01, g01, b01);
@@ -169,9 +194,11 @@ public static class VideoFrameConverter
         return requiredSize;
     }
 
+    // Full-range YUV matrix matching Vpx.Net.VP8Codec DecodeVideo(VideoPixelFormatsEnum.Bgr):
+    // preserves true black (0,0,0), true white (255,255,255), neutral greys (U=V=128), and accurate desktop colours.
     private static byte RgbToY(int r, int g, int b)
     {
-        var y = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16;
+        var y = (77 * r + 150 * g + 29 * b + 128) >> 8;
         return (byte)Math.Clamp(y, 0, 255);
     }
 
@@ -183,7 +210,7 @@ public static class VideoFrameConverter
 
     private static byte RgbToV(int r, int g, int b)
     {
-        var v = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
+        var v = ((157 * r - 132 * g - 25 * b + 128) >> 8) + 128;
         return (byte)Math.Clamp(v, 0, 255);
     }
 }

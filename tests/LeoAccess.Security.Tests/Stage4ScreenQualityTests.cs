@@ -1,0 +1,139 @@
+using System.Diagnostics;
+using LeoAccess.Contracts.Signalling;
+using LeoAccess.Media;
+using LeoAccess.Media.WebRtc;
+using SIPSorceryMedia.Abstractions;
+using Xunit;
+
+namespace LeoAccess.Security.Tests;
+
+public sealed class Stage4ScreenQualityTests
+{
+    [Theory]
+    [InlineData(0, 0, 0, 2)]
+    [InlineData(255, 255, 255, 2)]
+    [InlineData(15, 23, 42, 4)]
+    [InlineData(23, 105, 255, 4)]
+    [InlineData(16, 185, 129, 5)]
+    [InlineData(220, 38, 38, 10)]
+    public void FullRangeVp8RoundTrip_PreservesTrueBlacksWhites_AndDesktopColorFidelity(
+        byte r, byte g, byte b, int maxChannelError)
+    {
+        const int w = 32;
+        const int h = 32;
+        var bgra = new byte[w * h * 4];
+        for (var i = 0; i < w * h; i++)
+        {
+            bgra[i * 4] = b;
+            bgra[i * 4 + 1] = g;
+            bgra[i * 4 + 2] = r;
+            bgra[i * 4 + 3] = 255;
+        }
+
+        using var encoder = new Vp8VideoEncoderAdapter();
+        using var decoder = new Vp8VideoDecoderAdapter();
+
+        var encoded = encoder.EncodeFrame(
+            new VideoFrame(w, h, 1000, bgra, w * 4, 0),
+            targetBitrateKbps: 15000,
+            maxWidth: w,
+            maxHeight: h,
+            quantizerIndex: 4);
+
+        var decoded = Assert.Single(decoder.DecodeFrame(encoded, VideoPixelFormatsEnum.Bgr));
+        var centerOffset = ((h / 2) * w + (w / 2)) * 3;
+        var outB = decoded.PixelData[centerOffset];
+        var outG = decoded.PixelData[centerOffset + 1];
+        var outR = decoded.PixelData[centerOffset + 2];
+
+        Assert.InRange(Math.Abs(outR - r), 0, maxChannelError);
+        Assert.InRange(Math.Abs(outG - g), 0, maxChannelError);
+        Assert.InRange(Math.Abs(outB - b), 0, maxChannelError);
+    }
+
+    [Fact]
+    public void AreaFilteredDownscale_PreservesThinWhiteLinesAndTextStems_AtFastEncodeSpeed()
+    {
+        // Build a 1920x1080 dark canvas with thin 1px white vertical & horizontal text/hairlines
+        const int srcW = 1920;
+        const int srcH = 1080;
+        var bgra = new byte[srcW * srcH * 4];
+        for (var y = 0; y < srcH; y++)
+        {
+            for (var x = 0; x < srcW; x++)
+            {
+                var idx = (y * srcW + x) * 4;
+                var isHairline = x % 7 == 0 || y % 9 == 0;
+                bgra[idx] = isHairline ? (byte)255 : (byte)20;
+                bgra[idx + 1] = isHairline ? (byte)255 : (byte)20;
+                bgra[idx + 2] = isHairline ? (byte)255 : (byte)20;
+                bgra[idx + 3] = 255;
+            }
+        }
+
+        const int dstW = 1440;
+        const int dstH = 810;
+        var dest = new byte[VideoFrameConverter.GetI420BufferSize(dstW, dstH)];
+        var frame = new VideoFrame(srcW, srcH, 1000, bgra, srcW * 4, 0);
+
+        var sw = Stopwatch.StartNew();
+        VideoFrameConverter.ConvertBgraToI420(frame, dstW, dstH, dest);
+        sw.Stop();
+
+        // Check Y plane variance (hairlines retained across downscaled output instead of dropped/all-dark)
+        byte minY = 255, maxY = 0;
+        for (var i = 0; i < dstW * dstH; i++)
+        {
+            var yVal = dest[i];
+            if (yVal < minY) minY = yVal;
+            if (yVal > maxY) maxY = yVal;
+        }
+        Assert.True(maxY - minY >= 35, $"Downscaled hairlines lost contrast (minY={minY}, maxY={maxY}).");
+        Assert.True(sw.ElapsedMilliseconds < 250, $"Area downscale took unexpectedly long: {sw.ElapsedMilliseconds} ms.");
+    }
+
+    [Fact]
+    public void AdaptiveQualityController_Uses1080pStartOn4KHosts_AndStepsUpOnlyUnderHealthyTelemetry()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var config4k = new MediaQualityConfigDto(
+            MaxWidth: 3840,
+            MaxHeight: 2160,
+            MinWidth: 1280,
+            MinHeight: 720,
+            MinFps: 10,
+            TargetFps: 30,
+            MinBitrateKbps: 1500,
+            MaxBitrateKbps: 15000);
+
+        // 1. 1080p host starts directly at native 1920x1080
+        var ctrl1080 = new AdaptiveQualityController(config4k, sourceWidth: 1920, sourceHeight: 1080, utcNow: () => now);
+        Assert.Equal(1920, ctrl1080.CurrentDecision.TargetWidth);
+        Assert.Equal(1080, ctrl1080.CurrentDecision.TargetHeight);
+
+        // 2. 4K host starts safely at 1920x1080 (NOT forced 4K on connect)
+        var ctrl4k = new AdaptiveQualityController(config4k, sourceWidth: 3840, sourceHeight: 2160, utcNow: () => now);
+        Assert.Equal(1920, ctrl4k.CurrentDecision.TargetWidth);
+        Assert.Equal(1080, ctrl4k.CurrentDecision.TargetHeight);
+        Assert.Equal(6000, ctrl4k.CurrentDecision.TargetBitrateKbps);
+
+        // Healthy telemetry over upgrade dwell advances bitrate & resolution toward 4K / 15 Mbps ceiling
+        for (var i = 0; i < 6; i++)
+        {
+            now = now.AddSeconds(9);
+            _ = ctrl4k.Evaluate(new AdaptiveTelemetrySnapshot(
+                EncodeDurationMs: 12.0,
+                DecodeDurationMs: 6.0,
+                RttMs: 15.0,
+                PacketLossPercent: 0.0,
+                RenderedFps: 30.0,
+                DroppedFramesDelta: 0,
+                QueueDepth: 0,
+                IsConnected: true));
+        }
+
+        Assert.True(ctrl4k.CurrentDecision.TargetWidth > 1920, $"Expected adaptive upgrade above 1920w, got {ctrl4k.CurrentDecision.TargetWidth}.");
+        Assert.True(ctrl4k.CurrentDecision.TargetBitrateKbps > 6000);
+        Assert.True(ctrl4k.CurrentDecision.QuantizerIndex <= 20);
+    }
+}

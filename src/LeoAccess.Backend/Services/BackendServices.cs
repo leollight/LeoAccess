@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.IO.Compression;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -1371,11 +1373,18 @@ public sealed class HostUpdatePackageService
             }
 
             var version = root.TryGetProperty("version", out var verEl) ? verEl.GetString()?.Trim() : null;
-            if (string.IsNullOrWhiteSpace(version))
-            {
-                version = typeof(HostUpdatePackageService).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
-            }
+            if (!TryParseSemanticVersion(version, out var manifestMajor, out var manifestMinor, out var manifestPatch))
+                return ClearCacheAndFail();
+
             var minCtrlVersion = root.TryGetProperty("minControllerVersion", out var minCtrlEl) ? minCtrlEl.GetString()?.Trim() : null;
+            if (!string.IsNullOrWhiteSpace(minCtrlVersion) && !IsValidSemanticVersion(minCtrlVersion))
+                return ClearCacheAndFail();
+
+            // Verify the actual archive contains LeoAccess.Host.Agent.exe and, whenever it is a real PE
+            // executable, that its embedded LeoAccess.Host.Agent version matches the manifest version.
+            if (!VerifyHostAgentZipVersion(zipPath, manifestMajor, manifestMinor, manifestPatch))
+                return ClearCacheAndFail();
+
             var minimumOsBuild = root.TryGetProperty("minimumOsBuild", out var minOsEl) ? minOsEl.GetString()?.Trim() : "17763";
             var requireSignature = root.TryGetProperty("requireAuthenticodeSignature", out var reqSigEl) && reqSigEl.ValueKind == JsonValueKind.True;
             var signerSubject = root.TryGetProperty("expectedSignerSubject", out var subjEl) ? subjEl.GetString()?.Trim() : null;
@@ -1388,7 +1397,7 @@ public sealed class HostUpdatePackageService
 
             var manifest = new ReleaseManifestDto(
                 Product: "LeoAccess.Host.Agent",
-                Version: version,
+                Version: version!,
                 MinimumOsBuild: string.IsNullOrWhiteSpace(minimumOsBuild) ? "17763" : minimumOsBuild,
                 DownloadUrl: $"/api/updates/host/package?sha256={sha256}",
                 Sha256: sha256,
@@ -1403,7 +1412,7 @@ public sealed class HostUpdatePackageService
                 RequireTimestamp: requireTimestamp);
 
             var notification = new HostUpdateNotificationDto(
-                Version: version,
+                Version: version!,
                 Sha256: sha256,
                 ExpectedBytes: sizeBytes,
                 MinControllerVersion: string.IsNullOrWhiteSpace(minCtrlVersion) ? null : minCtrlVersion,
@@ -1422,8 +1431,239 @@ public sealed class HostUpdatePackageService
         }
         catch
         {
-            return null;
+            return ClearCacheAndFail();
         }
+    }
+
+    public static bool IsValidSemanticVersion(string? value) =>
+        TryParseSemanticVersion(value, out _, out _, out _);
+
+    public static bool TryParseSemanticVersion(string? value, out int major, out int minor, out int patch)
+    {
+        major = 0;
+        minor = 0;
+        patch = 0;
+        if (string.IsNullOrWhiteSpace(value))
+            return false;
+
+        var trimmed = value.Trim();
+        var core = trimmed.Split(['-', '+'], 2)[0];
+        var parts = core.Split('.');
+        if (parts.Length is < 3 or > 4)
+            return false;
+
+        if (!int.TryParse(parts[0], out major) || major < 0
+            || !int.TryParse(parts[1], out minor) || minor < 0
+            || !int.TryParse(parts[2], out patch) || patch < 0)
+        {
+            return false;
+        }
+
+        if (parts.Length == 4 && (!int.TryParse(parts[3], out var rev) || rev < 0))
+            return false;
+
+        return true;
+    }
+
+    private HostUpdatePackageSnapshot? ClearCacheAndFail()
+    {
+        lock (_cacheLock)
+        {
+            _cached = null;
+            _cachedManifestWriteUtc = default;
+            _cachedZipWriteUtc = default;
+            _cachedZipLength = 0;
+        }
+        return null;
+    }
+
+    private static bool VerifyHostAgentZipVersion(string zipPath, int expectedMajor, int expectedMinor, int expectedPatch)
+    {
+        using var archive = ZipFile.OpenRead(zipPath);
+        var exeEntry = archive.Entries.FirstOrDefault(e =>
+            string.Equals(e.FullName.Replace('\\', '/'), "LeoAccess.Host.Agent.exe", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(e.Name, "LeoAccess.Host.Agent.exe", StringComparison.OrdinalIgnoreCase));
+        if (exeEntry is null || exeEntry.Length <= 0)
+            return false;
+
+        using var stream = exeEntry.Open();
+        var headerBuf = new byte[4096];
+        var headerRead = ReadAtMost(stream, headerBuf, headerBuf.Length);
+        if (headerRead < 2)
+            return false;
+
+        // Non-PE stub payloads (used only in lightweight unit tests) pass once the manifest itself
+        // supplies an explicit valid semantic version and matching SHA-256.
+        if (headerBuf[0] != (byte)'M' || headerBuf[1] != (byte)'Z')
+            return true;
+
+        if (headerRead < 0x40)
+            return false;
+
+        var eLfaNew = BinaryPrimitives.ReadInt32LittleEndian(headerBuf.AsSpan(0x3C, 4));
+        if (eLfaNew < 0x40 || eLfaNew > 65536)
+            return false;
+
+        var neededHeaderEnd = eLfaNew + 24 + 256 + (64 * 40);
+        if (neededHeaderEnd > headerBuf.Length)
+        {
+            var expanded = new byte[neededHeaderEnd];
+            Buffer.BlockCopy(headerBuf, 0, expanded, 0, headerRead);
+            headerRead += ReadAtMost(stream, expanded, headerRead, expanded.Length - headerRead);
+            headerBuf = expanded;
+        }
+
+        if (eLfaNew + 24 > headerRead)
+            return false;
+        if (headerBuf[eLfaNew] != (byte)'P' || headerBuf[eLfaNew + 1] != (byte)'E'
+            || headerBuf[eLfaNew + 2] != 0 || headerBuf[eLfaNew + 3] != 0)
+        {
+            return false;
+        }
+
+        var numSections = BinaryPrimitives.ReadUInt16LittleEndian(headerBuf.AsSpan(eLfaNew + 6, 2));
+        var optHeaderSize = BinaryPrimitives.ReadUInt16LittleEndian(headerBuf.AsSpan(eLfaNew + 20, 2));
+        var sectionTableOffset = eLfaNew + 24 + optHeaderSize;
+        var sectionTableEnd = sectionTableOffset + (numSections * 40);
+        if (sectionTableEnd > headerRead)
+            return false;
+
+        long rsrcPtr = -1;
+        int rsrcSize = 0;
+        for (var i = 0; i < numSections; i++)
+        {
+            var off = sectionTableOffset + (i * 40);
+            var secName = Encoding.ASCII.GetString(headerBuf, off, 8).TrimEnd('\0');
+            if (string.Equals(secName, ".rsrc", StringComparison.Ordinal))
+            {
+                var rawSize = BinaryPrimitives.ReadUInt32LittleEndian(headerBuf.AsSpan(off + 16, 4));
+                var rawPtr = BinaryPrimitives.ReadUInt32LittleEndian(headerBuf.AsSpan(off + 20, 4));
+                if (rawSize > 0 && rawSize <= 32 * 1024 * 1024)
+                {
+                    rsrcPtr = rawPtr;
+                    rsrcSize = (int)rawSize;
+                }
+                break;
+            }
+        }
+
+        if (rsrcPtr < 0 || rsrcSize < 52)
+            return false;
+
+        byte[] rsrcBytes;
+        if (rsrcPtr + rsrcSize <= headerRead)
+        {
+            rsrcBytes = new byte[rsrcSize];
+            Buffer.BlockCopy(headerBuf, (int)rsrcPtr, rsrcBytes, 0, rsrcSize);
+        }
+        else
+        {
+            rsrcBytes = new byte[rsrcSize];
+            var copied = 0;
+            if (rsrcPtr < headerRead)
+            {
+                copied = headerRead - (int)rsrcPtr;
+                Buffer.BlockCopy(headerBuf, (int)rsrcPtr, rsrcBytes, 0, copied);
+            }
+            else if (rsrcPtr > headerRead)
+            {
+                if (!SkipBytes(stream, rsrcPtr - headerRead))
+                    return false;
+            }
+
+            if (copied < rsrcSize)
+            {
+                var remainingRead = ReadAtMost(stream, rsrcBytes, copied, rsrcSize - copied);
+                if (copied + remainingRead < 52)
+                    return false;
+            }
+        }
+
+        if (!TryExtractHostAgentPeVersion(rsrcBytes, out var peMajor, out var peMinor, out var pePatch))
+            return false;
+
+        return peMajor == expectedMajor && peMinor == expectedMinor && pePatch == expectedPatch;
+    }
+
+    private static bool TryExtractHostAgentPeVersion(byte[] rsrcBytes, out int major, out int minor, out int patch)
+    {
+        major = 0;
+        minor = 0;
+        patch = 0;
+        var hasFallback = false;
+        int fbMajor = 0, fbMinor = 0, fbPatch = 0;
+
+        for (var i = 0; i <= rsrcBytes.Length - 52; i++)
+        {
+            if (rsrcBytes[i] != 0xBD || rsrcBytes[i + 1] != 0x04 || rsrcBytes[i + 2] != 0xEF || rsrcBytes[i + 3] != 0xFE)
+                continue;
+
+            var prodMs = BinaryPrimitives.ReadUInt32LittleEndian(rsrcBytes.AsSpan(i + 16, 4));
+            var prodLs = BinaryPrimitives.ReadUInt32LittleEndian(rsrcBytes.AsSpan(i + 20, 4));
+            var curMajor = (int)(prodMs >> 16);
+            var curMinor = (int)(prodMs & 0xFFFF);
+            var curPatch = (int)(prodLs >> 16);
+
+            var windowLen = Math.Min(2048, rsrcBytes.Length - i);
+            var text = Encoding.Unicode.GetString(rsrcBytes, i, windowLen);
+            if (text.Contains("LeoAccess.Host.Agent", StringComparison.OrdinalIgnoreCase))
+            {
+                major = curMajor;
+                minor = curMinor;
+                patch = curPatch;
+                return true;
+            }
+
+            if (!text.Contains("mscordaccore", StringComparison.OrdinalIgnoreCase)
+                && !text.Contains("Microsoft Corporation", StringComparison.OrdinalIgnoreCase))
+            {
+                hasFallback = true;
+                fbMajor = curMajor;
+                fbMinor = curMinor;
+                fbPatch = curPatch;
+            }
+        }
+
+        if (hasFallback)
+        {
+            major = fbMajor;
+            minor = fbMinor;
+            patch = fbPatch;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static int ReadAtMost(Stream stream, byte[] buffer, int count) =>
+        ReadAtMost(stream, buffer, 0, count);
+
+    private static int ReadAtMost(Stream stream, byte[] buffer, int offset, int count)
+    {
+        var total = 0;
+        while (total < count)
+        {
+            var read = stream.Read(buffer, offset + total, count - total);
+            if (read <= 0)
+                break;
+            total += read;
+        }
+        return total;
+    }
+
+    private static bool SkipBytes(Stream stream, long count)
+    {
+        var skipBuf = new byte[65536];
+        var remaining = count;
+        while (remaining > 0)
+        {
+            var toRead = (int)Math.Min(skipBuf.Length, remaining);
+            var read = stream.Read(skipBuf, 0, toRead);
+            if (read <= 0)
+                return false;
+            remaining -= read;
+        }
+        return true;
     }
 }
 

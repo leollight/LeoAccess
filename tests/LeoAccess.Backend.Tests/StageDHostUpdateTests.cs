@@ -222,4 +222,141 @@ public sealed class StageDHostUpdateTests
         Assert.False(majorMismatch.IsCompatible);
         Assert.True(majorMismatch.UpdateRecommended);
     }
+
+    [Fact]
+    public async Task HostUpdateEndpoints_RejectMissingInvalidOrMismatchedVersions_NeverFallingBackToBackendVersion()
+    {
+        var tempStageDir = Path.Combine(Path.GetTempPath(), $"leoaccess-host-strictver-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempStageDir);
+
+        static byte[] BuildMinimalPeWithVersion(int major, int minor, int patch)
+        {
+            // Minimal valid PE with a single .rsrc section carrying VS_FIXEDFILEINFO + LeoAccess.Host.Agent marker.
+            const int eLfaNew = 0x80;
+            const int optSize = 0x70;
+            const int secOffset = eLfaNew + 24 + optSize;
+            const int rsrcRawPtr = 0x200;
+            var rsrcData = new byte[512];
+            rsrcData[0] = 0xBD; rsrcData[1] = 0x04; rsrcData[2] = 0xEF; rsrcData[3] = 0xFE;
+            uint verMs = ((uint)major << 16) | (uint)minor;
+            uint verLs = ((uint)patch << 16);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(rsrcData.AsSpan(8, 4), verMs);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(rsrcData.AsSpan(12, 4), verLs);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(rsrcData.AsSpan(16, 4), verMs);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(rsrcData.AsSpan(20, 4), verLs);
+            var marker = System.Text.Encoding.Unicode.GetBytes("OriginalFilename\0LeoAccess.Host.Agent.dll\0ProductName\0Leo Access\0");
+            Buffer.BlockCopy(marker, 0, rsrcData, 64, marker.Length);
+
+            var pe = new byte[rsrcRawPtr + rsrcData.Length];
+            pe[0] = (byte)'M'; pe[1] = (byte)'Z';
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(pe.AsSpan(0x3C, 4), eLfaNew);
+            pe[eLfaNew] = (byte)'P'; pe[eLfaNew + 1] = (byte)'E';
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(pe.AsSpan(eLfaNew + 6, 2), 1);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(pe.AsSpan(eLfaNew + 20, 2), optSize);
+            var secName = System.Text.Encoding.ASCII.GetBytes(".rsrc\0\0\0");
+            Buffer.BlockCopy(secName, 0, pe, secOffset, 8);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(pe.AsSpan(secOffset + 16, 4), (uint)rsrcData.Length);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(pe.AsSpan(secOffset + 20, 4), rsrcRawPtr);
+            Buffer.BlockCopy(rsrcData, 0, pe, rsrcRawPtr, rsrcData.Length);
+            return pe;
+        }
+
+        static (string Sha, long Bytes) WritePeZipAndManifest(string dir, int peMaj, int peMin, int pePatch, string? manifestVersion, string? minCtrl = "1.1.9")
+        {
+            var zipPath = Path.Combine(dir, "LeoAccess.Host.Agent.zip");
+            if (File.Exists(zipPath)) File.Delete(zipPath);
+            using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+            {
+                var entry = archive.CreateEntry("LeoAccess.Host.Agent.exe", CompressionLevel.NoCompression);
+                using var s = entry.Open();
+                var peBytes = BuildMinimalPeWithVersion(peMaj, peMin, pePatch);
+                s.Write(peBytes, 0, peBytes.Length);
+            }
+            var rawZip = File.ReadAllBytes(zipPath);
+            var sha = Convert.ToHexString(SHA256.HashData(rawZip)).ToLowerInvariant();
+            var manifestPath = Path.Combine(dir, "host-agent-manifest.json");
+            var obj = new Dictionary<string, object?>
+            {
+                ["fileName"] = "LeoAccess.Host.Agent.zip",
+                ["runtime"] = "win-x64",
+                ["sizeBytes"] = rawZip.LongLength,
+                ["sha256"] = sha,
+                ["minimumOsBuild"] = "17763",
+                ["generatedAtUtc"] = DateTimeOffset.UtcNow.ToString("O")
+            };
+            if (manifestVersion is not null)
+                obj["version"] = manifestVersion;
+            if (minCtrl is not null)
+                obj["minControllerVersion"] = minCtrl;
+            File.WriteAllText(manifestPath, JsonSerializer.Serialize(obj));
+            // Bump last write time so cache checks never alias within the same filesystem tick.
+            var tick = DateTime.UtcNow.AddSeconds(Random.Shared.Next(10, 500));
+            File.SetLastWriteTimeUtc(manifestPath, tick);
+            File.SetLastWriteTimeUtc(zipPath, tick);
+            return (sha, rawZip.LongLength);
+        }
+
+        try
+        {
+            await using var baseFactory = new BackendTestFactory(turnConfigured: false);
+            using var factory = baseFactory.WithWebHostBuilder(b => b.UseSetting("HostInstaller:Directory", tempStageDir));
+            using var adminClient = factory.CreateClient();
+
+            var setupRes = await adminClient.PostAsJsonAsync(
+                "/api/auth/setup",
+                new AdminSetupRequestDto("strict-host-ver@leoaccess.local", "Strict Admin", "StrongPass#2026!"),
+                WebJson);
+            setupRes.EnsureSuccessStatusCode();
+            var adminAuth = (await setupRes.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
+            adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminAuth.AccessToken);
+
+            // 1. Missing version in manifest (the exact production 1.1.6 bug) -> MUST return 503, NEVER Backend version!
+            WritePeZipAndManifest(tempStageDir, 1, 1, 6, manifestVersion: null);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await adminClient.GetAsync("/api/updates/host/latest")).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await adminClient.GetAsync("/api/updates/host/package")).StatusCode);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await adminClient.GetAsync("/api/downloads/host-agent/manifest")).StatusCode);
+
+            // 2. Invalid/malformed version string -> MUST return 503!
+            WritePeZipAndManifest(tempStageDir, 1, 1, 9, manifestVersion: "not-a-semver");
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await adminClient.GetAsync("/api/updates/host/latest")).StatusCode);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await adminClient.GetAsync("/api/downloads/host-agent/manifest")).StatusCode);
+
+            // 3. Invalid minControllerVersion -> MUST return 503!
+            WritePeZipAndManifest(tempStageDir, 1, 1, 9, manifestVersion: "1.1.9", minCtrl: "bad-ctrl");
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await adminClient.GetAsync("/api/updates/host/latest")).StatusCode);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await adminClient.GetAsync("/api/downloads/host-agent/manifest")).StatusCode);
+
+            // 4. Manifest claims 1.1.9 while PE executable inside zip is 1.1.6 -> MUST refuse to serve (503 / 404)!
+            WritePeZipAndManifest(tempStageDir, 1, 1, 6, manifestVersion: "1.1.9", minCtrl: "1.1.9");
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await adminClient.GetAsync("/api/updates/host/latest")).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await adminClient.GetAsync("/api/updates/host/package")).StatusCode);
+
+            // 5. Valid 1.1.9 PE executable + matching 1.1.9 manifest + 1.1.9 minControllerVersion -> 200 OK & serves exact bytes!
+            var (validSha, validBytes) = WritePeZipAndManifest(tempStageDir, 1, 1, 9, manifestVersion: "1.1.9", minCtrl: "1.1.9");
+            var latestRes = await adminClient.GetAsync("/api/updates/host/latest");
+            Assert.Equal(HttpStatusCode.OK, latestRes.StatusCode);
+            var latestDto = (await latestRes.Content.ReadFromJsonAsync<ReleaseManifestDto>(WebJson))!;
+            Assert.Equal("1.1.9", latestDto.Version);
+            Assert.Equal(validSha, latestDto.Sha256);
+            Assert.Equal(validBytes, latestDto.ExpectedBytes);
+            Assert.Contains("1.1.9+", latestDto.ReleaseNotes);
+
+            var pkgRes = await adminClient.GetAsync("/api/updates/host/package");
+            Assert.Equal(HttpStatusCode.OK, pkgRes.StatusCode);
+            var downloadedBytes = await pkgRes.Content.ReadAsByteArrayAsync();
+            Assert.Equal(validBytes, downloadedBytes.LongLength);
+            Assert.Equal(validSha, Convert.ToHexString(SHA256.HashData(downloadedBytes)).ToLowerInvariant());
+
+            var dlManifestRes = await adminClient.GetAsync("/api/downloads/host-agent/manifest");
+            Assert.Equal(HttpStatusCode.OK, dlManifestRes.StatusCode);
+            var dlManifest = (await dlManifestRes.Content.ReadFromJsonAsync<HostAgentManifestDto>(WebJson))!;
+            Assert.Equal("1.1.9", dlManifest.Version);
+            Assert.Equal("1.1.9", dlManifest.MinControllerVersion);
+            Assert.Equal(validSha, dlManifest.Sha256);
+        }
+        finally
+        {
+            try { Directory.Delete(tempStageDir, recursive: true); } catch { }
+        }
+    }
 }

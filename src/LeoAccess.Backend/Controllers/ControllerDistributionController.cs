@@ -166,12 +166,18 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
             if (string.IsNullOrWhiteSpace(sha256) || sha256.Length != 64 || sizeBytes <= 0)
                 return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "The Host agent manifest is invalid." });
 
+            if (!HostUpdatePackageService.IsValidSemanticVersion(version))
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "The Host agent manifest is missing a valid version." });
+
+            if (!string.IsNullOrWhiteSpace(minControllerVersion) && !HostUpdatePackageService.IsValidSemanticVersion(minControllerVersion))
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "The Host agent manifest has an invalid minimum controller version." });
+
             return Ok(new HostAgentManifestDto(
                 string.IsNullOrWhiteSpace(fileName) ? "LeoAccess.Host.Agent.zip" : fileName,
                 sizeBytes,
                 sha256.ToLowerInvariant(),
                 generatedAt,
-                Version: string.IsNullOrWhiteSpace(version) ? null : version.Trim(),
+                Version: version!.Trim(),
                 MinControllerVersion: string.IsNullOrWhiteSpace(minControllerVersion) ? null : minControllerVersion.Trim(),
                 MinimumOsBuild: string.IsNullOrWhiteSpace(minimumOsBuild) ? null : minimumOsBuild.Trim(),
                 RequireAuthenticodeSignature: requireSignature,

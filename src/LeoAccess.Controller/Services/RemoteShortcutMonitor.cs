@@ -86,6 +86,12 @@ public sealed class RemoteShortcutMonitor : IDisposable
 
     public bool IsExclusiveModeActive => _exclusiveModeActive;
 
+    public bool IsEmergencyHotKeyRegistered =>
+        _registeredAltXHotKey || _registeredFallbackHotKey || _registeredCustomHotKey;
+
+    internal bool HasTrackedModifiers =>
+        _physAltLeft || _physAltRight || _physCtrlLeft || _physCtrlRight || _physShiftLeft || _physShiftRight;
+
     public string CurrentShortcut => _modeShortcutText;
 
     public void UpdateShortcut(string modeShortcut)
@@ -149,6 +155,13 @@ public sealed class RemoteShortcutMonitor : IDisposable
     /// </summary>
     internal bool ProcessPhysicalKeyForTest(int vkCode, bool isKeyDown, uint flags = 0, bool? isForegroundOverride = null) =>
         HandlePhysicalKeyEvent(vkCode, isKeyDown, flags, isForegroundOverride);
+
+    internal bool PostEmergencyHotKeyForTest()
+    {
+        var threadId = Volatile.Read(ref _threadId);
+        return threadId != 0
+            && PostThreadMessage(unchecked((uint)threadId), WM_HOTKEY, new IntPtr(HotKeyIdAltX), IntPtr.Zero);
+    }
 
     private void Start()
     {

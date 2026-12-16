@@ -72,14 +72,15 @@ public sealed class HostInputController : IAsyncDisposable
     public bool SetExclusive(bool exclusive)
     {
         var monitor = _monitor;
-        if (monitor is null)
-            return !exclusive;
-
         if (!exclusive)
         {
-            monitor.SetExclusive(false);
+            _remoteInput.ReleaseAllHeldInputs("ExclusiveReleased");
+            monitor?.SetExclusive(false);
             return true;
         }
+
+        if (monitor is null)
+            return false;
 
         return monitor.SetExclusive(true, _leaseOverride);
     }
@@ -190,11 +191,13 @@ public sealed class HostInputController : IAsyncDisposable
 
     private void OnEmergencyReleaseWithReason(string reason)
     {
+        try { _remoteInput.ReleaseAllHeldInputs("EmergencyRelease"); } catch { }
         EmergencyReleaseWithReason?.Invoke(reason);
     }
 
     private void OnLeaseExpired(string reason)
     {
+        try { _remoteInput.ReleaseAllHeldInputs("ExclusiveLeaseExpired"); } catch { }
         LeaseExpired?.Invoke(reason);
     }
 

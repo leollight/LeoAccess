@@ -162,6 +162,21 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
         EmitDiagnostics();
     }
 
+    public void ReleaseAllHeldInputs(string reason = "EmergencyRelease")
+    {
+        lock (_sync)
+        {
+            while (_inputQueue.Reader.TryRead(out _))
+            {
+            }
+
+            ReleaseHeldInputsUnlocked(reason);
+            _lastStatus = string.IsNullOrWhiteSpace(reason) ? "ReleasedAllHeldInputs" : reason;
+        }
+
+        EmitDiagnostics();
+    }
+
     public void RevokeSession(string reason = "SessionEnded")
     {
         lock (_sync)

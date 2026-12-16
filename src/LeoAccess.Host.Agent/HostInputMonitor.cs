@@ -368,6 +368,37 @@ public sealed class HostInputMonitor : IDisposable
     internal bool ProcessPhysicalKeyForTest(int vkCode, bool isKeyDown, uint flags = 0) =>
         HandlePhysicalKeyEvent(vkCode, isKeyDown, flags, fromHookCallback: false, out _);
 
+    internal void ProcessPhysicalMouseButtonForTest(uint message, uint mouseData = 0) =>
+        UpdatePhysicalButtonState(message, mouseData);
+
+    internal int TrackedPhysicalKeyCount
+    {
+        get
+        {
+            lock (_stateLock)
+                return _physicalKeysDown.Count;
+        }
+    }
+
+    internal int TrackedPhysicalButtonCount
+    {
+        get
+        {
+            lock (_stateLock)
+                return _physicalButtonsDown.Count;
+        }
+    }
+
+    internal bool HasTrackedModifiers =>
+        _physAltLeft || _physAltRight || _physCtrlLeft || _physCtrlRight || _physShiftLeft || _physShiftRight;
+
+    internal bool PostEmergencyHotKeyForTest()
+    {
+        var threadId = Volatile.Read(ref _hookThreadId);
+        return threadId != 0
+            && PostThreadMessage(unchecked((uint)threadId), WM_HOTKEY, new IntPtr(HotKeyIdAltX), IntPtr.Zero);
+    }
+
     private void ForceReleaseLocal(bool fromHookCallback)
     {
         // Lock-free atomic release first so any in-flight hook callback immediately stops suppressing.

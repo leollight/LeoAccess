@@ -453,6 +453,99 @@ public sealed class ExclusiveControlAndInvitationRecoveryTests
         Assert.False(monitor.AreSuppressionHooksActive);
     }
 
+    [Fact]
+    public async Task EmergencyRelease_ClearsAllHooksHotKeysHeldPhysicalAndRemoteKeysAndMouseButtons_AndHandlesWmHotKey()
+    {
+        var channel = $@"Local\LeoAccess.Test.WmHotKey.{Guid.NewGuid():N}";
+        using var hostMonitor = new HostInputMonitor(
+            PrimaryMonitor,
+            loopbackControllerPid: null,
+            emergencyShortcut: "Alt+X",
+            exclusiveLeaseDuration: TimeSpan.FromSeconds(15),
+            emergencySignalChannelName: channel);
+
+        Assert.False(hostMonitor.IsExclusive);
+        Assert.False(hostMonitor.AreSuppressionHooksActive);
+        Assert.False(hostMonitor.IsEmergencyHotKeyRegistered);
+
+        // 1. Enter Exclusive Control and verify both hooks AND Win32 RegisterHotKey are active.
+        Assert.True(hostMonitor.SetExclusive(true, TimeSpan.FromSeconds(15)));
+        Assert.True(hostMonitor.IsExclusive);
+        Assert.True(hostMonitor.AreSuppressionHooksActive);
+        Assert.True(hostMonitor.IsEmergencyHotKeyRegistered, "Win32 RegisterHotKey backup must register on the Host hook thread.");
+
+        // 2. Simulate multiple held physical keys (Ctrl, Shift, A) and held physical mouse buttons (Left, Right).
+        const uint WmLButtonDown = 0x0201;
+        const uint WmRButtonDown = 0x0204;
+        Assert.True(hostMonitor.ProcessPhysicalKeyForTest(ControlShortcutParser.VkLControl, isKeyDown: true));
+        Assert.True(hostMonitor.ProcessPhysicalKeyForTest(ControlShortcutParser.VkLShift, isKeyDown: true));
+        Assert.True(hostMonitor.ProcessPhysicalKeyForTest(0x41 /* A */, isKeyDown: true));
+        hostMonitor.ProcessPhysicalMouseButtonForTest(WmLButtonDown);
+        hostMonitor.ProcessPhysicalMouseButtonForTest(WmRButtonDown);
+        Assert.Equal(3, hostMonitor.TrackedPhysicalKeyCount);
+        Assert.Equal(2, hostMonitor.TrackedPhysicalButtonCount);
+        Assert.True(hostMonitor.HasTrackedModifiers);
+
+        // 3. Deliver a real Win32 WM_HOTKEY message (HotKeyIdAltX) to the live STA hook thread!
+        var hotKeyReleased = new ManualResetEventSlim(false);
+        string? hotKeyReason = null;
+        hostMonitor.EmergencyReleaseWithReason += reason =>
+        {
+            hotKeyReason = reason;
+            hotKeyReleased.Set();
+        };
+        Assert.True(hostMonitor.PostEmergencyHotKeyForTest());
+        Assert.True(hotKeyReleased.Wait(TimeSpan.FromSeconds(2)), "Host hook thread must process WM_HOTKEY and release Exclusive Control.");
+        Assert.Contains("Alt+X", hotKeyReason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        // Confirm ZERO hooks, ZERO hotkeys, ZERO held keys, ZERO held buttons, ZERO stuck modifiers remain!
+        Assert.False(hostMonitor.IsExclusive);
+        Assert.False(hostMonitor.AreSuppressionHooksActive);
+        Assert.False(hostMonitor.IsEmergencyHotKeyRegistered);
+        Assert.Equal(0, hostMonitor.TrackedPhysicalKeyCount);
+        Assert.Equal(0, hostMonitor.TrackedPhysicalButtonCount);
+        Assert.False(hostMonitor.HasTrackedModifiers);
+
+        // 4. Verify Controller's RemoteShortcutMonitor WM_HOTKEY also fires off the UI thread and releases Host via local signal!
+        using var shortcutMonitor = new RemoteShortcutMonitor("Alt+X", emergencySignalChannelName: channel);
+        var hostSignalReleased = new ManualResetEventSlim(false);
+        hostMonitor.EmergencyReleaseRequested += () => hostSignalReleased.Set();
+
+        Assert.True(hostMonitor.SetExclusive(true, TimeSpan.FromSeconds(15)));
+        shortcutMonitor.SetEnabled(true);
+        shortcutMonitor.SetExclusiveMode(true);
+        await Task.Delay(150);
+
+        Assert.True(shortcutMonitor.PostEmergencyHotKeyForTest());
+        Assert.True(hostSignalReleased.Wait(TimeSpan.FromSeconds(2)), "Controller WM_HOTKEY must trigger local EmergencyReleaseSignal and release Host.");
+        Assert.False(hostMonitor.IsExclusive);
+        Assert.False(hostMonitor.AreSuppressionHooksActive);
+        Assert.False(hostMonitor.IsEmergencyHotKeyRegistered);
+        Assert.False(shortcutMonitor.IsExclusiveModeActive);
+        Assert.False(shortcutMonitor.HasTrackedModifiers);
+
+        // 5. Verify RemoteInputSessionGuard.ReleaseAllHeldInputs immediately releases all held remote synthetic keys & mouse buttons!
+        var recordedCalls = new List<string>();
+        await using var guard = new RemoteInputSessionGuard(new RecordingInputExecutor(recordedCalls));
+        var sessionId = Guid.NewGuid();
+        guard.BeginSession(sessionId, DevicePermissionBundles.FullStealth);
+        Assert.True(guard.Execute(new RemoteInputEventDto(sessionId, 1, RemoteInputEventKind.KeyDown, VirtualKeyCode: 0x10 /* Shift */)).Accepted);
+        Assert.True(guard.Execute(new RemoteInputEventDto(sessionId, 2, RemoteInputEventKind.KeyDown, VirtualKeyCode: 0x42 /* B */)).Accepted);
+        Assert.True(guard.Execute(new RemoteInputEventDto(sessionId, 3, RemoteInputEventKind.MouseButtonDown, MouseButton: RemoteMouseButton.Left)).Accepted);
+        var heldBefore = guard.GetDiagnosticsSnapshot();
+        Assert.Equal(2, heldBefore.HeldKeysCount);
+        Assert.Equal(1, heldBefore.HeldMouseButtonsCount);
+
+        guard.ReleaseAllHeldInputs("EmergencyRelease");
+
+        var heldAfter = guard.GetDiagnosticsSnapshot();
+        Assert.Equal(0, heldAfter.HeldKeysCount);
+        Assert.Equal(0, heldAfter.HeldMouseButtonsCount);
+        Assert.Contains("KeyUp:16", recordedCalls);
+        Assert.Contains("KeyUp:66", recordedCalls);
+        Assert.Contains("MouseButtonUp:Left", recordedCalls);
+    }
+
     // =========================================================================
     // ISSUE 2 END-TO-END: SHARED <-> EXCLUSIVE SWITCHING, REMOTE INPUT & CRASH
     // =========================================================================

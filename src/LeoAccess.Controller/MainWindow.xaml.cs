@@ -646,28 +646,18 @@ public partial class MainWindow : Window
         ShowTemporaryGlobalError(null);
         NotificationPopup.IsOpen = false;
         NotificationDetailPopup.IsOpen = false;
-        _adminVm.CurrentSection = section;
+        if (currentSection != section)
+            ResetPageTransientState(currentSection);
 
-        if (section != AdminNavSection.Overview)
-            ClearActivationKeyDisplay();
-        if (section != AdminNavSection.Settings)
-        {
-            ClearInlineFeedback(ServerSettingsStatusText);
-            _lastSuccessfulServerTestUrl = null;
-        }
+        _adminVm.CurrentSection = section;
 
         OverviewView.Visibility = section == AdminNavSection.Overview ? Visibility.Visible : Visibility.Collapsed;
         if (section == AdminNavSection.Overview)
             OverviewView.ScrollToTop();
         if (section == AdminNavSection.Gallery)
         {
-            _galleryHostFilter = null;
-            _keylogHostFilter = null;
-            if (GallerySearchBox is not null)
-                GallerySearchBox.Text = string.Empty;
-            if (KeylogsSearchBox is not null)
-                KeylogsSearchBox.Text = string.Empty;
             RefreshGallery();
+            ResetGalleryAndKeylogSelections();
         }
         LeoAccessView.Visibility = section == AdminNavSection.LeoAccess ? Visibility.Visible : Visibility.Collapsed;
         FilesView.Visibility = section == AdminNavSection.Gallery ? Visibility.Visible : Visibility.Collapsed;
@@ -710,6 +700,98 @@ public partial class MainWindow : Window
             NavigateBack();
         else
             NavigateToSection(fallback, fromHistory: true);
+    }
+
+    internal void ResetPageTransientState(AdminNavSection section)
+    {
+        switch (section)
+        {
+            case AdminNavSection.Overview:
+                OverviewOnlineDevicesList?.UnselectAll();
+                OverviewPendingList?.UnselectAll();
+                OverviewInvitationsList?.UnselectAll();
+                ControllerCreditHistoryList?.UnselectAll();
+                ClearActivationKeyDisplay();
+                if (OverviewActivationKeyStatusText is not null)
+                    OverviewActivationKeyStatusText.Text = string.Empty;
+                break;
+
+            case AdminNavSection.Gallery:
+                _galleryHostFilter = null;
+                _keylogHostFilter = null;
+                ResetGalleryAndKeylogSelections();
+                break;
+
+            case AdminNavSection.Devices:
+                _selectedDeviceId = null;
+                DevicesList?.UnselectAll();
+                PendingDevicesQueueList?.UnselectAll();
+                RefreshSelectedDeviceDetails();
+                break;
+
+            case AdminNavSection.Invitations:
+                if (GenerateInvitationButton?.IsEnabled != false && InviteBuildProgressPanel?.Visibility != Visibility.Visible)
+                {
+                    ClearInvitationPreview();
+                    InvitationsList?.UnselectAll();
+                    InvitationLinksGrid?.UnselectAll();
+                    ClearInlineFeedback(InvitationLinkStatusText);
+                    if (InviteBuildSuccessText is not null)
+                        InviteBuildSuccessText.Visibility = Visibility.Collapsed;
+                    if (InviteBuildErrorText is not null)
+                        InviteBuildErrorText.Visibility = Visibility.Collapsed;
+                }
+                break;
+
+            case AdminNavSection.Users:
+                _selectedUserId = null;
+                UsersList?.UnselectAll();
+                SelectedUserHostsList?.UnselectAll();
+                if (AccountDetailsPanel is not null)
+                    AccountDetailsPanel.Visibility = Visibility.Collapsed;
+                if (AccountsEmptyText is not null)
+                    AccountsEmptyText.Visibility = Visibility.Visible;
+                if (UserActionStatusText is not null)
+                    UserActionStatusText.Text = string.Empty;
+                LoadAccountPermissionEditor(null);
+                break;
+
+            case AdminNavSection.EmailNotifications:
+            case AdminNavSection.EmailConfiguration:
+                EmailTemplatesList?.UnselectAll();
+                EmailTemplateVariablesList?.UnselectAll();
+                EmailDeliveriesList?.UnselectAll();
+                if (EmailTemplateTestStatusText is not null)
+                    EmailTemplateTestStatusText.Text = string.Empty;
+                break;
+
+            case AdminNavSection.Settings:
+                ClearInlineFeedback(ServerSettingsStatusText);
+                ClearInlineFeedback(ShortcutSettingsStatusText);
+                _lastSuccessfulServerTestUrl = null;
+                break;
+
+            case AdminNavSection.Profile:
+                AdminFundingAuditGrid?.UnselectAll();
+                if (QueryFundingButton is not null)
+                    QueryFundingButton.IsEnabled = false;
+                break;
+        }
+    }
+
+    private void ResetGalleryAndKeylogSelections()
+    {
+        GalleryItemsList?.UnselectAll();
+        if (GallerySelectionText is not null)
+            GallerySelectionText.Text = "Select a gallery file to delete.";
+        if (GalleryDeleteButton is not null)
+            GalleryDeleteButton.IsEnabled = false;
+
+        KeylogGrid?.UnselectAll();
+        if (LoginActivitySelectionText is not null)
+            LoginActivitySelectionText.Text = "Select one or more key-log records to delete.";
+        if (DeleteLoginEventsButton is not null)
+            DeleteLoginEventsButton.IsEnabled = false;
     }
 
     private bool ConfirmDiscardProfileChanges()
@@ -4045,7 +4127,15 @@ public partial class MainWindow : Window
         }
     }
 
-    private void GalleryRefreshButton_Click(object sender, RoutedEventArgs e) => RefreshGallery();
+    private void GalleryRefreshButton_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshGallery();
+        GalleryItemsList?.UnselectAll();
+        if (GallerySelectionText is not null)
+            GallerySelectionText.Text = "Select a gallery file to delete.";
+        if (GalleryDeleteButton is not null)
+            GalleryDeleteButton.IsEnabled = false;
+    }
 
     private void GallerySearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshGallery();
 
@@ -4174,7 +4264,14 @@ public partial class MainWindow : Window
     }
 
     private async void KeylogsRefreshButton_Click(object sender, RoutedEventArgs e)
-        => await LoadKeylogsAsync();
+    {
+        await LoadKeylogsAsync();
+        KeylogGrid?.UnselectAll();
+        if (LoginActivitySelectionText is not null)
+            LoginActivitySelectionText.Text = "Select one or more key-log records to delete.";
+        if (DeleteLoginEventsButton is not null)
+            DeleteLoginEventsButton.IsEnabled = false;
+    }
 
     private async Task LoadKeylogsAsync()
     {
@@ -4545,8 +4642,10 @@ public partial class MainWindow : Window
 
     private async void RefreshAllButton_Click(object sender, RoutedEventArgs e)
     {
-        ClearActivationKeyDisplay();
+        var current = _adminVm.CurrentSection;
+        ResetPageTransientState(current);
         await _adminVm.RefreshAllAsync();
+        ResetPageTransientState(current);
     }
 
     private async void OverviewConnectButton_Click(object sender, RoutedEventArgs e)

@@ -131,6 +131,30 @@ public sealed class Stage1UpdateNotificationAndProgressTests
                 Assert.Contains(downloadEvents, e => e.PlainEnglishMessage.Contains('%'));
                 Assert.Contains(events, e => e.Stage == "VerifyingHash");
                 Assert.Contains(events, e => e.Stage == "Staged");
+                for (var idx = 1; idx < events.Count; idx++)
+                    Assert.True(events[idx].PercentComplete >= events[idx - 1].PercentComplete, $"Stage progress moved backwards: {events[idx - 1]} -> {events[idx]}");
+
+                // Also verify DownloadAndApplyUpdateAsync progress is strictly monotonic across all stages
+                var applyEvents = new List<UpdateProgressInfo>();
+                var applyTargetDir = Path.Combine(tempRoot, "apply-target");
+                Directory.CreateDirectory(applyTargetDir);
+                File.WriteAllText(Path.Combine(applyTargetDir, "LeoAccess.Controller.exe"), "CTRL-1.1.6");
+                var applied = await svc.DownloadAndApplyUpdateAsync(
+                    validManifest,
+                    applyTargetDir,
+                    "LeoAccess.Controller.exe",
+                    new SyncProgress<UpdateProgressInfo>(e => applyEvents.Add(e)),
+                    CancellationToken.None);
+                Assert.True(applied.Success, applied.UserMessage);
+                if (!string.IsNullOrWhiteSpace(applied.BackupDirectory) && Directory.Exists(applied.BackupDirectory))
+                    Directory.Delete(applied.BackupDirectory, recursive: true);
+                Assert.Contains(applyEvents, e => e.Stage == "VerifyingHash");
+                Assert.Contains(applyEvents, e => e.Stage == "Extracting");
+                Assert.Contains(applyEvents, e => e.Stage == "VerifyingSignature");
+                Assert.Contains(applyEvents, e => e.Stage == "Applying");
+                Assert.Contains(applyEvents, e => e.Stage == "Complete" && e.PercentComplete == 100);
+                for (var idx = 1; idx < applyEvents.Count; idx++)
+                    Assert.True(applyEvents[idx].PercentComplete >= applyEvents[idx - 1].PercentComplete, $"Apply progress moved backwards: {applyEvents[idx - 1]} -> {applyEvents[idx]}");
 
                 // Bad SHA-256 must fail cleanly and clean up
                 var badManifest = validManifest with { Sha256 = new string('0', 64) };

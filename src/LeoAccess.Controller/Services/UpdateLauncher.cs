@@ -31,7 +31,7 @@ public static class UpdateLauncher
         script.AppendLine(":wait_for_exit");
         script.AppendLine($"tasklist /FI \"PID eq {processId}\" /NH 2>nul | find \"{processId}\" >nul");
         script.AppendLine("if not errorlevel 1 (");
-        script.AppendLine("  timeout /t 1 /nobreak >nul");
+        script.AppendLine("  ping 127.0.0.1 -n 2 >nul");
         script.AppendLine("  goto wait_for_exit");
         script.AppendLine(")");
         script.AppendLine(":wait_for_swap");
@@ -40,7 +40,7 @@ public static class UpdateLauncher
         script.AppendLine($"if not exist \"{Escape(target)}\" goto copy_payload");
         script.AppendLine("set /a tries+=1");
         script.AppendLine("if %tries% GEQ 20 goto rollback");
-        script.AppendLine("timeout /t 1 /nobreak >nul");
+        script.AppendLine("ping 127.0.0.1 -n 2 >nul");
         script.AppendLine("goto wait_for_swap");
         script.AppendLine(":copy_payload");
         script.AppendLine($"robocopy \"{Escape(payload)}\" \"{Escape(target)}\" /MIR /R:2 /W:1 /NFL /NDL /NJH /NJS /NP >nul");
@@ -52,8 +52,10 @@ public static class UpdateLauncher
         script.AppendLine("del \"%~f0\" >nul 2>&1");
         script.AppendLine("exit /b 0");
         script.AppendLine(":rollback");
-        script.AppendLine($"if exist \"{Escape(target)}\" rmdir /s /q \"{Escape(target)}\" >nul 2>&1");
-        script.AppendLine($"if exist \"{Escape(backup)}\" move /y \"{Escape(backup)}\" \"{Escape(target)}\" >nul 2>&1");
+        script.AppendLine($"if exist \"{Escape(backup)}\" (");
+        script.AppendLine($"  if exist \"{Escape(target)}\" rmdir /s /q \"{Escape(target)}\" >nul 2>&1");
+        script.AppendLine($"  move /y \"{Escape(backup)}\" \"{Escape(target)}\" >nul 2>&1");
+        script.AppendLine(")");
         script.AppendLine($"if exist \"{Escape(exe)}\" start \"\" \"{Escape(exe)}\"");
         script.AppendLine($"if exist \"{Escape(staging)}\" rmdir /s /q \"{Escape(staging)}\" >nul 2>&1");
         script.AppendLine("del \"%~f0\" >nul 2>&1");
@@ -64,6 +66,8 @@ public static class UpdateLauncher
         {
             FileName = "cmd.exe",
             Arguments = $"/c \"\"{scriptPath}\"\"",
+            // Run out of TEMP so cmd.exe never holds targetDirectory open as its CWD (which blocks move/rename on Windows).
+            WorkingDirectory = Path.GetTempPath(),
             UseShellExecute = false,
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden

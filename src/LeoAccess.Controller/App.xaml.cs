@@ -24,12 +24,14 @@ public partial class App : Application
         var incomingDeepLink = e.Args.FirstOrDefault(
             arg => arg.StartsWith("leoaccess://", StringComparison.OrdinalIgnoreCase));
 
-        _singleInstanceMutex = new Mutex(true, @"Local\LeoAccess.Controller.SingleInstance", out var createdNew);
+        var instanceSuffix = ControllerConfigStore.ResolveIsolatedInstanceSuffix();
+        var mutexName = $@"Local\LeoAccess.Controller.SingleInstance{instanceSuffix}";
+        _singleInstanceMutex = new Mutex(true, mutexName, out var createdNew);
         if (!createdNew)
         {
             if (!string.IsNullOrWhiteSpace(incomingDeepLink))
                 DeepLinkService.ForwardToRunningInstance(incomingDeepLink);
-            ActivateExistingWindow();
+            ActivateExistingWindow(string.IsNullOrWhiteSpace(instanceSuffix) ? null : Environment.ProcessPath);
             Shutdown(0);
             return;
         }
@@ -109,12 +111,18 @@ public partial class App : Application
         base.OnExit(e);
     }
 
-    private static void ActivateExistingWindow()
+    private static void ActivateExistingWindow(string? requiredExecutablePath = null)
     {
         foreach (var process in Process.GetProcessesByName("LeoAccess.Controller"))
         {
             try
             {
+                if (!string.IsNullOrWhiteSpace(requiredExecutablePath))
+                {
+                    var processPath = process.MainModule?.FileName;
+                    if (!string.Equals(processPath, requiredExecutablePath, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                }
                 if (process.MainWindowHandle == IntPtr.Zero)
                     continue;
                 ShowWindow(process.MainWindowHandle, 9); // SW_RESTORE

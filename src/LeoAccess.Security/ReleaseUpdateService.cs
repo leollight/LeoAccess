@@ -591,7 +591,7 @@ public sealed class ReleaseUpdateService
                 await CopyWithProgressAsync(netStream, fs, totalBytes, manifest.Version, progress, cancellationToken);
             }
 
-            progress?.Report(new UpdateProgressInfo("VerifyingHash", 45, "Checking download integrity (SHA-256)..."));
+            progress?.Report(new UpdateProgressInfo("VerifyingHash", 65, "Verifying package integrity (SHA-256)..."));
 
             var actualHash = ComputeSha256Hex(zipPath);
             var expectedHash = manifest.Sha256.Trim().ToLowerInvariant();
@@ -608,7 +608,7 @@ public sealed class ReleaseUpdateService
                     null);
             }
 
-            progress?.Report(new UpdateProgressInfo("Extracting", 65, "Unpacking update files safely..."));
+            progress?.Report(new UpdateProgressInfo("Extracting", 75, "Unpacking update files safely..."));
             ExtractZipSafely(zipPath, extractDir);
 
             var payloadRoot = ResolvePayloadRoot(extractDir, expectedExecutableName);
@@ -624,7 +624,7 @@ public sealed class ReleaseUpdateService
                     null);
             }
 
-            progress?.Report(new UpdateProgressInfo("VerifyingSignature", 75, "Verifying publisher signature..."));
+            progress?.Report(new UpdateProgressInfo("VerifyingSignature", 85, "Verifying publisher signature..."));
             var sig = _authenticodeVerifier.VerifyFile(stagedExe);
             var sigPolicy = new AuthenticodePolicy(
                 RequireSignature: manifest.RequireAuthenticodeSignature,
@@ -643,7 +643,7 @@ public sealed class ReleaseUpdateService
                     null);
             }
 
-            progress?.Report(new UpdateProgressInfo("Applying", 88, "Installing the new version and backing up the previous one..."));
+            progress?.Report(new UpdateProgressInfo("Applying", 92, "Installing the new version and backing up the previous one..."));
 
             var parentDir = Path.GetDirectoryName(fullTargetDir) ?? fullTargetDir;
             Directory.CreateDirectory(parentDir);

@@ -80,13 +80,32 @@ public sealed class ControllerConfigStore
 
     public string ResolveRememberedCredentialsPath() => ResolveConfigPath() + ".credentials.dat";
 
+    public static string ResolveDataDirectory()
+    {
+        var customRoot = Environment.GetEnvironmentVariable("LEOACCESS_CONTROLLER_ROOT");
+        var dir = !string.IsNullOrWhiteSpace(customRoot)
+            ? Path.GetFullPath(customRoot.Trim())
+            : Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "LeoAccess");
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    public static string ResolveIsolatedInstanceSuffix()
+    {
+        var customRoot = Environment.GetEnvironmentVariable("LEOACCESS_CONTROLLER_ROOT");
+        var rawInstance = Environment.GetEnvironmentVariable("LEOACCESS_CONTROLLER_INSTANCE");
+        if (string.IsNullOrWhiteSpace(customRoot) || string.IsNullOrWhiteSpace(rawInstance))
+            return string.Empty;
+
+        var sanitized = new string(rawInstance.Trim().Where(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_' or '.').ToArray());
+        return string.IsNullOrWhiteSpace(sanitized) ? string.Empty : $".{sanitized}";
+    }
+
     public static string GetConfigPath()
     {
-        var dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "LeoAccess");
-        Directory.CreateDirectory(dir);
-        return Path.Combine(dir, "controller-config.json");
+        return Path.Combine(ResolveDataDirectory(), "controller-config.json");
     }
 
     public ControllerConfiguration Load()

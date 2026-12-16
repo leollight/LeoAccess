@@ -62,6 +62,44 @@ public sealed class UpdaterLauncherTests
 
     [Fact]
     [Trait("Category", "Updater")]
+    public async Task ExternalUpdater_SucceedsEvenWhenCallerCurrentDirectoryIsTargetDirectory()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"leo-updater-cwd-{Guid.NewGuid():N}");
+        var target = Path.Combine(root, "Target Dir");
+        var payload = Path.Combine(root, "Staged Payload");
+        var staging = Path.Combine(root, "Staging Root");
+        var originalCwd = Environment.CurrentDirectory;
+        try
+        {
+            Directory.CreateDirectory(target);
+            Directory.CreateDirectory(payload);
+            Directory.CreateDirectory(staging);
+            File.WriteAllText(Path.Combine(target, "old-marker.txt"), "old");
+            CopyDummyExecutable(Path.Combine(target, "TestApp.exe"));
+            File.WriteAllText(Path.Combine(payload, "new-marker.txt"), "new");
+            CopyDummyExecutable(Path.Combine(payload, "TestApp.exe"));
+
+            Environment.CurrentDirectory = target;
+            UpdateLauncher.Launch(payload, staging, target, "TestApp.exe", int.MaxValue - 1);
+            Environment.CurrentDirectory = originalCwd;
+
+            await WaitForAsync(
+                () => !Directory.Exists(staging) && File.Exists(Path.Combine(target, "new-marker.txt")),
+                TimeSpan.FromSeconds(30));
+
+            Assert.False(File.Exists(Path.Combine(target, "old-marker.txt")));
+            Assert.True(File.Exists(Path.Combine(target, "TestApp.exe")));
+            Assert.Empty(Directory.GetDirectories(root, "Target Dir.backup-*"));
+        }
+        finally
+        {
+            Environment.CurrentDirectory = originalCwd;
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Updater")]
     public async Task ExternalUpdater_RollsBackWhenStagedPayloadIsInvalid()
     {
         var root = Path.Combine(Path.GetTempPath(), $"leo-updater-rollback-{Guid.NewGuid():N}");

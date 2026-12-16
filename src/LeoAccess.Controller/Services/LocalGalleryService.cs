@@ -40,14 +40,24 @@ public sealed class LocalGalleryService
 
     public LocalGalleryService(string? accountCode = null, bool isAdministrator = false)
     {
-        _root = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
-            "LEO Access");
-        _indexPath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "LeoAccess",
-            "Gallery",
-            "index.json");
+        var customRoot = Environment.GetEnvironmentVariable("LEOACCESS_CONTROLLER_ROOT");
+        if (!string.IsNullOrWhiteSpace(customRoot))
+        {
+            var normalizedRoot = Path.GetFullPath(customRoot.Trim());
+            _root = Path.Combine(normalizedRoot, "Pictures");
+            _indexPath = Path.Combine(normalizedRoot, "Gallery", "index.json");
+        }
+        else
+        {
+            _root = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+                "LEO Access");
+            _indexPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "LeoAccess",
+                "Gallery",
+                "index.json");
+        }
         LoadIndex();
         SetAccount(accountCode, isAdministrator);
     }

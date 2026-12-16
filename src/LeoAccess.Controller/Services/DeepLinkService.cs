@@ -10,7 +10,8 @@ namespace LeoAccess.Controller.Services;
 /// </summary>
 public sealed class DeepLinkService : IDisposable
 {
-    private const string PipeName = "LeoAccess.Controller.DeepLink";
+    private static string ResolvePipeName() =>
+        "LeoAccess.Controller.DeepLink" + ControllerConfigStore.ResolveIsolatedInstanceSuffix();
     private static readonly HashSet<string> AllowedTargets = new(StringComparer.OrdinalIgnoreCase)
     {
         "account", "wallet", "connections", "hosts", "support", "profile"
@@ -31,7 +32,7 @@ public sealed class DeepLinkService : IDisposable
                 try
                 {
                     await using var server = new NamedPipeServerStream(
-                        PipeName,
+                        ResolvePipeName(),
                         PipeDirection.In,
                         maxNumberOfServerInstances: 1,
                         PipeTransmissionMode.Byte,
@@ -65,7 +66,7 @@ public sealed class DeepLinkService : IDisposable
 
         try
         {
-            using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
+            using var client = new NamedPipeClientStream(".", ResolvePipeName(), PipeDirection.Out);
             client.Connect((int)(timeout ?? TimeSpan.FromSeconds(1.5)).TotalMilliseconds);
             using var writer = new StreamWriter(client, new UTF8Encoding(false), leaveOpen: false);
             writer.WriteLine($"leoaccess://open?target={target}");

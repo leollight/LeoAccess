@@ -2139,7 +2139,15 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     {
         if (!_sessionClient.IsSignedIn)
             return;
-        await _sessionClient.CreateSoftwareUpdateNotificationAsync(version, releaseNotes, ct);
+        var dto = await _sessionClient.CreateSoftwareUpdateNotificationAsync(version, releaseNotes, ct);
+        _dispatchUi(() =>
+        {
+            var existing = Notifications.FirstOrDefault(n => n.Id == dto.Id);
+            if (existing is not null)
+                Notifications.Remove(existing);
+            Notifications.Insert(0, dto);
+            UnreadNotificationCount = Notifications.Count(n => !n.IsRead);
+        });
     }
 
     public Task<bool> EnsureStepUpVerifiedAsync(string actionTitle, string actionDetail, CancellationToken ct = default)

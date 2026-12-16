@@ -148,6 +148,9 @@ public partial class MainWindow : Window
     private bool _updateCheckInProgress;
     private bool _updateApplyInProgress;
     private DispatcherTimer? _updateStatusClearTimer;
+    private DispatcherTimer? _updatePollTimer;
+    private string? _availableBannerVersion;
+    private readonly HashSet<string> _recordedUpdateNotificationVersions = new(StringComparer.OrdinalIgnoreCase);
     private bool _refreshingGallery;
     private string? _galleryHostFilter;
     private string? _keylogHostFilter;
@@ -265,6 +268,7 @@ public partial class MainWindow : Window
         {
             _isClosing = true;
             _liveStatusTimer?.Stop();
+            _updatePollTimer?.Stop();
             _diagnosticsPollCts?.Cancel();
             _inputHeartbeatTimer?.Stop();
             _moveFlushTimer?.Stop();
@@ -1027,12 +1031,19 @@ public partial class MainWindow : Window
         AuthShellGrid.Visibility = isSignedIn ? Visibility.Collapsed : Visibility.Visible;
         AuthenticatedShellGrid.Visibility = isSignedIn ? Visibility.Visible : Visibility.Collapsed;
         if (!isSignedIn)
+        {
             _navigationHistory.Clear();
+            _startupUpdateCheckDone = false;
+            _updatePollTimer?.Stop();
+            _recordedUpdateNotificationVersions.Clear();
+            HideApplicationUpdateBanner();
+        }
         if (isSignedIn && _pendingDeepLinkTarget is not null)
             Dispatcher.BeginInvoke(ApplyPendingDeepLinkTarget, System.Windows.Threading.DispatcherPriority.Background);
         if (isSignedIn && !_startupUpdateCheckDone)
         {
             _startupUpdateCheckDone = true;
+            StartPeriodicUpdateChecks();
             _ = CheckForUpdatesOnStartupAsync();
         }
 
@@ -2133,15 +2144,15 @@ public partial class MainWindow : Window
         }
     }
 
-    internal static string GetCurrentAppVersion() =>
-
-        typeof(MainWindow).Assembly
-
+    internal static string GetCurrentAppVersion()
+    {
+        var raw = typeof(MainWindow).Assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-
-        ?? typeof(MainWindow).Assembly.GetName().Version?.ToString()
-
-        ?? "1.0.0-stage2g";
+            ?? typeof(MainWindow).Assembly.GetName().Version?.ToString(3)
+            ?? "1.0.0";
+        var plusIdx = raw.IndexOf('+');
+        return plusIdx >= 0 ? raw[..plusIdx] : raw;
+    }
 
 
 
@@ -2694,155 +2705,244 @@ public partial class MainWindow : Window
 
 
 
-    private async Task CheckForUpdatesOnStartupAsync()
-
+    private void StartPeriodicUpdateChecks()
     {
+        if (_updatePollTimer is null)
+        {
+            _updatePollTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+            {
+                Interval = TimeSpan.FromMinutes(15)
+            };
+            _updatePollTimer.Tick += async (_, _) => await CheckForUpdatesOnStartupAsync();
+        }
+        _updatePollTimer.Start();
+    }
 
-        if (!_adminVm.IsSignedIn)
-
-            return;
+    private string? ResolveEffectiveUpdateFeedUrl(string? explicitUrl = null)
+    {
+        var trimmedExplicit = explicitUrl?.Trim();
+        if (!string.IsNullOrWhiteSpace(trimmedExplicit))
+            return trimmedExplicit;
 
         var cfg = _configStore.Load();
+        if (!string.IsNullOrWhiteSpace(cfg.UpdateManifestUrl))
+            return cfg.UpdateManifestUrl.Trim();
 
-        if (string.IsNullOrWhiteSpace(cfg.UpdateManifestUrl))
+        if (!string.IsNullOrWhiteSpace(cfg.BackendBaseUrl)
+            && Uri.TryCreate(cfg.BackendBaseUrl.Trim(), UriKind.Absolute, out var backendUri)
+            && (backendUri.Scheme == Uri.UriSchemeHttps || backendUri.Scheme == Uri.UriSchemeHttp))
+        {
+            return $"{cfg.BackendBaseUrl.Trim().TrimEnd('/')}/api/updates/latest";
+        }
 
+        return null;
+    }
+
+    private static bool IsLoopbackUrl(string? rawUrl) =>
+        Uri.TryCreate(rawUrl, UriKind.Absolute, out var parsed) && parsed.IsLoopback;
+
+    internal static bool ShouldShowUpdateBannerForVersion(
+        string? latestVersion,
+        string? currentVersion,
+        string? dismissedVersion)
+    {
+        if (string.IsNullOrWhiteSpace(latestVersion) || string.IsNullOrWhiteSpace(currentVersion))
+            return false;
+
+        if (ReleaseVersionComparer.Compare(latestVersion, currentVersion) <= 0)
+            return false;
+
+        if (!string.IsNullOrWhiteSpace(dismissedVersion)
+            && ReleaseVersionComparer.Compare(latestVersion, dismissedVersion) <= 0)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private void ShowApplicationUpdateBanner(ReleaseManifestDto manifest)
+    {
+        _availableBannerVersion = manifest.Version;
+        ApplicationUpdateBannerDetailText.Text = string.IsNullOrWhiteSpace(manifest.ReleaseNotes)
+            ? $"A new version of Leo Access (v{manifest.Version}) is ready to install."
+            : $"A new version of Leo Access (v{manifest.Version}) is ready to install — {manifest.ReleaseNotes.Trim()}";
+        ApplicationUpdateBanner.Visibility = Visibility.Visible;
+    }
+
+    private void HideApplicationUpdateBanner()
+    {
+        _availableBannerVersion = null;
+        if (ApplicationUpdateBanner is not null)
+            ApplicationUpdateBanner.Visibility = Visibility.Collapsed;
+    }
+
+    internal async Task HandleDiscoveredReleaseUpdateAsync(UpdateCheckResult check, bool isBackgroundCheck)
+    {
+        var currentVersion = GetCurrentAppVersion();
+        if (!check.UpdateAvailable || check.Manifest is null || string.IsNullOrWhiteSpace(check.LatestVersion)
+            || ReleaseVersionComparer.Compare(check.LatestVersion, currentVersion) <= 0)
+        {
+            _pendingUpdateManifest = null;
+            if (!isBackgroundCheck)
+            {
+                ApplyUpdateButton.IsEnabled = false;
+                UpdateProgressBar.Value = 0;
+                ShowLatestVersionNotice(currentVersion);
+            }
+            HideApplicationUpdateBanner();
+            return;
+        }
+
+        _pendingUpdateManifest = check.Manifest;
+        ApplyUpdateButton.IsEnabled = true;
+        UpdateStatusText.Text = $"Update available: v{check.Manifest.Version} (installed: v{currentVersion}). Click Update Now to install.";
+        UpdateReleaseNotesText.Text = check.Manifest.ReleaseNotes ?? string.Empty;
+        if (!isBackgroundCheck)
+            UpdateProgressBar.Value = 0;
+
+        if (_adminVm.IsSignedIn && _recordedUpdateNotificationVersions.Add(check.LatestVersion))
+        {
+            try
+            {
+                await _adminVm.CreateSoftwareUpdateNotificationAsync(
+                    check.LatestVersion,
+                    check.Manifest.ReleaseNotes);
+            }
+            catch
+            {
+                // Keep discovery usable even if notification persistence fails transiently; allow retry next check.
+                _recordedUpdateNotificationVersions.Remove(check.LatestVersion);
+            }
+        }
+
+        var cfg = _configStore.Load();
+        if (ShouldShowUpdateBannerForVersion(check.LatestVersion, currentVersion, cfg.DismissedUpdateVersion))
+        {
+            ShowApplicationUpdateBanner(check.Manifest);
+        }
+        else if (!string.Equals(_availableBannerVersion, check.LatestVersion, StringComparison.OrdinalIgnoreCase))
+        {
+            HideApplicationUpdateBanner();
+        }
+    }
+
+    private void BannerUpdateNowButton_Click(object sender, RoutedEventArgs e)
+    {
+        NavigateToSoftwareUpdates();
+    }
+
+    private void BannerUpdateLaterButton_Click(object sender, RoutedEventArgs e)
+    {
+        var version = _availableBannerVersion ?? _pendingUpdateManifest?.Version;
+        if (!string.IsNullOrWhiteSpace(version))
+        {
+            var cfg = _configStore.Load();
+            cfg.DismissedUpdateVersion = version.Trim();
+            _configStore.Save(cfg);
+        }
+        HideApplicationUpdateBanner();
+    }
+
+    internal void NavigateToSoftwareUpdates(bool checkIfMissing = true)
+    {
+        HideApplicationUpdateBanner();
+        NavigateToSection(AdminNavSection.Settings);
+        Dispatcher.BeginInvoke(() => SoftwareUpdatesCard?.BringIntoView(), DispatcherPriority.Background);
+        if (checkIfMissing && _pendingUpdateManifest is null && !_updateCheckInProgress && !_updateApplyInProgress)
+            _ = CheckUpdatesAsync(explicitUrl: UpdateFeedUrlBox.Text);
+        else if (_pendingUpdateManifest is not null)
+        {
+            ApplyUpdateButton.IsEnabled = !_updateApplyInProgress;
+            UpdateStatusText.Text = $"Update available: v{_pendingUpdateManifest.Version}. Click Update Now to install.";
+            UpdateReleaseNotesText.Text = _pendingUpdateManifest.ReleaseNotes ?? string.Empty;
+        }
+    }
+
+    private async Task CheckForUpdatesOnStartupAsync()
+    {
+        if (!_adminVm.IsSignedIn || _updateCheckInProgress || _updateApplyInProgress)
+            return;
+
+        var feedUrl = ResolveEffectiveUpdateFeedUrl();
+        if (string.IsNullOrWhiteSpace(feedUrl))
             return;
 
         try
-
         {
-
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-
-            var service = new ReleaseUpdateService(http);
-
-            var check = await service.CheckForUpdateAsync(cfg.UpdateManifestUrl, GetCurrentAppVersion(), CancellationToken.None);
-
-            if (check.UpdateAvailable && !string.IsNullOrWhiteSpace(check.LatestVersion))
-
-            {
-
-                await _adminVm.CreateSoftwareUpdateNotificationAsync(check.LatestVersion, check.Manifest?.ReleaseNotes);
-
-                SetActivityStatus($"New LEO ACCESS version {check.LatestVersion} is available. Open Settings \u2192 Software Updates.");
-
-            }
-
+            var service = new ReleaseUpdateService(http, allowInsecureLoopbackForTesting: IsLoopbackUrl(feedUrl));
+            var check = await service.CheckForUpdateAsync(feedUrl, GetCurrentAppVersion(), CancellationToken.None);
+            await HandleDiscoveredReleaseUpdateAsync(check, isBackgroundCheck: true);
         }
-
         catch
-
         {
-
-            // Startup checks are best-effort; the Settings check reports precise errors.
-
+            // Startup and background checks are best-effort; Settings → Check for Updates reports precise errors.
         }
-
     }
 
-
-
     private async void CheckUpdatesButton_Click(object sender, RoutedEventArgs e)
+        => await CheckUpdatesAsync(explicitUrl: UpdateFeedUrlBox.Text);
 
+    private async Task CheckUpdatesAsync(string? explicitUrl)
     {
-
         if (_updateCheckInProgress || _updateApplyInProgress)
             return;
         _updateCheckInProgress = true;
-        var url = UpdateFeedUrlBox.Text.Trim();
 
+        var trimmedBox = explicitUrl?.Trim() ?? string.Empty;
         var cfg = _configStore.Load();
-
-        cfg.UpdateManifestUrl = url;
-
+        cfg.UpdateManifestUrl = trimmedBox;
         _configStore.Save(cfg);
 
-
+        var url = ResolveEffectiveUpdateFeedUrl(trimmedBox) ?? string.Empty;
 
         CheckUpdatesButton.IsEnabled = false;
-
         CheckUpdatesButton.Style = (Style)FindResource("PrimaryButtonStyle");
-
         ApplyUpdateButton.IsEnabled = false;
-
         UpdateProgressBar.Value = 15;
-
         _updateStatusClearTimer?.Stop();
         UpdateStatusText.Text = "Checking for updates...";
 
         try
-
         {
-
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-
-            var service = new ReleaseUpdateService(http);
-
+            var service = new ReleaseUpdateService(http, allowInsecureLoopbackForTesting: IsLoopbackUrl(url));
             var check = await service.CheckForUpdateAsync(url, GetCurrentAppVersion(), CancellationToken.None);
-
-            _pendingUpdateManifest = check.UpdateAvailable ? check.Manifest : null;
-
-            ApplyUpdateButton.IsEnabled = _pendingUpdateManifest is not null;
-
-            UpdateProgressBar.Value = _pendingUpdateManifest is not null ? 100 : 0;
-
             var currentVersion = GetCurrentAppVersion();
-            if (!check.UpdateAvailable
-                && !string.IsNullOrWhiteSpace(check.LatestVersion)
-                && ReleaseVersionComparer.Compare(currentVersion, check.LatestVersion) >= 0)
+
+            if (!check.UpdateAvailable)
             {
-                ShowLatestVersionNotice(currentVersion);
+                _pendingUpdateManifest = null;
+                ApplyUpdateButton.IsEnabled = false;
+                UpdateProgressBar.Value = 0;
+                if (!string.IsNullOrWhiteSpace(check.LatestVersion)
+                    && ReleaseVersionComparer.Compare(currentVersion, check.LatestVersion) >= 0)
+                {
+                    ShowLatestVersionNotice(currentVersion);
+                }
+                else
+                {
+                    UpdateStatusText.Text = check.UserMessage;
+                    UpdateReleaseNotesText.Text = check.Manifest?.ReleaseNotes ?? string.Empty;
+                }
+                HideApplicationUpdateBanner();
             }
             else
             {
-                UpdateStatusText.Text = check.UserMessage;
-                UpdateReleaseNotesText.Text = check.Manifest?.ReleaseNotes ?? string.Empty;
+                await HandleDiscoveredReleaseUpdateAsync(check, isBackgroundCheck: false);
             }
-
-            if (check.UpdateAvailable && !string.IsNullOrWhiteSpace(check.LatestVersion))
-
-            {
-
-                try
-
-                {
-
-                    await _adminVm.CreateSoftwareUpdateNotificationAsync(
-
-                        check.LatestVersion,
-
-                        check.Manifest?.ReleaseNotes);
-
-                }
-
-                catch
-
-                {
-
-                    // The update check result remains valid even if the notification could not be recorded.
-
-                }
-
-            }
-
         }
-
         catch (Exception ex)
-
         {
-
             UpdateProgressBar.Value = 0;
             var friendly = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
             UpdateStatusText.Text = friendly;
             UpdateReleaseNotesText.Text = string.Empty;
             ShowTemporaryGlobalError(friendly);
-
         }
-
         finally
-
         {
-
             CheckUpdatesButton.IsEnabled = true;
             CheckUpdatesButton.Style = (Style)FindResource("SecondaryButtonStyle");
             ApplyUpdateButton.IsEnabled = _pendingUpdateManifest is not null;
@@ -2854,9 +2954,9 @@ public partial class MainWindow : Window
     private void ShowLatestVersionNotice(string version)
     {
         UpdateReleaseNotesText.Text = string.Empty;
-        UpdateStatusText.Text = $"You are already using the latest version ({version}).";
+        UpdateStatusText.Text = $"Up to date (v{version}). You are running the latest version of Leo Access.";
         _updateStatusClearTimer?.Stop();
-        _updateStatusClearTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _updateStatusClearTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
         _updateStatusClearTimer.Tick += (_, _) =>
         {
             _updateStatusClearTimer?.Stop();
@@ -2866,126 +2966,71 @@ public partial class MainWindow : Window
     }
 
     private async void ApplyUpdateButton_Click(object sender, RoutedEventArgs e)
-
     {
-
-        if (_updateApplyInProgress || _updateCheckInProgress)
+        if (_updateApplyInProgress || _updateCheckInProgress || _pendingUpdateManifest is null)
             return;
+
         _updateApplyInProgress = true;
-        if (_pendingUpdateManifest is null)
-
-            return;
-
-
-
         CheckUpdatesButton.IsEnabled = false;
-
         ApplyUpdateButton.IsEnabled = false;
-
         ApplyUpdateButton.Style = (Style)FindResource("PrimaryButtonStyle");
-
         UpdateProgressBar.Value = 5;
+        UpdateStatusText.Text = $"Downloading Leo Access {_pendingUpdateManifest.Version} (0%)...";
 
         try
-
         {
-
+            var allowLoopback = IsLoopbackUrl(_pendingUpdateManifest.DownloadUrl);
             using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
-
-            var service = new ReleaseUpdateService(http);
-
+            var service = new ReleaseUpdateService(http, allowInsecureLoopbackForTesting: allowLoopback);
             var progress = new Progress<UpdateProgressInfo>(p =>
-
             {
-
                 UpdateProgressBar.Value = p.PercentComplete;
-
                 UpdateStatusText.Text = p.PlainEnglishMessage;
-
             });
 
-
-
             var targetDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-
             var staged = await service.DownloadAndStageUpdateAsync(
-
                 _pendingUpdateManifest,
-
                 "LeoAccess.Controller.exe",
-
                 progress,
-
                 CancellationToken.None);
 
-
-
             if (!staged.Success || string.IsNullOrWhiteSpace(staged.PayloadDirectory) || string.IsNullOrWhiteSpace(staged.StagingRoot))
-
             {
-
                 UpdateProgressBar.Value = 0;
-
                 UpdateStatusText.Text = staged.Message;
-
                 ShowTemporaryGlobalError(staged.Message);
-
                 return;
-
             }
 
-
-
-            UpdateStatusText.Text = staged.Message;
-
+            UpdateProgressBar.Value = 98;
+            UpdateStatusText.Text = $"Installing v{_pendingUpdateManifest.Version} and restarting Leo Access...";
             UpdateLauncher.Launch(
-
                 staged.PayloadDirectory,
-
                 staged.StagingRoot,
-
                 targetDir,
-
                 "LeoAccess.Controller.exe",
-
                 Environment.ProcessId);
 
-            ActivityStatusText.Text = "Installing update. LEO ACCESS will restart automatically.";
-
+            ActivityStatusText.Text = $"Installing v{_pendingUpdateManifest.Version}. Leo Access will restart automatically.";
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-
             Application.Current.Shutdown();
-
         }
-
         catch (Exception ex)
-
         {
-
             UpdateProgressBar.Value = 0;
-
             var friendly = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
-
             UpdateStatusText.Text = friendly;
-
             ShowTemporaryGlobalError(friendly);
-
         }
-
         finally
-
         {
-
+            _updateApplyInProgress = false;
             CheckUpdatesButton.IsEnabled = true;
-
             CheckUpdatesButton.Style = (Style)FindResource("SecondaryButtonStyle");
-
             ApplyUpdateButton.IsEnabled = _pendingUpdateManifest is not null;
-
             ApplyUpdateButton.Style = (Style)FindResource("SecondaryButtonStyle");
-
         }
-
     }
 
     private async Task EnsureEmailDesignerAsync()
@@ -8963,11 +9008,19 @@ public partial class MainWindow : Window
 
         NotificationPopup.IsOpen = false;
         NotificationDetailPopup.IsOpen = false;
+        SyncChromeFromViewModel();
+
+        if (string.Equals(notification.ActionKey, "updates", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(notification.EventType, NotificationEventTypes.SoftwareUpdate, StringComparison.OrdinalIgnoreCase))
+        {
+            NavigateToSoftwareUpdates();
+            return;
+        }
+
         NotificationDetailTitleText.Text = notification.Title;
         NotificationDetailMessageText.Text = notification.Message;
         NotificationDetailMetaText.Text = DisplayTime.Format(notification.CreatedAt, "dddd, dd MMMM yyyy 'at' HH:mm");
         NotificationDetailPopup.IsOpen = true;
-        SyncChromeFromViewModel();
     }
 
     private async void MarkAllNotificationsReadButton_Click(object sender, RoutedEventArgs e)

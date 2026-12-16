@@ -25,6 +25,7 @@ public sealed class ControllerConfiguration
     public string Theme { get; set; } = "Light";
     public bool FirstRunCompleted { get; set; } = false;
     public string UpdateManifestUrl { get; set; } = string.Empty;
+    public string? DismissedUpdateVersion { get; set; }
     public string PreferredRole { get; set; } = "ControlOthers";
     public bool RememberMeEnabled { get; set; } = false;
     public string RememberedEmail { get; set; } = string.Empty;

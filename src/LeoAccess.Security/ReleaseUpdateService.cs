@@ -364,6 +364,9 @@ public static class ReleaseVersionComparer
             return (0, 0, 0, string.Empty);
 
         var trimmed = raw.Trim().TrimStart('v', 'V');
+        var plusIdx = trimmed.IndexOf('+');
+        if (plusIdx >= 0)
+            trimmed = trimmed[..plusIdx];
         var dashIdx = trimmed.IndexOf('-');
         var core = dashIdx >= 0 ? trimmed[..dashIdx] : trimmed;
         var pre = dashIdx >= 0 ? trimmed[(dashIdx + 1)..] : string.Empty;
@@ -492,18 +495,19 @@ public sealed class ReleaseUpdateService
         {
             Directory.CreateDirectory(stagingRoot);
             Directory.CreateDirectory(extractDir);
-            progress?.Report(new UpdateProgressInfo("Downloading", 15, $"Downloading LeoAccess {manifest.Version}..."));
+            progress?.Report(new UpdateProgressInfo("Downloading", 5, $"Downloading Leo Access {manifest.Version} (0%)..."));
             using (var res = await _http.GetAsync(downloadUri, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
             {
                 res.EnsureSuccessStatusCode();
                 if (manifest.ExpectedBytes > 0 && res.Content.Headers.ContentLength is long length && length != manifest.ExpectedBytes)
                     return new StagedUpdateResult(false, "The downloaded update size did not match the release manifest.", null, null, manifest);
+                var totalBytes = res.Content.Headers.ContentLength ?? (manifest.ExpectedBytes > 0 ? manifest.ExpectedBytes : 0L);
                 await using var netStream = await res.Content.ReadAsStreamAsync(cancellationToken);
                 await using var fs = File.Create(zipPath);
-                await netStream.CopyToAsync(fs, cancellationToken);
+                await CopyWithProgressAsync(netStream, fs, totalBytes, manifest.Version, progress, cancellationToken);
             }
 
-            progress?.Report(new UpdateProgressInfo("VerifyingHash", 45, "Checking download integrity (SHA-256)..."));
+            progress?.Report(new UpdateProgressInfo("VerifyingHash", 65, "Verifying package integrity (SHA-256)..."));
             var actualHash = ComputeSha256Hex(zipPath);
             var expectedHash = manifest.Sha256.Trim().ToLowerInvariant();
             if (!CryptographicOperations.FixedTimeEquals(
@@ -513,14 +517,14 @@ public sealed class ReleaseUpdateService
                 return new StagedUpdateResult(false, "The downloaded update failed its integrity check (SHA-256 mismatch) and was discarded safely.", null, null, manifest);
             }
 
-            progress?.Report(new UpdateProgressInfo("Extracting", 65, "Unpacking update files safely..."));
+            progress?.Report(new UpdateProgressInfo("Extracting", 78, "Unpacking update files safely..."));
             ExtractZipSafely(zipPath, extractDir);
             var payloadRoot = ResolvePayloadRoot(extractDir, expectedExecutableName);
             var stagedExe = Path.Combine(payloadRoot, expectedExecutableName);
             if (!File.Exists(stagedExe))
                 return new StagedUpdateResult(false, $"The update package did not contain {expectedExecutableName}.", null, null, manifest);
 
-            progress?.Report(new UpdateProgressInfo("VerifyingSignature", 75, "Verifying publisher signature..."));
+            progress?.Report(new UpdateProgressInfo("VerifyingSignature", 88, "Verifying publisher signature..."));
             var sig = _authenticodeVerifier.VerifyFile(stagedExe);
             var sigPolicy = new AuthenticodePolicy(
                 RequireSignature: manifest.RequireAuthenticodeSignature,
@@ -531,7 +535,7 @@ public sealed class ReleaseUpdateService
             if (!sigAllowed)
                 return new StagedUpdateResult(false, $"The update could not be verified as signed ({sigFailure}).", null, null, manifest);
 
-            progress?.Report(new UpdateProgressInfo("Staged", 85, "Update staged. Closing the app to install it safely..."));
+            progress?.Report(new UpdateProgressInfo("Staged", 95, "Installing and restarting Leo Access..."));
             return new StagedUpdateResult(true, $"Version {manifest.Version} is staged and ready to install.", payloadRoot, stagingRoot, manifest);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException)
@@ -576,14 +580,15 @@ public sealed class ReleaseUpdateService
             Directory.CreateDirectory(stagingRoot);
             Directory.CreateDirectory(extractDir);
 
-            progress?.Report(new UpdateProgressInfo("Downloading", 15, $"Downloading LeoAccess {manifest.Version}..."));
+            progress?.Report(new UpdateProgressInfo("Downloading", 5, $"Downloading Leo Access {manifest.Version} (0%)..."));
 
             using (var res = await _http.GetAsync(downloadUri, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
             {
                 res.EnsureSuccessStatusCode();
+                var totalBytes = res.Content.Headers.ContentLength ?? (manifest.ExpectedBytes > 0 ? manifest.ExpectedBytes : 0L);
                 await using var netStream = await res.Content.ReadAsStreamAsync(cancellationToken);
                 await using var fs = File.Create(zipPath);
-                await netStream.CopyToAsync(fs, cancellationToken);
+                await CopyWithProgressAsync(netStream, fs, totalBytes, manifest.Version, progress, cancellationToken);
             }
 
             progress?.Report(new UpdateProgressInfo("VerifyingHash", 45, "Checking download integrity (SHA-256)..."));
@@ -743,6 +748,47 @@ public sealed class ReleaseUpdateService
         using var sha = SHA256.Create();
         using var fs = File.OpenRead(filePath);
         return Convert.ToHexString(sha.ComputeHash(fs)).ToLowerInvariant();
+    }
+
+    private static async Task CopyWithProgressAsync(
+        Stream source,
+        Stream destination,
+        long totalBytes,
+        string version,
+        IProgress<UpdateProgressInfo>? progress,
+        CancellationToken cancellationToken)
+    {
+        var buffer = new byte[81920];
+        long downloaded = 0;
+        var lastReportedPercent = -1;
+        int read;
+        while ((read = await source.ReadAsync(buffer, cancellationToken)) > 0)
+        {
+            await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+            downloaded += read;
+
+            if (totalBytes > 0)
+            {
+                var rawPercent = (int)Math.Clamp(downloaded * 100L / totalBytes, 0, 100);
+                var mappedPercent = 5 + (int)Math.Round(rawPercent * 0.55); // 5% .. 60% during download
+                if (rawPercent != lastReportedPercent)
+                {
+                    lastReportedPercent = rawPercent;
+                    progress?.Report(new UpdateProgressInfo(
+                        "Downloading",
+                        mappedPercent,
+                        $"Downloading Leo Access {version} ({rawPercent}%)..."));
+                }
+            }
+        }
+        await destination.FlushAsync(cancellationToken);
+        if (lastReportedPercent < 100)
+        {
+            progress?.Report(new UpdateProgressInfo(
+                "Downloading",
+                60,
+                $"Downloaded Leo Access {version} (100%). Verifying..."));
+        }
     }
 
     private static void ExtractZipSafely(string zipPath, string destinationDir)

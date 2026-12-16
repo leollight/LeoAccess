@@ -429,6 +429,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                 {
                     if (sessionId != _sessionId || _sessionId == Guid.Empty)
                         break;
+                    RefreshCaptureMonitor();
                     await SendLastPointerAsync(sessionId);
                 }
             }

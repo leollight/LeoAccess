@@ -32,6 +32,7 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
 {
     public const int DefaultMaxEventsPerSecond = 240;
     public const int DefaultQueueCapacity = 128;
+    private static readonly TimeSpan MonitorRefreshInterval = TimeSpan.FromSeconds(1);
 
     private readonly IWin32InputExecutor _executor;
     private readonly int _maxEventsPerSecond;
@@ -59,6 +60,7 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
     private int _lastSendX;
     private int _lastSendY;
     private IReadOnlyList<MonitorInfo> _cachedMonitors = Array.Empty<MonitorInfo>();
+    private DateTimeOffset _lastMonitorRefreshUtc = DateTimeOffset.MinValue;
     private DateTimeOffset _lastDesktopCheckUtc = DateTimeOffset.MinValue;
     private bool _lastDesktopAccessible = true;
 
@@ -111,10 +113,12 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
             try
             {
                 _cachedMonitors = _executor.GetMonitors();
+                _lastMonitorRefreshUtc = _utcNow();
             }
             catch
             {
                 _cachedMonitors = Array.Empty<MonitorInfo>();
+                _lastMonitorRefreshUtc = DateTimeOffset.MinValue;
             }
         }
 
@@ -551,7 +555,24 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
     }
 
     private (int SendX, int SendY) ResolveSendInputCoordinates(double normX, double normY, int monitorIndex)
-    {        var monitors = _cachedMonitors.Count > 0 ? _cachedMonitors : _executor.GetMonitors();
+    {
+        var now = _utcNow();
+        if (_cachedMonitors.Count == 0 || now - _lastMonitorRefreshUtc >= MonitorRefreshInterval)
+        {
+            try
+            {
+                var refreshed = _executor.GetMonitors();
+                if (refreshed.Count > 0 || _cachedMonitors.Count == 0)
+                    _cachedMonitors = refreshed;
+                _lastMonitorRefreshUtc = now;
+            }
+            catch
+            {
+                // Keep the last known monitor layout if transient enumeration fails.
+            }
+        }
+
+        var monitors = _cachedMonitors.Count > 0 ? _cachedMonitors : _executor.GetMonitors();
         if (monitors.Count == 0)
         {
             return (

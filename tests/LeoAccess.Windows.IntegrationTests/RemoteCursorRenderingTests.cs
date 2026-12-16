@@ -4,6 +4,8 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using LeoAccess.Contracts.Input;
+using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Signalling;
 using LeoAccess.Controller;
 using LeoAccess.Controller.Services;
@@ -46,6 +48,7 @@ public sealed class RemoteCursorRenderingTests
                 SetField(window, "_remoteControlActive", true);
                 SetField(window, "_remoteVideoWidth", 1920);
                 SetField(window, "_remoteVideoHeight", 1080);
+                SetField(client, "_activeSessionPermissions", DevicePermissionBundles.StandardRemoteControl);
                 var image = (System.Windows.Controls.Image)GetField(window, "RemoteVideoImage")!;
                 image.Source = new WriteableBitmap(1920, 1080, 96, 96, PixelFormats.Bgr24, null);
                 window.UpdateLayout();
@@ -62,13 +65,45 @@ public sealed class RemoteCursorRenderingTests
                 var updateController = typeof(MainWindow).GetMethod("UpdateControllerCursor", BindingFlags.Instance | BindingFlags.NonPublic)
                     ?? throw new InvalidOperationException("UpdateControllerCursor not found.");
 
+                // Shared mode (LeoConnect behavior) always preserves the local visible cursor.
+                SetField(window, "_controlMode", ControlMode.Shared);
+                SetField(window, "_hasRenderedWebRtcFrame", true);
+                SetField(window, "_lastRenderedFrameUtc", DateTime.UtcNow);
+                updateController.Invoke(window, [new Point(viewport.ActualWidth / 2, viewport.ActualHeight / 2), true]);
+                Assert.Equal(Cursors.Arrow, viewport.Cursor);
+                Assert.Equal(Cursors.Arrow, imageElement.Cursor);
+
+                // Exclusive mode without live rendered video (e.g. preview fallback) preserves local cursor.
+                SetField(window, "_controlMode", ControlMode.Exclusive);
+                SetField(window, "_previewFallbackActive", true);
+                updateController.Invoke(window, [new Point(viewport.ActualWidth / 2, viewport.ActualHeight / 2), true]);
+                Assert.Equal(Cursors.Arrow, viewport.Cursor);
+                Assert.Equal(Cursors.Arrow, imageElement.Cursor);
+
+                // Exclusive mode with live WebRTC video + confirmed visible host cursor hides local cursor inside video.
+                SetField(window, "_previewFallbackActive", false);
                 updateController.Invoke(window, [new Point(viewport.ActualWidth / 2, viewport.ActualHeight / 2), true]);
                 Assert.Equal(Cursors.None, viewport.Cursor);
                 Assert.Equal(Cursors.None, imageElement.Cursor);
 
+                // Leaving video or stopping control restores local visible cursor.
                 updateController.Invoke(window, [new Point(viewport.ActualWidth / 2, viewport.ActualHeight / 2), false]);
                 Assert.Equal(Cursors.Arrow, viewport.Cursor);
                 Assert.Equal(Cursors.Arrow, imageElement.Cursor);
+
+                updateController.Invoke(window, [new Point(viewport.ActualWidth / 2, viewport.ActualHeight / 2), true]);
+                Assert.Equal(Cursors.None, viewport.Cursor);
+                var hideCursors = typeof(MainWindow).GetMethod("HideControllerCursors", BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new InvalidOperationException("HideControllerCursors not found.");
+                hideCursors.Invoke(window, null);
+                Assert.Equal(Cursors.Arrow, viewport.Cursor);
+                Assert.Equal(Cursors.Arrow, imageElement.Cursor);
+
+                // Loopback sessions must never hide local cursor and must not auto-open full-screen on control start.
+                SetField(window, "_loopbackSession", true);
+                updateController.Invoke(window, [new Point(viewport.ActualWidth / 2, viewport.ActualHeight / 2), true]);
+                Assert.Equal(Cursors.Arrow, viewport.Cursor);
+                Assert.Null(GetField(window, "_remoteFullScreenWindow"));
             }
             finally
             {
@@ -199,6 +234,61 @@ public sealed class RemoteCursorRenderingTests
             finally
             {
                 window.Close();
+                try { File.Delete(temp); } catch { }
+                try { File.Delete(temp + ".key.dat"); } catch { }
+            }
+
+            return Task.CompletedTask;
+        });
+    }
+
+    [Fact]
+    public async Task RemoteOverlayWindow_PreservesLocalCursorByDefault_AndOnlyHidesWhenAllowed()
+    {
+        await RunOnStaAsync(() =>
+        {
+            var temp = Path.Combine(Path.GetTempPath(), $"leoaccess-overlay-{Guid.NewGuid():N}.json");
+            var store = new ControllerConfigStore(temp);
+            var client = new SessionClient(store);
+            var owner = new MainWindow(client, store, new NoopClipboard(), new AlwaysConfirm(), new StubStepUp())
+            {
+                Width = 1024,
+                Height = 768,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = 20,
+                Top = 20
+            };
+
+            try
+            {
+                owner.Show();
+                var renderer = (LeoAccess.Controller.Rendering.RemoteVideoRenderer)GetField(owner, "_videoRenderer")!;
+                var overlay = new LeoAccess.Controller.Dialogs.RemoteOverlayWindow(renderer, owner, fullScreen: false);
+                try
+                {
+                    var image = (System.Windows.Controls.Image)GetField(overlay, "_image")!;
+                    var setInside = typeof(LeoAccess.Controller.Dialogs.RemoteOverlayWindow)
+                        .GetMethod("SetPointerInsideVideo", BindingFlags.Instance | BindingFlags.NonPublic)
+                        ?? throw new InvalidOperationException("SetPointerInsideVideo not found.");
+
+                    overlay.SetSessionState(canControl: true, sessionActive: true, allowHideLocalCursor: false);
+                    setInside.Invoke(overlay, [true]);
+                    Assert.Equal(Cursors.Arrow, image.Cursor);
+
+                    overlay.SetAllowHideLocalCursor(true);
+                    Assert.Equal(Cursors.None, image.Cursor);
+
+                    overlay.SetAllowHideLocalCursor(false);
+                    Assert.Equal(Cursors.Arrow, image.Cursor);
+                }
+                finally
+                {
+                    overlay.Close();
+                }
+            }
+            finally
+            {
+                owner.Close();
                 try { File.Delete(temp); } catch { }
                 try { File.Delete(temp + ".key.dat"); } catch { }
             }

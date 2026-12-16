@@ -33,6 +33,8 @@ public sealed class RemoteOverlayWindow : Window
     private bool _sessionAvailable;
     private bool _canControl;
     private bool _pointerInsideVideo;
+    private bool _allowHideLocalCursor;
+    private bool _releasingCapture;
     private ControlMode _controlMode = ControlMode.Shared;
     private bool _privacyActive;
 
@@ -45,14 +47,24 @@ public sealed class RemoteOverlayWindow : Window
     public event Action? DisconnectRequested;
     public event Action? InputReleaseRequested;
 
-    public void SetSessionState(bool canControl, bool sessionActive)
+    public void SetSessionState(bool canControl, bool sessionActive, bool allowHideLocalCursor = false)
     {
         _canControl = canControl;
         _sessionAvailable = sessionActive;
+        _allowHideLocalCursor = allowHideLocalCursor;
         _modeButton.IsEnabled = canControl;
         _disconnectButton.Visibility = sessionActive ? Visibility.Visible : Visibility.Collapsed;
         if (!sessionActive)
             SetPointerInsideVideo(false);
+        UpdateControllerCursor();
+    }
+
+    public void SetAllowHideLocalCursor(bool allowHideLocalCursor)
+    {
+        if (_allowHideLocalCursor == allowHideLocalCursor)
+            return;
+
+        _allowHideLocalCursor = allowHideLocalCursor;
         UpdateControllerCursor();
     }
 
@@ -73,7 +85,9 @@ public sealed class RemoteOverlayWindow : Window
         if (_image is null)
             return;
 
-        _image.Cursor = _sessionAvailable && _pointerInsideVideo ? Cursors.None : Cursors.Arrow;
+        _image.Cursor = _sessionAvailable && _canControl && _pointerInsideVideo && _allowHideLocalCursor
+            ? Cursors.None
+            : Cursors.Arrow;
     }
 
     private void SetPointerInsideVideo(bool inside)
@@ -176,24 +190,33 @@ public sealed class RemoteOverlayWindow : Window
         };
 
         _image.Focusable = true;
+        KeyboardNavigation.SetTabNavigation(grid, KeyboardNavigationMode.None);
+        KeyboardNavigation.SetDirectionalNavigation(grid, KeyboardNavigationMode.None);
         grid.MouseMove += (_, e) =>
         {
             if (_closeButton.IsMouseOver || _modeButton.IsMouseOver || _disconnectButton.IsMouseOver)
             {
-                SetPointerInsideVideo(false);
-                _image.Cursor = Cursors.Arrow;
+                if (!_image.IsMouseCaptured)
+                {
+                    SetPointerInsideVideo(false);
+                    _image.Cursor = Cursors.Arrow;
+                }
                 return;
             }
 
             var position = e.GetPosition(_image);
             var inside = IsInsideVideo(position);
-            SetPointerInsideVideo(inside);
+            var dragging = _image.IsMouseCaptured;
+            SetPointerInsideVideo(inside || dragging);
             UpdateControllerCursor();
-            if (inside)
+            if (inside || dragging)
                 PointerMoved?.Invoke(position, new Size(_image.ActualWidth, _image.ActualHeight));
         };
         grid.MouseLeave += (_, _) =>
         {
+            if (_image.IsMouseCaptured)
+                return;
+
             SetPointerInsideVideo(false);
             UpdateControllerCursor();
         };
@@ -201,33 +224,70 @@ public sealed class RemoteOverlayWindow : Window
         {
             if (_closeButton.IsMouseOver || _modeButton.IsMouseOver || _disconnectButton.IsMouseOver)
                 return;
+            var position = e.GetPosition(_image);
+            if (!IsInsideVideo(position))
+                return;
+            e.Handled = true;
             _image.Focus();
-            _image.CaptureMouse();
-            MouseButtonChanged?.Invoke(e.GetPosition(_image), new Size(_image.ActualWidth, _image.ActualHeight), e.ChangedButton, true);
+            if (e.ButtonState == MouseButtonState.Pressed)
+                _image.CaptureMouse();
+            MouseButtonChanged?.Invoke(position, new Size(_image.ActualWidth, _image.ActualHeight), e.ChangedButton, true);
         };
         _image.MouseUp += (_, e) =>
         {
             if (_image.IsMouseCaptured)
-                _image.ReleaseMouseCapture();
+            {
+                _releasingCapture = true;
+                try
+                {
+                    _image.ReleaseMouseCapture();
+                }
+                finally
+                {
+                    _releasingCapture = false;
+                }
+            }
+
+            e.Handled = true;
             MouseButtonChanged?.Invoke(e.GetPosition(_image), new Size(_image.ActualWidth, _image.ActualHeight), e.ChangedButton, false);
+        };
+        _image.LostMouseCapture += (_, _) =>
+        {
+            if (_releasingCapture)
+                return;
+
+            InputReleaseRequested?.Invoke();
         };
         _image.MouseWheel += (_, e) =>
         {
             if (_closeButton.IsMouseOver || _modeButton.IsMouseOver || _disconnectButton.IsMouseOver)
                 return;
+            if (!IsInsideVideo(e.GetPosition(_image)))
+                return;
+            e.Handled = true;
             WheelChanged?.Invoke(e.Delta);
         };
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key == Key.Escape && fullScreen)
+            if (e.Key == Key.Escape && fullScreen && Keyboard.Modifiers == ModifierKeys.None)
             {
+                e.Handled = true;
                 Close();
                 return;
             }
 
-            KeyChanged?.Invoke(e.Key == Key.System ? e.SystemKey : e.Key, true);
+            var key = ResolveActualKey(e);
+            if (_sessionAvailable && _canControl)
+                e.Handled = true;
+            KeyChanged?.Invoke(key, true);
         };
-        PreviewKeyUp += (_, e) => KeyChanged?.Invoke(e.Key == Key.System ? e.SystemKey : e.Key, false);
+        PreviewKeyUp += (_, e) =>
+        {
+            var key = ResolveActualKey(e);
+            if (_sessionAvailable && _canControl)
+                e.Handled = true;
+            KeyChanged?.Invoke(key, false);
+        };
         StateChanged += (_, _) =>
         {
             if (WindowState == WindowState.Minimized)
@@ -247,6 +307,15 @@ public sealed class RemoteOverlayWindow : Window
 
         CaptureExclusion.Exclude(this);
     }
+
+    private static Key ResolveActualKey(KeyEventArgs e) =>
+        e.Key switch
+        {
+            Key.System => e.SystemKey,
+            Key.ImeProcessed => e.ImeProcessedKey,
+            Key.DeadCharProcessed => e.DeadCharProcessedKey,
+            _ => e.Key
+        };
 
     private bool IsInsideVideo(Point position)
     {

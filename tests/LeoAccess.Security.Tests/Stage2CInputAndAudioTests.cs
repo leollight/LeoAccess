@@ -307,10 +307,38 @@ public sealed class Stage2CInputAndAudioTests
         }
     }
 
+    [Fact]
+    public async Task RemoteInputSessionGuard_RefreshesMonitorLayoutMidSession_WhenMonitorsChange()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var executor = new FakeWin32InputExecutor();
+        await using var guard = new RemoteInputSessionGuard(executor, utcNow: () => now);
+        var sid = Guid.NewGuid();
+        guard.BeginSession(sid, DevicePermissionBundles.StandardRemoteControl);
+
+        // Initial single monitor [1920x1080] maps x=1.0 -> 65535.
+        Assert.True(guard.Execute(new RemoteInputEventDto(sid, 1, RemoteInputEventKind.MouseMoveAbsolute, NormalizedX: 1.0, NormalizedY: 0.5)).Accepted);
+        Assert.Equal(65535, executor.MouseMoveCalls[^1].X);
+
+        // Mid-session monitor layout adds a second display on the right; after the refresh interval,
+        // normalized 1.0 on monitor 0 maps to the midpoint of the expanded virtual desktop.
+        executor.Monitors =
+        [
+            new MonitorInfo(0, "\\\\.\\DISPLAY1", 0, 0, 1920, 1080, true, 1),
+            new MonitorInfo(1, "\\\\.\\DISPLAY2", 1920, 0, 1920, 1080, false, 2)
+        ];
+        now = now.AddSeconds(2);
+
+        Assert.True(guard.Execute(new RemoteInputEventDto(sid, 2, RemoteInputEventKind.MouseMoveAbsolute, NormalizedX: 1.0, NormalizedY: 0.5, MonitorIndex: 0)).Accepted);
+        Assert.InRange(executor.MouseMoveCalls[^1].X, 32000, 33500);
+    }
+
     internal sealed class FakeWin32InputExecutor : IWin32InputExecutor
     {
         public bool DesktopAccessible { get; set; } = true;
         public string DiagnosticReason { get; set; } = string.Empty;
+        public IReadOnlyList<MonitorInfo> Monitors { get; set; } =
+            [new MonitorInfo(0, "\\\\.\\DISPLAY1", 0, 0, 1920, 1080, true, 1)];
         public List<(ushort Vk, ushort Scan, bool IsKeyUp, bool IsExtended)> KeyboardCalls { get; } = new();
         public List<(int X, int Y)> MouseMoveCalls { get; } = new();
         public List<(int Dx, int Dy)> MouseRelativeCalls { get; } = new();
@@ -323,8 +351,7 @@ public sealed class Stage2CInputAndAudioTests
             return DesktopAccessible;
         }
 
-        public IReadOnlyList<MonitorInfo> GetMonitors() =>
-            [new MonitorInfo(0, "\\\\.\\DISPLAY1", 0, 0, 1920, 1080, true, 1)];
+        public IReadOnlyList<MonitorInfo> GetMonitors() => Monitors;
 
         public void SendKeyboard(ushort virtualKeyCode, ushort scanCode, bool isKeyUp, bool isExtendedKey) =>
             KeyboardCalls.Add((virtualKeyCode, scanCode, isKeyUp, isExtendedKey));

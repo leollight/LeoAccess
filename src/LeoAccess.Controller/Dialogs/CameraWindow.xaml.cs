@@ -8,6 +8,7 @@ using System.Windows.Threading;
 using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Permissions;
+using LeoAccess.Contracts.Sessions;
 using LeoAccess.Contracts.Signalling;
 using LeoAccess.Controller.Services;
 using LeoAccess.Controller.ViewModels;
@@ -27,11 +28,16 @@ public partial class CameraWindow : Window
     private readonly DispatcherTimer _liveTimer;
     private readonly DispatcherTimer _activityTimer;
     private readonly DispatcherTimer _recordTimer;
+    private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
+    private readonly TaskCompletionSource _closeCleanupTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private CancellationTokenSource? _connectCts;
     private WebRtcControllerMediaSession? _livePeer;
     private RecordingAudioPlaybackSink? _audioSink;
     private long _liveFrameCount;
     private DateTime? _cameraFirstFrameAt;
     private bool _usingLiveTrack;
+    private bool _isClosing;
+    private string? _hostTerminalError;
     private byte[]? _lastJpeg;
     private bool _polling;
     private bool _videoMode;
@@ -42,6 +48,8 @@ public partial class CameraWindow : Window
     private DateTimeOffset _lastRecordedFrameAt;
     private DateTime _lastLiveStatusAt = DateTime.MinValue;
     private LocalVideoRecorder? _recorder;
+
+    public Task CloseCleanupTask => _closeCleanupTcs.Task;
 
     public CameraWindow(ControllerAdminViewModel adminVm, DeviceDto device, bool enableLiveAudio = true)
     {
@@ -76,29 +84,46 @@ public partial class CameraWindow : Window
         };
         _sessionClient.CameraAnswerReceived += OnCameraAnswerReceived;
         _sessionClient.CameraIceCandidateReceived += OnCameraIceCandidateReceived;
+        _sessionClient.CameraStatusReceived += OnCameraStatusReceived;
         _sessionClient.CameraRevoked += OnCameraRevoked;
         Loaded += async (_, _) =>
         {
             SetMode(photo: true);
             _activityTimer.Start();
-            var live = await TryStartLiveCameraTrackAsync();
-            if (!live && !_usingLiveTrack)
-            {
-                _liveTimer.Start();
-                await PollLiveFrameAsync();
-            }
+            await ReconnectCameraAsync();
         };
         Closing += async (_, _) =>
         {
+            _isClosing = true;
+            try { _connectCts?.Cancel(); } catch { }
             _liveTimer.Stop();
             _activityTimer.Stop();
             _recordTimer.Stop();
             _sessionClient.CameraAnswerReceived -= OnCameraAnswerReceived;
             _sessionClient.CameraIceCandidateReceived -= OnCameraIceCandidateReceived;
+            _sessionClient.CameraStatusReceived -= OnCameraStatusReceived;
             _sessionClient.CameraRevoked -= OnCameraRevoked;
-            // Finalise any active recording while the audio sink still owns the WAV file.
-            await StopRecordingIfNeededAsync();
-            await StopLiveCameraTrackAsync();
+            try
+            {
+                await _lifecycleLock.WaitAsync();
+                try
+                {
+                    // Finalise any active recording while the audio sink still owns the WAV file,
+                    // then await Host camera teardown before signaling cleanup completion.
+                    await StopRecordingIfNeededAsync();
+                    await StopLiveCameraTrackLockedAsync();
+                }
+                finally
+                {
+                    _lifecycleLock.Release();
+                }
+            }
+            finally
+            {
+                _connectCts?.Dispose();
+                _connectCts = null;
+                _closeCleanupTcs.TrySetResult();
+            }
         };
     }
 
@@ -109,23 +134,108 @@ public partial class CameraWindow : Window
             string.Equals(_sessionClient.SignedInRole, AppRoles.Administrator, StringComparison.OrdinalIgnoreCase));
     }
 
-    private bool CanUseCamera =>
-        DevicePermissionGroups.AllowsCameraAudio(
-            _device.EffectivePermissions == DevicePermission.None ? _device.ConsentedPermissions : _device.EffectivePermissions);
+    private bool CanUseCamera
+    {
+        get
+        {
+            var effective = _device.EffectivePermissions == DevicePermission.None
+                ? _device.ConsentedPermissions
+                : _device.EffectivePermissions;
+            if (_sessionClient.ActiveSessionId is not null && _sessionClient.ActiveHostDeviceId == _device.Id)
+                effective = _sessionClient.ActiveSessionPermissions;
+
+            return effective.HasFlag(DevicePermission.CameraAccess);
+        }
+    }
+
+    private bool CanUseCameraAudio
+    {
+        get
+        {
+            var effective = _device.EffectivePermissions == DevicePermission.None
+                ? _device.ConsentedPermissions
+                : _device.EffectivePermissions;
+            if (_sessionClient.ActiveSessionId is not null && _sessionClient.ActiveHostDeviceId == _device.Id)
+                effective = _sessionClient.ActiveSessionPermissions;
+
+            return _playLiveAudio && effective.HasFlag(DevicePermission.AudioAccess);
+        }
+    }
+
+    public async Task ReconnectCameraAsync()
+    {
+        if (_isClosing)
+            return;
+
+        _hostTerminalError = null;
+        _usingLiveTrack = false;
+        _liveTimer.Stop();
+
+        var live = await TryStartLiveCameraTrackAsync();
+        if (!live && !_usingLiveTrack && !_isClosing)
+        {
+            if (string.Equals(_hostTerminalError, "Camera permission is not enabled for this Host session.", StringComparison.OrdinalIgnoreCase)
+                || !CanUseCamera)
+            {
+                PlaceholderText.Text = "Camera access is disabled for this account by the administrator.\nContact admin to be granted Camera permission.";
+                PlaceholderText.Visibility = Visibility.Visible;
+                return;
+            }
+
+            if (_hostTerminalError is { Length: > 0 } err)
+                PlaceholderText.Text = $"{err}\nChecking fallback camera snapshot…";
+
+            _liveTimer.Start();
+            await PollLiveFrameAsync();
+        }
+    }
 
     private async Task<bool> TryStartLiveCameraTrackAsync()
     {
-        if (!CanUseCamera || _sessionClient.ActiveSessionId is not Guid sessionId)
+        if (!CanUseCamera)
+        {
+            StatusText.Text = "Camera access is disabled for this session.";
+            PlaceholderText.Text = "Camera access is disabled for this account by the administrator.\nContact admin to be granted Camera permission.";
+            PlaceholderText.Visibility = Visibility.Visible;
+            CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+            CameraActivityText.Text = "Camera: permission denied";
+            MicrophoneActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
+            MicrophoneActivityText.Text = "Microphone: unavailable";
             return false;
+        }
 
+        if (_sessionClient.ActiveSessionId is not Guid sessionId)
+        {
+            StatusText.Text = "Connect to the Host session before opening live camera.";
+            return false;
+        }
+
+        await _lifecycleLock.WaitAsync();
+        CancellationTokenSource connectCts;
         try
         {
+            if (_isClosing)
+                return false;
+
+            await StopLiveCameraTrackLockedAsync();
+
+            try { _connectCts?.Cancel(); } catch { }
+            _connectCts?.Dispose();
+            _connectCts = new CancellationTokenSource();
+            connectCts = _connectCts;
+            var ct = connectCts.Token;
+
+            _hostTerminalError = null;
+            _cameraFirstFrameAt = null;
             StatusText.Text = "Starting live camera track…";
-            var ice = await _sessionClient.GetSessionIceConfigAsync(sessionId);
+            PlaceholderText.Text = "Connecting to the Host camera…";
+            PlaceholderText.Visibility = SnapshotImage.Source is null ? Visibility.Visible : Visibility.Collapsed;
+
+            var ice = await _sessionClient.GetSessionIceConfigAsync(sessionId, ct);
             var policy = string.Equals(ice.IceTransportPolicy, "relay", StringComparison.OrdinalIgnoreCase)
                 ? IceTransportPolicy.RelayOnly
                 : IceTransportPolicy.All;
-            _audioSink = new RecordingAudioPlaybackSink(_playLiveAudio ? new WasapiAudioPlaybackSink() : null);
+            _audioSink = new RecordingAudioPlaybackSink(CanUseCameraAudio ? new WasapiAudioPlaybackSink() : null);
             _livePeer = new WebRtcControllerMediaSession(
                 sessionId,
                 ice,
@@ -136,24 +246,42 @@ public partial class CameraWindow : Window
                 reportStateAsync: (_, _) => Task.CompletedTask,
                 onDecodedFrame: HandleLiveCameraFrame,
                 audioPlaybackSink: _audioSink,
-                enableAudioReceive: true);
+                enableAudioReceive: CanUseCameraAudio);
 
-            await _sessionClient.StartCameraStreamAsync(sessionId);
-            await Task.Delay(200);
-            await _livePeer.StartAndSendOfferAsync();
+            await _sessionClient.StartCameraStreamAsync(sessionId, ct);
+            await _livePeer.StartAndSendOfferAsync(ct);
 
-            // Give the camera peer enough time to allocate TURN, complete ICE/DTLS and deliver the
-            // first frame; show progressive status instead of an indefinite "Connecting".
             var framesBefore = Volatile.Read(ref _liveFrameCount);
-            for (var i = 0; i < 32 && Volatile.Read(ref _liveFrameCount) == framesBefore; i++)
+            for (var i = 0; i < 40 && Volatile.Read(ref _liveFrameCount) == framesBefore && !ct.IsCancellationRequested && !_isClosing; i++)
             {
-                StatusText.Text = i < 8
+                if (_hostTerminalError is not null)
+                    break;
+
+                var state = _livePeer.GetDiagnosticsSnapshot().ConnectionState;
+                if (state.Equals("Failed", StringComparison.OrdinalIgnoreCase)
+                    || state.Equals("Closed", StringComparison.OrdinalIgnoreCase))
+                {
+                    _hostTerminalError ??= "Live camera WebRTC connection failed.";
+                    break;
+                }
+
+                StatusText.Text = i < 10
                     ? "Connecting camera (ICE/TURN)…"
-                    : i < 20
+                    : i < 24
                         ? "Camera connected; waiting for video…"
                         : "Waiting for the Host camera to start…";
-                await Task.Delay(250);
+                try
+                {
+                    await Task.Delay(250, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
             }
+
+            if (_isClosing)
+                return false;
 
             if (Volatile.Read(ref _liveFrameCount) > framesBefore)
             {
@@ -163,15 +291,36 @@ public partial class CameraWindow : Window
                 return true;
             }
 
-            StatusText.Text = "Live camera track timed out; using Host camera snapshots.";
-            await StopLiveCameraTrackAsync();
+            var reason = _hostTerminalError ?? "Live camera connection timed out (10 s).";
+            StatusText.Text = $"{reason} Trying snapshot fallback…";
+            CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+            CameraActivityText.Text = _hostTerminalError is not null ? "Camera: unavailable" : "Camera: timed out";
+            await StopLiveCameraTrackLockedAsync();
+            return false;
+        }
+        catch (OperationCanceledException)
+        {
+            if (!_isClosing && _hostTerminalError is not null)
+            {
+                StatusText.Text = _hostTerminalError;
+                CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+                CameraActivityText.Text = "Camera: unavailable";
+            }
+            await StopLiveCameraTrackLockedAsync();
             return false;
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"Live camera track unavailable; using snapshot fallback ({ex.Message}).";
-            await StopLiveCameraTrackAsync();
+            var friendly = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            StatusText.Text = $"Live camera unavailable: {friendly}";
+            CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+            CameraActivityText.Text = "Camera: error";
+            await StopLiveCameraTrackLockedAsync();
             return false;
+        }
+        finally
+        {
+            _lifecycleLock.Release();
         }
     }
 
@@ -228,6 +377,24 @@ public partial class CameraWindow : Window
         var peer = _livePeer;
         if (peer is null || peer.IsDisposed)
         {
+            if (!CanUseCamera)
+            {
+                CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+                CameraActivityText.Text = "Camera: permission denied";
+                MicrophoneActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
+                MicrophoneActivityText.Text = "Microphone: unavailable";
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(_hostTerminalError) && _lastJpeg is null)
+            {
+                CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+                CameraActivityText.Text = "Camera: unavailable";
+                MicrophoneActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
+                MicrophoneActivityText.Text = "Microphone: unavailable";
+                return;
+            }
+
             CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
             CameraActivityText.Text = _usingLiveTrack ? "Camera: closing" : "Camera: snapshot mode";
             MicrophoneActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
@@ -261,13 +428,46 @@ public partial class CameraWindow : Window
                     : "Microphone: connecting";
     }
 
+    private void OnCameraStatusReceived(CameraStreamStatusDto status)
+    {
+        if (_isClosing || _sessionClient.ActiveSessionId is not Guid activeId || status.SessionId != activeId)
+            return;
+
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            if (_isClosing)
+                return;
+
+            if (status.State is "Unavailable" or "Failed" or "PermissionDenied")
+            {
+                _hostTerminalError = string.IsNullOrWhiteSpace(status.Message)
+                    ? $"Host camera {status.State}."
+                    : status.Message;
+                try { _connectCts?.Cancel(); } catch { }
+                StatusText.Text = _hostTerminalError;
+                CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+                CameraActivityText.Text = status.State == "PermissionDenied"
+                    ? "Camera: permission denied"
+                    : "Camera: unavailable";
+                return;
+            }
+
+            if (status.State is "Initializing" or "Capturing" or "Busy" && !string.IsNullOrWhiteSpace(status.Message))
+            {
+                if (Interlocked.Read(ref _liveFrameCount) == 0)
+                    StatusText.Text = status.Message!;
+            }
+        });
+    }
+
     private void OnCameraRevoked(Guid sessionId, string reason)
     {
         _ = Dispatcher.BeginInvoke(async () =>
         {
             if (_livePeer is null || _livePeer.SessionId != sessionId)
                 return;
-            StatusText.Text = $"Camera & Audio stopped: {reason}";
+            _hostTerminalError = $"Camera & Audio stopped: {reason}";
+            StatusText.Text = _hostTerminalError;
             await StopLiveCameraTrackAsync();
             CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
             CameraActivityText.Text = "Camera: revoked";
@@ -309,6 +509,19 @@ public partial class CameraWindow : Window
     }
 
     private async Task StopLiveCameraTrackAsync()
+    {
+        await _lifecycleLock.WaitAsync();
+        try
+        {
+            await StopLiveCameraTrackLockedAsync();
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
+    }
+
+    private async Task StopLiveCameraTrackLockedAsync()
     {
         if (_recording)
             await StopRecordingIfNeededAsync();

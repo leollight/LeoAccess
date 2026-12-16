@@ -162,6 +162,13 @@ public sealed record SessionTerminationDto(
 /// <summary>Signals a Host to start or stop its dedicated live camera WebRTC peer.</summary>
 public sealed record CameraStreamCommandDto(Guid SessionId);
 
+/// <summary>Reports Host-side camera initialization/connection/failure state to the Controller.</summary>
+public sealed record CameraStreamStatusDto(
+    Guid SessionId,
+    string State,
+    string? Message = null,
+    DateTimeOffset UpdatedAtUtc = default);
+
 public sealed record TurnCredentialsDto(
     IReadOnlyList<string> Urls,
     string Username,

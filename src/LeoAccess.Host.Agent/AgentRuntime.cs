@@ -51,7 +51,12 @@ public sealed class AgentRuntime
     private DateTimeOffset _tokenExpiresAt = DateTimeOffset.MinValue;
     private HubConnection? _hub;
     private AgentMediaBridge? _media;
+    private readonly SemaphoreSlim _cameraLock = new(1, 1);
+    private readonly List<IceCandidateDto> _pendingCameraIceCandidates = [];
     private CameraWebRtcSession? _cameraSession;
+    private Guid _activeCameraSessionId;
+    private long _cameraGeneration;
+    private CancellationTokenSource? _cameraStartCts;
     private SessionPreviewPublisher? _preview;
     private OfferDto? _pendingCameraOffer;
     private Keylogger? _keylogger;
@@ -488,12 +493,8 @@ public sealed class AgentRuntime
 
         hub.On<SessionTerminationDto>("CameraRevoked", async termination =>
         {
-            if (_cameraSession is not null && _cameraSession.SessionId == termination.SessionId)
-            {
-                await _cameraSession.DisposeAsync();
-                _cameraSession = null;
-                _log.Info($"Camera & Audio revoked for session {termination.SessionId}: {termination.Reason}");
-            }
+            await DisposeCameraSessionAsync(termination.SessionId, "Camera & Audio revoked");
+            _log.Info($"Camera & Audio revoked for session {termination.SessionId}: {termination.Reason}");
         });
 
         hub.On<OfferDto>("ReceiveOffer", async offer =>
@@ -510,71 +511,22 @@ public sealed class AgentRuntime
 
         hub.On<CameraStreamCommandDto>("StartCameraStream", async command =>
         {
-            try
-            {
-                if (_camera is null || _media is null)
-                    return;
-                if (!DevicePermissionGroups.AllowsCameraAudio(_activeSessionPermissions))
-                {
-                    _log.Warn("Camera stream requested without the combined Camera & Audio permission.");
-                    return;
-                }
-                if (_cameraSession is not null)
-                    await _cameraSession.DisposeAsync();
-                var iceConfig = await _media.FetchIceConfigAsync(command.SessionId);
-                _cameraSession = new CameraWebRtcSession(
-                    command.SessionId,
-                    iceConfig,
-                    string.Equals(iceConfig.IceTransportPolicy, "relay", StringComparison.OrdinalIgnoreCase)
-                        ? IceTransportPolicy.RelayOnly
-                        : IceTransportPolicy.All,
-                    sendAnswer: answer => hub.InvokeAsync("ForwardCameraAnswer", answer),
-                    sendIce: candidate => hub.InvokeAsync("ForwardCameraIceCandidate", candidate),
-                    logInfo: message => _log.Info($"[Camera] {message}"),
-                    logWarning: message => _log.Warn($"[Camera] {message}"),
-                    microphone: new WasapiMicrophoneCaptureSource(),
-                    grantedPermissions: _activeSessionPermissions);
-                _log.Info($"Camera stream ready for session {command.SessionId}.");
-                if (_pendingCameraOffer is { } pending && pending.SessionId == command.SessionId)
-                {
-                    _pendingCameraOffer = null;
-                    await _cameraSession.HandleOfferAsync(pending, CancellationToken.None);
-                    _log.Info($"Queued camera offer answered for session {command.SessionId}.");
-                }
-            }
-            catch (Exception ex)
-            {
-                _log.Warn($"Could not start camera stream: {ex.Message}");
-            }
+            await HandleStartCameraStreamAsync(hub, command);
         });
 
         hub.On<OfferDto>("CameraOffer", async offer =>
         {
-            if (_cameraSession is null)
-            {
-                _pendingCameraOffer = offer;
-                return;
-            }
-            try { await _cameraSession.HandleOfferAsync(offer, CancellationToken.None); }
-            catch (Exception ex) { _log.Warn($"Camera offer handling failed: {ex.Message}"); }
+            await HandleCameraOfferAsync(hub, offer);
         });
 
         hub.On<IceCandidateDto>("CameraIceCandidate", async candidate =>
         {
-            if (_cameraSession is not null)
-            {
-                try { await _cameraSession.AddIceCandidateAsync(candidate); }
-                catch (Exception ex) { _log.Warn($"Camera ICE failed: {ex.Message}"); }
-            }
+            await HandleCameraIceCandidateAsync(candidate);
         });
 
         hub.On<CameraStreamCommandDto>("StopCameraStream", async command =>
         {
-            if (_cameraSession is not null)
-            {
-                await _cameraSession.DisposeAsync();
-                _cameraSession = null;
-            }
+            await DisposeCameraSessionAsync(command.SessionId, "Controller stopped camera stream");
         });
 
         hub.On<IceCandidateDto>("ReceiveIceCandidate", async candidate =>
@@ -647,11 +599,8 @@ public sealed class AgentRuntime
 
             // Clear the session state immediately so the next grant is processed even when media teardown
             // is slow. The heavy teardown is run off the hub dispatch path below.
-            var cameraSession = _cameraSession;
             var media = _media;
             var preview = _preview;
-            _cameraSession = null;
-            _pendingCameraOffer = null;
             if (_activeSessionId == termination.SessionId)
             {
                 _activeSessionId = null;
@@ -672,13 +621,12 @@ public sealed class AgentRuntime
 
             // A stalled capture/media disposal must never freeze this handler: the SignalR client awaits
             // handlers sequentially, so blocking here stopped all subsequent SessionAuthorised grants and
-            // left the Controller on "waiting for the host to answer".
+            // SessionRevoked may dispose camera via synchronized lock; avoid stalling hub dispatch thread.
             _ = Task.Run(async () =>
             {
                 try
                 {
-                    if (cameraSession is not null)
-                        await cameraSession.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+                    await DisposeCameraSessionAsync(termination.SessionId, "Session revoked").WaitAsync(TimeSpan.FromSeconds(5));
                 }
                 catch { }
                 try
@@ -1100,6 +1048,229 @@ public sealed class AgentRuntime
         catch (Exception ex)
         {
             log.Warn($"Could not unregister the device before uninstall: {ex.Message}");
+        }
+    }
+
+    private async Task HandleStartCameraStreamAsync(HubConnection hub, CameraStreamCommandDto command)
+    {
+        if (command is null || command.SessionId == Guid.Empty)
+            return;
+
+        if (_camera is null || _media is null)
+        {
+            await ReportCameraStatusSafeAsync(hub, command.SessionId, "Unavailable", "Host camera subsystem is not initialized.");
+            return;
+        }
+
+        if (!_activeSessionPermissions.HasFlag(DevicePermission.CameraAccess))
+        {
+            _log.Warn("Camera stream requested without CameraAccess permission.");
+            await ReportCameraStatusSafeAsync(hub, command.SessionId, "PermissionDenied", "Camera permission is not enabled for this Host session.");
+            return;
+        }
+
+        long gen;
+        CancellationToken startToken;
+        await _cameraLock.WaitAsync();
+        try
+        {
+            try { _cameraStartCts?.Cancel(); } catch { }
+            _cameraStartCts?.Dispose();
+            _cameraStartCts = new CancellationTokenSource();
+            startToken = _cameraStartCts.Token;
+
+            gen = ++_cameraGeneration;
+            _activeCameraSessionId = command.SessionId;
+            await DisposeCurrentCameraLockedAsync();
+
+            if (_pendingCameraOffer is { } existingOffer && existingOffer.SessionId != command.SessionId)
+                _pendingCameraOffer = null;
+            _pendingCameraIceCandidates.RemoveAll(c => c.SessionId != command.SessionId);
+        }
+        finally
+        {
+            _cameraLock.Release();
+        }
+
+        await ReportCameraStatusSafeAsync(hub, command.SessionId, "Initializing", "Preparing Host camera stream…");
+
+        IceServerConfigDto iceConfig;
+        try
+        {
+            iceConfig = await _media.FetchIceConfigAsync(command.SessionId).WaitAsync(TimeSpan.FromSeconds(10), startToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Could not fetch camera ICE config: {ex.Message}");
+            await ReportCameraStatusSafeAsync(hub, command.SessionId, "Failed", $"Camera ICE configuration failed: {ex.Message}");
+            return;
+        }
+
+        await _cameraLock.WaitAsync();
+        try
+        {
+            if (gen != _cameraGeneration || _activeCameraSessionId != command.SessionId || startToken.IsCancellationRequested)
+                return;
+
+            var session = new CameraWebRtcSession(
+                command.SessionId,
+                iceConfig,
+                string.Equals(iceConfig.IceTransportPolicy, "relay", StringComparison.OrdinalIgnoreCase)
+                    ? IceTransportPolicy.RelayOnly
+                    : IceTransportPolicy.All,
+                sendAnswer: answer => hub.InvokeAsync("ForwardCameraAnswer", answer),
+                sendIce: candidate => hub.InvokeAsync("ForwardCameraIceCandidate", candidate),
+                logInfo: message => _log.Info($"[Camera] {message}"),
+                logWarning: message => _log.Warn($"[Camera] {message}"),
+                microphone: _activeSessionPermissions.HasFlag(DevicePermission.AudioAccess)
+                    ? new WasapiMicrophoneCaptureSource()
+                    : null,
+                grantedPermissions: _activeSessionPermissions,
+                onStatusChanged: (state, detail) => _ = ReportCameraStatusSafeAsync(hub, command.SessionId, state, detail));
+
+            _cameraSession = session;
+            _log.Info($"Camera stream ready for session {command.SessionId}.");
+
+            if (_pendingCameraOffer is { } pending && pending.SessionId == command.SessionId)
+            {
+                _pendingCameraOffer = null;
+                await session.HandleOfferAsync(pending, CancellationToken.None);
+                _log.Info($"Queued camera offer answered for session {command.SessionId}.");
+            }
+
+            if (_pendingCameraIceCandidates.Count > 0)
+            {
+                var queued = _pendingCameraIceCandidates.Where(c => c.SessionId == command.SessionId).ToList();
+                _pendingCameraIceCandidates.Clear();
+                foreach (var candidate in queued)
+                {
+                    try { await session.AddIceCandidateAsync(candidate); }
+                    catch (Exception ex) { _log.Warn($"Queued camera ICE failed: {ex.Message}"); }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Could not start camera stream: {ex.Message}");
+            await DisposeCurrentCameraLockedAsync();
+            await ReportCameraStatusSafeAsync(hub, command.SessionId, "Failed", $"Could not start Host camera stream: {ex.Message}");
+        }
+        finally
+        {
+            _cameraLock.Release();
+        }
+    }
+
+    private async Task HandleCameraOfferAsync(HubConnection hub, OfferDto offer)
+    {
+        if (offer is null || offer.SessionId == Guid.Empty)
+            return;
+
+        await _cameraLock.WaitAsync();
+        try
+        {
+            if (_cameraSession is { } session && session.SessionId == offer.SessionId)
+            {
+                await session.HandleOfferAsync(offer, CancellationToken.None);
+            }
+            else
+            {
+                _pendingCameraOffer = offer;
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Camera offer handling failed: {ex.Message}");
+            await ReportCameraStatusSafeAsync(hub, offer.SessionId, "Failed", $"Camera negotiation failed: {ex.Message}");
+        }
+        finally
+        {
+            _cameraLock.Release();
+        }
+    }
+
+    private async Task HandleCameraIceCandidateAsync(IceCandidateDto candidate)
+    {
+        if (candidate is null || candidate.SessionId == Guid.Empty)
+            return;
+
+        await _cameraLock.WaitAsync();
+        try
+        {
+            if (_cameraSession is { } session && session.SessionId == candidate.SessionId)
+            {
+                await session.AddIceCandidateAsync(candidate);
+            }
+            else
+            {
+                if (_pendingCameraIceCandidates.Count >= 128)
+                    _pendingCameraIceCandidates.RemoveAt(0);
+                _pendingCameraIceCandidates.Add(candidate);
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Camera ICE failed: {ex.Message}");
+        }
+        finally
+        {
+            _cameraLock.Release();
+        }
+    }
+
+    private async Task DisposeCameraSessionAsync(Guid sessionId, string reason)
+    {
+        await _cameraLock.WaitAsync();
+        try
+        {
+            if (_pendingCameraOffer?.SessionId == sessionId || sessionId == Guid.Empty)
+                _pendingCameraOffer = null;
+            _pendingCameraIceCandidates.RemoveAll(c => sessionId == Guid.Empty || c.SessionId == sessionId);
+
+            if (sessionId == Guid.Empty || _activeCameraSessionId == sessionId || _cameraSession?.SessionId == sessionId)
+            {
+                ++_cameraGeneration;
+                try { _cameraStartCts?.Cancel(); } catch { }
+                _activeCameraSessionId = Guid.Empty;
+                await DisposeCurrentCameraLockedAsync();
+                _log.Info($"Camera session disposed ({reason}).");
+            }
+        }
+        finally
+        {
+            _cameraLock.Release();
+        }
+    }
+
+    private async Task DisposeCurrentCameraLockedAsync()
+    {
+        var existing = _cameraSession;
+        _cameraSession = null;
+        if (existing is not null)
+        {
+            try { await existing.DisposeAsync(); } catch { }
+        }
+    }
+
+    private async Task ReportCameraStatusSafeAsync(HubConnection hub, Guid sessionId, string state, string? message)
+    {
+        try
+        {
+            if (hub.State != HubConnectionState.Connected || sessionId == Guid.Empty)
+                return;
+            await hub.InvokeAsync("ReportCameraStreamStatus", new CameraStreamStatusDto(
+                sessionId,
+                state,
+                message,
+                DateTimeOffset.UtcNow));
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Could not send camera status '{state}': {ex.Message}");
         }
     }
 

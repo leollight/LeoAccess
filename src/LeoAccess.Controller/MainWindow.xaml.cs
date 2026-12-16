@@ -112,6 +112,8 @@ public partial class MainWindow : Window
     private RemoteOverlayWindow? _remoteFloatingWindow;
     private RemoteOverlayWindow? _remoteFullScreenWindow;
     private CameraWindow? _activeCameraWindow;
+    private Task? _activeCameraCleanupTask;
+    private bool _openingCameraWindow;
     private readonly LoopbackTestHostManager _testHostManager;
     private readonly LocalGalleryService _galleryService = new();
     private readonly InjectedInputMonitor _injectedInput = new();
@@ -7236,7 +7238,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ToggleCameraButton_Click(object sender, RoutedEventArgs e)
+    private async void ToggleCameraButton_Click(object sender, RoutedEventArgs e)
     {
         if (_activeRemoteHost is not DeviceDto host)
         {
@@ -7244,21 +7246,56 @@ public partial class MainWindow : Window
             return;
         }
 
-        OpenCameraWindow(host);
+        await OpenCameraWindowAsync(host);
     }
 
-    private void OpenCameraWindow(DeviceDto host)
+    private async Task OpenCameraWindowAsync(DeviceDto host)
     {
-        var camera = new CameraWindow(_adminVm, host, enableLiveAudio: !_loopbackSession) { Owner = this };
-        _activeCameraWindow = camera;
-        camera.Closed += (_, _) =>
+        if (_activeCameraWindow is { IsVisible: true } existing)
         {
-            if (ReferenceEquals(_activeCameraWindow, camera))
-                _activeCameraWindow = null;
+            if (existing.WindowState == WindowState.Minimized)
+                existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            return;
+        }
+
+        if (_openingCameraWindow)
+            return;
+
+        _openingCameraWindow = true;
+        ToggleCameraButton.IsEnabled = false;
+        try
+        {
+            var pendingCleanup = _activeCameraCleanupTask;
+            if (pendingCleanup is { IsCompleted: false })
+            {
+                ActivityStatusText.Text = "Waiting for previous camera session to finish releasing hardware…";
+                try { await pendingCleanup.WaitAsync(TimeSpan.FromSeconds(10)); } catch { }
+            }
+
+            if (_isClosing || _activeSessionId is null)
+                return;
+
+            var camera = new CameraWindow(_adminVm, host, enableLiveAudio: !_loopbackSession) { Owner = this };
+            _activeCameraWindow = camera;
+            camera.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_activeCameraWindow, camera))
+                {
+                    _activeCameraWindow = null;
+                    _activeCameraCleanupTask = camera.CloseCleanupTask;
+                }
+                ToggleCameraButton.Content = "Camera";
+            };
             ToggleCameraButton.Content = "Camera";
-        };
-        ToggleCameraButton.Content = "Camera";
-        camera.Show();
+            camera.Show();
+        }
+        finally
+        {
+            _openingCameraWindow = false;
+            if (!_isClosing)
+                UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
+        }
     }
 
     private async void SettingsTestComputerConnectButton_Click(object sender, RoutedEventArgs e)

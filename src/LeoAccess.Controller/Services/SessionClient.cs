@@ -183,6 +183,7 @@ public sealed class SessionClient : IAsyncDisposable
     public event Action<IceCandidateDto>? IceCandidateReceived;
     public event Action<AnswerDto>? CameraAnswerReceived;
     public event Action<IceCandidateDto>? CameraIceCandidateReceived;
+    public event Action<CameraStreamStatusDto>? CameraStatusReceived;
     public event Action<IceRestartRequestDto>? IceRestartRequested;
     public event Action<WebRtcNegotiationStateDto>? WebRtcNegotiationStateReceived;
     public event Action<AdaptiveQualityStatusDto>? AdaptiveQualityStatusReceived;
@@ -3188,6 +3189,7 @@ public sealed class SessionClient : IAsyncDisposable
         });
         _hubConnection.On<AnswerDto>("CameraAnswer", answer => CameraAnswerReceived?.Invoke(answer));
         _hubConnection.On<IceCandidateDto>("CameraIceCandidate", candidate => CameraIceCandidateReceived?.Invoke(candidate));
+        _hubConnection.On<CameraStreamStatusDto>("ReceiveCameraStatus", status => CameraStatusReceived?.Invoke(status));
         _hubConnection.On<IceRestartRequestDto>("ReceiveIceRestart", restart =>
         {
             if (_activeSessionId is not Guid activeId || activeId == Guid.Empty || restart.SessionId != activeId)

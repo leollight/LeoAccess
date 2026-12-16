@@ -446,7 +446,9 @@ public sealed class SignallingHub : Hub
     {
         if (offer is null || !IsValidSdpPayload(offer.Sdp))
             throw new HubException("Camera offer SDP is missing, malformed, or exceeds size limit.");
-        await EnsureActiveMembershipAsync(offer.SessionId);
+        var verification = await EnsureActiveMembershipAsync(offer.SessionId);
+        if (!verification.EffectivePermissions.HasFlag(DevicePermission.CameraAccess))
+            throw new HubException("Camera permission is not enabled for this session.");
         await Clients.OthersInGroup(SessionGroupName(offer.SessionId))
             .SendAsync("CameraOffer", offer, Context.ConnectionAborted);
     }
@@ -455,7 +457,9 @@ public sealed class SignallingHub : Hub
     {
         if (answer is null || !IsValidSdpPayload(answer.Sdp))
             throw new HubException("Camera answer SDP is missing, malformed, or exceeds size limit.");
-        await EnsureActiveMembershipAsync(answer.SessionId);
+        var verification = await EnsureActiveMembershipAsync(answer.SessionId);
+        if (!verification.EffectivePermissions.HasFlag(DevicePermission.CameraAccess))
+            throw new HubException("Camera permission is not enabled for this session.");
         await Clients.OthersInGroup(SessionGroupName(answer.SessionId))
             .SendAsync("CameraAnswer", answer, Context.ConnectionAborted);
     }
@@ -472,11 +476,32 @@ public sealed class SignallingHub : Hub
         }
 
         var verification = await EnsureActiveMembershipAsync(candidate.SessionId);
+        if (!verification.EffectivePermissions.HasFlag(DevicePermission.CameraAccess))
+            throw new HubException("Camera permission is not enabled for this session.");
         var policy = verification.RelayOnlyEnforced ? IceTransportPolicy.RelayOnly : IceTransportPolicy.All;
         if (!TurnRelayConfiguration.IsCandidateAllowed(candidate.Candidate, policy))
             throw new HubException("Camera ICE candidate is not permitted by relay policy.");
         await Clients.OthersInGroup(SessionGroupName(candidate.SessionId))
             .SendAsync("CameraIceCandidate", candidate, Context.ConnectionAborted);
+    }
+
+    public async Task ReportCameraStreamStatus(CameraStreamStatusDto status)
+    {
+        if (status is null
+            || status.SessionId == Guid.Empty
+            || string.IsNullOrWhiteSpace(status.State)
+            || status.State.Length > 48
+            || (status.Message is not null && status.Message.Length > 512))
+        {
+            throw new HubException("Camera stream status payload is invalid.");
+        }
+
+        var verification = await EnsureActiveMembershipAsync(status.SessionId);
+        if (!string.Equals(verification.ParticipantRole, "HostDevice", StringComparison.Ordinal))
+            throw new HubException("Only the authenticated Host device may report camera stream status.");
+
+        await Clients.OthersInGroup(SessionGroupName(status.SessionId))
+            .SendAsync("ReceiveCameraStatus", status, Context.ConnectionAborted);
     }
 
     public async Task<RelayVerificationResultDto> VerifySelectedCandidatePair(SelectedCandidatePairDto pair)

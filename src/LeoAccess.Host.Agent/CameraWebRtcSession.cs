@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using SIPSorcery.Net;
 using SIPSorceryMedia.Abstractions;
+using Windows.Devices.Enumeration;
 using Windows.Graphics.Imaging;
 using Windows.Media;
 using Windows.Media.Capture;
@@ -31,12 +33,14 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
     private readonly List<IceCandidateDto> _pendingCandidates = [];
     private bool _remoteDescriptionApplied;
     private readonly Guid _sessionId;
+    private readonly IceTransportPolicy _icePolicy;
     private readonly RTCPeerConnection _peerConnection;
     private readonly Vp8VideoEncoderAdapter _encoder = new(keyframeIntervalFrames: 60);
     private readonly Func<AnswerDto, Task> _sendAnswer;
     private readonly Func<IceCandidateDto, Task> _sendIce;
     private readonly Action<string> _logInfo;
     private readonly Action<string> _logWarning;
+    private readonly Action<string, string?>? _onStatusChanged;
     private readonly CancellationTokenSource _cts = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly DevicePermission _grantedPermissions;
@@ -48,6 +52,7 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
     private MediaFrameReader? _frameReader;
     private bool _previewStarted;
     private bool _previewUnavailable;
+    private bool _cameraDeviceMissing;
     private DateTimeOffset _previewRetryAtUtc = DateTimeOffset.MinValue;
     private int _previewNullFrames;
     private int _started;
@@ -66,13 +71,16 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         Action<string> logInfo,
         Action<string> logWarning,
         IAudioCaptureSource? microphone = null,
-        DevicePermission grantedPermissions = DevicePermissionGroups.CameraAudio)
+        DevicePermission grantedPermissions = DevicePermissionGroups.CameraAudio,
+        Action<string, string?>? onStatusChanged = null)
     {
         _sessionId = sessionId;
+        _icePolicy = icePolicy;
         _sendAnswer = sendAnswer;
         _sendIce = sendIce;
         _logInfo = logInfo;
         _logWarning = logWarning;
+        _onStatusChanged = onStatusChanged;
         _grantedPermissions = DevicePermissionGroups.Normalize(grantedPermissions);
         _microphone = microphone;
 
@@ -94,7 +102,11 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
 
         _peerConnection.onicecandidate += OnLocalIceCandidate;
         _peerConnection.onconnectionstatechange += state =>
+        {
             _logInfo($"Camera peer state: {state}");
+            if (Volatile.Read(ref _disposed) == 0 && state == RTCPeerConnectionState.failed)
+                _onStatusChanged?.Invoke("Failed", "Live camera WebRTC connection failed (ICE/DTLS handshake).");
+        };
     }
 
     public Guid SessionId => _sessionId;
@@ -262,7 +274,7 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
                 }
 
                 LeoFrame? frame = null;
-                if (!_previewUnavailable || DateTimeOffset.UtcNow >= _previewRetryAtUtc)
+                if (!_cameraDeviceMissing && (!_previewUnavailable || DateTimeOffset.UtcNow >= _previewRetryAtUtc))
                 {
                     frame = await TryCapturePreviewFrameAsync(ct);
                     if (frame is not null)
@@ -313,19 +325,41 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
             90_000);
         _lastTimestampMs = timestampMs;
         _peerConnection.SendVideo(durationUnits, encoded);
-        Interlocked.Increment(ref _frames);
+        if (Interlocked.Increment(ref _frames) == 1)
+            _onStatusChanged?.Invoke("Live", "Camera stream active.");
     }
 
     private async Task<LeoFrame?> TryCapturePreviewFrameAsync(CancellationToken ct)
     {
         if (_previewCapture is null)
         {
+            if (!await CameraCapture.CameraLock.WaitAsync(TimeSpan.FromSeconds(5), ct))
+            {
+                _logWarning("Timed out waiting for previous camera session hardware release.");
+                _previewUnavailable = true;
+                _previewRetryAtUtc = DateTimeOffset.UtcNow.AddSeconds(1);
+                _onStatusChanged?.Invoke("Busy", "Host camera is releasing the previous session. Retrying…");
+                return null;
+            }
+
             var capture = new MediaCapture();
             MediaFrameReader? reader = null;
             try
             {
+                var videoDevices = await DeviceInformation.FindAllAsync(DeviceClass.VideoCapture);
+                if (videoDevices.Count == 0)
+                {
+                    _cameraDeviceMissing = true;
+                    _previewUnavailable = true;
+                    _logWarning("No video capture device detected on the Host PC.");
+                    _onStatusChanged?.Invoke("Unavailable", "No camera device was found on the Host PC.");
+                    capture.Dispose();
+                    return null;
+                }
+
                 await capture.InitializeAsync(new MediaCaptureInitializationSettings
                 {
+                    VideoDeviceId = videoDevices[0].Id,
                     StreamingCaptureMode = StreamingCaptureMode.Video,
                     PhotoCaptureSource = PhotoCaptureSource.VideoPreview,
                     SharingMode = MediaCaptureSharingMode.ExclusiveControl,
@@ -337,7 +371,8 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
                 if (source is null)
                     throw new InvalidOperationException("No colour camera frame source is available.");
 
-                reader = await capture.CreateFrameReaderAsync(source, MediaEncodingSubtypes.Bgra8);
+                var (createdReader, selectedSubtype) = await CreateFrameReaderWithFormatFallbackAsync(capture, source);
+                reader = createdReader;
                 var startStatus = await reader.StartAsync();
                 if (startStatus != MediaFrameReaderStartStatus.Success)
                     throw new InvalidOperationException($"MediaFrameReader failed to start: {startStatus}.");
@@ -346,14 +381,20 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
                 _previewCapture = capture;
                 _previewStarted = true;
                 _previewUnavailable = false;
+                _cameraDeviceMissing = false;
                 _previewNullFrames = 0;
-                _logInfo("Continuous camera frame reader started (BGRA8).");
+                _logInfo($"Continuous camera frame reader started ({selectedSubtype}).");
+                _onStatusChanged?.Invoke("Capturing", $"Host camera active ({selectedSubtype}).");
             }
             catch (Exception ex)
             {
-                _logWarning($"Continuous camera frame reader unavailable; will retry without closing the camera: {ex.Message}");
+                var friendly = DescribeCameraError(ex);
+                _logWarning($"Continuous camera frame reader unavailable; will retry without closing the camera: {friendly}");
                 _previewUnavailable = true;
-                _previewRetryAtUtc = DateTimeOffset.UtcNow.AddSeconds(1);
+                _previewRetryAtUtc = DateTimeOffset.UtcNow.AddSeconds(1.5);
+                if (ex is UnauthorizedAccessException)
+                    _cameraDeviceMissing = true;
+                _onStatusChanged?.Invoke(ex is UnauthorizedAccessException ? "PermissionDenied" : "Unavailable", friendly);
                 if (reader is not null)
                 {
                     try { await reader.StopAsync(); } catch { }
@@ -361,6 +402,10 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
                 }
                 capture.Dispose();
                 return null;
+            }
+            finally
+            {
+                CameraCapture.CameraLock.Release();
             }
         }
 
@@ -444,17 +489,99 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
 
     private async Task DisposePreviewCaptureAsync()
     {
-        var reader = _frameReader;
-        var capture = _previewCapture;
-        _frameReader = null;
-        _previewCapture = null;
-        if (reader is not null)
+        var lockAcquired = false;
+        try
         {
-            try { if (_previewStarted) await reader.StopAsync(); } catch { }
-            try { reader.Dispose(); } catch { }
+            lockAcquired = await CameraCapture.CameraLock.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
         }
-        _previewStarted = false;
-        capture?.Dispose();
+        catch
+        {
+            // Still ensure best-effort disposal if lock wait fails.
+        }
+
+        try
+        {
+            var reader = _frameReader;
+            var capture = _previewCapture;
+            _frameReader = null;
+            _previewCapture = null;
+            if (reader is not null)
+            {
+                try { if (_previewStarted) await reader.StopAsync(); } catch { }
+                try { reader.Dispose(); } catch { }
+            }
+            _previewStarted = false;
+            try { capture?.Dispose(); } catch { }
+        }
+        finally
+        {
+            if (lockAcquired)
+                CameraCapture.CameraLock.Release();
+        }
+    }
+
+    private static async Task<(MediaFrameReader Reader, string Subtype)> CreateFrameReaderWithFormatFallbackAsync(
+        MediaCapture capture,
+        MediaFrameSource source)
+    {
+        var candidates = new List<string>();
+        string[] preferredOrder =
+        [
+            MediaEncodingSubtypes.Bgra8,
+            MediaEncodingSubtypes.Nv12,
+            MediaEncodingSubtypes.Yuy2,
+            MediaEncodingSubtypes.Rgb32,
+            MediaEncodingSubtypes.Rgb24
+        ];
+
+        var supportedSubtypes = source.SupportedFormats
+            .Select(f => f.Subtype)
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        foreach (var subtype in preferredOrder)
+        {
+            if (supportedSubtypes.Contains(subtype, StringComparer.OrdinalIgnoreCase))
+                candidates.Add(subtype);
+        }
+
+        // Include any other uncompressed format advertised by the camera before compressed formats (e.g. MJPG).
+        foreach (var subtype in supportedSubtypes)
+        {
+            if (!candidates.Contains(subtype, StringComparer.OrdinalIgnoreCase)
+                && !subtype.Equals(MediaEncodingSubtypes.Mjpg, StringComparison.OrdinalIgnoreCase))
+            {
+                candidates.Add(subtype);
+            }
+        }
+
+        foreach (var subtype in candidates)
+        {
+            try
+            {
+                var reader = await capture.CreateFrameReaderAsync(source, subtype);
+                return (reader, subtype);
+            }
+            catch
+            {
+                // Try the next supported camera pixel subtype.
+            }
+        }
+
+        // Fall back to source default format if explicit subtype selection rejected all candidates.
+        return (await capture.CreateFrameReaderAsync(source), source.CurrentFormat?.Subtype ?? "Default");
+    }
+
+    private static string DescribeCameraError(Exception ex)
+    {
+        if (ex is UnauthorizedAccessException)
+            return "Host Windows privacy settings denied camera access.";
+
+        if (ex is COMException com && unchecked((uint)com.HResult) == 0xC00D36B3)
+            return "No camera device was found on the Host PC.";
+
+        return ex.Message;
     }
 
     private void OnLocalIceCandidate(RTCIceCandidate candidate)
@@ -462,6 +589,8 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         if (Volatile.Read(ref _disposed) != 0 || _cts.IsCancellationRequested)
             return;
         var line = !string.IsNullOrWhiteSpace(candidate.candidate) ? candidate.candidate : candidate.ToString();
+        if (!TurnRelayConfiguration.IsCandidateAllowed(line, _icePolicy))
+            return;
         _ = Task.Run(async () =>
         {
             try

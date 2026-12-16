@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { BrandStage } from './BrandStage';
 import { FeatureIcon } from './FeatureIcon';
 import { CAPABILITIES, DOWNLOAD_URL } from './content';
@@ -13,6 +14,21 @@ interface HeroSectionProps {
 }
 
 export function HeroSection({ quality, reducedMotion, no3d, theme, onBrandReady }: HeroSectionProps) {
+  const [versionLabel, setVersionLabel] = useState('v1.1.7');
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/downloads/controller/manifest', { cache: 'no-cache' })
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (active && typeof data?.version === 'string' && data.version.trim().length > 0) {
+          setVersionLabel(data.version.startsWith('v') ? data.version : `v${data.version}`);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
   return (
     <section className="hero" id="top" aria-labelledby="hero-title">
       <div className="hero-grid">
@@ -57,7 +73,7 @@ export function HeroSection({ quality, reducedMotion, no3d, theme, onBrandReady 
           </div>
 
           <div className="hero-meta" data-hero-reveal>
-            <span><strong>v1.1.1</strong> · single-user install · no admin prompt</span>
+            <span><strong>{versionLabel}</strong> · single-user install · no admin prompt</span>
             <span className="meta-sep" />
             <span>Windows 10 1809+ · Windows 11</span>
           </div>

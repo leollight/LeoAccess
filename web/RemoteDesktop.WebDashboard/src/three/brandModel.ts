@@ -58,6 +58,36 @@ function applyProjectedUvs(geometry: BufferGeometry, projection: ProjectedTextur
   geometry.setAttribute('uv', new BufferAttribute(uvs, 2));
 }
 
+function flipTriangleWinding(geometry: BufferGeometry): void {
+  const index = geometry.getIndex();
+  if (index) {
+    const arr = index.array as Uint16Array | Uint32Array;
+    for (let i = 0; i + 2 < arr.length; i += 3) {
+      const tmp = arr[i + 1];
+      arr[i + 1] = arr[i + 2];
+      arr[i + 2] = tmp;
+    }
+    index.needsUpdate = true;
+    return;
+  }
+
+  for (const name of Object.keys(geometry.attributes)) {
+    const attr = geometry.getAttribute(name);
+    const itemSize = attr.itemSize;
+    const arr = attr.array as Float32Array;
+    for (let i = 0; i + 2 < attr.count; i += 3) {
+      for (let k = 0; k < itemSize; k += 1) {
+        const bIdx = (i + 1) * itemSize + k;
+        const cIdx = (i + 2) * itemSize + k;
+        const tmp = arr[bIdx];
+        arr[bIdx] = arr[cIdx];
+        arr[cIdx] = tmp;
+      }
+    }
+    attr.needsUpdate = true;
+  }
+}
+
 function buildExtrudedGeometry(
   svgText: string,
   targetWidth: number,
@@ -75,7 +105,7 @@ function buildExtrudedGeometry(
     depth,
     bevelEnabled: true,
     bevelThickness: bevel,
-    bevelSize: bevel * 0.9,
+    bevelSize: bevel * 0.65,
     bevelSegments: detail > 0.8 ? 3 : 2,
     curveSegments,
     steps: 1
@@ -83,8 +113,9 @@ function buildExtrudedGeometry(
 
   applyProjectedUvs(geometry, projectedTexture);
 
-  // The source artwork is authored in screen coordinates; mirror it once as solid geometry.
+  // The source artwork is authored in screen coordinates; mirror it once and preserve outward winding.
   geometry.scale(1, -1, 1);
+  flipTriangleWinding(geometry);
   geometry.computeBoundingBox();
   const box = geometry.boundingBox;
   if (!box)
@@ -106,6 +137,9 @@ interface MaterialTuning {
   clearcoat?: number;
   clearcoatRoughness?: number;
   envMapIntensity?: number;
+  bumpMap?: Texture | null;
+  bumpScale?: number;
+  emissiveMap?: Texture | null;
 }
 
 function makeOriginalTextureMaterial(
@@ -123,14 +157,16 @@ function makeOriginalTextureMaterial(
 
   return new MeshPhysicalMaterial({
     map: texture,
-    emissiveMap: texture,
+    emissiveMap: tuning.emissiveMap ?? texture,
+    bumpMap: tuning.bumpMap ?? null,
+    bumpScale: tuning.bumpScale ?? 0,
     emissive: new Color('#ffffff'),
     emissiveIntensity,
-    metalness: tuning.metalness ?? 0.24,
-    roughness: tuning.roughness ?? 0.3,
+    metalness: tuning.metalness ?? 0.28,
+    roughness: tuning.roughness ?? 0.24,
     clearcoat: tuning.clearcoat ?? 1,
-    clearcoatRoughness: tuning.clearcoatRoughness ?? 0.16,
-    envMapIntensity: tuning.envMapIntensity ?? 1.15,
+    clearcoatRoughness: tuning.clearcoatRoughness ?? 0.12,
+    envMapIntensity: tuning.envMapIntensity ?? 1.28,
     side
   });
 }
@@ -146,33 +182,52 @@ export function buildBrandModel(
   wordmarkSvg: string,
   emblemTexture: Texture,
   wordmarkTexture: Texture,
-  detail = 1
+  detail = 1,
+  emblemBumpTexture?: Texture,
+  emblemEmissiveTexture?: Texture
 ): BrandModel {
   const root = new Group();
   const materials = new Set<Material>();
   const geometries = new Set<BufferGeometry>();
   const textures = new Set<Texture>([emblemTexture, wordmarkTexture]);
+  if (emblemBumpTexture) {
+    emblemBumpTexture.wrapS = ClampToEdgeWrapping;
+    emblemBumpTexture.wrapT = ClampToEdgeWrapping;
+    emblemBumpTexture.minFilter = LinearMipmapLinearFilter;
+    emblemBumpTexture.anisotropy = 8;
+    emblemBumpTexture.needsUpdate = true;
+    textures.add(emblemBumpTexture);
+  }
+  if (emblemEmissiveTexture) {
+    emblemEmissiveTexture.colorSpace = SRGBColorSpace;
+    emblemEmissiveTexture.wrapS = ClampToEdgeWrapping;
+    emblemEmissiveTexture.wrapT = ClampToEdgeWrapping;
+    emblemEmissiveTexture.minFilter = LinearMipmapLinearFilter;
+    emblemEmissiveTexture.anisotropy = 8;
+    emblemEmissiveTexture.needsUpdate = true;
+    textures.add(emblemEmissiveTexture);
+  }
 
-  // Keep the approved navy/teal/mint artwork readable as colour rather than a dark
-  // metallic silhouette; the wordmark keeps its existing brighter material.
+  // Premium metallic + sculptural specular finish keeping the vivid sapphire blue shield,
+  // bright white lion face, and glowing electric green arrow readable at every rotation angle.
   const emblemMaterial = makeOriginalTextureMaterial(
     emblemTexture,
-    0.5,
+    0.58,
     DoubleSide,
     {
-      metalness: 0.05,
-      roughness: 0.55,
-      clearcoat: 0.15,
-      clearcoatRoughness: 0.4,
-      envMapIntensity: 0.45
+      metalness: 0.12,
+      roughness: 0.30,
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: 1.05,
+      bumpMap: emblemBumpTexture ?? null,
+      bumpScale: emblemBumpTexture ? 0.035 : 0,
+      emissiveMap: emblemTexture
     }
   );
   materials.add(emblemMaterial);
 
-  // The silhouette is authored on the 1024px bleed artboard; the colour relief is authored
-  // on the 512px logo artboard. Their projections below resolve to the same texture pixels,
-  // so the solid front face and the relief keep the exact approved navy/teal/mint colours.
-  const baseProjection = {
+  const fullArtboardProjection = {
     width: 1024,
     height: 1024,
     sourceX: 0,
@@ -182,40 +237,29 @@ export function buildBrandModel(
     imageWidth: 1024,
     imageHeight: 1024
   };
-  const emblemProjection = {
-    width: 511,
-    height: 277,
-    sourceX: 47,
-    sourceY: 260,
-    sourceWidth: 930,
-    sourceHeight: 505,
-    imageWidth: 1024,
-    imageHeight: 1024
-  };
 
-  // Build the complete lion as one merged solid: a single silhouette backplate fused with
-  // one continuous relief mesh. The relief starts inside the backplate, so front and back
-  // can never separate while spinning.
+  // Solid thick beveled shield + swoosh base fused with raised front relief for the white lion
+  // face and green arrow core so 360-degree rotation preserves depth, bevels, and highlights.
   const base = buildExtrudedGeometry(
     baseSvg,
-    3.05,
+    3.25,
     detail,
-    6.4,
-    1.35,
-    baseProjection
+    22.0,
+    2.2,
+    fullArtboardProjection
   );
 
   const emblem = buildExtrudedGeometry(
     emblemSvg,
-    3.05,
+    3.25,
     detail,
-    5.2,
-    1.1,
-    emblemProjection
+    10.0,
+    1.4,
+    fullArtboardProjection
   );
 
   const baseFrontZ = base.size.z / 2;
-  const reliefHeight = Math.max(0.006, base.size.z * 0.18);
+  const reliefHeight = Math.max(0.018, base.size.z * 0.24);
   emblem.geometry.translate(0, 0, baseFrontZ + reliefHeight - emblem.size.z / 2);
 
   const unifiedGeometry = mergeGeometries([base.geometry, emblem.geometry], false);
@@ -234,11 +278,11 @@ export function buildBrandModel(
   const emblemWrap = new Group();
   emblemWrap.add(emblemMesh);
 
-  // A soft silhouette halo travels with the same solid but never becomes a separate lion layer.
+  // Subtle rim aura hugging the shield & arrow contour without flattening the 3D bevels.
   const haloMaterial = new MeshBasicMaterial({
-    color: new Color('#d9f4ff'),
+    color: new Color('#5be4ff'),
     transparent: true,
-    opacity: 0.16,
+    opacity: 0.14,
     blending: AdditiveBlending,
     depthWrite: false,
     side: DoubleSide,
@@ -248,8 +292,8 @@ export function buildBrandModel(
 
   const haloGeometry = base.geometry.clone();
   const halo = new Mesh(haloGeometry, haloMaterial);
-  halo.scale.setScalar(1.014);
-  halo.position.z = -0.022;
+  halo.scale.setScalar(1.012);
+  halo.position.z = -0.025;
   halo.castShadow = false;
   halo.receiveShadow = false;
   emblemWrap.add(halo);
@@ -257,7 +301,13 @@ export function buildBrandModel(
   base.geometry.dispose();
   emblem.geometry.dispose();
 
-  const wordmarkMaterial = makeOriginalTextureMaterial(wordmarkTexture, 0.2);
+  const wordmarkMaterial = makeOriginalTextureMaterial(wordmarkTexture, 0.48, DoubleSide, {
+    metalness: 0.14,
+    roughness: 0.26,
+    clearcoat: 0.95,
+    clearcoatRoughness: 0.1,
+    envMapIntensity: 1.1
+  });
   materials.add(wordmarkMaterial);
 
   const wordmarkParsed = parseShapes(wordmarkSvg);
@@ -268,10 +318,10 @@ export function buildBrandModel(
     if (path.shapes.length === 0) continue;
 
     const geometry = new ExtrudeGeometry(path.shapes, {
-      depth: 6,
+      depth: 13.5,
       bevelEnabled: true,
-      bevelThickness: 1.5,
-      bevelSize: 1.3,
+      bevelThickness: 1.3,
+      bevelSize: 0.45,
       bevelSegments: detail > 0.8 ? 3 : 2,
       curveSegments: wordmarkCurveSegments,
       steps: 1
@@ -279,14 +329,16 @@ export function buildBrandModel(
 
     applyProjectedUvs(geometry, {
       width: 1481,
-      height: 176,
+      height: 280,
       sourceX: 0,
       sourceY: 0,
       sourceWidth: 1481,
-      sourceHeight: 176,
+      sourceHeight: 280,
       imageWidth: 1481,
-      imageHeight: 176
+      imageHeight: 280
     });
+    geometry.scale(1, -1, 1);
+    flipTriangleWinding(geometry);
     geometries.add(geometry);
 
     const mesh = new Mesh(geometry, wordmarkMaterial);
@@ -295,13 +347,12 @@ export function buildBrandModel(
     wordmarkGroup.add(mesh);
   }
 
-  wordmarkGroup.scale.set(1, -1, 1);
   wordmarkGroup.updateMatrixWorld(true);
 
   const wordBox = new Box3().setFromObject(wordmarkGroup);
   const wordCenter = wordBox.getCenter(new Vector3());
   const wordSize = wordBox.getSize(new Vector3());
-  const wordScale = 4.15 / Math.max(wordSize.x, 0.0001);
+  const wordScale = 4.05 / Math.max(wordSize.x, 0.0001);
 
   wordmarkGroup.scale.multiplyScalar(wordScale);
   wordmarkGroup.position.copy(wordCenter).multiplyScalar(-wordScale);
@@ -312,7 +363,7 @@ export function buildBrandModel(
 
   const emblemSize = unifiedBox.getSize(new Vector3());
   const fittedWordSize = wordSize.clone().multiplyScalar(wordScale);
-  const gap = 0.3;
+  const gap = 0.08;
 
   emblemWrap.position.y = (fittedWordSize.y + gap) / 2;
   wordmarkWrap.position.y = -(emblemSize.y + gap) / 2;

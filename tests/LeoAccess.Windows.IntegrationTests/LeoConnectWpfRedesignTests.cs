@@ -87,7 +87,7 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.DoesNotContain("Ready. Configure backend URL", win.ActivityStatusText.Text, StringComparison.OrdinalIgnoreCase);
                     Assert.Equal(Visibility.Collapsed, win.BackendUrlBox.Visibility);
                     Assert.NotNull(win.ServerUrlSettingsBox);
-                    Assert.NotNull(win.ThemeToggleSwitch);
+                    Assert.NotNull(win.HeaderThemeToggleButton);
                     Assert.NotNull(win.NavSignOutButton);
 
                     // 2. Controller cannot sign into Administrator portal

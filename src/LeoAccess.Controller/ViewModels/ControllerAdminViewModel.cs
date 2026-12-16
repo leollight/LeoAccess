@@ -1362,12 +1362,16 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             "The Host did not upload the camera media in time. Check that the Host agent is online and the camera is not in use by another application.");
     }
 
-    /// <summary>Sends Wake-on-LAN packets and reports whether the Host actually came online.</summary>
+    /// <summary>Sends Wake-on-LAN packets (local LAN + backend relay) and reports whether the Host actually came online.</summary>
     public async Task<(int Sent, bool IsOnline, string Message)> WakeDeviceAndWaitAsync(
         Guid deviceId,
         CancellationToken ct = default)
     {
-        var sent = await _sessionClient.WakeDeviceAsync(deviceId, ct);
+        var dispatch = await _sessionClient.WakeDeviceDetailedAsync(deviceId, ct);
+        var macLabel = string.IsNullOrWhiteSpace(dispatch.MacAddress) ? "unknown MAC" : dispatch.MacAddress;
+        var dispatchDetail = $"Dispatched {dispatch.TotalPacketsSent} magic packet(s) to {macLabel} (LAN: {dispatch.LocalPacketsSent} across {dispatch.LocalAdaptersUsed} adapter(s); Server relay: {dispatch.ServerPacketsSent}).";
+        StatusBannerText = $"{dispatchDetail} Waiting up to 25 seconds for Host to come online…";
+
         var deadline = DateTimeOffset.UtcNow.AddSeconds(25);
         while (DateTimeOffset.UtcNow < deadline)
         {
@@ -1376,17 +1380,17 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             var device = devices.FirstOrDefault(d => d.Id == deviceId);
             if (device is { Status: DeviceStatus.Online or DeviceStatus.InSession })
             {
-                StatusBannerText = $"Host is online after {sent} Wake-on-LAN packet(s).";
-                return (sent, true, $"Host is online ({device.HostStateDisplay}).");
+                StatusBannerText = $"Host came online after Wake-on-LAN ({dispatchDetail})";
+                return (dispatch.TotalPacketsSent, true, $"Host is online ({device.HostStateDisplay}). {dispatchDetail}");
             }
         }
 
-        StatusBannerText = sent > 0
-            ? $"Wake-on-LAN packets sent ({sent}), but the Host did not come online within 25 seconds."
-            : "Wake-on-LAN request returned but no packets were dispatched.";
-        return (sent, false, sent > 0
-            ? "Wake packets were sent, but the Host is still offline. Check power, router WOL forwarding and the Host MAC address."
-            : "No wake packets could be dispatched.");
+        StatusBannerText = dispatch.TotalPacketsSent > 0
+            ? $"{dispatchDetail} Host did not come online within 25 seconds."
+            : "Wake-on-LAN request completed, but no magic packets could be dispatched.";
+        return (dispatch.TotalPacketsSent, false, dispatch.TotalPacketsSent > 0
+            ? $"{dispatchDetail} Packet was sent, but the Host has not come online yet. Verify BIOS/UEFI Wake-on-LAN, NIC sleep power settings, and Ethernet/same-subnet connectivity."
+            : dispatch.DiagnosticNote ?? "No wake packets could be dispatched.");
     }
 
     public async Task<(byte[] Bytes, string FileName)> DownloadLatestInvitationDocumentAsync(CancellationToken ct = default)

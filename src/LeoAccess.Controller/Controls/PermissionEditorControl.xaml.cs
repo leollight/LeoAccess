@@ -44,7 +44,7 @@ public partial class PermissionEditorControl : UserControl
 
     public bool HasTarget { get; private set; }
     public DevicePermission CurrentPermissions => ReadPermissionCheckboxes();
-    public bool CurrentUnattended => PermUnattendedCheck.IsChecked == true;
+    public bool CurrentUnattended => _showUnattended;
 
     public void ClearTarget(string detail = "Permission controls are disabled until a target is selected.")
     {
@@ -56,7 +56,6 @@ public partial class PermissionEditorControl : UserControl
         EditorPanel.Opacity = 0.55;
         SavePermissionButton.Visibility = Visibility.Collapsed;
         ApplyPermissionCheckboxes(DevicePermission.None, DevicePermission.None);
-        PermUnattendedCheck.IsChecked = false;
         ClearStatus();
     }
 
@@ -78,9 +77,7 @@ public partial class PermissionEditorControl : UserControl
         EditorPanel.IsEnabled = canEdit;
         EditorPanel.Opacity = canEdit ? 1.0 : 0.72;
         SavePermissionButton.Visibility = canEdit ? Visibility.Visible : Visibility.Collapsed;
-        PermUnattendedCheck.Visibility = showUnattended ? Visibility.Visible : Visibility.Collapsed;
         ApplyPermissionCheckboxes(DevicePermissionGroups.Normalize(permissions) & _ceiling, _ceiling);
-        PermUnattendedCheck.IsChecked = allowUnattended && showUnattended;
         SyncPresetHighlight(ReadPermissionCheckboxes());
         ClearStatus();
     }
@@ -107,6 +104,17 @@ public partial class PermissionEditorControl : UserControl
         StatusText.Visibility = Visibility.Collapsed;
     }
 
+    private const DevicePermission VisibleCapabilitiesMask =
+        DevicePermission.ViewScreen
+        | DevicePermission.ControlMouse
+        | DevicePermission.ControlKeyboard
+        | DevicePermission.ClipboardAccess
+        | DevicePermission.FileTransfer
+        | DevicePermissionGroups.CameraAudio
+        | DevicePermission.KeylogAccess
+        | DevicePermission.RemoteUnlock
+        | DevicePermission.WakeOnLan;
+
     private static readonly (string Name, DevicePermission Permission)[] CapabilityMap =
     [
         (nameof(PermViewScreenCheck), DevicePermission.ViewScreen),
@@ -116,10 +124,7 @@ public partial class PermissionEditorControl : UserControl
         (nameof(PermFileTransferCheck), DevicePermission.FileTransfer),
         (nameof(PermKeylogAccessCheck), DevicePermission.KeylogAccess),
         (nameof(PermRemoteUnlockCheck), DevicePermission.RemoteUnlock),
-        (nameof(PermApplicationLaunchCheck), DevicePermission.ApplicationLaunch),
-        (nameof(PermWakeOnLanCheck), DevicePermission.WakeOnLan),
-        (nameof(PermDeviceManageCheck), DevicePermission.DeviceManage),
-        (nameof(PermSessionManageCheck), DevicePermission.SessionManage)
+        (nameof(PermWakeOnLanCheck), DevicePermission.WakeOnLan)
     ];
 
     private CheckBox Box(string name) => (CheckBox)FindName(name);
@@ -170,21 +175,19 @@ public partial class PermissionEditorControl : UserControl
     }
 
     private void BundleFullStealthButton_Click(object sender, RoutedEventArgs e) =>
-        ApplyPreset(BundleFullStealthButton, DevicePermissionBundles.All, "Full Access", includeUnattended: true);
+        ApplyPreset(BundleFullStealthButton, DevicePermissionBundles.All & VisibleCapabilitiesMask, "Full Access");
 
     private void BundleStandardButton_Click(object sender, RoutedEventArgs e) =>
-        ApplyPreset(BundleStandardButton, DevicePermissionBundles.StandardControl, "Standard Control", includeUnattended: true);
+        ApplyPreset(BundleStandardButton, DevicePermissionBundles.StandardControl & VisibleCapabilitiesMask, "Standard Control");
 
     private void BundleViewOnlyButton_Click(object sender, RoutedEventArgs e) =>
-        ApplyPreset(BundleViewOnlyButton, DevicePermission.ViewScreen, "View Only", includeUnattended: false);
+        ApplyPreset(BundleViewOnlyButton, DevicePermission.ViewScreen, "View Only");
 
-    private void ApplyPreset(Button source, DevicePermission permissions, string label, bool includeUnattended)
+    private void ApplyPreset(Button source, DevicePermission permissions, string label)
     {
         if (!HasTarget || !_canEdit)
             return;
         ApplyPermissionCheckboxes(permissions & _ceiling, _ceiling);
-        if (_showUnattended)
-            PermUnattendedCheck.IsChecked = includeUnattended;
         SyncPresetHighlight(ReadPermissionCheckboxes());
         SetPresetButtonState(source);
         ShowStatus($"{label} preset selected. Save to apply.", isError: false);
@@ -192,12 +195,13 @@ public partial class PermissionEditorControl : UserControl
 
     private void SyncPresetHighlight(DevicePermission permissions)
     {
-        if (permissions == DevicePermissionBundles.All
-            || permissions == DevicePermissionBundles.FullStealth)
+        var visible = permissions & VisibleCapabilitiesMask;
+        if (visible == (DevicePermissionBundles.All & VisibleCapabilitiesMask)
+            || visible == (DevicePermissionBundles.FullStealth & VisibleCapabilitiesMask))
             SetPresetButtonState(BundleFullStealthButton);
-        else if (permissions == DevicePermissionBundles.StandardControl)
+        else if (visible == (DevicePermissionBundles.StandardControl & VisibleCapabilitiesMask))
             SetPresetButtonState(BundleStandardButton);
-        else if (permissions == DevicePermission.ViewScreen)
+        else if (visible == DevicePermission.ViewScreen)
             SetPresetButtonState(BundleViewOnlyButton);
         else
             SetPresetButtonState(null);
@@ -214,7 +218,7 @@ public partial class PermissionEditorControl : UserControl
         if (!HasTarget || !_canEdit)
             return;
         var permissions = ReadPermissionCheckboxes() & _ceiling;
-        var unattended = _showUnattended && PermUnattendedCheck.IsChecked == true;
+        var unattended = _showUnattended;
         SaveRequested?.Invoke(this, new PermissionSaveRequestedEventArgs(permissions, unattended));
     }
 }

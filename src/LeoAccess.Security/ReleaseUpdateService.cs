@@ -407,7 +407,10 @@ public sealed class ReleaseUpdateService
 
         try
         {
-            using var response = await _http.GetAsync(uri, cancellationToken);
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            if (!string.IsNullOrWhiteSpace(currentVersion))
+                request.Headers.TryAddWithoutValidation("X-LeoAccess-Client-Version", currentVersion.Trim());
+            using var response = await _http.SendAsync(request, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
                 return new UpdateCheckResult(

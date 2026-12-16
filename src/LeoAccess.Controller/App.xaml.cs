@@ -21,6 +21,21 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        DispatcherUnhandledException += (_, args) =>
+        {
+            DiagnosticLogBuffer.RecordError("WPF.Dispatcher", args.Exception.Message, args.Exception);
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            if (args.ExceptionObject is Exception ex)
+                DiagnosticLogBuffer.RecordError("AppDomain", ex.Message, ex);
+        };
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            DiagnosticLogBuffer.RecordError("TaskScheduler", args.Exception.Message, args.Exception);
+        };
+        DiagnosticLogBuffer.RecordInfo("App", "Leo Access Controller starting.");
+
         var incomingDeepLink = e.Args.FirstOrDefault(
             arg => arg.StartsWith("leoaccess://", StringComparison.OrdinalIgnoreCase));
 

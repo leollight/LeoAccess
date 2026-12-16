@@ -104,9 +104,9 @@ public sealed class Stage3PreConnectControlAndPrivacyTests
             {
                 await win.SignInProgrammaticallyAsync(backend.BaseUrl, adminEmail, adminPass);
 
-                // 1. Pre-connection preferences are selectable before connecting and sync between Overview & Host Devices
-                win.OverviewControlModeComboBox.SelectedIndex = 1; // Exclusive
-                win.OverviewPrivacyScreenCheckBox.IsChecked = true;
+                // 1. Pre-connection preferences are selectable on Host Devices before connecting (removed duplicate Overview controls)
+                win.DevicesControlModeComboBox.SelectedIndex = 1; // Exclusive
+                win.DevicesPrivacyScreenCheckBox.IsChecked = true;
 
                 Assert.Equal(1, win.DevicesControlModeComboBox.SelectedIndex);
                 Assert.True(win.DevicesPrivacyScreenCheckBox.IsChecked);
@@ -119,15 +119,15 @@ public sealed class Stage3PreConnectControlAndPrivacyTests
                 Assert.False(win.PrivacyScreenToggle.IsChecked);
                 Assert.False(win.PrivacyScreenToggle.IsEnabled);
 
-                // Switching back to Shared via Devices view syncs back to Overview and config without mutating Privacy preference
+                // Switching back to Shared via Devices view updates config without mutating Privacy preference
                 win.DevicesControlModeComboBox.SelectedIndex = 0; // Shared
-                Assert.Equal(0, win.OverviewControlModeComboBox.SelectedIndex);
-                Assert.True(win.OverviewPrivacyScreenCheckBox.IsChecked);
+                Assert.Equal(0, win.DevicesControlModeComboBox.SelectedIndex);
+                Assert.True(win.DevicesPrivacyScreenCheckBox.IsChecked);
                 Assert.Equal(ControlMode.Shared, cfgStore.Load().LastControlMode);
 
                 // Disable Privacy Screen preference cleanly
                 win.DevicesPrivacyScreenCheckBox.IsChecked = false;
-                Assert.False(win.OverviewPrivacyScreenCheckBox.IsChecked);
+                Assert.False(win.DevicesPrivacyScreenCheckBox.IsChecked);
                 Assert.False(cfgStore.Load().LastPrivacyScreenEnabled);
             }
             finally

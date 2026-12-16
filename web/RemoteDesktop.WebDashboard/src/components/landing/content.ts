@@ -54,4 +54,8 @@ export const FEATURES: Feature[] = [
   }
 ];
 
-export const DOWNLOAD_URL = '/api/downloads/controller/package';
+export const DOWNLOAD_URL =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+    ? '/download/'
+    : 'https://connect.leoaccess.online/download/';

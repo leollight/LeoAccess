@@ -38,6 +38,7 @@ public sealed class ControllerDistributionController : ControllerBase
         _configuration = configuration;
     }
 
+    [HttpGet("download")]
     [HttpGet("download/controller")]
     [AllowAnonymous]
     [EnableRateLimiting("InvitationEndpoints")]
@@ -48,9 +49,29 @@ public sealed class ControllerDistributionController : ControllerBase
         var controllerDir = ResolveControllerPackageDirectory();
         var packageValid = ValidateStagedControllerManifest(controllerDir, out var manifest, out var packageError);
 
-        var version = WebUtility.HtmlEncode(manifest?.Version ?? _configuration["Branding:ControllerVersion"] ?? "1.1.0-universal");
+        var sharedSetup = Path.Combine(_environment.ContentRootPath, "App_Data", "Releases", "ControllerSetup.zip");
+        string? setupZipSha256 = null;
+        if (System.IO.File.Exists(sharedSetup))
+        {
+            try
+            {
+                using var fs = System.IO.File.OpenRead(sharedSetup);
+                setupZipSha256 = Convert.ToHexString(SHA256.HashData(fs)).ToLowerInvariant();
+            }
+            catch
+            {
+                setupZipSha256 = null;
+            }
+        }
+
+        var version = WebUtility.HtmlEncode(manifest?.Version ?? _configuration["Branding:ControllerVersion"] ?? "1.1.8");
         var minBuild = WebUtility.HtmlEncode(manifest?.MinimumOsBuild ?? "17763");
-        var pkgSha = WebUtility.HtmlEncode(manifest?.PackageSha256 ?? "Verified per file in manifest");
+        var pkgSha = WebUtility.HtmlEncode(
+            !string.IsNullOrWhiteSpace(setupZipSha256)
+                ? setupZipSha256
+                : (!string.IsNullOrWhiteSpace(manifest?.PackageSha256)
+                    ? manifest!.PackageSha256
+                    : manifest?.Files.FirstOrDefault()?.Sha256 ?? "Verified per file in manifest"));
         var sigBadge = manifest?.RequireAuthenticodeSignature == true
             ? "Authenticode Signature Verified"
             : "Development Build / Unsigned (SmartScreen warning expected until commercial signing)";

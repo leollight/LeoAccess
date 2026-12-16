@@ -212,6 +212,7 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
         };
         startInfo.Environment["LEOACCESS_AGENT_ROOT"] = _agentRoot;
         startInfo.Environment["LEOACCESS_AGENT_INSTANCE"] = "TestHost";
+        startInfo.Environment["LEOACCESS_LOOPBACK_CONTROLLER_PID"] = Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         if (!string.IsNullOrWhiteSpace(serverUrl))
         {

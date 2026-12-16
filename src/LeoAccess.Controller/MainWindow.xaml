@@ -614,18 +614,9 @@
                                             <controls:CenteredTextColumn Header="Status" Binding="{Binding HostStateDisplay}" Width="*"/>
                                         </DataGrid.Columns>
                                     </controls:CenteredDataGrid>
-                                    <WrapPanel Margin="0,10,0,0" VerticalAlignment="Center">
+                                    <StackPanel Margin="0,10,0,0" Orientation="Horizontal" VerticalAlignment="Center">
                                         <Button x:Name="OverviewConnectButton" Content="Connect" Style="{StaticResource PrimaryButtonStyle}" Click="OverviewConnectButton_Click"/>
-                                        <ComboBox x:Name="OverviewControlModeComboBox" Width="136" Height="34" Margin="10,0,0,0" VerticalContentAlignment="Center"
-                                                  ToolTip="Choose Shared or Exclusive Control before connecting."
-                                                  SelectionChanged="PreConnectControlModeComboBox_SelectionChanged">
-                                            <ComboBoxItem Content="Shared Control" Tag="Shared"/>
-                                            <ComboBoxItem Content="Exclusive Control" Tag="Exclusive"/>
-                                        </ComboBox>
-                                        <CheckBox x:Name="OverviewPrivacyScreenCheckBox" Style="{StaticResource ToggleSwitchStyle}" Content="Privacy Screen" Height="34" Margin="10,0,0,0" VerticalAlignment="Center"
-                                                  Checked="PreConnectPrivacyCheckBox_Changed" Unchecked="PreConnectPrivacyCheckBox_Changed"
-                                                  ToolTip="Preferred Privacy Screen setting applied once the Host connects and confirms support."/>
-                                    </WrapPanel>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
 
@@ -943,6 +934,7 @@
                                     <WrapPanel Margin="0,8,0,8">
                                         <Button x:Name="HostConnectionButton" Content="Connect" MinWidth="130" Style="{StaticResource SuccessButtonStyle}" Margin="0,0,6,6" Click="HostConnectionButton_Click"/>
                                         <Button x:Name="RenameHostPanelButton" Content="Rename" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="RenameHostPanelButton_Click"/>
+                                        <Button x:Name="WakeHostPanelButton" Content="Wake PC" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="WakeHostButton_Click" ToolTip="Send Wake-on-LAN magic packets (local LAN + Backend relay)"/>
                                         <Button x:Name="DeleteHostPanelButton" Content="Delete Host" Style="{StaticResource DangerButtonStyle}" Margin="0,0,6,6" Click="DeleteHostPanelButton_Click"/>
                                     </WrapPanel>
                                     <WrapPanel Margin="0,0,0,8" VerticalAlignment="Center">
@@ -987,7 +979,6 @@
                                     <WrapPanel Visibility="Collapsed">
                                         <Button x:Name="ApproveDeviceButton" Content="Approve" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="ApproveDeviceButton_Click"/>
                                         <Button x:Name="RejectDeviceButton" Content="Reject" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="RejectDeviceButton_Click"/>
-                                        <Button x:Name="ToggleDeviceUnattendedButton" Content="Toggle Unattended" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="ToggleDeviceUnattendedButton_Click"/>
                                         <Button x:Name="IssueReEnrolButton" Content="New Setup Code" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="IssueReEnrolButton_Click"/>
                                         <Button x:Name="WakeHostButton" Content="Wake PC" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="WakeHostButton_Click"/>
                                         <Button x:Name="LaunchAppButton" Content="Run App..." Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="LaunchAppButton_Click"/>
@@ -1064,13 +1055,11 @@
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermCameraAudioCheck" Content="Camera &amp; Audio" IsChecked="True" Margin="0,0,12,4"/>
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermKeylogCheck" Content="Keylogger" IsChecked="True" Margin="0,0,12,4" ToolTip="Capture typed text with the focused window"/>
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermUnlockCheck" Content="Remote Unlock" IsChecked="True" Margin="0,0,12,4" ToolTip="Inject the DPAPI-sealed credential into the lock screen"/>
-                                        <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermLaunchCheck" Content="Launch Apps" IsChecked="True" Margin="0,0,12,4" ToolTip="Run applications in the host session"/>
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermWakeCheck" Content="Wake-on-LAN" IsChecked="True" Margin="0,0,12,4" ToolTip="Magic-packet wake from sleep"/>
                                     </WrapPanel>
 
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                        <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InviteUnattendedCheck" Content="Permanent Unattended Host" Margin="0,0,16,0" IsChecked="True"/>
-                                        <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InviteAutoApproveCheck" Content="Approve Host Immediately Upon Consent" IsChecked="True"/>
+                                        <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InviteAutoApproveCheck" Content="Auto approve host" IsChecked="True"/>
                                     </StackPanel>
 
 
@@ -1640,7 +1629,10 @@
                                 <StackPanel>
                                     <TextBlock Text="Profile" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
                                     <TextBlock Text="View and update your username, email address, and password." FontSize="12" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                                    <Button x:Name="SettingsUserProfileButton" Content="Open Profile" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Click="SettingsUserProfileButton_Click"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button x:Name="SettingsUserProfileButton" Content="Open Profile" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Click="SettingsUserProfileButton_Click" Margin="0,0,8,0"/>
+                                        <Button x:Name="SettingsInstallToSystemButton" Content="Install on This PC" Style="{StaticResource SecondaryButtonStyle}" Visibility="Collapsed" Click="InstallToSystemButton_Click"/>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
                             <Border x:Name="ServerNetworkCard" Grid.Column="1" Style="{StaticResource CardStyle}" Visibility="Collapsed">
@@ -1668,6 +1660,7 @@
                                 <TextBlock x:Name="SettingsTestComputerStatusText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8" Text="Test host not started. The first Connect downloads the current Host agent (about 70 MB) once."/>
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="SettingsTestComputerConnectButton" Content="Connect" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,0" Click="SettingsTestComputerConnectButton_Click"/>
+                                    <Button x:Name="SettingsTestComputerStopButton" Content="Stop Test" Style="{StaticResource DangerButtonStyle}" Visibility="Collapsed" Click="SettingsTestComputerStopButton_Click"/>
                                 </StackPanel>
                             </StackPanel>
                         </Border>
@@ -1678,7 +1671,7 @@
                                 <TextBlock Text="Click the field and press the key combination you want to use." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                 <StackPanel Margin="0,0,0,8">
                                     <TextBlock Text="Switch control mode" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                    <TextBox x:Name="ControlModeShortcutBox" Height="32" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="ControlModeShortcutBox_PreviewKeyDown"/>
+                                    <TextBox x:Name="ControlModeShortcutBox" Width="210" MinWidth="150" Height="32" HorizontalAlignment="Left" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="ControlModeShortcutBox_PreviewKeyDown"/>
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="SaveShortcutsButton" Content="Save Shortcut" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,10,0" Click="SaveShortcutsButton_Click"/>
@@ -1687,42 +1680,23 @@
                             </StackPanel>
                         </Border>
 
-                        <Grid Margin="0,0,0,12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-
-                            <!-- Appearance & Theme -->
-                            <Border Grid.Column="0" Style="{StaticResource CardStyle}" Margin="0,0,10,0">
-                                <StackPanel>
-                                    <TextBlock Text="Appearance" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
-                                    <TextBlock Text="Switch between Light and Dark themes. Your preference is saved on this computer." FontSize="12" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                                    <StackPanel Orientation="Horizontal">
-                                        <CheckBox x:Name="ThemeToggleSwitch" Style="{StaticResource ToggleSwitchStyle}" Content="Dark theme" FontSize="12.5" VerticalAlignment="Center" Checked="ThemeToggleSwitch_Changed" Unchecked="ThemeToggleSwitch_Changed" Margin="0,0,14,0"/>
-                                        <Button x:Name="SettingsInstallToSystemButton" Content="Install on This PC" Style="{StaticResource SecondaryButtonStyle}" Visibility="Collapsed" Click="InstallToSystemButton_Click"/>
-                                    </StackPanel>
+                        <!-- Automatic Updates & Recovery -->
+                        <Border x:Name="SoftwareUpdatesCard" Style="{StaticResource CardStyle}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="Software Updates" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="UpdateCurrentVersionText" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,6"/>
+                                <TextBlock Text="Update Feed URL (HTTPS release manifest)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                <TextBox x:Name="UpdateFeedUrlBox" Margin="0,3,0,8"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <Button x:Name="CheckUpdatesButton" Content="Check for Updates" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="CheckUpdatesButton_Click"/>
+                                    <Button x:Name="ApplyUpdateButton" Content="Update Now" Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Click="ApplyUpdateButton_Click"/>
                                 </StackPanel>
-                            </Border>
-
-                            <!-- Automatic Updates & Recovery -->
-                            <Border x:Name="SoftwareUpdatesCard" Grid.Column="1" Style="{StaticResource CardStyle}">
-                                <StackPanel>
-                                    <TextBlock Text="Software Updates" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
-                                    <TextBlock x:Name="UpdateCurrentVersionText" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,6"/>
-                                    <TextBlock Text="Update Feed URL (HTTPS release manifest)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                    <TextBox x:Name="UpdateFeedUrlBox" Margin="0,3,0,8"/>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                        <Button x:Name="CheckUpdatesButton" Content="Check for Updates" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="CheckUpdatesButton_Click"/>
-                                        <Button x:Name="ApplyUpdateButton" Content="Update Now" Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Click="ApplyUpdateButton_Click"/>
-                                    </StackPanel>
-                                    <ProgressBar x:Name="UpdateProgressBar" Height="6" Minimum="0" Maximum="100" Value="0" Margin="0,0,0,6"/>
-                                    <TextBlock x:Name="UpdateStatusText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"
-                                               Text=""/>
-                                    <TextBlock x:Name="UpdateReleaseNotesText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,6,0,0" MaxHeight="110"/>
-                                </StackPanel>
-                            </Border>
-                        </Grid>
+                                <ProgressBar x:Name="UpdateProgressBar" Height="6" Minimum="0" Maximum="100" Value="0" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="UpdateStatusText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"
+                                           Text=""/>
+                                <TextBlock x:Name="UpdateReleaseNotesText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,6,0,0" MaxHeight="110"/>
+                            </StackPanel>
+                        </Border>
 
                         <Border x:Name="EmailConfigurationCard" Style="{StaticResource CardStyle}" Visibility="Collapsed" Margin="0,0,0,12">
                             <DockPanel>
@@ -1788,7 +1762,8 @@
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                     <Button x:Name="RunHelpDiagnosticsButton" Content="Run Diagnostics" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,0" Click="RunHelpDiagnosticsButton_Click"/>
                                     <Button x:Name="CancelHelpDiagnosticsButton" Content="Cancel" Style="{StaticResource DangerButtonStyle}" Visibility="Collapsed" Margin="0,0,8,0" Click="CancelHelpDiagnosticsButton_Click"/>
-                                    <Button x:Name="CopyHelpDiagnosticsButton" Content="Copy Report" Style="{StaticResource SecondaryButtonStyle}" Click="CopyHelpDiagnosticsButton_Click"/>
+                                    <Button x:Name="CopyHelpDiagnosticsButton" Content="Copy Report" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="CopyHelpDiagnosticsButton_Click"/>
+                                    <Button x:Name="ExportHelpDiagnosticsButton" Content="Export Report..." Style="{StaticResource SecondaryButtonStyle}" Click="ExportHelpDiagnosticsButton_Click"/>
                                 </StackPanel>
                                 <ProgressBar x:Name="HelpDiagnosticsProgressBar" Height="6" Minimum="0" Maximum="100" Value="0" Visibility="Collapsed" Margin="0,0,0,6"/>
                                 <TextBlock x:Name="HelpDiagnosticsProgressText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8" Text="Select Run Diagnostics to verify live backend and service health."/>

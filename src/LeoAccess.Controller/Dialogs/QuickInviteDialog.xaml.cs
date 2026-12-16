@@ -35,7 +35,6 @@ public partial class QuickInviteDialog : Window
             if (QuickPermCameraAudio.IsChecked == true) perms |= DevicePermissionGroups.CameraAudio;
             if (QuickPermKeylog.IsChecked == true) perms |= DevicePermission.KeylogAccess;
             if (QuickPermUnlock.IsChecked == true) perms |= DevicePermission.RemoteUnlock;
-            if (QuickPermLaunch.IsChecked == true) perms |= DevicePermission.ApplicationLaunch;
             if (QuickPermWake.IsChecked == true) perms |= DevicePermission.WakeOnLan;
             perms = DevicePermissionGroups.Normalize(perms);
             if (perms == DevicePermission.None)
@@ -59,7 +58,7 @@ public partial class QuickInviteDialog : Window
                 perms,
                 minutes,
                 enableUnattended: true,
-                autoApprove: true,
+                autoApprove: QuickInviteAutoApproveCheck.IsChecked == true,
                 maxUses: maxUses,
                 limitMode: limitMode,
                 isReusable: isReusable);

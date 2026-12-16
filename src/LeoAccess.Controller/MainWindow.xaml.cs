@@ -103,7 +103,6 @@ public partial class MainWindow : Window
     private string _hostCursorDiagnostic = "none";
     private string _activeHostDisplayName = "Remote computer";
     private AppThemeMode _currentTheme = AppThemeMode.Light;
-    private bool _themeToggleUpdating;
     private ReleaseManifestDto? _pendingUpdateManifest;
     private bool _startupUpdateCheckDone;
     private long _lastMouseMoveSentTicks;
@@ -124,7 +123,7 @@ public partial class MainWindow : Window
     private DispatcherTimer? _usernameCheckTimer;
     private DispatcherTimer? _registrationPollTimer;
     private bool _emailDesignerReady;
-    private bool _emailDesignerInitializing;
+    private Task? _emailDesignerInitTask;
     private readonly TaskCompletionSource<bool> _emailDesignerReadySignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private DispatcherTimer? _resendCountdownTimer;
     private DateTimeOffset _resendAvailableAtUtc = DateTimeOffset.MinValue;
@@ -163,6 +162,8 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _diagnosticsPollCts;
     private Guid? _activeDiagnosticsRunId;
     private DiagnosticRunDto? _latestDiagnosticsRun;
+    private ControllerDiagnosticReportBundle? _latestDiagnosticsBundle;
+    private bool _localDiagnosticsRunning;
     private string? _lastActivityToastText;
     private string? _lastGlobalErrorToastText;
     private readonly Dictionary<System.Windows.Controls.TextBlock, DispatcherTimer> _inlineFeedbackTimers = new();
@@ -341,12 +342,6 @@ public partial class MainWindow : Window
         _currentTheme = ThemeManager.ParseTheme(cfg.Theme);
         ThemeManager.ApplyTheme(_currentTheme, Resources);
         UpdateHeaderThemeVisual();
-        if (ThemeToggleSwitch is not null)
-        {
-            _themeToggleUpdating = true;
-            ThemeToggleSwitch.IsChecked = _currentTheme == AppThemeMode.Dark;
-            _themeToggleUpdating = false;
-        }
 
         var currentVer = GetCurrentAppVersion();
         UpdateCurrentVersionText.Text = $"Installed version: {currentVer}";
@@ -952,6 +947,7 @@ public partial class MainWindow : Window
         }
 
         _lastGlobalErrorToastText = clean;
+        DiagnosticLogBuffer.RecordError("UI.ErrorBanner", clean);
         GlobalErrorText.Text = clean;
         GlobalErrorBanner.Visibility = Visibility.Visible;
 
@@ -1242,7 +1238,6 @@ public partial class MainWindow : Window
         RenameDeviceButton.IsEnabled = canInvite;
         ApproveDeviceButton.IsEnabled = canInvite;
         RejectDeviceButton.IsEnabled = canInvite;
-        ToggleDeviceUnattendedButton.IsEnabled = isAdmin;
         IssueReEnrolButton.IsEnabled = isAdmin;
         RevokeDeviceButton.IsEnabled = canInvite;
 
@@ -2308,34 +2303,13 @@ public partial class MainWindow : Window
         _currentTheme = explicitMode ?? (_currentTheme == AppThemeMode.Light ? AppThemeMode.Dark : AppThemeMode.Light);
 
         ThemeManager.ApplyTheme(_currentTheme);
-
         ThemeManager.ApplyTheme(_currentTheme, Resources);
-
         UpdateHeaderThemeVisual();
 
-        if (ThemeToggleSwitch is not null)
-
-        {
-
-            _themeToggleUpdating = true;
-
-            ThemeToggleSwitch.IsChecked = _currentTheme == AppThemeMode.Dark;
-
-            _themeToggleUpdating = false;
-
-        }
-
-
-
         var cfg = _configStore.Load();
-
         cfg.Theme = ThemeManager.ToConfigString(_currentTheme);
-
         _configStore.Save(cfg);
-
     }
-
-
 
     private void HeaderThemeToggleButton_Click(object sender, RoutedEventArgs e) =>
         ToggleTheme(_currentTheme == AppThemeMode.Dark ? AppThemeMode.Light : AppThemeMode.Dark);
@@ -2409,20 +2383,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ThemeToggleSwitch_Changed(object sender, RoutedEventArgs e)
-
-    {
-
-        if (_themeToggleUpdating)
-
-            return;
-
-        ToggleTheme(ThemeToggleSwitch.IsChecked == true ? AppThemeMode.Dark : AppThemeMode.Light);
-
-    }
-
-
-
     private void LaunchSetupWizardButton_Click(object sender, RoutedEventArgs e) => OpenFirstRunWizardIfNeeded();
 
 
@@ -2436,9 +2396,18 @@ public partial class MainWindow : Window
 
 
 
-    private void HomeHelpButton_Click(object sender, RoutedEventArgs e) =>
+    private async void HomeHelpButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_adminVm.IsAdmin)
+        {
+            NavigateToSection(AdminNavSection.Help);
+            return;
+        }
 
-        NavigateToSection(_adminVm.IsAdmin ? AdminNavSection.Settings : AdminNavSection.Help);
+        NavigateToSection(AdminNavSection.Settings);
+        _ = Dispatcher.BeginInvoke(() => AdminDiagnosticsCard?.BringIntoView(), DispatcherPriority.Background);
+        await ExecuteDiagnosticsRunAsync();
+    }
 
 
 
@@ -2538,131 +2507,151 @@ public partial class MainWindow : Window
 
 
     private async void RunHelpDiagnosticsButton_Click(object sender, RoutedEventArgs e)
+        => await ExecuteDiagnosticsRunAsync();
 
+    internal async Task ExecuteDiagnosticsRunAsync()
     {
-
-        if (_activeDiagnosticsRunId.HasValue)
-
+        if (_activeDiagnosticsRunId.HasValue || _localDiagnosticsRunning)
             return;
 
-
-
-        if (!_sessionClient.IsSignedIn)
-
-        {
-
-            HelpDiagnosticsProgressText.Text = "Sign in to run full server diagnostics.";
-
-            HelpDiagnosticsOutputBox.Text = _adminVm.BuildRedactedDiagnosticsReport(GetCurrentAppVersion());
-
-            return;
-
-        }
-
-
-
+        _localDiagnosticsRunning = true;
         RunHelpDiagnosticsButton.IsEnabled = false;
-
         CancelHelpDiagnosticsButton.Visibility = Visibility.Visible;
-
         HelpDiagnosticsProgressBar.Visibility = Visibility.Visible;
-
         HelpDiagnosticsProgressBar.IsIndeterminate = false;
-
         HelpDiagnosticsProgressBar.Value = 5;
-
-        HelpDiagnosticsProgressText.Text = "Starting live multi-stage backend diagnostics ";
-
-
+        HelpDiagnosticsProgressText.Text = "Starting comprehensive client + backend diagnostics (Areas A-H)…";
 
         _diagnosticsPollCts?.Cancel();
-
         _diagnosticsPollCts = new CancellationTokenSource(TimeSpan.FromSeconds(75));
-
         var ct = _diagnosticsPollCts.Token;
 
-
-
+        DiagnosticRunDto? backendRun = null;
         try
-
         {
-
-            var started = await _sessionClient.StartDiagnosticsRunAsync(ct);
-
-            _activeDiagnosticsRunId = started.RunId;
-
-            _latestDiagnosticsRun = started;
-
-            RenderDiagnosticsRunToHelpUi(started);
-
-
-
-            while (started.Status == DiagnosticRunStatus.Running && !ct.IsCancellationRequested)
-
+            if (_sessionClient.IsSignedIn && _adminVm.IsAdmin)
             {
+                try
+                {
+                    HelpDiagnosticsProgressBar.Value = 10;
+                    HelpDiagnosticsProgressText.Text = "Running server-side service health diagnostics…";
+                    var started = await _sessionClient.StartDiagnosticsRunAsync(ct);
+                    _activeDiagnosticsRunId = started.RunId;
+                    _latestDiagnosticsRun = started;
+                    RenderDiagnosticsRunToHelpUi(started);
 
-                await Task.Delay(TimeSpan.FromMilliseconds(450), ct);
+                    while (started.Status == DiagnosticRunStatus.Running && !ct.IsCancellationRequested)
+                    {
+                        await Task.Delay(TimeSpan.FromMilliseconds(450), ct);
+                        started = await _sessionClient.GetDiagnosticsRunAsync(started.RunId, ct);
+                        _latestDiagnosticsRun = started;
+                        RenderDiagnosticsRunToHelpUi(started);
+                    }
 
-                started = await _sessionClient.GetDiagnosticsRunAsync(started.RunId, ct);
-
-                _latestDiagnosticsRun = started;
-
-                RenderDiagnosticsRunToHelpUi(started);
-
+                    backendRun = started;
+                    await _adminVm.RefreshLiveStatusAsync(CancellationToken.None);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception backendEx)
+                {
+                    DiagnosticLogBuffer.RecordError("Diagnostics.Backend", backendEx.Message, backendEx);
+                }
             }
 
+            var progress = new Progress<(int Percent, string Status)>(p =>
+            {
+                HelpDiagnosticsProgressBar.Value = Math.Clamp(Math.Max((int)HelpDiagnosticsProgressBar.Value, p.Percent), 0, 100);
+                HelpDiagnosticsProgressText.Text = p.Status;
+            });
 
+            var ctx = BuildDiagnosticsContext();
+            var bundle = await ControllerDiagnosticsCollector.CollectAsync(ctx, backendRun, progress, ct);
+            _latestDiagnosticsBundle = bundle;
 
-            await _adminVm.RefreshLiveStatusAsync(CancellationToken.None);
+            HelpDiagnosticsOutputBox.Text = ControllerDiagnosticsCollector.FormatReadableText(bundle);
+            HelpDiagnosticsProgressBar.Value = 100;
 
-            SetActivityStatus($"Diagnostics {started.Status}: {started.PassedCount} passed, {started.WarningCount} warnings, {started.FailedCount} failed.");
+            var failedCount = bundle.ClientChecks.Count(c => c.Status == ComprehensiveDiagStatus.Failed) + (backendRun?.FailedCount ?? 0);
+            var warnCount = bundle.ClientChecks.Count(c => c.Status == ComprehensiveDiagStatus.Warning) + (backendRun?.WarningCount ?? 0);
+            var passedCount = bundle.ClientChecks.Count(c => c.Status == ComprehensiveDiagStatus.Passed) + (backendRun?.PassedCount ?? 0);
+            var notTestedCount = bundle.ClientChecks.Count(c => c.Status == ComprehensiveDiagStatus.NotTested);
 
+            HelpDiagnosticsProgressText.Text =
+                $"Diagnostics complete (Run {bundle.CorrelationRunId:N}): {passedCount} passed, {warnCount} warnings, {failedCount} failed, {notTestedCount} not tested.";
+            SetActivityStatus(HelpDiagnosticsProgressText.Text);
         }
-
         catch (OperationCanceledException)
-
         {
-
             HelpDiagnosticsProgressText.Text = "Diagnostics run was cancelled or timed out.";
-
             SetActivityStatus("Diagnostics run stopped.");
-
         }
-
         catch (Exception ex)
-
         {
-
+            DiagnosticLogBuffer.RecordError("Diagnostics.Runner", ex.Message, ex);
             var friendly = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
-
             HelpDiagnosticsProgressText.Text = $"Diagnostics could not run: {friendly}";
-
             HelpDiagnosticsOutputBox.Text =
-
-                $"Backend diagnostics probe failed: {AuditSecretRedactor.Sanitize(ex.Message)}\n\n" +
-
+                $"Diagnostics failed: {AuditSecretRedactor.Sanitize(ex.Message)}\n\n" +
                 _adminVm.BuildRedactedDiagnosticsReport(GetCurrentAppVersion());
-
             SetActivityStatus(friendly);
-
         }
-
         finally
-
         {
-
+            _localDiagnosticsRunning = false;
             _activeDiagnosticsRunId = null;
-
             CancelHelpDiagnosticsButton.Visibility = Visibility.Collapsed;
-
             RunHelpDiagnosticsButton.IsEnabled = true;
-
             if (HelpDiagnosticsProgressBar.Value < 100 && _latestDiagnosticsRun?.Status != DiagnosticRunStatus.Running)
-
                 HelpDiagnosticsProgressBar.Visibility = Visibility.Collapsed;
-
         }
+    }
 
+    private ControllerDiagnosticsContext BuildDiagnosticsContext()
+    {
+        var cfg = _configStore.Load();
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var vpSize = ViewportBorder is null
+            ? "0x0"
+            : $"{ViewportBorder.ActualWidth:F0}x{ViewportBorder.ActualHeight:F0} (Video={_remoteVideoWidth}x{_remoteVideoHeight})";
+
+        return new ControllerDiagnosticsContext
+        {
+            AppVersion = GetCurrentAppVersion(),
+            Config = cfg,
+            LiveBackendUrl = _sessionClient.BackendBaseUrl ?? cfg.BackendBaseUrl,
+            IsSignedIn = _sessionClient.IsSignedIn,
+            SignedInRole = _sessionClient.SignedInRole,
+            SignedInAccountId = _sessionClient.SignedInAccountId,
+            HubState = _sessionClient.HubState.ToString(),
+            LastHubError = _sessionClient.LatestRecoveryProgress?.Detail,
+            LiveStatus = _adminVm.LiveStatusSnapshot,
+            ActiveSessionId = _activeSessionId,
+            ActiveHost = _activeRemoteHost,
+            ActiveSessionPermissions = _sessionClient.ActiveSessionPermissions,
+            LoopbackSession = _loopbackSession,
+            TestHostRunning = _testHostManager.IsAgentRunning,
+            RemoteControlActive = _remoteControlActive,
+            ControlMode = _controlMode,
+            PrivacyScreenActive = _privacyScreenEnabled,
+            ViewportSummary = vpSize,
+            CameraLastStatus = _activeCameraWindow is { IsVisible: true } ? "Active live camera window open" : (_activeCameraCleanupTask is { IsCompleted: false } ? "Releasing camera hardware" : "Closed / idle"),
+            LastCaptureDiag = _lastCaptureDiag,
+            LastInputDiag = _lastInputDiag,
+            WebRtcSnapshot = _sessionClient.ActiveWebRtcSession?.GetDiagnosticsSnapshot(),
+            TotalDevices = _adminVm.TotalDevicesCount,
+            OnlineDevices = _adminVm.OnlineDevicesCount,
+            OfflineDevices = _adminVm.OfflineDevicesCount,
+            PendingDevices = _adminVm.PendingDevicesCount,
+            TotalUsers = _adminVm.AllUsers.Count,
+            UpdateFeedUrl = ResolveEffectiveUpdateFeedUrl(),
+            DetectedUpdateVersion = _pendingUpdateManifest?.Version ?? _availableBannerVersion,
+            LastUpdateStatus = UpdateStatusText?.Text,
+            DpiX = (int)Math.Round(dpi.PixelsPerInchX),
+            DpiY = (int)Math.Round(dpi.PixelsPerInchY)
+        };
     }
 
 
@@ -2772,21 +2761,43 @@ public partial class MainWindow : Window
 
 
     private void CopyHelpDiagnosticsButton_Click(object sender, RoutedEventArgs e)
-
     {
-
         var report = !string.IsNullOrWhiteSpace(HelpDiagnosticsOutputBox.Text)
-
             ? AuditSecretRedactor.Sanitize(HelpDiagnosticsOutputBox.Text)
-
             : _adminVm.BuildRedactedDiagnosticsReport(GetCurrentAppVersion());
 
         HelpDiagnosticsOutputBox.Text = report;
-
         _clipboardService.SetText(report);
-
         SetActivityStatus("Redacted diagnostics report copied to your clipboard.");
+    }
 
+    private async void ExportHelpDiagnosticsButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var bundle = _latestDiagnosticsBundle
+                ?? await ControllerDiagnosticsCollector.CollectAsync(BuildDiagnosticsContext(), _latestDiagnosticsRun);
+            _latestDiagnosticsBundle = bundle;
+
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Export Leo Access Diagnostic Report",
+                FileName = $"leoaccess-diagnostics-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}",
+                Filter = "Readable Diagnostic Report (*.txt)|*.txt|Structured JSON Diagnostics (*.json)|*.json"
+            };
+            if (dialog.ShowDialog(this) != true)
+                return;
+
+            var content = string.Equals(Path.GetExtension(dialog.FileName), ".json", StringComparison.OrdinalIgnoreCase)
+                ? ControllerDiagnosticsCollector.SerializeJson(bundle)
+                : ControllerDiagnosticsCollector.FormatReadableText(bundle);
+            await File.WriteAllTextAsync(dialog.FileName, content);
+            SetActivityStatus($"Diagnostic report exported to {dialog.FileName}.");
+        }
+        catch (Exception ex)
+        {
+            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
     }
 
 
@@ -3119,180 +3130,135 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task EnsureEmailDesignerAsync()
-
+    private Task EnsureEmailDesignerAsync()
     {
-
         if (_emailDesignerReady)
+            return Task.CompletedTask;
 
-            return;
+        if (_emailDesignerInitTask is { IsCompleted: false } inFlight)
+            return inFlight;
 
-        if (_emailDesignerInitializing)
+        _emailDesignerInitTask = EnsureEmailDesignerCoreAsync();
+        return _emailDesignerInitTask;
+    }
 
-            return;
-
-
-
-        _emailDesignerInitializing = true;
-
+    private async Task EnsureEmailDesignerCoreAsync()
+    {
         try
-
         {
-
-            var webViewData = Path.Combine(Path.GetTempPath(), "LeoAccessWebView2");
-
+            var webViewData = Path.Combine(ControllerConfigStore.ResolveDataDirectory(), "WebView2", "EmailDesigner");
             Directory.CreateDirectory(webViewData);
-
             var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: webViewData);
-
             await EmailDesignerWebView.EnsureCoreWebView2Async(environment);
-
             EmailDesignerWebView.CoreWebView2.Settings.AreDevToolsEnabled = false;
-
             EmailDesignerWebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
 
-
-
             var assets = Path.Combine(AppContext.BaseDirectory, "Assets", "EmailDesigner");
-
             if (!Directory.Exists(assets))
-
                 throw new DirectoryNotFoundException($"Email designer assets are missing: {assets}");
 
-
-
             EmailDesignerWebView.CoreWebView2.SetVirtualHostNameToFolderMapping(
-
                 "leoaccess.local",
-
                 assets,
-
                 CoreWebView2HostResourceAccessKind.Allow);
 
+            EmailDesignerWebView.CoreWebView2.WebMessageReceived -= EmailDesignerWebView_WebMessageReceived;
             EmailDesignerWebView.CoreWebView2.WebMessageReceived += EmailDesignerWebView_WebMessageReceived;
-
             EmailDesignerWebView.CoreWebView2.NavigationCompleted += async (_, args) =>
-
             {
-
                 if (!args.IsSuccess)
-
+                {
+                    EmailDesignerLoadingOverlay.Visibility = Visibility.Visible;
+                    EmailDesignerLoadingOverlay.Child = new TextBlock
+                    {
+                        Text = $"The visual email designer page could not be loaded (WebErrorStatus: {args.WebErrorStatus}). Click Reload Designer to retry.",
+                        Margin = new Thickness(20),
+                        TextWrapping = TextWrapping.Wrap,
+                        Foreground = (Brush)FindResource("DangerBrush")
+                    };
                     return;
+                }
 
                 _emailDesignerReady = true;
-
                 _emailDesignerReadySignal.TrySetResult(true);
-
                 EmailDesignerLoadingOverlay.Visibility = Visibility.Collapsed;
-
                 if (_selectedEmailTemplate is not null)
-
                     await LoadEmailDesignerTemplateAsync(_selectedEmailTemplate);
-
             };
 
             EmailDesignerWebView.CoreWebView2.Navigate("https://leoaccess.local/index.html");
-
         }
-
         catch (Exception ex)
-
         {
-
             EmailDesignerLoadingOverlay.Visibility = Visibility.Visible;
-
             EmailDesignerLoadingOverlay.Child = new TextBlock
-
             {
-
                 Text = $"The visual email designer is unavailable. Install the Microsoft Edge WebView2 Runtime and reopen Settings.\n\n{ex.Message}",
-
                 Margin = new Thickness(20),
-
                 TextWrapping = TextWrapping.Wrap,
-
                 Foreground = (Brush)FindResource("DangerBrush")
-
             };
-
         }
-
         finally
-
         {
-
-            _emailDesignerInitializing = false;
-
+            if (!_emailDesignerReady)
+                _emailDesignerInitTask = null;
         }
-
     }
 
-
-
     private async void EmailDesignerWebView_WebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
-
     {
-
         try
-
         {
+            var rawJson = e.WebMessageAsJson;
+            if (string.IsNullOrWhiteSpace(rawJson))
+                return;
 
-            var json = e.TryGetWebMessageAsString();
-
-            using var doc = JsonDocument.Parse(json);
-
-            var type = doc.RootElement.TryGetProperty("type", out var typeProperty)
-
-                ? typeProperty.GetString()
-
-                : string.Empty;
-
-            switch (type)
-
+            using var outerDoc = JsonDocument.Parse(rawJson);
+            JsonDocument? unwrappedDoc = null;
+            var root = outerDoc.RootElement;
+            if (root.ValueKind == JsonValueKind.String)
             {
-
-                case "ready":
-
-                    _emailDesignerReady = true;
-
-                    _emailDesignerReadySignal.TrySetResult(true);
-
-                    EmailDesignerLoadingOverlay.Visibility = Visibility.Collapsed;
-
-                    if (_selectedEmailTemplate is not null)
-
-                        await LoadEmailDesignerTemplateAsync(_selectedEmailTemplate);
-
-                    break;
-
-                case "designLoaded":
-
-                    EmailDesignerLoadingOverlay.Visibility = Visibility.Collapsed;
-
-                    break;
-
-                case "designError":
-
-                    ShowTemporaryGlobalError(doc.RootElement.TryGetProperty("message", out var message)
-
-                        ? message.GetString()
-
-                        : "The visual email designer reported an error.");
-
-                    break;
-
+                var innerJson = root.GetString();
+                if (string.IsNullOrWhiteSpace(innerJson))
+                    return;
+                unwrappedDoc = JsonDocument.Parse(innerJson);
+                root = unwrappedDoc.RootElement;
             }
 
-        }
+            using (unwrappedDoc)
+            {
+                if (root.ValueKind != JsonValueKind.Object)
+                    return;
 
+                var type = root.TryGetProperty("type", out var typeProperty)
+                    ? typeProperty.GetString()
+                    : string.Empty;
+
+                switch (type)
+                {
+                    case "ready":
+                        _emailDesignerReady = true;
+                        _emailDesignerReadySignal.TrySetResult(true);
+                        EmailDesignerLoadingOverlay.Visibility = Visibility.Collapsed;
+                        if (_selectedEmailTemplate is not null)
+                            await LoadEmailDesignerTemplateAsync(_selectedEmailTemplate);
+                        break;
+                    case "designLoaded":
+                        EmailDesignerLoadingOverlay.Visibility = Visibility.Collapsed;
+                        break;
+                    case "designError":
+                        ShowTemporaryGlobalError(root.TryGetProperty("message", out var message)
+                            ? message.GetString()
+                            : "The visual email designer reported an error.");
+                        break;
+                }
+            }
+        }
         catch (Exception ex)
-
         {
-
             ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
-
         }
-
     }
 
 
@@ -4838,9 +4804,17 @@ public partial class MainWindow : Window
             : (connected ? "Disconnect" : "Connect");
         HostConnectionButton.Style = (Style)FindResource(connected ? "DangerButtonStyle" : "SuccessButtonStyle");
         HostConnectionButton.IsEnabled = device is not null && !_hostConnectionBusy;
-        HostConnectionButton.ToolTip = connected
-            ? "End the active remote session after confirmation."
-            : "Connect to the selected authorized Host and wait for a live media confirmation.";
+        if (WakeHostPanelButton is not null)
+        {
+            var canWake = device is not null
+                && !connected
+                && HasCapability(device, DevicePermission.WakeOnLan);
+            WakeHostPanelButton.IsEnabled = canWake && !_hostConnectionBusy;
+            WakeHostPanelButton.ToolTip = !canWake
+                ? "Select an offline/sleeping Host with Wake-on-LAN permission to send a magic packet."
+                : "Send Wake-on-LAN magic packets via local LAN and Backend relay.";
+        }
+        UpdateTestComputerButtonsUi();
     }
 
     private async Task<bool> WaitForRemoteConnectionAsync(Guid sessionId, TimeSpan timeout)
@@ -5066,21 +5040,6 @@ public partial class MainWindow : Window
         catch (OperationCanceledException)
         {
             ActivityStatusText.Text = "Device rejection cancelled.";
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
-        }
-    }
-
-    private async void ToggleDeviceUnattendedButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (DevicesList.SelectedItem is not DeviceDto d)
-            return;
-
-        try
-        {
-            await _adminVm.ToggleDeviceUnattendedAsync(d.Id, !d.UnattendedAccessEnabled);
         }
         catch (Exception ex)
         {
@@ -5441,7 +5400,6 @@ public partial class MainWindow : Window
         InvitePermCameraAudioCheck.IsChecked = DevicePermissionGroups.AllowsCameraAudio(perms);
         InvitePermKeylogCheck.IsChecked = perms.HasFlag(DevicePermission.KeylogAccess);
         InvitePermUnlockCheck.IsChecked = perms.HasFlag(DevicePermission.RemoteUnlock);
-        InvitePermLaunchCheck.IsChecked = perms.HasFlag(DevicePermission.ApplicationLaunch);
         InvitePermWakeCheck.IsChecked = perms.HasFlag(DevicePermission.WakeOnLan);
         ApplyInvitePermissionCeiling(_invitePermissionCeiling);
     }
@@ -5458,7 +5416,6 @@ public partial class MainWindow : Window
             (InvitePermFileTransferCheck, DevicePermission.FileTransfer),
             (InvitePermKeylogCheck, DevicePermission.KeylogAccess),
             (InvitePermUnlockCheck, DevicePermission.RemoteUnlock),
-            (InvitePermLaunchCheck, DevicePermission.ApplicationLaunch),
             (InvitePermWakeCheck, DevicePermission.WakeOnLan)
         };
 
@@ -5618,7 +5575,6 @@ public partial class MainWindow : Window
         if (InvitePermCameraAudioCheck.IsChecked == true) perms |= DevicePermissionGroups.CameraAudio;
         if (InvitePermKeylogCheck.IsChecked == true) perms |= DevicePermission.KeylogAccess;
         if (InvitePermUnlockCheck.IsChecked == true) perms |= DevicePermission.RemoteUnlock;
-        if (InvitePermLaunchCheck.IsChecked == true) perms |= DevicePermission.ApplicationLaunch;
         if (InvitePermWakeCheck.IsChecked == true) perms |= DevicePermission.WakeOnLan;
         perms = DevicePermissionGroups.Normalize(perms & _invitePermissionCeiling);
         if (perms == DevicePermission.None)
@@ -5664,7 +5620,7 @@ public partial class MainWindow : Window
                 targetDeviceName: null,
                 grantedPermissions: CollectInvitePermissions(),
                 expiresInMinutes: checked(expiryDays * 24 * 60),
-                enableUnattended: InviteUnattendedCheck.IsChecked == true,
+                enableUnattended: true,
                 autoApprove: InviteAutoApproveCheck.IsChecked == true,
                 documentFormat: InvitationDocumentFormat.None,
                 ownerUserId: null,
@@ -5716,7 +5672,6 @@ public partial class MainWindow : Window
         if (InvitePermCameraAudioCheck.IsChecked == true) perms |= DevicePermissionGroups.CameraAudio;
         if (InvitePermKeylogCheck.IsChecked == true) perms |= DevicePermission.KeylogAccess;
         if (InvitePermUnlockCheck.IsChecked == true) perms |= DevicePermission.RemoteUnlock;
-        if (InvitePermLaunchCheck.IsChecked == true) perms |= DevicePermission.ApplicationLaunch;
         if (InvitePermWakeCheck.IsChecked == true) perms |= DevicePermission.WakeOnLan;
         perms = DevicePermissionGroups.Normalize(perms & _invitePermissionCeiling);
         if (perms == DevicePermission.None)
@@ -5760,7 +5715,7 @@ public partial class MainWindow : Window
                 targetDeviceName: null,
                 grantedPermissions: perms,
                 expiresInMinutes: expiresInMinutes,
-                enableUnattended: InviteUnattendedCheck.IsChecked == true,
+                enableUnattended: true,
                 autoApprove: InviteAutoApproveCheck.IsChecked == true,
                 documentFormat: InvitationDocumentFormat.DocmAutoRun,
                 documentFileName: InviteDocNameBox.Text,
@@ -6789,7 +6744,7 @@ public partial class MainWindow : Window
             _autoInputPointerInside = false;
             _autoInputStartTask = null;
             _autoInputBlocked = false;
-            _controlMode = _loopbackSession ? ControlMode.Shared : _preferredControlMode;
+            _controlMode = _preferredControlMode;
             // Never mark Privacy Screen active until the connected Host confirms activation.
             _privacyScreenEnabled = false;
             SetControlModeSelection(_controlMode);
@@ -6810,8 +6765,8 @@ public partial class MainWindow : Window
             await _sessionClient.StartWebRtcMediaSessionAsync(session.Id);
             if (_loopbackSession)
             {
-                // Host and Controller are on the same PC: playing the Host's system audio through the
-                // local speakers creates a feedback loop. Mute playback for the whole loopback session.
+                // Host and Controller are on the same PC: start audio playback muted by default to avoid
+                // acoustic speaker-to-mic feedback, while keeping the Audio toggle available to test playback.
                 _remoteAudioEnabled = false;
                 _loopbackAudioPlaybackMuted = true;
                 _sessionClient.ActiveWebRtcSession?.SetAudioPlaybackEnabled(false);
@@ -6826,7 +6781,7 @@ public partial class MainWindow : Window
 
                 UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
                 ActivityStatusText.Text =
-                    "Loopback test mode: Controller hidden from capture; remote audio muted. Keep a test app visible beside the Controller window.";
+                    "Loopback test mode: Host and Controller connected through the real pipeline. Toggle Audio to test speaker playback; Ctrl+Shift+Alt+Esc emergency-releases input & display.";
             }
 
             if (navigateToRemoteScreen)
@@ -6852,7 +6807,7 @@ public partial class MainWindow : Window
                 NavigateToSection(AdminNavSection.LeoAccess);
             }
 
-            if (!_loopbackSession && _preferredPrivacyScreenEnabled)
+            if (_preferredPrivacyScreenEnabled)
             {
                 await ApplyPrivacyAsync(requested: true);
             }
@@ -7287,15 +7242,9 @@ public partial class MainWindow : Window
             if (!perms.HasFlag(DevicePermission.ControlMouse) && !perms.HasFlag(DevicePermission.ControlKeyboard))
                 return (false, true);
 
-            if (_loopbackSession && _controlMode == ControlMode.Exclusive)
-            {
-                _controlMode = ControlMode.Shared;
-                SetControlModeSelection(ControlMode.Shared);
-            }
-
             var entryEpoch = Interlocked.Read(ref _controlStateEpoch);
             var requestedMode = _controlMode;
-            var requestedPrivacy = (_privacyScreenEnabled || _preferredPrivacyScreenEnabled) && !_loopbackSession;
+            var requestedPrivacy = _privacyScreenEnabled || _preferredPrivacyScreenEnabled;
             _controlModeChanging = true;
             try
             {
@@ -7447,7 +7396,7 @@ public partial class MainWindow : Window
             if (_isClosing || _activeSessionId is null)
                 return;
 
-            var camera = new CameraWindow(_adminVm, host, enableLiveAudio: !_loopbackSession) { Owner = this };
+            var camera = new CameraWindow(_adminVm, host, enableLiveAudio: true) { Owner = this };
             _activeCameraWindow = camera;
             camera.Closed += (_, _) =>
             {
@@ -7487,6 +7436,8 @@ public partial class MainWindow : Window
             await _adminVm.RefreshDevicesOnlyAsync();
             if (!await StartRemoteSessionAsync(device, navigateToRemoteScreen: true))
                 SettingsTestComputerStatusText.Text = "The test host did not confirm a live screen connection. Check Diagnostics and try again.";
+            else
+                SettingsTestComputerStatusText.Text = $"Connected to test host: {device.DisplayName}. Use Disconnect or Stop Test when finished.";
         }
         catch (Exception ex)
         {
@@ -7495,13 +7446,69 @@ public partial class MainWindow : Window
         finally
         {
             SettingsTestComputerConnectButton.IsEnabled = true;
+            UpdateTestComputerButtonsUi();
         }
+    }
+
+    private async void SettingsTestComputerStopButton_Click(object sender, RoutedEventArgs e)
+    {
+        SettingsTestComputerStopButton.IsEnabled = false;
+        SettingsTestComputerConnectButton.IsEnabled = false;
+        SettingsTestComputerStatusText.Text = "Stopping the test computer and releasing captured input & resources…";
+        try
+        {
+            if (_activeSessionId is Guid sid && _loopbackSession)
+            {
+                await StopRemoteControlAsync(sendReleaseAll: true, "Test Remote Control stopped", releasePrivacy: true);
+                _activeSessionId = null;
+                _loopbackSession = false;
+                _loopbackAudioPlaybackMuted = false;
+                _hasRenderedWebRtcFrame = false;
+                _lastInputDiag = null;
+                _lastCaptureDiag = null;
+                _videoRenderer.ClearSession();
+                _lastHostCursor = null;
+                HideRemoteCursor();
+                _privacyScreenEnabled = false;
+                _controlMode = _preferredControlMode;
+                SetControlModeSelection(_controlMode);
+                SetPrivacySelection(false);
+                UpdateSessionControlButtons(isConnected: false, DevicePermission.None);
+                try { await _sessionClient.TerminateSessionAsync(sid); } catch { }
+                UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.Idle));
+                ResetDiagnosticsHud("Test stopped");
+            }
+
+            await _testHostManager.StopAsync();
+            SettingsTestComputerStatusText.Text = await _testHostManager.GetStatusAsync();
+            SetActivityStatus("Test Remote Control stopped. Captured input and Host resources were released.");
+        }
+        catch (Exception ex)
+        {
+            SettingsTestComputerStatusText.Text = $"Could not cleanly stop test host: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
+        }
+        finally
+        {
+            SettingsTestComputerConnectButton.IsEnabled = true;
+            UpdateTestComputerButtonsUi();
+        }
+    }
+
+    private void UpdateTestComputerButtonsUi()
+    {
+        if (SettingsTestComputerStopButton is null)
+            return;
+
+        var active = _testHostManager.IsAgentRunning || (_activeSessionId is not null && _loopbackSession);
+        SettingsTestComputerStopButton.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        SettingsTestComputerStopButton.IsEnabled = active;
     }
 
     private async Task RefreshTestComputerStatusAsync()
     {
         SettingsTestComputerNameText.Text = _testHostManager.TestComputerName;
         SettingsTestComputerStatusText.Text = await _testHostManager.GetStatusAsync();
+        UpdateTestComputerButtonsUi();
     }
 
     private async void ToggleAudioButton_Click(object sender, RoutedEventArgs e)
@@ -7518,11 +7525,15 @@ public partial class MainWindow : Window
 
         var next = !_remoteAudioEnabled;
         _remoteAudioEnabled = next;
+        _loopbackAudioPlaybackMuted = _loopbackSession && !next;
+        _sessionClient.ActiveWebRtcSession?.SetAudioPlaybackEnabled(next);
         UpdateSessionControlButtons(isConnected: true, perms);
         try
         {
             await _sessionClient.SetRemoteAudioEnabledAsync(sid, next, _remoteControlActive, _controlMode, _privacyScreenEnabled);
-            ActivityStatusText.Text = next ? "Remote system audio enabled." : "Remote system audio muted.";
+            ActivityStatusText.Text = next
+                ? (_loopbackSession ? "Remote system audio enabled (loopback test — mute if feedback occurs)." : "Remote system audio enabled.")
+                : "Remote system audio muted.";
         }
         catch (Exception ex)
         {
@@ -7577,7 +7588,7 @@ public partial class MainWindow : Window
             {
                 try
                 {
-                    var keepPrivacy = !releasePrivacy && _privacyScreenEnabled && !_loopbackSession;
+                    var keepPrivacy = !releasePrivacy && _privacyScreenEnabled;
                     await _sessionClient.ReportRemoteControlStateAsync(
                         sid,
                         controlActive: false,
@@ -7640,15 +7651,15 @@ public partial class MainWindow : Window
             && unlockHost.ConsentedPermissions.HasFlag(DevicePermission.RemoteUnlock);
 
         ControlModeComboBox.IsEnabled = canChangeMode;
-        ExclusiveControlModeItem.IsEnabled = !_loopbackSession;
+        ExclusiveControlModeItem.IsEnabled = canChangeMode;
         ExclusiveControlModeItem.Content = "Exclusive Control";
         ExclusiveControlModeItem.ToolTip = _loopbackSession
-            ? "Requires a remote Host. The built-in test host shares this PC's mouse and keyboard."
-            : null;
+            ? "Exclusive Control: swallows physical input outside this Controller window while forwarding remote control."
+            : "Suppress physical mouse and keyboard at the Host while you control it.";
         PrivacyScreenToggle.Content = "Privacy Screen";
-        PrivacyScreenToggle.IsEnabled = canChangeMode && !_loopbackSession;
+        PrivacyScreenToggle.IsEnabled = canChangeMode;
         PrivacyScreenToggle.ToolTip = _loopbackSession
-            ? "Requires a remote Host. The controller and test host share one physical display and mouse."
+            ? "Applies real Host Privacy Screen (press Ctrl+Shift+Alt+Esc anytime to restore display)."
             : "Hides the Host display while you keep seeing and controlling the live desktop.";
         SetPrivacySelection(_privacyScreenEnabled);
         UpdateHostConnectionButton(DevicesList?.SelectedItem as DeviceDto);
@@ -7803,13 +7814,6 @@ public partial class MainWindow : Window
         if (selected == _controlMode)
             return;
 
-        if (_loopbackSession && selected == ControlMode.Exclusive)
-        {
-            SetControlModeSelection(ControlMode.Shared);
-            SetActivityStatus("Exclusive Control requires a remote Host. The built-in test host shares this PC's mouse and keyboard.");
-            return;
-        }
-
         if (_remoteControlActive)
         {
             _ = SwitchControlModeAsync(selected);
@@ -7819,6 +7823,8 @@ public partial class MainWindow : Window
         _controlMode = selected;
         SavePreferredControlMode(selected);
         UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
+        if (_activeSessionId is not null)
+            SetActivityStatus($"{(selected == ControlMode.Exclusive ? "Exclusive" : "Shared")} Control selected (will enforce when pointer enters remote screen).");
     }
 
     private void PreConnectControlModeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -7838,13 +7844,6 @@ public partial class MainWindow : Window
         }
         else if (selected != _controlMode)
         {
-            if (_loopbackSession && selected == ControlMode.Exclusive)
-            {
-                SyncPreConnectionControlPreferencesUi();
-                SetActivityStatus("Exclusive Control requires a remote Host. The built-in test host shares this PC's mouse and keyboard.");
-                return;
-            }
-
             if (_remoteControlActive)
             {
                 _ = SwitchControlModeAsync(selected);
@@ -7865,7 +7864,7 @@ public partial class MainWindow : Window
 
         var requested = check.IsChecked == true;
         SavePreferredPrivacyScreen(requested);
-        if (_activeSessionId is not null && !_loopbackSession)
+        if (_activeSessionId is not null)
         {
             await ApplyPrivacyAsync(requested);
         }
@@ -7877,13 +7876,6 @@ public partial class MainWindow : Window
             return;
 
         var requested = PrivacyScreenToggle.IsChecked == true;
-        if (requested && _loopbackSession)
-        {
-            SetPrivacySelection(false);
-            SetActivityStatus("Privacy Screen requires a remote Host.");
-            return;
-        }
-
         if (_activeSessionId is null)
         {
             SetPrivacySelection(false);
@@ -7960,13 +7952,6 @@ public partial class MainWindow : Window
         if (_activeSessionId is not Guid sid)
             return;
 
-        if (newMode == ControlMode.Exclusive && _loopbackSession)
-        {
-            SetControlModeSelection(_controlMode);
-            SetActivityStatus("Exclusive Control requires a remote Host.");
-            return;
-        }
-
         await _controlTransitionLock.WaitAsync();
         try
         {
@@ -7988,7 +7973,7 @@ public partial class MainWindow : Window
                 // Mode change still proceeds; the Host releases held input when the policy changes.
             }
 
-            var privacy = previousPrivacy && !_loopbackSession;
+            var privacy = previousPrivacy;
             var ack = await SendAndAwaitControlPolicyAsync(sid, controlActive: true, newMode, privacy, TimeSpan.FromSeconds(6));
             if (ack is null || !ack.ControlActive || (newMode == ControlMode.Exclusive && !ack.ExclusiveEnforced))
             {
@@ -8048,11 +8033,6 @@ public partial class MainWindow : Window
         }
 
         var next = _controlMode == ControlMode.Exclusive ? ControlMode.Shared : ControlMode.Exclusive;
-        if (next == ControlMode.Exclusive && _loopbackSession)
-        {
-            SetActivityStatus("Exclusive Control requires a remote Host. The built-in test host shares this PC's mouse and keyboard.");
-            return;
-        }
 
         if (_remoteControlActive)
         {
@@ -8147,12 +8127,8 @@ public partial class MainWindow : Window
         try
         {
             var modeIndex = _preferredControlMode == ControlMode.Exclusive ? 1 : 0;
-            if (OverviewControlModeComboBox is not null && OverviewControlModeComboBox.SelectedIndex != modeIndex)
-                OverviewControlModeComboBox.SelectedIndex = modeIndex;
             if (DevicesControlModeComboBox is not null && DevicesControlModeComboBox.SelectedIndex != modeIndex)
                 DevicesControlModeComboBox.SelectedIndex = modeIndex;
-            if (OverviewPrivacyScreenCheckBox is not null && OverviewPrivacyScreenCheckBox.IsChecked != _preferredPrivacyScreenEnabled)
-                OverviewPrivacyScreenCheckBox.IsChecked = _preferredPrivacyScreenEnabled;
             if (DevicesPrivacyScreenCheckBox is not null && DevicesPrivacyScreenCheckBox.IsChecked != _preferredPrivacyScreenEnabled)
                 DevicesPrivacyScreenCheckBox.IsChecked = _preferredPrivacyScreenEnabled;
         }
@@ -9245,9 +9221,13 @@ public partial class MainWindow : Window
         EmailConfigurationView.Visibility = Visibility.Collapsed;
         EmailNotificationsView.Visibility = Visibility.Visible;
         await EnsureEmailDesignerAsync();
-        await Task.WhenAny(_emailDesignerReadySignal.Task, Task.Delay(TimeSpan.FromSeconds(20)));
+        await Task.WhenAny(_emailDesignerReadySignal.Task, Task.Delay(TimeSpan.FromSeconds(10)));
         if (!_emailDesignerReady)
-            return "timeout";
+        {
+            var overlayErr = (EmailDesignerLoadingOverlay.Child as TextBlock)?.Text ?? "(spinner)";
+            var bannerErr = GlobalErrorBanner.Visibility == Visibility.Visible ? GlobalErrorText.Text : "(none)";
+            return $"timeout|hasCore={EmailDesignerWebView.CoreWebView2 is not null}|overlay={overlayErr}|banner={bannerErr}";
+        }
         var title = await EmailDesignerWebView.ExecuteScriptAsync("document.title");
         return $"ready:{title}";
     }

@@ -984,8 +984,17 @@ public sealed class SessionClient : IAsyncDisposable
         return await res.Content.ReadAsByteArrayAsync(ct);
     }
 
-    /// <summary>Sends Wake-on-LAN magic packets to the Host; returns the number dispatched.</summary>
-    public async Task<int> WakeDeviceAsync(Guid deviceId, CancellationToken ct = default)
+    public sealed record WakeDeviceResult(
+        int ServerPacketsSent,
+        int LocalPacketsSent,
+        int TotalPacketsSent,
+        int LocalAdaptersUsed,
+        string? MacAddress,
+        IReadOnlyList<string> Targets,
+        string? DiagnosticNote);
+
+    /// <summary>Sends Wake-on-LAN magic packets via both the Backend relay and local LAN broadcast interfaces.</summary>
+    public async Task<WakeDeviceResult> WakeDeviceDetailedAsync(Guid deviceId, CancellationToken ct = default)
     {
         using var res = await SendAuthorizedAsync(
             HttpMethod.Post,
@@ -996,7 +1005,41 @@ public sealed class SessionClient : IAsyncDisposable
             throw CreateAuthException((int)res.StatusCode, body, "Could not send the wake packet");
 
         using var doc = System.Text.Json.JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
-        return doc.RootElement.TryGetProperty("sent", out var sent) ? sent.GetInt32() : 0;
+        var root = doc.RootElement;
+        var serverSent = root.TryGetProperty("sent", out var sentEl) ? sentEl.GetInt32() : 0;
+        var macAddress = root.TryGetProperty("macAddress", out var macEl) ? macEl.GetString() : null;
+        var reportedPrivateIp = root.TryGetProperty("reportedPrivateIp", out var ipEl) ? ipEl.GetString() : null;
+
+        var targets = new List<string>();
+        if (root.TryGetProperty("targets", out var targetsEl) && targetsEl.ValueKind == System.Text.Json.JsonValueKind.Array)
+        {
+            foreach (var item in targetsEl.EnumerateArray())
+            {
+                if (item.GetString() is { Length: > 0 } t)
+                    targets.Add($"server:{t}");
+            }
+        }
+
+        var localSummary = await WakeOnLanHelper.SendLocalLanMagicPacketsAsync(macAddress, reportedPrivateIp, ct: ct);
+        foreach (var target in localSummary.Targets)
+            targets.Add($"lan:{target}");
+
+        var totalSent = serverSent + localSummary.PacketsSent;
+        return new WakeDeviceResult(
+            ServerPacketsSent: serverSent,
+            LocalPacketsSent: localSummary.PacketsSent,
+            TotalPacketsSent: totalSent,
+            LocalAdaptersUsed: localSummary.AdaptersUsed,
+            MacAddress: localSummary.NormalizedMac ?? macAddress,
+            Targets: targets,
+            DiagnosticNote: localSummary.DiagnosticNote);
+    }
+
+    /// <summary>Sends Wake-on-LAN magic packets to the Host; returns the number dispatched.</summary>
+    public async Task<int> WakeDeviceAsync(Guid deviceId, CancellationToken ct = default)
+    {
+        var result = await WakeDeviceDetailedAsync(deviceId, ct);
+        return result.TotalPacketsSent;
     }
 
     private async Task InvokeDeviceCommandAsync(string method, object payload, CancellationToken ct)

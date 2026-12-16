@@ -82,7 +82,9 @@ public sealed class HostInputController : IAsyncDisposable
 
         try
         {
-            var monitor = new HostInputMonitor(Win32MonitorEnumerator.ResolveMonitor(0));
+            var loopbackPidRaw = Environment.GetEnvironmentVariable("LEOACCESS_LOOPBACK_CONTROLLER_PID");
+            int? loopbackPid = int.TryParse(loopbackPidRaw, out var parsedPid) && parsedPid > 0 ? parsedPid : null;
+            var monitor = new HostInputMonitor(Win32MonitorEnumerator.ResolveMonitor(0), loopbackPid);
             if (!monitor.IsInstalled)
             {
                 _log.Warn("Host input hook did not install; Exclusive Control and cursor tracking are unavailable.");

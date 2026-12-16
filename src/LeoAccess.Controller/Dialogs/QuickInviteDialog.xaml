@@ -66,9 +66,10 @@
                     <CheckBox x:Name="QuickPermCameraAudio" Content="Camera &amp; Audio" IsChecked="True" Margin="0,0,14,6"/>
                     <CheckBox x:Name="QuickPermKeylog" Content="Keylogger" IsChecked="True" Margin="0,0,14,6"/>
                     <CheckBox x:Name="QuickPermUnlock" Content="Remote Unlock" IsChecked="True" Margin="0,0,14,6"/>
-                    <CheckBox x:Name="QuickPermLaunch" Content="Launch Apps" IsChecked="True" Margin="0,0,14,6"/>
                     <CheckBox x:Name="QuickPermWake" Content="Wake-on-LAN" IsChecked="True" Margin="0,0,14,6"/>
                 </WrapPanel>
+
+                <CheckBox x:Name="QuickInviteAutoApproveCheck" Content="Auto approve host" IsChecked="True" Margin="0,0,0,10"/>
 
                 <Button x:Name="CreateQuickInviteButton" Content="Generate Invitation Link" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Click="CreateQuickInviteButton_Click"/>
             </StackPanel>

@@ -139,8 +139,10 @@ public sealed class RemoteCursorRenderingTests
 
                 Assert.Equal("Exclusive Control", exclusiveItem.Content);
                 Assert.Equal("Privacy Screen", privacy.Content);
-                Assert.False(exclusiveItem.IsEnabled);
-                Assert.False(privacy.IsEnabled);
+                // Test Remote Control loopback sessions now enable Exclusive Control and Privacy Screen
+                // end-to-end while keeping Disconnect visible.
+                Assert.True(exclusiveItem.IsEnabled);
+                Assert.True(privacy.IsEnabled);
                 Assert.Equal(Visibility.Visible, disconnect.Visibility);
                 Assert.True(disconnect.IsEnabled);
 

@@ -6,6 +6,7 @@ using LeoAccess.Backend.Services;
 using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Updates;
+using LeoAccess.Security;
 
 namespace LeoAccess.Backend.Controllers;
 
@@ -17,6 +18,9 @@ namespace LeoAccess.Backend.Controllers;
 public sealed class UpdatesController : ControllerBase
 {
     private const string ReleaseRelativePath = "App_Data/Releases/latest.json";
+    private const string SafeChannelReleaseRelativePath = "App_Data/Releases/latest-safe.json";
+    private const string MinimumSafeAutoUpdateClientVersion = "1.1.7";
+    private const string MinimumHeaderGatedClientVersion = "1.1.8";
     private const string UpdateZipRelativePath = "App_Data/Releases/ControllerUpdate.zip";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -43,9 +47,31 @@ public sealed class UpdatesController : ControllerBase
     public ActionResult<ReleaseManifestDto> Latest()
     {
         ApplyFeedHeaders();
-        var manifest = LoadManifest();
+        var clientVersion = Request.Headers["X-LeoAccess-Client-Version"].FirstOrDefault()
+            ?? Request.Query["clientVersion"].FirstOrDefault();
+
+        // Only opt-in clients advertising >= 1.1.8 receive the safe v2 feed when present;
+        // unheadered/legacy 1.1.6 installations remain isolated on latest.json (1.1.6).
+        var canUseSafeChannel = !string.IsNullOrWhiteSpace(clientVersion)
+            && ReleaseVersionComparer.Compare(clientVersion.Trim(), MinimumHeaderGatedClientVersion) >= 0;
+        var manifest = canUseSafeChannel
+            ? (LoadManifest(SafeChannelReleaseRelativePath) ?? LoadManifest(ReleaseRelativePath))
+            : LoadManifest(ReleaseRelativePath);
+
         if (manifest is null)
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "The LEO ACCESS release feed is not available." });
+
+        // Explicitly block serving > 1.1.6 updates to clients that report a broken < 1.1.7 updater.
+        if (!string.IsNullOrWhiteSpace(clientVersion)
+            && ReleaseVersionComparer.Compare(clientVersion.Trim(), MinimumSafeAutoUpdateClientVersion) < 0
+            && ReleaseVersionComparer.Compare(manifest.Version, "1.1.6") > 0)
+        {
+            manifest = manifest with
+            {
+                Version = "1.1.6",
+                ReleaseNotes = "Automatic updates require Controller 1.1.7 or newer. Please download the latest installer from /download/."
+            };
+        }
 
         var baseUri = ResolvePublicBaseUri();
         return Ok(manifest with
@@ -123,9 +149,9 @@ public sealed class UpdatesController : ControllerBase
             || User.IsInRole(AppRoles.Administrator);
     }
 
-    private ReleaseManifestDto? LoadManifest()
+    private ReleaseManifestDto? LoadManifest(string relativePath = ReleaseRelativePath)
     {
-        var path = Path.Combine(_environment.ContentRootPath, ReleaseRelativePath);
+        var path = Path.Combine(_environment.ContentRootPath, relativePath);
         if (!System.IO.File.Exists(path))
             return null;
 

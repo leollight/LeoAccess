@@ -11,9 +11,17 @@ export function DownloadSection() {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/updates/latest', { cache: 'no-cache' })
-      .then(response => response.ok ? response.json() : null)
-      .then(data => { if (active) setRelease(data); })
+    fetch('/api/downloads/controller/manifest', { cache: 'no-cache' })
+      .then(response => (response.ok ? response.json() : null))
+      .then(data => {
+        if (active && data?.version) {
+          setRelease(data);
+          return;
+        }
+        return fetch('/api/updates/latest', { cache: 'no-cache' })
+          .then(res => (res.ok ? res.json() : null))
+          .then(fallback => { if (active) setRelease(fallback); });
+      })
       .catch(() => { if (active) setRelease(null); });
     return () => { active = false; };
   }, []);

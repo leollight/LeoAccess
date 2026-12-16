@@ -71,6 +71,7 @@ public sealed class HostInputMonitor : IDisposable
     private readonly HashSet<uint> _physicalButtonsDown = [];
 
     private MonitorInfo _captureMonitor;
+    private readonly int? _loopbackControllerPid;
     private IntPtr _mouseHook;
     private IntPtr _keyboardHook;
     private IntPtr _moduleHandle;
@@ -82,10 +83,11 @@ public sealed class HostInputMonitor : IDisposable
     private long _lastActivityReportTicks;
     private HostPhysicalPointerSample? _lastSample;
 
-    public HostInputMonitor(MonitorInfo captureMonitor)
+    public HostInputMonitor(MonitorInfo captureMonitor, int? loopbackControllerPid = null)
     {
         ArgumentNullException.ThrowIfNull(captureMonitor);
         _captureMonitor = captureMonitor;
+        _loopbackControllerPid = loopbackControllerPid is > 0 ? loopbackControllerPid : null;
         _mouseProc = MouseHookCallback;
         _keyboardProc = KeyboardHookCallback;
 
@@ -249,7 +251,7 @@ public sealed class HostInputMonitor : IDisposable
 
                 // A swallowed physical move must not be reflected in the remote cursor. The
                 // authoritative pointer is the one driven by authorised injected input.
-                if (_exclusive)
+                if (_exclusive && !IsLoopbackControllerMouseTarget(data.pt))
                     return 1;
 
                 ReportPointer(data.pt, DateTimeOffset.UtcNow, force: false);
@@ -307,7 +309,7 @@ public sealed class HostInputMonitor : IDisposable
                     return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
                 }
 
-                if (_exclusive)
+                if (_exclusive && !IsLoopbackControllerKeyboardTarget())
                     return 1;
             }
         }
@@ -589,6 +591,35 @@ public sealed class HostInputMonitor : IDisposable
         public IntPtr ExtraInfo;
     }
 
+    private bool IsLoopbackControllerMouseTarget(POINT pt)
+    {
+        if (_loopbackControllerPid is not int controllerPid)
+            return false;
+
+        var hwnd = WindowFromPoint(pt);
+        if (hwnd != IntPtr.Zero)
+        {
+            _ = GetWindowThreadProcessId(hwnd, out var pid);
+            if (pid == unchecked((uint)controllerPid))
+                return true;
+        }
+
+        return IsLoopbackControllerKeyboardTarget();
+    }
+
+    private bool IsLoopbackControllerKeyboardTarget()
+    {
+        if (_loopbackControllerPid is not int controllerPid)
+            return false;
+
+        var fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero)
+            return false;
+
+        _ = GetWindowThreadProcessId(fg, out var pid);
+        return pid == unchecked((uint)controllerPid);
+    }
+
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
 
@@ -626,6 +657,15 @@ public sealed class HostInputMonitor : IDisposable
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint numberOfInputs, [In] INPUT[] inputs, int sizeOfInputStructure);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(POINT point);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandle(string? lpModuleName);

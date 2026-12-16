@@ -64,25 +64,29 @@ function useBrandModel(onReady: (model: BrandModel | null) => void, onError: () 
     const load = async () => {
       try {
         const textureLoader = new TextureLoader();
-        const [emblemSvg, baseSvg, wordmarkSvg, emblemTexture, wordmarkTexture] = await Promise.all([
-          fetch('/brand/3d/emblem-simple.svg', { signal: controller.signal, cache: 'force-cache' }).then(response => {
+        const [emblemSvg, baseSvg, wordmarkSvg, emblemTexture, emblemBumpTexture, emblemEmissiveTexture, wordmarkTexture] = await Promise.all([
+          fetch('/brand/3d/emblem-simple.svg', { signal: controller.signal, cache: 'no-cache' }).then(response => {
             if (!response.ok) throw new Error('Emblem SVG failed');
             return response.text();
           }),
-          fetch('/brand/3d/emblem-base.svg', { signal: controller.signal, cache: 'force-cache' }).then(response => {
+          fetch('/brand/3d/emblem-base.svg', { signal: controller.signal, cache: 'no-cache' }).then(response => {
             if (!response.ok) throw new Error('Emblem base SVG failed');
             return response.text();
           }),
-          fetch('/brand/3d/wordmark-shape.svg', { signal: controller.signal, cache: 'force-cache' }).then(response => {
+          fetch('/brand/3d/wordmark-shape.svg', { signal: controller.signal, cache: 'no-cache' }).then(response => {
             if (!response.ok) throw new Error('Wordmark SVG failed');
             return response.text();
           }),
           textureLoader.loadAsync('/brand/3d/emblem-bleed.webp'),
+          textureLoader.loadAsync('/brand/3d/emblem-bump.webp'),
+          textureLoader.loadAsync('/brand/3d/emblem-emissive.webp'),
           textureLoader.loadAsync('/brand/3d/wordmark-bleed.webp')
         ]);
 
         if (cancelled) {
           emblemTexture.dispose();
+          emblemBumpTexture.dispose();
+          emblemEmissiveTexture.dispose();
           wordmarkTexture.dispose();
           return;
         }
@@ -93,7 +97,9 @@ function useBrandModel(onReady: (model: BrandModel | null) => void, onError: () 
           wordmarkSvg,
           emblemTexture,
           wordmarkTexture,
-          1
+          1,
+          emblemBumpTexture,
+          emblemEmissiveTexture
         );
         modelRef.current = built;
         setModel(built);

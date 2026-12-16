@@ -367,10 +367,10 @@ public sealed class Stage2GProductPolishTests
                                 Assert.Equal(Visibility.Collapsed, ctrlWindow.DiagnosticsHudPanel.Visibility);
                                 Assert.Equal("Advanced Diagnostics: Off", ctrlWindow.ToggleHudButton.Content);
 
-                                // Theme toggle persists Dark preference cleanly
+                                // Theme toggle persists Dark preference cleanly (Settings Appearance card removed; top header toggle controls theme)
                                 ctrlWindow.ToggleTheme(AppThemeMode.Dark);
                                 Assert.Equal("Dark", cfg.Load().Theme);
-                                Assert.True(ctrlWindow.ThemeToggleSwitch.IsChecked == true);
+                                Assert.Contains("light", ctrlWindow.HeaderThemeToggleButton.ToolTip?.ToString() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
 
                                 // Help & Diagnostics navigation + redacted Copy Diagnostics
                                 ctrlWindow.NavigateToSection(AdminNavSection.Help);

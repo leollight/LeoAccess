@@ -2223,7 +2223,14 @@ public sealed class DevicesController : ControllerBase
         });
         await _db.SaveChangesAsync(cancellationToken);
 
-        return Ok(new { sent, targets = targets.Select(t => t.ToString()).ToArray() });
+        return Ok(new
+        {
+            sent,
+            targets = targets.Select(t => t.ToString()).ToArray(),
+            macAddress = device.MacAddress,
+            reportedPrivateIp = device.LastReportedPrivateIp,
+            deviceName = device.DisplayName
+        });
     }
 
     private static byte[]? ParseMacAddress(string? mac)

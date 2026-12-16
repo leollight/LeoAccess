@@ -20,6 +20,7 @@ namespace LeoAccess.Backend.Hubs;
 public sealed class SignallingHub : Hub
 {
     public const string ControlPlaneGroup = "control-plane-observers";
+    public const string AllDevicesGroup = "all-devices";
 
     private const int MaxSdpBytes = 65_536;
     private const int MaxCandidateBytes = 4_096;
@@ -64,6 +65,7 @@ public sealed class SignallingHub : Hub
     private readonly ControlPlaneNotifier _notifier;
     private readonly StepUpGrantService _stepUpGrants;
     private readonly ISessionAuthorisationService _sessionAuth;
+    private readonly HostUpdatePackageService _hostPackages;
     private readonly ILogger<SignallingHub> _log;
 
     public SignallingHub(
@@ -73,6 +75,7 @@ public sealed class SignallingHub : Hub
         ControlPlaneNotifier notifier,
         StepUpGrantService stepUpGrants,
         ISessionAuthorisationService sessionAuth,
+        HostUpdatePackageService hostPackages,
         ILogger<SignallingHub> log)
     {
         _authorizer = authorizer;
@@ -81,6 +84,7 @@ public sealed class SignallingHub : Hub
         _notifier = notifier;
         _stepUpGrants = stepUpGrants;
         _sessionAuth = sessionAuth;
+        _hostPackages = hostPackages;
         _log = log;
     }
 
@@ -111,6 +115,7 @@ public sealed class SignallingHub : Hub
                 _tracker.RecordDeviceHubConnected(deviceId, now);
                 ValidatedDeviceConnections[callerContext.ConnectionId] = now;
                 await Groups.AddToGroupAsync(callerContext.ConnectionId, DeviceGroupName(deviceId));
+                await Groups.AddToGroupAsync(callerContext.ConnectionId, AllDevicesGroup);
 
                 try
                 {
@@ -129,6 +134,13 @@ public sealed class SignallingHub : Hub
                         await _notifier.NotifyDeviceUpdatedAsync(
                             EntityMappers.ToDto(device, presence: _tracker.GetDevicePresence(deviceId)),
                             Context.ConnectionAborted);
+
+                        var stagedPackage = _hostPackages.TryGetCurrentPackage();
+                        if (stagedPackage is not null
+                            && VersionCompatibilityHelper.Compare(stagedPackage.Notification.Version, device.AppVersion) > 0)
+                        {
+                            await Clients.Caller.SendAsync("HostUpdateAvailable", stagedPackage.Notification, Context.ConnectionAborted);
+                        }
                     }
                 }
                 catch

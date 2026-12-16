@@ -134,6 +134,13 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
             var sha256 = root.TryGetProperty("sha256", out var shaElement) ? shaElement.GetString() : null;
             var sizeBytes = root.TryGetProperty("sizeBytes", out var sizeElement) ? sizeElement.GetInt64() : 0;
             var generatedAt = root.TryGetProperty("generatedAtUtc", out var generatedElement) ? generatedElement.GetString() : null;
+            var version = root.TryGetProperty("version", out var versionElement) ? versionElement.GetString() : null;
+            var minControllerVersion = root.TryGetProperty("minControllerVersion", out var minCtrlElement) ? minCtrlElement.GetString() : null;
+            var minimumOsBuild = root.TryGetProperty("minimumOsBuild", out var minOsElement) ? minOsElement.GetString() : null;
+            var requireSignature = root.TryGetProperty("requireAuthenticodeSignature", out var reqSigEl) && reqSigEl.ValueKind == JsonValueKind.True;
+            var signerSubject = root.TryGetProperty("expectedSignerSubject", out var subjEl) ? subjEl.GetString() : null;
+            var signerThumbprint = root.TryGetProperty("expectedSignerThumbprint", out var thumbEl) ? thumbEl.GetString() : null;
+            var requireTimestamp = root.TryGetProperty("requireTimestamp", out var reqTsEl) && reqTsEl.ValueKind == JsonValueKind.True;
 
             if (string.IsNullOrWhiteSpace(sha256) || sha256.Length != 64 || sizeBytes <= 0)
                 return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "The Host agent manifest is invalid." });
@@ -142,7 +149,14 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
                 string.IsNullOrWhiteSpace(fileName) ? "LeoAccess.Host.Agent.zip" : fileName,
                 sizeBytes,
                 sha256.ToLowerInvariant(),
-                generatedAt));
+                generatedAt,
+                Version: string.IsNullOrWhiteSpace(version) ? null : version.Trim(),
+                MinControllerVersion: string.IsNullOrWhiteSpace(minControllerVersion) ? null : minControllerVersion.Trim(),
+                MinimumOsBuild: string.IsNullOrWhiteSpace(minimumOsBuild) ? null : minimumOsBuild.Trim(),
+                RequireAuthenticodeSignature: requireSignature,
+                ExpectedSignerSubject: string.IsNullOrWhiteSpace(signerSubject) ? null : signerSubject.Trim(),
+                ExpectedSignerThumbprint: string.IsNullOrWhiteSpace(signerThumbprint) ? null : signerThumbprint.Trim(),
+                RequireTimestamp: requireTimestamp));
         }
         catch (Exception ex)
         {

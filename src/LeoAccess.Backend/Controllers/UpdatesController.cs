@@ -2,13 +2,16 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using LeoAccess.Backend.Configuration;
+using LeoAccess.Backend.Services;
+using LeoAccess.Contracts.Authentication;
+using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Updates;
 
 namespace LeoAccess.Backend.Controllers;
 
 /// <summary>
-/// Single authoritative release feed shared by the website and the installed application updater.
-/// Release metadata and the update ZIP are staged together by the release build.
+/// Single authoritative release feed shared by the website and the installed application updater,
+/// plus authenticated host-agent update endpoints for online and reconnecting hosts.
 /// </summary>
 [ApiController]
 public sealed class UpdatesController : ControllerBase
@@ -19,11 +22,19 @@ public sealed class UpdatesController : ControllerBase
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly IWebHostEnvironment _environment;
     private readonly RelayOptions _relayOptions;
+    private readonly HostUpdatePackageService _hostPackages;
+    private readonly ControlPlaneNotifier _notifier;
 
-    public UpdatesController(IWebHostEnvironment environment, RelayOptions relayOptions)
+    public UpdatesController(
+        IWebHostEnvironment environment,
+        RelayOptions relayOptions,
+        HostUpdatePackageService hostPackages,
+        ControlPlaneNotifier notifier)
     {
         _environment = environment;
         _relayOptions = relayOptions;
+        _hostPackages = hostPackages;
+        _notifier = notifier;
     }
 
     [AllowAnonymous]
@@ -56,6 +67,60 @@ public sealed class UpdatesController : ControllerBase
 
         ApplyFeedHeaders();
         return PhysicalFile(path, "application/zip", "LEO-ACCESS-Update.zip", enableRangeProcessing: true);
+    }
+
+    [Authorize]
+    [HttpGet("api/updates/host/latest")]
+    [HttpHead("api/updates/host/latest")]
+    public ActionResult<ReleaseManifestDto> HostLatest()
+    {
+        if (!IsDeviceOrAdminCaller())
+            return Forbid();
+
+        ApplyFeedHeaders();
+        var snapshot = _hostPackages.TryGetCurrentPackage();
+        if (snapshot is null)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "No verified host agent update package is currently staged." });
+
+        var baseUri = ResolvePublicBaseUri();
+        return Ok(snapshot.Manifest with
+        {
+            DownloadUrl = ResolveUrl(baseUri, snapshot.Manifest.DownloadUrl)
+        });
+    }
+
+    [Authorize]
+    [HttpGet("api/updates/host/package")]
+    public IActionResult DownloadHostUpdatePackage()
+    {
+        if (!IsDeviceOrAdminCaller())
+            return Forbid();
+
+        var snapshot = _hostPackages.TryGetCurrentPackage();
+        if (snapshot is null || !System.IO.File.Exists(snapshot.ZipPath))
+            return NotFound(new { error = "The staged host agent update package is not available." });
+
+        ApplyFeedHeaders();
+        return PhysicalFile(snapshot.ZipPath, "application/zip", "LeoAccess.Host.Agent.zip", enableRangeProcessing: true);
+    }
+
+    [Authorize(Policy = "AdminOnly")]
+    [HttpPost("api/updates/host/notify")]
+    public async Task<ActionResult<HostUpdateNotificationDto>> NotifyConnectedHostsOfUpdate(CancellationToken cancellationToken)
+    {
+        var snapshot = _hostPackages.TryGetCurrentPackage();
+        if (snapshot is null)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "No verified host agent update package is currently staged." });
+
+        await _notifier.NotifyHostUpdateAvailableAsync(snapshot.Notification, cancellationToken);
+        return Ok(snapshot.Notification);
+    }
+
+    private bool IsDeviceOrAdminCaller()
+    {
+        var participantType = User.FindFirst("participant_type")?.Value;
+        return string.Equals(participantType, "device", StringComparison.OrdinalIgnoreCase)
+            || User.IsInRole(AppRoles.Administrator);
     }
 
     private ReleaseManifestDto? LoadManifest()

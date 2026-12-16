@@ -267,7 +267,8 @@ public sealed record UpdateDeviceStatusDto(
     string? PowerState = null,
     bool? IsSessionLocked = null,
     string? Reason = null,
-    string? MacAddress = null);
+    string? MacAddress = null,
+    string? AppVersion = null);
 
 public enum DeviceStatus
 {

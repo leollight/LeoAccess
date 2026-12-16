@@ -19,9 +19,11 @@ using LeoAccess.Contracts.Ipc;
 using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Sessions;
 using LeoAccess.Contracts.Signalling;
+using LeoAccess.Contracts.Updates;
 using LeoAccess.Media;
 using LeoAccess.Media.WebRtc;
 using LeoAccess.Media.Windows;
+using LeoAccess.Security;
 using LeoAccess.Windows;
 
 namespace LeoAccess.Host.Agent;
@@ -68,6 +70,10 @@ public sealed class AgentRuntime
     private bool _revoked;
     private volatile bool _expectingKeyRotationReconnect;
     private EventWaitHandle? _shutdownEvent;
+    private readonly SemaphoreSlim _updateLock = new(1, 1);
+    private ReleaseUpdateService.StagedUpdateResult? _pendingHostUpdate;
+    private DateTimeOffset _lastUpdateCheckUtc = DateTimeOffset.MinValue;
+    private volatile bool _updateRestartInitiated;
 
     public AgentRuntime(AgentOptions options, AgentLogger log)
     {
@@ -584,6 +590,7 @@ public sealed class AgentRuntime
             }
 
             await ReportStatusAsync(DeviceStatus.Online, powerState: "Awake");
+            StartBackgroundUpdateCheck("Hub reconnected");
         };
 
         _media = new AgentMediaBridge(
@@ -824,6 +831,8 @@ public sealed class AgentRuntime
                 await ReportStatusAsync(DeviceStatus.Online, powerState: "Awake").WaitAsync(TimeSpan.FromSeconds(5));
             }
             catch { }
+
+            TryApplyStagedHostUpdateIfIdle("Session ended");
         });
 
         hub.On<SessionTerminationDto>("DeviceRevoked", termination =>
@@ -875,12 +884,20 @@ public sealed class AgentRuntime
             return Task.CompletedTask;
         });
 
+        hub.On<HostUpdateNotificationDto>("HostUpdateAvailable", notification =>
+        {
+            _log.Info($"Received HostUpdateAvailable notification v{notification.Version} (sha={notification.Sha256[..Math.Min(12, notification.Sha256.Length)]}).");
+            _ = Task.Run(() => CheckAndApplyHostUpdateAsync($"Push notification v{notification.Version}", _cts.Token));
+            return Task.CompletedTask;
+        });
+
         _preview = new SessionPreviewPublisher(_log, dto => hub.InvokeAsync("ForwardCapturedFrame", dto));
 
         await hub.StartAsync(ct);
         _hub = hub;
         _log.Info("Connected to the control-plane hub.");
         await ReportStatusAsync(DeviceStatus.Online, powerState: "Awake");
+        _ = Task.Run(() => CheckAndApplyHostUpdateAsync("Initial hub connect", _cts.Token));
     }
 
     private async Task MonitorHubAsync(CancellationToken ct)
@@ -901,6 +918,14 @@ public sealed class AgentRuntime
                 {
                     _log.Warn($"Proactive token refresh failed: {ex.Message}");
                 }
+            }
+
+            TryApplyStagedHostUpdateIfIdle("Monitor tick idle check");
+
+            if (!_updateRestartInitiated
+                && DateTimeOffset.UtcNow - _lastUpdateCheckUtc >= TimeSpan.FromMinutes(10))
+            {
+                _ = Task.Run(() => CheckAndApplyHostUpdateAsync("Periodic check", ct));
             }
         }
     }
@@ -952,7 +977,8 @@ public sealed class AgentRuntime
                     ReportedPrivateIp: null,
                     PowerState: powerState,
                     IsSessionLocked: null,
-                    MacAddress: GetPrimaryMacAddress()))
+                    MacAddress: GetPrimaryMacAddress(),
+                    AppVersion: GetAgentVersion()))
             };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
             using var response = await _http.SendAsync(request);
@@ -1485,8 +1511,151 @@ public sealed class AgentRuntime
         }
     }
 
-    private static string GetAgentVersion() =>
-        typeof(AgentRuntime).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-        ?? typeof(AgentRuntime).Assembly.GetName().Version?.ToString()
-        ?? "1.0.0";
+    private void StartBackgroundUpdateCheck(string triggerReason)
+    {
+        _ = Task.Run(() => CheckAndApplyHostUpdateAsync(triggerReason, _cts.Token));
+    }
+
+    private async Task CheckAndApplyHostUpdateAsync(string triggerReason, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested || _revoked || _updateRestartInitiated)
+            return;
+
+        if (!IsRunningFromInstalledProgramDirectory())
+        {
+            _lastUpdateCheckUtc = DateTimeOffset.UtcNow;
+            return;
+        }
+
+        if (!await _updateLock.WaitAsync(0, ct))
+            return;
+
+        try
+        {
+            _lastUpdateCheckUtc = DateTimeOffset.UtcNow;
+            if (string.IsNullOrWhiteSpace(_accessToken))
+                await AuthenticateAsync(force: false, ct);
+            if (string.IsNullOrWhiteSpace(_accessToken) || string.IsNullOrWhiteSpace(_config.BackendBaseUrl))
+                return;
+
+            if (!Uri.TryCreate(_config.BackendBaseUrl, UriKind.Absolute, out var backendUri))
+                return;
+
+            using var updateHttp = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
+            updateHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
+            var updateService = new ReleaseUpdateService(
+                updateHttp,
+                allowInsecureLoopbackForTesting: IsLoopbackUri(backendUri));
+
+            var feedUrl = $"{_config.BackendBaseUrl.TrimEnd('/')}/api/updates/host/latest";
+            var currentVersion = GetAgentVersion();
+            var check = await updateService.CheckForUpdateAsync(feedUrl, currentVersion, ct);
+            if (!check.UpdateAvailable || check.Manifest is null)
+                return;
+
+            if (_pendingHostUpdate is { Success: true, Manifest: { } pendingManifest }
+                && string.Equals(pendingManifest.Sha256, check.Manifest.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                TryApplyStagedHostUpdateIfIdle(triggerReason);
+                return;
+            }
+
+            _log.Info($"Host update {check.Manifest.Version} available (trigger: {triggerReason}); downloading and verifying.");
+            var staged = await updateService.DownloadAndStageUpdateAsync(
+                check.Manifest,
+                "LeoAccess.Host.Agent.exe",
+                progress: null,
+                ct);
+            if (!staged.Success || string.IsNullOrWhiteSpace(staged.PayloadDirectory) || string.IsNullOrWhiteSpace(staged.StagingRoot))
+            {
+                _log.Warn($"Host update staging aborted: {staged.Message}");
+                return;
+            }
+
+            _pendingHostUpdate = staged;
+            _log.Info($"Host update {check.Manifest.Version} verified and staged safely.");
+            TryApplyStagedHostUpdateIfIdle(triggerReason);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Host update check failed ({triggerReason}): {ex.Message}");
+        }
+        finally
+        {
+            _updateLock.Release();
+        }
+    }
+
+    private void TryApplyStagedHostUpdateIfIdle(string reason)
+    {
+        if (_updateRestartInitiated || _revoked || _activeSessionId is not null)
+        {
+            if (_pendingHostUpdate is { Success: true } && _activeSessionId is not null)
+                _log.Info($"Deferring staged Host update until active remote session {_activeSessionId} ends ({reason}).");
+            return;
+        }
+
+        var staged = _pendingHostUpdate;
+        if (staged is not { Success: true }
+            || string.IsNullOrWhiteSpace(staged.PayloadDirectory)
+            || string.IsNullOrWhiteSpace(staged.StagingRoot)
+            || !Directory.Exists(staged.PayloadDirectory))
+        {
+            return;
+        }
+
+        if (!IsRunningFromInstalledProgramDirectory())
+            return;
+
+        _updateRestartInitiated = true;
+        _pendingHostUpdate = null;
+
+        try
+        {
+            _log.Info($"Applying Host update {staged.Manifest?.Version} cleanly ({reason}); preserving identity, config, permissions, and user files.");
+            HostUpdateLauncher.Launch(
+                staged.PayloadDirectory,
+                staged.StagingRoot,
+                _store.ProgramDir,
+                "LeoAccess.Host.Agent.exe",
+                Environment.ProcessId,
+                _config.BackendBaseUrl);
+            _cts.Cancel();
+        }
+        catch (Exception ex)
+        {
+            _updateRestartInitiated = false;
+            _log.Warn($"Could not launch Host updater: {ex.Message}");
+        }
+    }
+
+    private bool IsRunningFromInstalledProgramDirectory()
+    {
+        try
+        {
+            var processDir = Path.GetDirectoryName(Environment.ProcessPath);
+            if (string.IsNullOrWhiteSpace(processDir))
+                return false;
+
+            var normalizedProcess = Path.GetFullPath(processDir).TrimEnd('\\', '/');
+            var normalizedProgram = Path.GetFullPath(_store.ProgramDir).TrimEnd('\\', '/');
+            return string.Equals(normalizedProcess, normalizedProgram, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string GetAgentVersion()
+    {
+        var raw = typeof(AgentRuntime).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            ?? typeof(AgentRuntime).Assembly.GetName().Version?.ToString(3)
+            ?? "1.0.0";
+        var plus = raw.IndexOf('+');
+        return plus >= 0 ? raw[..plus] : raw;
+    }
 }

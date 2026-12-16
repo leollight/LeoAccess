@@ -2505,6 +2505,8 @@ public sealed class DevicesController : ControllerBase
         device.LastSeenAt = now;
         if (!string.IsNullOrWhiteSpace(request.MacAddress) && request.MacAddress.Length <= 32)
             device.MacAddress = request.MacAddress.Trim();
+        if (!string.IsNullOrWhiteSpace(request.AppVersion) && request.AppVersion.Trim().Length <= 64)
+            device.AppVersion = request.AppVersion.Trim();
         if (effectiveStatus is DeviceStatus.Online or DeviceStatus.InSession)
         {
             device.LastOnlineAt = now;

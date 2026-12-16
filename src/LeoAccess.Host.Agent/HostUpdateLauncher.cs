@@ -1,0 +1,166 @@
+using System.Diagnostics;
+using System.IO;
+using System.Text;
+
+namespace LeoAccess.Host.Agent;
+
+/// <summary>
+/// Safely swaps the Host agent's binary directory (<c>Programs</c>) without modifying
+/// <c>%LocalAppData%\LeoAccess\agent-config.json</c>, <c>HostSecrets\device-identity.dat</c>,
+/// Run-at-logon registrations, permissions, or any user files.
+/// </summary>
+public static class HostUpdateLauncher
+{
+    public static string BuildUpdaterScript(
+        string payloadDirectory,
+        string stagingRoot,
+        string targetProgramDirectory,
+        string executableName,
+        int processId,
+        string? serverUrl = null)
+    {
+        var payload = Path.GetFullPath(payloadDirectory).TrimEnd('\\', '/');
+        var staging = Path.GetFullPath(stagingRoot).TrimEnd('\\', '/');
+        var target = Path.GetFullPath(targetProgramDirectory).TrimEnd('\\', '/');
+        var backup = $"{target}.backup-{Guid.NewGuid():N}";
+        var exe = Path.Combine(target, executableName);
+        var relaunchArgs = string.IsNullOrWhiteSpace(serverUrl)
+            ? string.Empty
+            : $" --server \"{Escape(serverUrl.Trim())}\"";
+
+        var script = new StringBuilder();
+        script.AppendLine("@echo off");
+        script.AppendLine("setlocal");
+        script.AppendLine("set waitTries=0");
+        script.AppendLine(":wait_for_exit");
+        script.AppendLine($"tasklist /FI \"PID eq {processId}\" /NH 2>nul | find \"{processId}\" >nul");
+        script.AppendLine("if not errorlevel 1 (");
+        script.AppendLine("  set /a waitTries+=1");
+        script.AppendLine("  if %waitTries% GEQ 30 goto swap_start");
+        script.AppendLine("  timeout /t 1 /nobreak >nul");
+        script.AppendLine("  goto wait_for_exit");
+        script.AppendLine(")");
+        script.AppendLine(":swap_start");
+        script.AppendLine("set tries=0");
+        script.AppendLine(":wait_for_swap");
+        script.AppendLine($"if not exist \"{Escape(target)}\" goto copy_payload");
+        script.AppendLine($"move /y \"{Escape(target)}\" \"{Escape(backup)}\" >nul 2>&1");
+        script.AppendLine($"if not exist \"{Escape(target)}\" goto copy_payload");
+        script.AppendLine("set /a tries+=1");
+        script.AppendLine("if %tries% GEQ 20 goto rollback");
+        script.AppendLine("timeout /t 1 /nobreak >nul");
+        script.AppendLine("goto wait_for_swap");
+        script.AppendLine(":copy_payload");
+        script.AppendLine($"robocopy \"{Escape(payload)}\" \"{Escape(target)}\" /MIR /R:2 /W:1 /NFL /NDL /NJH /NJS /NP >nul");
+        script.AppendLine("if errorlevel 8 goto rollback");
+        script.AppendLine($"if not exist \"{Escape(exe)}\" goto rollback");
+        script.AppendLine($"if exist \"{Escape(backup)}\" rmdir /s /q \"{Escape(backup)}\" >nul 2>&1");
+        script.AppendLine($"start \"\" \"{Escape(exe)}\"{relaunchArgs}");
+        script.AppendLine($"if exist \"{Escape(staging)}\" rmdir /s /q \"{Escape(staging)}\" >nul 2>&1");
+        script.AppendLine("del \"%~f0\" >nul 2>&1");
+        script.AppendLine("exit /b 0");
+        script.AppendLine(":rollback");
+        script.AppendLine($"if exist \"{Escape(target)}\" rmdir /s /q \"{Escape(target)}\" >nul 2>&1");
+        script.AppendLine($"if exist \"{Escape(backup)}\" move /y \"{Escape(backup)}\" \"{Escape(target)}\" >nul 2>&1");
+        script.AppendLine($"if exist \"{Escape(exe)}\" start \"\" \"{Escape(exe)}\"{relaunchArgs}");
+        script.AppendLine($"if exist \"{Escape(staging)}\" rmdir /s /q \"{Escape(staging)}\" >nul 2>&1");
+        script.AppendLine("del \"%~f0\" >nul 2>&1");
+        script.AppendLine("exit /b 1");
+        return script.ToString();
+    }
+
+    public static void Launch(
+        string payloadDirectory,
+        string stagingRoot,
+        string targetProgramDirectory,
+        string executableName,
+        int processId,
+        string? serverUrl = null)
+    {
+        var scriptPath = Path.Combine(Path.GetTempPath(), $"LeoAccess-HostUpdate-{Guid.NewGuid():N}.cmd");
+        var scriptContent = BuildUpdaterScript(
+            payloadDirectory,
+            stagingRoot,
+            targetProgramDirectory,
+            executableName,
+            processId,
+            serverUrl);
+
+        File.WriteAllText(scriptPath, scriptContent, Encoding.ASCII);
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = "cmd.exe",
+            Arguments = $"/c \"\"{scriptPath}\"\"",
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden
+        });
+    }
+
+    /// <summary>
+    /// Synchronously swaps <paramref name="targetProgramDirectory"/> with <paramref name="payloadDirectory"/>
+    /// with atomic backup and rollback, leaving sibling data/config directories untouched.
+    /// Used for automated verification of safe Host payload replacement.
+    /// </summary>
+    public static (bool Success, bool RolledBack, string Message) ApplyStagedPayloadWithRollback(
+        string payloadDirectory,
+        string targetProgramDirectory,
+        string executableName,
+        Action<string>? beforeFinalizeHook = null)
+    {
+        var payload = Path.GetFullPath(payloadDirectory).TrimEnd('\\', '/');
+        var target = Path.GetFullPath(targetProgramDirectory).TrimEnd('\\', '/');
+        var backup = $"{target}.backup-{Guid.NewGuid():N}";
+
+        try
+        {
+            if (Directory.Exists(target))
+                Directory.Move(target, backup);
+
+            CopyDirectoryRecursive(payload, target);
+            beforeFinalizeHook?.Invoke(target);
+
+            var targetExe = Path.Combine(target, executableName);
+            if (!File.Exists(targetExe))
+                throw new FileNotFoundException($"Missing updated executable {executableName}.", targetExe);
+
+            if (Directory.Exists(backup))
+                Directory.Delete(backup, recursive: true);
+
+            return (true, false, "Host binary directory updated cleanly without altering config, keys, or user files.");
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                if (Directory.Exists(target))
+                    Directory.Delete(target, recursive: true);
+                if (Directory.Exists(backup))
+                    Directory.Move(backup, target);
+                return (false, true, $"Host update rolled back cleanly: {ex.Message}");
+            }
+            catch (Exception rbEx)
+            {
+                return (false, false, $"Host update and rollback failed: {ex.Message} / {rbEx.Message}");
+            }
+        }
+    }
+
+    private static void CopyDirectoryRecursive(string sourceDir, string destinationDir)
+    {
+        Directory.CreateDirectory(destinationDir);
+        foreach (var file in Directory.EnumerateFiles(sourceDir))
+        {
+            var destFile = Path.Combine(destinationDir, Path.GetFileName(file));
+            File.Copy(file, destFile, overwrite: true);
+        }
+
+        foreach (var dir in Directory.EnumerateDirectories(sourceDir))
+        {
+            var destSub = Path.Combine(destinationDir, Path.GetFileName(dir));
+            CopyDirectoryRecursive(dir, destSub);
+        }
+    }
+
+    private static string Escape(string value) => value.Replace("\"", "\"\"");
+}

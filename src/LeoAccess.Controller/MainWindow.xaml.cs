@@ -6623,6 +6623,18 @@ public partial class MainWindow : Window
             UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.Connecting, _activeHostDisplayName));
             ResetDiagnosticsHud("Authorising session...");
 
+            var compat = VersionCompatibilityHelper.Evaluate(GetCurrentAppVersion(), selected.AppVersion);
+            if (!compat.IsCompatible)
+            {
+                var failure = compat.WarningMessage ?? "Host version is incompatible with this Controller.";
+                ActivityStatusText.Text = failure;
+                UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(
+                    FriendlyConnectionState.ConnectionFailed,
+                    _activeHostDisplayName,
+                    failure));
+                return false;
+            }
+
             var (session, detail) = await _sessionClient.ConnectToDeviceAsync(selected, unattended: selected.UnattendedAccessEnabled);
             _activeSessionId = session.Id;
             _remoteControlActive = false;
@@ -6642,7 +6654,9 @@ public partial class MainWindow : Window
             _videoRenderer.BeginSession(session.Id);
             UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
             UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.WaitingForOtherComputer, _activeHostDisplayName));
-            ActivityStatusText.Text = detail;
+            ActivityStatusText.Text = compat.UpdateRecommended && !string.IsNullOrWhiteSpace(compat.WarningMessage)
+                ? $"{detail} ({compat.WarningMessage})"
+                : detail;
 
             await _sessionClient.StartWebRtcMediaSessionAsync(session.Id);
             if (_loopbackSession)

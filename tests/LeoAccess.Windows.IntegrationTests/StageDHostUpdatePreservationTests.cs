@@ -1,0 +1,80 @@
+using System.IO;
+using LeoAccess.Host.Agent;
+using Xunit;
+
+namespace LeoAccess.Windows.IntegrationTests;
+
+public sealed class StageDHostUpdatePreservationTests
+{
+    [Fact]
+    public void HostUpdateLauncher_SwapsProgramDirOnly_PreservesIdentityConfigAndUserFiles_AndRollsBackOnError()
+    {
+        var sandboxRoot = Path.Combine(Path.GetTempPath(), $"leoaccess-host-update-test-{Guid.NewGuid():N}");
+        var dataRoot = Path.Combine(sandboxRoot, "LeoAccess");
+        var programDir = Path.Combine(sandboxRoot, "Programs", "LeoAccess");
+        var payloadDir = Path.Combine(sandboxRoot, "StagedPayload");
+        var userDesktopDir = Path.Combine(sandboxRoot, "UserFiles");
+
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dataRoot, "HostSecrets"));
+            Directory.CreateDirectory(programDir);
+            Directory.CreateDirectory(payloadDir);
+            Directory.CreateDirectory(userDesktopDir);
+
+            var configPath = Path.Combine(dataRoot, "agent-config.json");
+            var identityPath = Path.Combine(dataRoot, "HostSecrets", "device-identity.dat");
+            var userDocPath = Path.Combine(userDesktopDir, "important-report.docx");
+
+            File.WriteAllText(configPath, "{\"deviceId\":\"11111111-1111-1111-1111-111111111111\",\"backendBaseUrl\":\"https://host.example\"}");
+            byte[] originalKeyBytes = [0x01, 0x02, 0x03, 0x04, 0xAA, 0xBB];
+            File.WriteAllBytes(identityPath, originalKeyBytes);
+            File.WriteAllText(userDocPath, "KEEP-ME-INTACT");
+
+            File.WriteAllText(Path.Combine(programDir, "LeoAccess.Host.Agent.exe"), "OLD-BINARY-1.1.6");
+            File.WriteAllText(Path.Combine(payloadDir, "LeoAccess.Host.Agent.exe"), "NEW-BINARY-1.2.0");
+            File.WriteAllText(Path.Combine(payloadDir, "new-module.dll"), "NEW-MODULE");
+
+            // 1. Fault injected before finalising -> must roll back ProgramDir cleanly without touching identity/config/user files
+            var (failOk, rolledBack, _) = HostUpdateLauncher.ApplyStagedPayloadWithRollback(
+                payloadDir,
+                programDir,
+                "LeoAccess.Host.Agent.exe",
+                beforeFinalizeHook: _ => throw new IOException("Simulated swap failure"));
+            Assert.False(failOk);
+            Assert.True(rolledBack);
+            Assert.Equal("OLD-BINARY-1.1.6", File.ReadAllText(Path.Combine(programDir, "LeoAccess.Host.Agent.exe")));
+            Assert.False(File.Exists(Path.Combine(programDir, "new-module.dll")));
+
+            // 2. Clean swap -> updates ProgramDir while preserving agent-config.json, device-identity.dat, and user files
+            var (success, wasRolledBack, msg) = HostUpdateLauncher.ApplyStagedPayloadWithRollback(
+                payloadDir,
+                programDir,
+                "LeoAccess.Host.Agent.exe");
+            Assert.True(success, msg);
+            Assert.False(wasRolledBack);
+            Assert.Equal("NEW-BINARY-1.2.0", File.ReadAllText(Path.Combine(programDir, "LeoAccess.Host.Agent.exe")));
+            Assert.True(File.Exists(Path.Combine(programDir, "new-module.dll")));
+
+            Assert.Contains("11111111-1111-1111-1111-111111111111", File.ReadAllText(configPath));
+            Assert.Equal(originalKeyBytes, File.ReadAllBytes(identityPath));
+            Assert.Equal("KEEP-ME-INTACT", File.ReadAllText(userDocPath));
+
+            // 3. Batch script preserves --server argument and targets ProgramDir
+            var script = HostUpdateLauncher.BuildUpdaterScript(
+                payloadDir,
+                Path.Combine(sandboxRoot, "Staging"),
+                programDir,
+                "LeoAccess.Host.Agent.exe",
+                processId: 4242,
+                serverUrl: "https://server.leoaccess.test");
+            Assert.Contains("--server \"https://server.leoaccess.test\"", script);
+            Assert.Contains(programDir, script);
+            Assert.Contains(":rollback", script);
+        }
+        finally
+        {
+            try { Directory.Delete(sandboxRoot, recursive: true); } catch { }
+        }
+    }
+}

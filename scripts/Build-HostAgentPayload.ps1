@@ -5,13 +5,28 @@
 # downloads it, extracts it, and runs `LeoAccess.Host.Agent.exe --install --server ... --enroll ...`.
 param(
     [string]$OutputDir = (Join-Path $PSScriptRoot "..\artifacts\host-agent"),
-    [string]$Runtime = "win-x64"
+    [string]$Runtime = "win-x64",
+    [string]$Version = "",
+    [string]$MinControllerVersion = "",
+    [string]$MinimumOsBuild = "17763"
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 $project = Join-Path $root "src\LeoAccess.Host.Agent\LeoAccess.Host.Agent.csproj"
 $publishDir = Join-Path $env:TEMP "leoaccess-agent-publish"
+
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $propsPath = Join-Path $root "Directory.Build.props"
+    if (Test-Path $propsPath) {
+        [xml]$propsXml = Get-Content -LiteralPath $propsPath
+        $Version = ($propsXml.Project.PropertyGroup.VersionPrefix | Select-Object -First 1).ToString().Trim()
+    }
+    if ([string]::IsNullOrWhiteSpace($Version)) { $Version = "1.0.0" }
+}
+if ([string]::IsNullOrWhiteSpace($MinControllerVersion)) {
+    $MinControllerVersion = $Version
+}
 
 if (Test-Path $publishDir) { Remove-Item $publishDir -Recurse -Force }
 
@@ -34,11 +49,14 @@ Write-Host "Agent payload: $zipPath ($sizeMb MB)"
 # and the VBA/VBS launcher verifies the downloaded zip before executing it.
 $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $manifest = [ordered]@{
-    fileName      = "LeoAccess.Host.Agent.zip"
-    runtime       = $Runtime
-    sizeBytes     = (Get-Item $zipPath).Length
-    sha256        = $zipHash
-    generatedAtUtc = (Get-Date).ToUniversalTime().ToString("u")
+    fileName             = "LeoAccess.Host.Agent.zip"
+    version              = $Version
+    minControllerVersion = $MinControllerVersion
+    minimumOsBuild       = $MinimumOsBuild
+    runtime              = $Runtime
+    sizeBytes            = (Get-Item $zipPath).Length
+    sha256               = $zipHash
+    generatedAtUtc       = (Get-Date).ToUniversalTime().ToString("u")
 }
 $manifestPath = Join-Path $OutputDir "host-agent-manifest.json"
 $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath -Encoding UTF8

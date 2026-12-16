@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using LeoAccess.Backend.Configuration;
@@ -14,6 +15,7 @@ using LeoAccess.Contracts.Ipc;
 using LeoAccess.Contracts.Notifications;
 using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Sessions;
+using LeoAccess.Contracts.Updates;
 using LeoAccess.Infrastructure.Persistence;
 using LeoAccess.Security;
 
@@ -736,6 +738,10 @@ public sealed class ControlPlaneNotifier
             .SendAsync("RepeatInvitationResolved", resolution, ct);
     }
 
+    public Task NotifyHostUpdateAvailableAsync(HostUpdateNotificationDto notification, CancellationToken ct) =>
+        _hubContext.Clients.Group(SignallingHub.AllDevicesGroup)
+            .SendAsync("HostUpdateAvailable", notification, ct);
+
     public Task NotifyUserNotificationAsync(Guid userId, UserNotificationDto notification, CancellationToken ct) =>
         _hubContext.Clients.Group(SignallingHub.UserGroupName(userId))
             .SendAsync("NotificationCreated", notification, ct);
@@ -1240,5 +1246,203 @@ public static class EntityMappers
             enrolledDevice?.DisplayName,
             entity.LinkKind,
             entity.LinkName);
+    }
+}
+
+public sealed record HostUpdatePackageSnapshot(
+    ReleaseManifestDto Manifest,
+    HostUpdateNotificationDto Notification,
+    string ZipPath);
+
+/// <summary>
+/// Reads and caches the staged Host agent release manifest and verified zip package
+/// under App_Data/HostInstaller (or HostInstaller:Directory) for Host auto-updates.
+/// Website download routes remain separate and unchanged.
+/// </summary>
+public sealed class HostUpdatePackageService
+{
+    private readonly IWebHostEnvironment _environment;
+    private readonly IConfiguration _configuration;
+    private readonly object _cacheLock = new();
+    private DateTime _cachedManifestWriteUtc;
+    private DateTime _cachedZipWriteUtc;
+    private long _cachedZipLength;
+    private HostUpdatePackageSnapshot? _cached;
+
+    public HostUpdatePackageService(IWebHostEnvironment environment, IConfiguration configuration)
+    {
+        _environment = environment;
+        _configuration = configuration;
+    }
+
+    public string ResolveHostInstallerDirectory()
+    {
+        var configured = _configuration["HostInstaller:Directory"]
+            ?? Environment.GetEnvironmentVariable("HOST_INSTALLER_PACKAGE_DIR");
+        if (!string.IsNullOrWhiteSpace(configured))
+            return Path.GetFullPath(configured.Trim());
+        return Path.Combine(_environment.ContentRootPath, "App_Data", "HostInstaller");
+    }
+
+    public HostUpdatePackageSnapshot? TryGetCurrentPackage()
+    {
+        var dir = ResolveHostInstallerDirectory();
+        var manifestPath = Path.Combine(dir, "host-agent-manifest.json");
+        var zipPath = Path.Combine(dir, "LeoAccess.Host.Agent.zip");
+        if (!File.Exists(manifestPath) || !File.Exists(zipPath))
+            return null;
+
+        try
+        {
+            var manifestWriteUtc = File.GetLastWriteTimeUtc(manifestPath);
+            var zipInfo = new FileInfo(zipPath);
+            var zipWriteUtc = zipInfo.LastWriteTimeUtc;
+            var zipLen = zipInfo.Length;
+
+            lock (_cacheLock)
+            {
+                if (_cached is not null
+                    && _cachedManifestWriteUtc == manifestWriteUtc
+                    && _cachedZipWriteUtc == zipWriteUtc
+                    && _cachedZipLength == zipLen
+                    && string.Equals(_cached.ZipPath, zipPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    return _cached;
+                }
+            }
+
+            using var doc = JsonDocument.Parse(File.ReadAllText(manifestPath));
+            var root = doc.RootElement;
+            var sha256 = root.TryGetProperty("sha256", out var shaEl) ? shaEl.GetString()?.Trim().ToLowerInvariant() : null;
+            var sizeBytes = root.TryGetProperty("sizeBytes", out var sizeEl) ? sizeEl.GetInt64() : 0;
+            if (string.IsNullOrWhiteSpace(sha256) || sha256.Length != 64 || sizeBytes <= 0 || sizeBytes != zipLen)
+                return null;
+
+            using (var fs = File.OpenRead(zipPath))
+            {
+                var actualHash = Convert.ToHexString(SHA256.HashData(fs)).ToLowerInvariant();
+                if (!CryptographicOperations.FixedTimeEquals(
+                        Encoding.ASCII.GetBytes(actualHash),
+                        Encoding.ASCII.GetBytes(sha256)))
+                {
+                    return null;
+                }
+            }
+
+            var version = root.TryGetProperty("version", out var verEl) ? verEl.GetString()?.Trim() : null;
+            if (string.IsNullOrWhiteSpace(version))
+            {
+                version = typeof(HostUpdatePackageService).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+            }
+            var minCtrlVersion = root.TryGetProperty("minControllerVersion", out var minCtrlEl) ? minCtrlEl.GetString()?.Trim() : null;
+            var minimumOsBuild = root.TryGetProperty("minimumOsBuild", out var minOsEl) ? minOsEl.GetString()?.Trim() : "17763";
+            var requireSignature = root.TryGetProperty("requireAuthenticodeSignature", out var reqSigEl) && reqSigEl.ValueKind == JsonValueKind.True;
+            var signerSubject = root.TryGetProperty("expectedSignerSubject", out var subjEl) ? subjEl.GetString()?.Trim() : null;
+            var signerThumbprint = root.TryGetProperty("expectedSignerThumbprint", out var thumbEl) ? thumbEl.GetString()?.Trim() : null;
+            var requireTimestamp = root.TryGetProperty("requireTimestamp", out var reqTsEl) && reqTsEl.ValueKind == JsonValueKind.True;
+            var publishedAt = root.TryGetProperty("generatedAtUtc", out var genEl)
+                && DateTimeOffset.TryParse(genEl.GetString(), out var parsedDate)
+                ? parsedDate
+                : new DateTimeOffset(manifestWriteUtc, TimeSpan.Zero);
+
+            var manifest = new ReleaseManifestDto(
+                Product: "LeoAccess.Host.Agent",
+                Version: version,
+                MinimumOsBuild: string.IsNullOrWhiteSpace(minimumOsBuild) ? "17763" : minimumOsBuild,
+                DownloadUrl: $"/api/updates/host/package?sha256={sha256}",
+                Sha256: sha256,
+                ExpectedBytes: sizeBytes,
+                ReleaseNotes: string.IsNullOrWhiteSpace(minCtrlVersion)
+                    ? $"Host agent update {version}."
+                    : $"Host agent update {version} (compatible with Controller {minCtrlVersion}+).",
+                RequireAuthenticodeSignature: requireSignature,
+                PublishedAtUtc: publishedAt,
+                ExpectedSignerSubject: string.IsNullOrWhiteSpace(signerSubject) ? null : signerSubject,
+                ExpectedSignerThumbprint: string.IsNullOrWhiteSpace(signerThumbprint) ? null : signerThumbprint,
+                RequireTimestamp: requireTimestamp);
+
+            var notification = new HostUpdateNotificationDto(
+                Version: version,
+                Sha256: sha256,
+                ExpectedBytes: sizeBytes,
+                MinControllerVersion: string.IsNullOrWhiteSpace(minCtrlVersion) ? null : minCtrlVersion,
+                MinimumOsBuild: string.IsNullOrWhiteSpace(minimumOsBuild) ? null : minimumOsBuild,
+                PublishedAtUtc: publishedAt);
+
+            var snapshot = new HostUpdatePackageSnapshot(manifest, notification, zipPath);
+            lock (_cacheLock)
+            {
+                _cachedManifestWriteUtc = manifestWriteUtc;
+                _cachedZipWriteUtc = zipWriteUtc;
+                _cachedZipLength = zipLen;
+                _cached = snapshot;
+            }
+            return snapshot;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+}
+
+/// <summary>
+/// Watches staged Host agent releases and pushes "HostUpdateAvailable" to already connected
+/// hosts whenever a new verified release package is staged.
+/// </summary>
+public sealed class HostUpdateMonitorService : BackgroundService
+{
+    private readonly HostUpdatePackageService _packages;
+    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly ILogger<HostUpdateMonitorService> _log;
+    private string? _lastBroadcastKey;
+
+    public HostUpdateMonitorService(
+        HostUpdatePackageService packages,
+        IServiceScopeFactory scopeFactory,
+        ILogger<HostUpdateMonitorService> log)
+    {
+        _packages = packages;
+        _scopeFactory = scopeFactory;
+        _log = log;
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var initial = _packages.TryGetCurrentPackage();
+        if (initial is not null)
+            _lastBroadcastKey = $"{initial.Notification.Version}:{initial.Notification.Sha256}";
+
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
+        while (await timer.WaitForNextTickAsync(stoppingToken))
+        {
+            try
+            {
+                var current = _packages.TryGetCurrentPackage();
+                if (current is null)
+                    continue;
+
+                var key = $"{current.Notification.Version}:{current.Notification.Sha256}";
+                if (string.Equals(key, _lastBroadcastKey, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                _lastBroadcastKey = key;
+                using var scope = _scopeFactory.CreateScope();
+                var notifier = scope.ServiceProvider.GetRequiredService<ControlPlaneNotifier>();
+                await notifier.NotifyHostUpdateAvailableAsync(current.Notification, stoppingToken);
+                _log.LogInformation(
+                    "Broadcast HostUpdateAvailable v{Version} ({Sha}) to connected hosts.",
+                    current.Notification.Version,
+                    current.Notification.Sha256[..12]);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                _log.LogDebug(ex, "HostUpdateMonitorService tick error.");
+            }
+        }
     }
 }

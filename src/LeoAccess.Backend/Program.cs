@@ -127,6 +127,8 @@ builder.Services.AddSingleton<ISystemDiagnosticsService, SystemDiagnosticsServic
 builder.Services.AddSingleton<StaleSessionCleanupService>();
 builder.Services.AddSingleton<IStaleSessionCleanupService>(sp => sp.GetRequiredService<StaleSessionCleanupService>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<StaleSessionCleanupService>());
+builder.Services.AddSingleton<HostUpdatePackageService>();
+builder.Services.AddHostedService<HostUpdateMonitorService>();
 
 builder.Services.AddRateLimiter(_ => { });
 builder.Services.AddOptions<RateLimiterOptions>()

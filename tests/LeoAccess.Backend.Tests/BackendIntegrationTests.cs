@@ -755,8 +755,8 @@ public sealed class BackendIntegrationTests
             "ForwardCapturedFrame",
             new CaptureFramePreviewDto(session.Id, 0, 1280, 720, "SpoofedController", 1, smallJpegB64, DateTimeOffset.UtcNow)));
 
-        // Oversized frame preview (> 160,000 Base64 chars) must be rejected by SignallingHub
-        var oversizedB64 = new string('A', 160_001);
+        // Oversized frame preview (> 465,000 Base64 chars) must be rejected by SignallingHub
+        var oversizedB64 = new string('A', 465_001);
         await Assert.ThrowsAsync<HubException>(() => hostHub.InvokeAsync(
             "ForwardCapturedFrame",
             new CaptureFramePreviewDto(session.Id, 0, 1280, 720, "WindowsGraphicsCapture", 1, oversizedB64, DateTimeOffset.UtcNow)));

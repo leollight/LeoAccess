@@ -14,6 +14,10 @@ public sealed record DecodedVideoFrame(
 /// </summary>
 public sealed class Vp8VideoEncoderAdapter : LeoAccess.Media.IVideoEncoder
 {
+    // SIPSorcery.VP8 (Vpx.Net 10.0.11) reuses shared mutable encode/decode scratch buffers across instances.
+    // Serialise VP8Codec native/managed codec calls across threads to prevent AccessViolationException in parallel pipelines.
+    internal static readonly object CodecStaticSync = new();
+
     private readonly object _sync = new();
     private VP8Codec _codec = new();
     private readonly int _keyframeIntervalFrames;
@@ -26,8 +30,11 @@ public sealed class Vp8VideoEncoderAdapter : LeoAccess.Media.IVideoEncoder
     public Vp8VideoEncoderAdapter(int keyframeIntervalFrames = 60)
     {
         _keyframeIntervalFrames = keyframeIntervalFrames;
-        if (keyframeIntervalFrames > 0)
-            _codec.KeyframeIntervalFrames = keyframeIntervalFrames;
+        lock (CodecStaticSync)
+        {
+            if (keyframeIntervalFrames > 0)
+                _codec.KeyframeIntervalFrames = keyframeIntervalFrames;
+        }
     }
 
     public static VideoFormat CanonicalVp8Format { get; } =
@@ -59,7 +66,10 @@ public sealed class Vp8VideoEncoderAdapter : LeoAccess.Media.IVideoEncoder
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-            _codec.ForceKeyFrame();
+            lock (CodecStaticSync)
+            {
+                _codec.ForceKeyFrame();
+            }
         }
     }
 
@@ -73,9 +83,12 @@ public sealed class Vp8VideoEncoderAdapter : LeoAccess.Media.IVideoEncoder
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-            EnsureCodecSize(width, height);
-            ApplyQualityTuning(targetBitrateKbps);
-            return _codec.EncodeVideo(width, height, i420Buffer, VideoPixelFormatsEnum.I420, VideoCodecsEnum.VP8);
+            lock (CodecStaticSync)
+            {
+                EnsureCodecSize(width, height);
+                ApplyQualityTuning(targetBitrateKbps);
+                return _codec.EncodeVideo(width, height, i420Buffer, VideoPixelFormatsEnum.I420, VideoCodecsEnum.VP8);
+            }
         }
     }
 
@@ -111,9 +124,12 @@ public sealed class Vp8VideoEncoderAdapter : LeoAccess.Media.IVideoEncoder
                 ? _i420Scratch
                 : _i420Scratch.AsSpan(0, requiredBytes).ToArray();
 
-            EnsureCodecSize(targetW, targetH);
-            ApplyQualityTuning(targetBitrateKbps, quantizerIndex);
-            return _codec.EncodeVideo(targetW, targetH, encodeInput, VideoPixelFormatsEnum.I420, VideoCodecsEnum.VP8);
+            lock (CodecStaticSync)
+            {
+                EnsureCodecSize(targetW, targetH);
+                ApplyQualityTuning(targetBitrateKbps, quantizerIndex);
+                return _codec.EncodeVideo(targetW, targetH, encodeInput, VideoPixelFormatsEnum.I420, VideoCodecsEnum.VP8);
+            }
         }
     }
 
@@ -155,7 +171,10 @@ public sealed class Vp8VideoEncoderAdapter : LeoAccess.Media.IVideoEncoder
 
         lock (_sync)
         {
-            _codec.Dispose();
+            lock (CodecStaticSync)
+            {
+                _codec.Dispose();
+            }
             _i420Scratch = Array.Empty<byte>();
         }
     }
@@ -182,7 +201,12 @@ public sealed class Vp8VideoDecoderAdapter : IDisposable
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
             var decoded = new List<DecodedVideoFrame>();
-            foreach (var sample in _codec.DecodeVideo(encodedVp8Frame, outputFormat, VideoCodecsEnum.VP8))
+            IEnumerable<VideoSample> samples;
+            lock (Vp8VideoEncoderAdapter.CodecStaticSync)
+            {
+                samples = _codec.DecodeVideo(encodedVp8Frame, outputFormat, VideoCodecsEnum.VP8).ToList();
+            }
+            foreach (var sample in samples)
             {
                 if (sample.Sample is { Length: > 0 } && sample.Width > 0 && sample.Height > 0)
                 {
@@ -212,7 +236,10 @@ public sealed class Vp8VideoDecoderAdapter : IDisposable
 
         lock (_sync)
         {
-            _codec.Dispose();
+            lock (Vp8VideoEncoderAdapter.CodecStaticSync)
+            {
+                _codec.Dispose();
+            }
         }
     }
 }

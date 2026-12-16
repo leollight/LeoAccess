@@ -1569,7 +1569,7 @@ public sealed class HostWorker : BackgroundService
                         if (frame is not null
                             && IsAuthorisedFrameSession(frame.SessionId)
                             && !string.IsNullOrWhiteSpace(frame.JpegBase64)
-                            && frame.JpegBase64.Length <= 160_000
+                            && frame.JpegBase64.Length <= 465_000
                             && frame.Width is > 0 and <= 16384
                             && frame.Height is > 0 and <= 16384
                             && _hubConnection is { State: HubConnectionState.Connected })

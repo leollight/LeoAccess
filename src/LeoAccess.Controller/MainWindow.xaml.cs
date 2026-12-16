@@ -54,6 +54,8 @@ public partial class MainWindow : Window
     private Guid? _accountEditorUserId;
     private DeviceDto? _activeRemoteHost;
     private bool _hasRenderedWebRtcFrame;
+    private bool _hostLockedDuringConnect;
+    private string? _hostLockedDetail;
     private DateTime _lastWebRtcFrameUtc = DateTime.MinValue;
     private DateTime _lastRenderedFrameUtc = DateTime.MinValue;
     private bool _previewFallbackActive;
@@ -429,6 +431,17 @@ public partial class MainWindow : Window
         {
             if (state.SessionId != _activeSessionId)
                 return;
+            if (ConnectionStatusTranslator.IsHostLockedNegotiationState(state))
+            {
+                _hostLockedDuringConnect = true;
+                _hostLockedDetail = state.Detail;
+            }
+            else if (string.Equals(state.Phase, "HostUnlocked", StringComparison.OrdinalIgnoreCase))
+            {
+                _hostLockedDuringConnect = false;
+                _hostLockedDetail = null;
+            }
+
             var lostMedia = DateTime.UtcNow - _lastWebRtcFrameUtc > TimeSpan.FromSeconds(2);
             if (state.Phase is "Failed" or "Disconnected"
                 || (state.Phase is "Connecting" or "Reconnecting" && lostMedia))
@@ -2455,7 +2468,10 @@ public partial class MainWindow : Window
 
         {
 
-            await _adminVm.ApproveDeviceAsync(pending.Id);
+            // A pending row can be either a new Host or a repeat invitation on an already-approved
+            // Host. The queue-item helper routes to the correct endpoint; calling ApproveDevice
+            // directly would half-resolve repeat invitations and leave the row stuck on screen.
+            await _adminVm.ApprovePendingQueueItemAsync(pending);
 
             SyncChromeFromViewModel();
 
@@ -2487,7 +2503,9 @@ public partial class MainWindow : Window
 
         {
 
-            await _adminVm.RejectDeviceAsync(pending.Id);
+            // Route repeat invitations through the invitation-request reject endpoint so the
+            // existing approved Host and its active sessions are preserved.
+            await _adminVm.RejectPendingQueueItemAsync(pending);
 
             SyncChromeFromViewModel();
 
@@ -4826,8 +4844,14 @@ public partial class MainWindow : Window
 
     private async Task<bool> WaitForRemoteConnectionAsync(Guid sessionId, TimeSpan timeout)
     {
-        var deadline = DateTimeOffset.UtcNow + timeout;
-        while (DateTimeOffset.UtcNow < deadline)
+        var startedUtc = DateTimeOffset.UtcNow;
+        var deadline = startedUtc + timeout;
+        // A locked Host sits on the Windows secure desktop and cannot capture frames.
+        // Keep the session alive long enough for the owner to unlock it instead of
+        // failing with the generic "no live screen" error after 20 seconds.
+        var lockedDeadline = startedUtc + TimeSpan.FromSeconds(90);
+        var sawLockedHost = false;
+        while (DateTimeOffset.UtcNow < lockedDeadline)
         {
             if (_activeSessionId != sessionId)
                 return false;
@@ -4842,6 +4866,28 @@ public partial class MainWindow : Window
             catch
             {
                 // Media diagnostics can be transient during ICE establishment.
+            }
+
+            if (_hostLockedDuringConnect)
+            {
+                sawLockedHost = true;
+                UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(
+                    FriendlyConnectionState.WaitingForWindowsUnlock,
+                    _activeHostDisplayName,
+                    string.IsNullOrWhiteSpace(_hostLockedDetail) ? null : _hostLockedDetail));
+            }
+            else
+            {
+                if (sawLockedHost)
+                {
+                    // Capture resumes as soon as the Host is unlocked; allow a short
+                    // grace period for the first frame before giving up.
+                    sawLockedHost = false;
+                    deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(15);
+                }
+
+                if (DateTimeOffset.UtcNow >= deadline)
+                    return false;
             }
 
             await Task.Delay(150);
@@ -6724,6 +6770,8 @@ public partial class MainWindow : Window
             _loopbackSession = IsLoopbackHost(selected);
             _loopbackAudioPlaybackMuted = false;
             _hasRenderedWebRtcFrame = false;
+            _hostLockedDuringConnect = false;
+            _hostLockedDetail = null;
             _lastWebRtcFrameUtc = DateTime.MinValue;
             _lastRenderedFrameUtc = DateTime.MinValue;
             _previewFallbackActive = false;
@@ -6804,7 +6852,12 @@ public partial class MainWindow : Window
                 var connected = await WaitForRemoteConnectionAsync(session.Id, TimeSpan.FromSeconds(20));
                 if (!connected)
                 {
-                    var failure = "The Host did not confirm a live screen connection. Connect was not completed.";
+                    var hostLabel = string.IsNullOrWhiteSpace(_activeHostDisplayName)
+                        ? "the Host computer"
+                        : _activeHostDisplayName;
+                    var failure = _hostLockedDuringConnect
+                        ? $"The Host computer's Windows desktop is locked. Unlock Windows on {hostLabel}, then select Connect again."
+                        : "The Host did not confirm a live screen connection. Connect was not completed.";
                     ActivityStatusText.Text = failure;
                     UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(
                         FriendlyConnectionState.ConnectionFailed,

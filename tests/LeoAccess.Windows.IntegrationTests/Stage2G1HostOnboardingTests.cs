@@ -49,6 +49,38 @@ public sealed class Stage2G1HostOnboardingTests
             Task.FromResult(new StepUpPromptResult(true, "pass"));
     }
 
+    private static (ECDsa Key, string PublicKeyBase64) CreateKeyPair()
+    {
+        var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        return (key, Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));
+    }
+
+    private static async Task<System.Net.HttpStatusCode> TryAuthenticateDeviceAsync(
+        HttpClient client,
+        Guid deviceId,
+        ECDsa key)
+    {
+        var challengeRes = await client.PostAsJsonAsync(
+            "/api/devices/challenge",
+            new DeviceChallengeRequestDto(deviceId),
+            WebJson);
+        if (!challengeRes.IsSuccessStatusCode)
+            return challengeRes.StatusCode;
+
+        var challenge = (await challengeRes.Content.ReadFromJsonAsync<DeviceChallengeDto>(WebJson))!;
+        var signature = key.SignData(
+            Convert.FromBase64String(challenge.NonceBase64),
+            HashAlgorithmName.SHA256);
+        var authRes = await client.PostAsJsonAsync(
+            "/api/devices/authenticate",
+            new DeviceChallengeResponseDto(
+                deviceId,
+                challenge.NonceBase64,
+                Convert.ToBase64String(signature)),
+            WebJson);
+        return authRes.StatusCode;
+    }
+
     [Fact]
     [Trait("Category", "Stage2G1")]
     public void HostPackageVerifier_RejectsMissingTamperedAndUnsignedExecutables()
@@ -293,6 +325,128 @@ public sealed class Stage2G1HostOnboardingTests
         {
             if (Directory.Exists(cfgDir)) Directory.Delete(cfgDir, recursive: true);
             if (Directory.Exists(pkgRoot)) Directory.Delete(pkgRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Stage2G1")]
+    public async Task PendingApprovalQueue_RoutesRepeatInvitations_AndRotatesHostKey()
+    {
+        const string adminPass = "AdminApprovalRoute#2026!";
+        await using var backend = new IsolatedKestrelBackend(relayOnly: false, turnConfigured: true);
+        await backend.StartAsync();
+
+        using (var http = new HttpClient { BaseAddress = new Uri(backend.BaseUrl) })
+        {
+            var setupRes = await http.PostAsJsonAsync(
+                "/api/auth/setup",
+                new AdminSetupRequestDto("approval-route@leoaccess.local", "Approval Admin", adminPass),
+                WebJson);
+            setupRes.EnsureSuccessStatusCode();
+        }
+
+        var cfg = MultiEndpointTestHelpers.CreateIsolatedControllerConfigStore(out var cfgDir);
+        try
+        {
+            await using var client = new SessionClient(cfg);
+            var vm = new ControllerAdminViewModel(
+                client,
+                new RecordingClipboard(),
+                new AlwaysConfirm(),
+                new StubStepUp());
+            await client.SignInAsync(backend.BaseUrl, "approval-route@leoaccess.local", adminPass);
+            vm.NotifyAuthChanged();
+            await vm.RefreshAllAsync();
+
+            using var anon = new HttpClient { BaseAddress = new Uri(backend.BaseUrl) };
+            var caps = new DeviceCapabilitiesDto(1, true, true, "VP8", false, true);
+            const string hwId = "HW-APPROVAL-ROUTE-001";
+
+            var (key1, pub1) = CreateKeyPair();
+            using var k1 = key1;
+            var inv1 = await vm.CreateInvitationAsync(
+                "APPROVAL-ROUTE-HOST",
+                DevicePermissionBundles.ViewAndAudio,
+                expiresInMinutes: 60,
+                enableUnattended: false,
+                autoApprove: false);
+            var enrol1Res = await anon.PostAsJsonAsync("/api/devices/enrol", new DeviceRegistrationDto(
+                "APPROVAL-ROUTE-HOST",
+                "Windows 11",
+                "1.1.6",
+                pub1,
+                inv1.RawToken,
+                caps,
+                MachineHardwareId: hwId), WebJson);
+            Assert.Equal(System.Net.HttpStatusCode.Created, enrol1Res.StatusCode);
+            var host = (await enrol1Res.Content.ReadFromJsonAsync<DeviceDto>(WebJson))!;
+
+            await vm.ApproveDeviceAsync(host.Id);
+            Assert.Equal(System.Net.HttpStatusCode.OK, await TryAuthenticateDeviceAsync(anon, host.Id, k1));
+
+            // A repeat invitation on the approved Host must surface in the pending queue and
+            // Approve must resolve the invitation request (not merely re-approve the device).
+            var (key2, pub2) = CreateKeyPair();
+            using var k2 = key2;
+            var inv2 = await vm.CreateInvitationAsync(
+                "APPROVAL-ROUTE-HOST",
+                DevicePermissionBundles.StandardRemoteControl,
+                expiresInMinutes: 60,
+                enableUnattended: true,
+                autoApprove: true);
+            var enrol2Res = await anon.PostAsJsonAsync("/api/devices/enrol", new DeviceRegistrationDto(
+                "APPROVAL-ROUTE-HOST",
+                "Windows 11",
+                "1.1.9",
+                pub2,
+                inv2.RawToken,
+                caps,
+                MachineHardwareId: hwId,
+                ExistingDeviceId: host.Id), WebJson);
+            Assert.Equal(System.Net.HttpStatusCode.Created, enrol2Res.StatusCode);
+
+            await vm.RefreshAllAsync();
+            var repeatRow = Assert.Single(
+                vm.PendingApprovalDevices,
+                d => d.Id == host.Id && d.PendingInvitationRequestId.HasValue);
+            await vm.ApprovePendingQueueItemAsync(repeatRow);
+
+            Assert.DoesNotContain(vm.PendingApprovalDevices, d => d.Id == host.Id && d.PendingInvitationRequestId.HasValue);
+            Assert.Equal(System.Net.HttpStatusCode.OK, await TryAuthenticateDeviceAsync(anon, host.Id, k2));
+            Assert.Equal(System.Net.HttpStatusCode.Unauthorized, await TryAuthenticateDeviceAsync(anon, host.Id, k1));
+
+            // The device-level Approve entry point must also route a pending repeat request
+            // correctly for callers that do not go through the queue helper.
+            var (key3, pub3) = CreateKeyPair();
+            using var k3 = key3;
+            var inv3 = await vm.CreateInvitationAsync(
+                "APPROVAL-ROUTE-HOST",
+                DevicePermissionBundles.StandardControl,
+                expiresInMinutes: 60,
+                enableUnattended: false,
+                autoApprove: false);
+            var enrol3Res = await anon.PostAsJsonAsync("/api/devices/enrol", new DeviceRegistrationDto(
+                "APPROVAL-ROUTE-HOST",
+                "Windows 11",
+                "1.1.9",
+                pub3,
+                inv3.RawToken,
+                caps,
+                MachineHardwareId: hwId,
+                ExistingDeviceId: host.Id), WebJson);
+            Assert.Equal(System.Net.HttpStatusCode.Created, enrol3Res.StatusCode);
+
+            await vm.RefreshAllAsync();
+            Assert.Contains(vm.PendingApprovalDevices, d => d.Id == host.Id && d.PendingInvitationRequestId.HasValue);
+            await vm.ApproveDeviceAsync(host.Id);
+
+            Assert.DoesNotContain(vm.PendingApprovalDevices, d => d.Id == host.Id && d.PendingInvitationRequestId.HasValue);
+            Assert.Equal(System.Net.HttpStatusCode.OK, await TryAuthenticateDeviceAsync(anon, host.Id, k3));
+            Assert.Equal(System.Net.HttpStatusCode.Unauthorized, await TryAuthenticateDeviceAsync(anon, host.Id, k2));
+        }
+        finally
+        {
+            if (Directory.Exists(cfgDir)) Directory.Delete(cfgDir, recursive: true);
         }
     }
 }

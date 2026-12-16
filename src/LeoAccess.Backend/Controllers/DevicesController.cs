@@ -1067,6 +1067,19 @@ public sealed class DevicesController : ControllerBase
         if (!CallerCanManageDevice(device)) return Forbid();
         if (device.IsRevoked) return Conflict(new { error = "Revoked devices cannot be re-approved; re-enrol with a new key." });
 
+        // A repeat invitation on an already-approved Host must be resolved through the
+        // invitation-request flow so the proposed key, permissions and owner are applied.
+        // Approving the device alone previously marked the request approved without rotating
+        // the key, which left the Host unable to authenticate and the queue row stuck.
+        var pendingRepeat = await _db.HostInvitationRequests
+            .Where(r => r.DeviceId == device.Id
+                && r.Status == HostInvitationRequestStatus.PendingApproval
+                && r.IsRepeatInvitation)
+            .OrderByDescending(r => r.CreatedAt)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (pendingRepeat is not null)
+            return await ApproveRepeatInvitationRequest(device.Id, pendingRepeat.Id, cancellationToken);
+
         var wasApproved = device.IsApproved;
         device.IsApproved = true;
         if (!wasApproved || device.Status is DeviceStatus.PendingApproval or DeviceStatus.Revoked)
@@ -1092,7 +1105,9 @@ public sealed class DevicesController : ControllerBase
         _db.AuditEvents.Add(audit);
         var approveTimestamp = DateTimeOffset.UtcNow;
         var pendingReq = await _db.HostInvitationRequests
-            .Where(r => r.DeviceId == device.Id && r.Status == HostInvitationRequestStatus.PendingApproval)
+            .Where(r => r.DeviceId == device.Id
+                && r.Status == HostInvitationRequestStatus.PendingApproval
+                && !r.IsRepeatInvitation)
             .OrderByDescending(r => r.CreatedAt)
             .FirstOrDefaultAsync(cancellationToken);
         if (pendingReq is not null)

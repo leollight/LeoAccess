@@ -1,4 +1,5 @@
 using LeoAccess.Contracts.Sessions;
+using LeoAccess.Contracts.Signalling;
 using LeoAccess.Media.WebRtc;
 
 namespace LeoAccess.Controller.Services;
@@ -27,6 +28,27 @@ public sealed record FriendlyConnectionStatus(
 
 public static class ConnectionStatusTranslator
 {
+    /// <summary>
+    /// True when the Host reports that screen capture is blocked by the Windows lock or
+    /// secure desktop. Older Host agents report this as a CaptureError with a "locked"
+    /// detail instead of the HostLocked phase.
+    /// </summary>
+    public static bool IsHostLockedNegotiationState(WebRtcNegotiationStateDto? state)
+    {
+        if (state is null || string.IsNullOrWhiteSpace(state.Phase))
+            return false;
+
+        if (string.Equals(state.Phase, "HostLocked", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return string.Equals(state.Phase, "CaptureError", StringComparison.OrdinalIgnoreCase)
+            && IsLockedDesktopDetail(state.Detail);
+    }
+
+    public static bool IsLockedDesktopDetail(string? detail) =>
+        !string.IsNullOrWhiteSpace(detail)
+        && detail.Contains("locked", StringComparison.OrdinalIgnoreCase);
+
     public static FriendlyConnectionStatus FromPhase(
         FriendlyConnectionState state,
         string? hostName = null,

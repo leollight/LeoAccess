@@ -3639,7 +3639,9 @@ public sealed class SessionClient : IAsyncDisposable
             return;
         }
 
-        if (string.Equals(state.Phase, "HostLocked", StringComparison.OrdinalIgnoreCase))
+        // Host 1.1.6 reports a locked desktop as "CaptureError" with a locked-desktop
+        // detail; treat that exactly like HostLocked so the Controller waits truthfully.
+        if (ConnectionStatusTranslator.IsHostLockedNegotiationState(state))
         {
             EmitRecoveryProgress(new SessionRecoveryProgressDto(
                 activeId,

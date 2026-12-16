@@ -239,4 +239,101 @@ public sealed class StageCRepeatInvitationsAndHistoryTests
         Assert.Equal(HostInvitationRequestStatus.Approved, history[2].Status);
         Assert.False(history[2].IsRepeatInvitation);
     }
+
+    [Fact]
+    public async Task ApprovingDevice_RoutesPendingRepeatInvitationThroughFullKeyRotation()
+    {
+        await using var factory = new BackendTestFactory(turnConfigured: false);
+        using var adminClient = factory.CreateClient();
+        using var anonClient = factory.CreateClient();
+
+        var setupRes = await adminClient.PostAsJsonAsync(
+            "/api/auth/setup",
+            new AdminSetupRequestDto("admin-stagec-approve@leoaccess.local", "StageC Admin", "StrongPass#2026!"),
+            WebJson);
+        setupRes.EnsureSuccessStatusCode();
+        var auth = (await setupRes.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
+        adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+
+        var inv1Res = await adminClient.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto(
+            TargetDeviceName: "WORKSTATION-APPROVE",
+            ExpiresInMinutes: 60,
+            AutoApprove: false,
+            EnableUnattended: false,
+            GrantedPermissions: DevicePermissionBundles.FullStealth,
+            LinkName: "Initial"), WebJson);
+        inv1Res.EnsureSuccessStatusCode();
+        var inv1 = (await inv1Res.Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
+
+        var (key1, pub1) = CreateKeyPair();
+        using var k1 = key1;
+        var caps = new DeviceCapabilitiesDto(1, true, true, "VP8", false, true);
+        const string hwId = "hw-stagec-approve-001";
+
+        var enrol1Res = await anonClient.PostAsJsonAsync("/api/devices/enrol", new DeviceRegistrationDto(
+            "WORKSTATION-APPROVE",
+            "Windows 11",
+            "1.1.6",
+            pub1,
+            inv1.RawToken,
+            caps,
+            MachineHardwareId: hwId), WebJson);
+        Assert.Equal(HttpStatusCode.Created, enrol1Res.StatusCode);
+        var device = (await enrol1Res.Content.ReadFromJsonAsync<DeviceDto>(WebJson))!;
+        (await adminClient.PostAsync($"/api/devices/{device.Id}/approve", null)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.OK, await TryAuthenticateDeviceAsync(anonClient, device.Id, k1));
+
+        // A repeat invitation creates a pending request and leaves Key 1 active.
+        var inv2Res = await adminClient.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto(
+            TargetDeviceName: "WORKSTATION-APPROVE",
+            ExpiresInMinutes: 60,
+            AutoApprove: true,
+            EnableUnattended: true,
+            GrantedPermissions: DevicePermissionBundles.StandardRemoteControl,
+            LinkName: "Repeat"), WebJson);
+        inv2Res.EnsureSuccessStatusCode();
+        var inv2 = (await inv2Res.Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
+
+        var (key2, pub2) = CreateKeyPair();
+        using var k2 = key2;
+        var enrol2Res = await anonClient.PostAsJsonAsync("/api/devices/enrol", new DeviceRegistrationDto(
+            "WORKSTATION-APPROVE",
+            "Windows 11",
+            "1.1.9",
+            pub2,
+            inv2.RawToken,
+            caps,
+            MachineHardwareId: hwId,
+            ExistingDeviceId: device.Id), WebJson);
+        Assert.Equal(HttpStatusCode.Created, enrol2Res.StatusCode);
+        var repeatPending = (await enrol2Res.Content.ReadFromJsonAsync<DeviceDto>(WebJson))!;
+        Assert.True(repeatPending.IsRepeatInvitationApproval);
+        var requestId = repeatPending.PendingInvitationRequestId!.Value;
+        Assert.Equal(HttpStatusCode.OK, await TryAuthenticateDeviceAsync(anonClient, device.Id, k1));
+        Assert.NotEqual(HttpStatusCode.OK, await TryAuthenticateDeviceAsync(anonClient, device.Id, k2));
+
+        // Legacy/ambiguous path: approving the device must fully resolve the repeat request,
+        // rotate the key, and apply the proposed metadata rather than half-approving it.
+        var approveRes = await adminClient.PostAsync($"/api/devices/{device.Id}/approve", null);
+        approveRes.EnsureSuccessStatusCode();
+        var approved = (await approveRes.Content.ReadFromJsonAsync<DeviceDto>(WebJson))!;
+        Assert.Equal(device.Id, approved.Id);
+        Assert.True(approved.IsApproved);
+        Assert.Equal("1.1.9", approved.AppVersion);
+        Assert.Equal(DevicePermissionBundles.StandardRemoteControl, approved.ConsentedPermissions);
+
+        Assert.Equal(HttpStatusCode.OK, await TryAuthenticateDeviceAsync(anonClient, device.Id, k2));
+        Assert.Equal(HttpStatusCode.Unauthorized, await TryAuthenticateDeviceAsync(anonClient, device.Id, k1));
+
+        var history = await adminClient.GetFromJsonAsync<List<HostInvitationRequestDto>>(
+            $"/api/devices/{device.Id}/invitation-history", WebJson);
+        Assert.NotNull(history);
+        Assert.Equal(requestId, history![0].Id);
+        Assert.Equal(HostInvitationRequestStatus.Approved, history[0].Status);
+        Assert.True(history[0].IsRepeatInvitation);
+
+        var pendingQueue = await adminClient.GetFromJsonAsync<List<DeviceDto>>(
+            "/api/devices/pending-invitation-requests", WebJson);
+        Assert.Empty(pendingQueue!);
+    }
 }

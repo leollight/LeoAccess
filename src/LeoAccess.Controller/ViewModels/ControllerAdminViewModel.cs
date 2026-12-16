@@ -1630,7 +1630,13 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public async Task<DeviceDto> ApproveDeviceAsync(Guid deviceId, CancellationToken ct = default)
     {
         EnsureCanInviteRole();
+        // A repeat invitation targets an already-approved Host. Approving the device alone
+        // leaves the proposed key inactive and the request stuck, so resolve the request.
+        if (FindPendingRepeatRequest(deviceId) is { PendingInvitationRequestId: Guid requestId })
+            return await ApproveRepeatInvitationAsync(deviceId, requestId, ct);
+
         var updated = await _sessionClient.ApproveDeviceAsync(deviceId, ct);
+        RemovePendingInvitationRequestsForDevice(deviceId);
         UpsertDevice(updated);
         StatusBannerText = $"Approved device '{updated.DisplayName}'.";
         return updated;
@@ -1639,6 +1645,17 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public async Task<DeviceDto> RejectDeviceAsync(Guid deviceId, CancellationToken ct = default)
     {
         EnsureCanInviteRole();
+        // Rejecting a repeat invitation must preserve the approved Host; only the request is
+        // declined. Rejecting the device itself would either fail or revoke the Host.
+        if (FindPendingRepeatRequest(deviceId) is { PendingInvitationRequestId: Guid requestId } pendingRepeat)
+        {
+            await RejectRepeatInvitationAsync(deviceId, requestId, pendingRepeat.DisplayName, ct);
+            lock (_collectionSync)
+            {
+                return _allDevices.FirstOrDefault(d => d.Id == deviceId) ?? pendingRepeat;
+            }
+        }
+
         if (!_confirm.Confirm(
             "Reject Pending Device",
             "Reject this pending device and revoke its enrolment credentials?",
@@ -1648,9 +1665,31 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         }
 
         var updated = await _sessionClient.RejectDeviceAsync(deviceId, ct);
+        RemovePendingInvitationRequestsForDevice(deviceId);
         UpsertDevice(updated);
         StatusBannerText = $"Rejected pending device '{updated.DisplayName}'.";
         return updated;
+    }
+
+    private DeviceDto? FindPendingRepeatRequest(Guid deviceId)
+    {
+        lock (_collectionSync)
+        {
+            return _pendingInvitationRequests.FirstOrDefault(
+                r => r.Id == deviceId && r.PendingInvitationRequestId.HasValue);
+        }
+    }
+
+    private void RemovePendingInvitationRequestsForDevice(Guid deviceId)
+    {
+        lock (_collectionSync)
+        {
+            if (_pendingInvitationRequests.RemoveAll(r => r.Id == deviceId) > 0)
+            {
+                ApplyDeviceFilters();
+                RaiseDashboardCountProperties();
+            }
+        }
     }
 
     public async Task<DeviceDto> RenameDeviceAsync(Guid deviceId, string newDisplayName, CancellationToken ct = default)

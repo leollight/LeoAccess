@@ -155,6 +155,33 @@ public sealed class HostRecoveryAndQuietModeTests
 
     [Fact]
     [Trait("Category", "Recovery")]
+    public void ConnectionStatusTranslator_RecognizesLockedDesktopCaptureErrors()
+    {
+        static WebRtcNegotiationStateDto State(string phase, string? detail) => new(
+            Guid.NewGuid(),
+            phase,
+            "all",
+            null,
+            false,
+            detail,
+            DateTimeOffset.UtcNow);
+
+        Assert.True(ConnectionStatusTranslator.IsHostLockedNegotiationState(
+            State("HostLocked", "Host Windows desktop is locked.")));
+        Assert.True(ConnectionStatusTranslator.IsHostLockedNegotiationState(
+            State("CaptureError", "Interactive desktop is locked or on secure desktop.")));
+        Assert.True(ConnectionStatusTranslator.IsHostLockedNegotiationState(
+            State("CaptureError", "DXGI DuplicateOutput denied/lost on locked desktop (0x887A0026).")));
+
+        Assert.False(ConnectionStatusTranslator.IsHostLockedNegotiationState(
+            State("CaptureError", "Display mode change in progress.")));
+        Assert.False(ConnectionStatusTranslator.IsHostLockedNegotiationState(
+            State("Connected", "Peer connection transitioned to connected.")));
+        Assert.False(ConnectionStatusTranslator.IsHostLockedNegotiationState(null));
+    }
+
+    [Fact]
+    [Trait("Category", "Recovery")]
     public async Task SimulatedHostSleepWake_LockUnlock_CancelAndRevoke_RecoverCleanlyEndToEnd()
     {
         const string turnSecret = "sleep-wake-secret-test-0123456789";

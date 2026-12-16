@@ -81,7 +81,9 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
         _inputQueue = Channel.CreateUnbounded<RemoteInputEventDto>(
             new UnboundedChannelOptions
             {
-                SingleReader = true,
+                // The background worker and the synchronous button-up/key-up/ReleaseAll
+                // drain both read from this queue, so it is not a single-reader channel.
+                SingleReader = false,
                 SingleWriter = false,
                 AllowSynchronousContinuations = false
             });

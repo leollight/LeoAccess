@@ -712,15 +712,34 @@ public sealed class ExclusiveControlAndInvitationRecoveryTests
             Assert.True(guard.TryEnqueue(new RemoteInputEventDto(session.Id, seq++, RemoteInputEventKind.KeyUp, VirtualKeyCode: 0x41, SentAtUtc: DateTimeOffset.UtcNow)));
             Assert.True(guard.TryEnqueue(new RemoteInputEventDto(session.Id, seq++, RemoteInputEventKind.ReleaseAll, SentAtUtc: DateTimeOffset.UtcNow)));
 
-            var deadline = DateTime.UtcNow.AddSeconds(3);
-            while (recordedCalls.Count < 7 && DateTime.UtcNow < deadline)
+            // The queue worker and the synchronous release path both append to the shared list.
+            // Take a locked snapshot and wait for every expected event instead of relying on a
+            // racy Count read (which made this test flaky under full-suite load).
+            string[] expectedCalls =
+            [
+                "MouseMoveAbsolute",
+                "MouseButtonDown:Left",
+                "MouseButtonUp:Left",
+                "MouseWheel:120",
+                "KeyDown:65",
+                "KeyUp:65"
+            ];
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            List<string> snapshot;
+            do
+            {
                 await Task.Delay(25);
-            Assert.Contains("MouseMoveAbsolute", recordedCalls);
-            Assert.Contains("MouseButtonDown:Left", recordedCalls);
-            Assert.Contains("MouseButtonUp:Left", recordedCalls);
-            Assert.Contains("MouseWheel:120", recordedCalls);
-            Assert.Contains("KeyDown:65", recordedCalls);
-            Assert.Contains("KeyUp:65", recordedCalls);
+                lock (recordedCalls)
+                    snapshot = recordedCalls.ToList();
+            }
+            while (!expectedCalls.All(snapshot.Contains) && DateTime.UtcNow < deadline);
+
+            Assert.Contains("MouseMoveAbsolute", snapshot);
+            Assert.Contains("MouseButtonDown:Left", snapshot);
+            Assert.Contains("MouseButtonUp:Left", snapshot);
+            Assert.Contains("MouseWheel:120", snapshot);
+            Assert.Contains("KeyDown:65", snapshot);
+            Assert.Contains("KeyUp:65", snapshot);
 
             // 5. Re-enter Exclusive Control, then abruptly disconnect the Controller (simulating crash / network drop)!
             await controllerHub.InvokeAsync("ReportRemoteControlState", new RemoteControlStateDto(

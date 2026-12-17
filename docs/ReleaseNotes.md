@@ -1,3 +1,20 @@
+# Release Notes — `1.1.9.2` (Host Media Ownership, Capture Fallback & Pipeline Hardening)
+
+**Release Version:** Controller/backend `1.1.9.2`, per-user Host Agent `1.3.0`  
+**Overall Readiness Status:** **`DEVELOPMENT RELEASE — UNSIGNED`** *(Automated suites pass apart from documented full-suite timing flakes; live two-computer acceptance remains blocked because the reference Host `DESKTOP-619J3PN` is offline.)*
+**Signing:** No code-signing certificate is available. This release is unsigned (`requireAuthenticodeSignature=false`); integrity is provided by SHA-256 manifests over every payload file. SmartScreen warnings are expected.
+
+## New in `1.1.9.2`
+- **Host architecture:** the per-user `LeoAccess.Host.Agent` is the sole owner of device identity, signalling, WebRTC media, desktop capture, and input. The legacy machine-wide service is now supervisor-only (`EnableBackendLoop=false`, `EnableWebRtcHostPipeline=false`) and no longer connects to signalling or captures the Session-0 desktop. Invitation documents and the website prefer the Agent ZIP.
+- **Repeat invitations:** approval keeps every previously approved device key valid and promotes the staged key only after approval, so a pending repeat request cannot lock out the running Host.
+- **Capture reliability:** new GDI BitBlt fallback produces first and continuous frames on static/locked-down desktops, composites the cursor, respects the privacy overlay, detects monitor/lock changes, caps media at 720p, and bounds provider init/frame/dispose with timeouts.
+- **Session correctness:** one active Host media connection and one answer per offer, offer-cycle reset, Controller connect gate, termination of failed/Voice-only sessions, Controller-disconnect cleanup after 120s, and cleanup on window close/sign-out.
+- **Updates and lifecycle:** file-level Host updater replaces only the agent EXE with rollback; installer/agent launches avoid shell execution; uninstall deletes only agent-owned files and does not unregister a DeviceId owned by another install; sleep prevention, WOL reporting, duplicate identity handling, and four-part version comparison fixed.
+- **Packaging:** build scripts stamp the requested version into every published binary, hash every payload file, fail when the release manifest version differs from the staged binaries, and include/verify the Agent ZIP in the distribution bundle.
+- **Operations:** backend deploys take a pre-migration database backup, run on `127.0.0.1:55181`, and nginx stops logging invitation tokens and SignalR JWTs; staged release `App_Data` is no longer tracked in Git.
+
+---
+
 # Release Notes — `1.1.0-universal` (One Universal Host Application, Host-Credit Wallet, Controller Autonomy, Optional Email 2FA & Safe Server Migration)
 
 **Release Version:** `1.1.0-universal`  

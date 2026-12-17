@@ -14,8 +14,9 @@ Stealth remote-access platform by DAVINCII — **CONNECT • ACCESS • STEALTH*
 ```powershell
 dotnet build LeoAccess.sln -c Release
 dotnet test  LeoAccess.sln -c Release
-powershell -File scripts\Build-HostAgentPayload.ps1      # agent zip + SHA-256 manifest -> backend staging
-powershell -File installer\Build-ControllerPackage.ps1 -StageToBackend  # controller package for the website
+powershell -File scripts\Build-HostAgentPayload.ps1      # agent zip + SHA-256 manifest -> backend staging (version from the Agent csproj)
+powershell -File installer\Build-ControllerPackage.ps1 -StageToBackend -Version 1.1.9.2  # controller package for the website
+powershell -File installer\Build-ReleaseManifest.ps1 -Version 1.1.9.2 -ReleaseNotes "..."  # latest.json + update/setup ZIPs
 powershell -File scripts\Build-InvitationVbaTemplate.ps1  # regenerate golden vbaProject.bin (needs Word)
 ```
 

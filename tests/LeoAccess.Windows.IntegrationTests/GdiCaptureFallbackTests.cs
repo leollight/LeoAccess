@@ -12,6 +12,7 @@ public sealed class GdiCaptureFallbackTests
         // A privacy test may have left the process-wide flag set; GDI intentionally
         // steps aside while the privacy overlay is active.
         ScreenCapturePrivacy.IsPrivacyScreenActive = false;
+
         var provider = new GdiScreenCaptureProvider();
         try
         {

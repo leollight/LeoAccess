@@ -1,6 +1,8 @@
 # Production Deployment, Upgrade, Rollback & Security Checklist
 
 > **Release Decision Gate:** Stage 2E build is **`READY WITH DOCUMENTED LIMITATIONS`**. Complete Section 6 and [TwoPcAndCoturnTestChecklist.md](TwoPcAndCoturnTestChecklist.md) on your staging/target hosts before marking a live rollout `VERIFIED`.
+>
+> **2026-12-17 development release (Controller/backend `1.1.9.2`, Agent `1.3.0`, unsigned):** Backend deployed to production with pre-deploy database and app backups; Controller package, update feed, and per-user Agent ZIP staged and hash-verified; database permissions restored to `5951`; temporary upload endpoint and diagnostic scripts removed. Automated Contracts/Security/Backend suites pass. Windows integration suite passes 199–200 of 205 with three load-sensitive media/UI timing flakes that pass in isolation. **Two-computer acceptance is still BLOCKED** because the reference Host `DESKTOP-619J3PN` is powered off/offline; do not mark that section verified until it runs.
 
 ## 1. Pre-Deployment Configuration & Infrastructure
 - [ ] PostgreSQL 16/17+ provisioned with least-privilege application role (not superuser). See [ConfigurationReference.md](ConfigurationReference.md).

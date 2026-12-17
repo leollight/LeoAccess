@@ -125,29 +125,7 @@ public sealed class GdiScreenCaptureProvider : IScreenCapture
             _lastMonitorCheckTicks = Environment.TickCount64;
             Interlocked.Exchange(ref _captureTimedOut, 0);
 
-            _screenDc = GetDC(IntPtr.Zero);
-            if (_screenDc == IntPtr.Zero)
-            {
-                _lastError = $"GetDC(NULL) failed (0x{Marshal.GetLastWin32Error():X8}).";
-                throw new ExternalException(_lastError);
-            }
-
-            _memoryDc = CreateCompatibleDC(_screenDc);
-            _bitmap = CreateCompatibleBitmap(_screenDc, _width, _height);
-            if (_memoryDc == IntPtr.Zero || _bitmap == IntPtr.Zero)
-            {
-                _lastError = $"GDI capture surface creation failed ({_width}x{_height}).";
-                DisposeNative();
-                throw new ExternalException(_lastError);
-            }
-
-            _previousBitmap = SelectObject(_memoryDc, _bitmap);
-            if (_scaled)
-            {
-                // HALFTONE produces a cleaner downscaled image than the default COLORONCOLOR.
-                SetStretchBltMode(_memoryDc, HALFTONE);
-            }
-            _buffer = new byte[_width * _height * 4];
+            CreateSurfaceUnlocked();
         }
 
         return Task.CompletedTask;
@@ -211,13 +189,31 @@ public sealed class GdiScreenCaptureProvider : IScreenCapture
                 }
             }
 
-            var blitOk = _scaled
-                ? StretchBlt(_memoryDc, 0, 0, _width, _height, _screenDc, _monitorLeft, _monitorTop, _sourceWidth, _sourceHeight, SRCCOPY | CAPTUREBLT)
-                : BitBlt(_memoryDc, 0, 0, _width, _height, _screenDc, _monitorLeft, _monitorTop, SRCCOPY | CAPTUREBLT);
-            if (!blitOk)
+            if (!BlitScreenUnlocked())
             {
-                _lastError = $"{(_scaled ? "StretchBlt" : "BitBlt")} failed (0x{Marshal.GetLastWin32Error():X8}).";
-                throw new ExternalException(_lastError);
+                var firstError = Marshal.GetLastWin32Error();
+                _lastError = $"{(_scaled ? "StretchBlt" : "BitBlt")} failed (0x{firstError:X8}).";
+
+                // GDI can transiently fail with ERROR_NOT_ENOUGH_MEMORY (0x8) after long
+                // sessions, heavy WPF/desktop activity, or a desktop/DC switch even though
+                // the process still has handles. Rebuild the DC/bitmap once and retry
+                // before declaring capture unavailable.
+                try
+                {
+                    DisposeNative();
+                    CreateSurfaceUnlocked();
+                }
+                catch (Exception ex)
+                {
+                    _lastError = $"{_lastError} GDI surface reinitialization failed: {ex.Message}";
+                    throw new ExternalException(_lastError);
+                }
+
+                if (!BlitScreenUnlocked())
+                {
+                    _lastError = $"{(_scaled ? "StretchBlt" : "BitBlt")} failed twice (first 0x{firstError:X8}, retry 0x{Marshal.GetLastWin32Error():X8}).";
+                    throw new ExternalException(_lastError);
+                }
             }
 
             var info = new BitmapInfo
@@ -302,6 +298,42 @@ public sealed class GdiScreenCaptureProvider : IScreenCapture
     {
         DisposeNative();
         return ValueTask.CompletedTask;
+    }
+
+    private bool BlitScreenUnlocked() => _scaled
+        ? StretchBlt(_memoryDc, 0, 0, _width, _height, _screenDc, _monitorLeft, _monitorTop, _sourceWidth, _sourceHeight, SRCCOPY | CAPTUREBLT)
+        : BitBlt(_memoryDc, 0, 0, _width, _height, _screenDc, _monitorLeft, _monitorTop, SRCCOPY | CAPTUREBLT);
+
+    private void CreateSurfaceUnlocked()
+    {
+        _screenDc = GetDC(IntPtr.Zero);
+        if (_screenDc == IntPtr.Zero)
+        {
+            _lastError = $"GetDC(NULL) failed (0x{Marshal.GetLastWin32Error():X8}).";
+            throw new ExternalException(_lastError);
+        }
+
+        _memoryDc = CreateCompatibleDC(_screenDc);
+        _bitmap = CreateCompatibleBitmap(_screenDc, _width, _height);
+        if (_memoryDc == IntPtr.Zero || _bitmap == IntPtr.Zero)
+        {
+            _lastError = $"GDI capture surface creation failed ({_width}x{_height}).";
+            DisposeNative();
+            throw new ExternalException(_lastError);
+        }
+
+        _previousBitmap = SelectObject(_memoryDc, _bitmap);
+        if (_scaled)
+        {
+            // HALFTONE produces a cleaner downscaled image than the default COLORONCOLOR.
+            SetStretchBltMode(_memoryDc, HALFTONE);
+        }
+
+        var requiredBytes = _width * _height * 4;
+        if (_buffer.Length != requiredBytes)
+            _buffer = new byte[requiredBytes];
+
+        _isDisposed = false;
     }
 
     private void DisposeNative()

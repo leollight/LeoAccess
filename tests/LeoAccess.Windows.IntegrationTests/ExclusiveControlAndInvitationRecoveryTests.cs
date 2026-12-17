@@ -488,14 +488,20 @@ public sealed class ExclusiveControlAndInvitationRecoveryTests
 
         // 3. Deliver a real Win32 WM_HOTKEY message (HotKeyIdAltX) to the live STA hook thread!
         var hotKeyReleased = new ManualResetEventSlim(false);
+        var hotKeyCallbackCompleted = new ManualResetEventSlim(false);
         string? hotKeyReason = null;
         hostMonitor.EmergencyReleaseWithReason += reason =>
         {
             hotKeyReason = reason;
             hotKeyReleased.Set();
         };
+        // EmergencyReleaseWithReason and EmergencyReleaseRequested are invoked back-to-back
+        // on the ThreadPool. Wait for both so a late Requested callback cannot satisfy the
+        // step-4 signal before the second exclusive session is actually released.
+        hostMonitor.EmergencyReleaseRequested += () => hotKeyCallbackCompleted.Set();
         Assert.True(hostMonitor.PostEmergencyHotKeyForTest());
         Assert.True(hotKeyReleased.Wait(TimeSpan.FromSeconds(2)), "Host hook thread must process WM_HOTKEY and release Exclusive Control.");
+        Assert.True(hotKeyCallbackCompleted.Wait(TimeSpan.FromSeconds(2)), "Emergency release callback must complete.");
         Assert.Contains("Alt+X", hotKeyReason ?? string.Empty, StringComparison.OrdinalIgnoreCase);
 
         // Confirm ZERO hooks, ZERO hotkeys, ZERO held keys, ZERO held buttons, ZERO stuck modifiers remain!

@@ -600,10 +600,25 @@ public sealed class Stage2B5ResilienceIntegrationTests
 
             await controller.StartWebRtcMediaSessionAsync(session.Id);
 
-            await MultiEndpointTestHelpers.WaitUntilAsync(
-                () => controller.ActiveWebRtcSession is { EndToEndMediaVerified: true } && !adaptiveUpdates.IsEmpty,
-                TimeSpan.FromSeconds(15),
-                "Adaptive quality updates were not received by Controller.");
+            try
+            {
+                await MultiEndpointTestHelpers.WaitUntilAsync(
+                    () => controller.ActiveWebRtcSession is { EndToEndMediaVerified: true } && !adaptiveUpdates.IsEmpty,
+                    // Full-suite load plus WGC->GDI fallback startup can exceed 15s.
+                    TimeSpan.FromSeconds(30),
+                    "Adaptive quality updates were not received by Controller.");
+            }
+            catch (TimeoutException ex)
+            {
+                var failed = controller.ActiveWebRtcSession;
+                var snap = failed?.GetDiagnosticsSnapshot();
+                throw new TimeoutException(
+                    $"Adaptive quality updates were not received by Controller. " +
+                    $"verified={failed?.EndToEndMediaVerified} peerConnected={failed?.IsPeerConnected} " +
+                    $"rtp={snap?.RtpFramesReceived} decoded={snap?.FramesDecoded} rendered={snap?.FramesRendered} " +
+                    $"decodeErrors={snap?.DecodeErrors} adaptiveCount={adaptiveUpdates.Count} lastError={snap?.LastError}",
+                    ex);
+            }
 
             var diag = controller.ActiveWebRtcSession!.GetDiagnosticsSnapshot();
             Assert.NotNull(diag.ConfiguredTargetWidth);

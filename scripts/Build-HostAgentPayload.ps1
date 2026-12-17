@@ -17,10 +17,21 @@ $project = Join-Path $root "src\LeoAccess.Host.Agent\LeoAccess.Host.Agent.csproj
 $publishDir = Join-Path $env:TEMP "leoaccess-agent-publish"
 
 if ([string]::IsNullOrWhiteSpace($Version)) {
-    $propsPath = Join-Path $root "Directory.Build.props"
-    if (Test-Path $propsPath) {
-        [xml]$propsXml = Get-Content -LiteralPath $propsPath
-        $Version = ($propsXml.Project.PropertyGroup.VersionPrefix | Select-Object -First 1).ToString().Trim()
+    # The Agent carries its own <Version> in the project file. Prefer it so the bundle
+    # build cannot silently downgrade the Agent to the Controller/backend version.
+    if (Test-Path $project) {
+        [xml]$projectXml = Get-Content -LiteralPath $project
+        $agentVersion = $projectXml.Project.PropertyGroup.Version | Select-Object -First 1
+        if (-not [string]::IsNullOrWhiteSpace($agentVersion)) {
+            $Version = $agentVersion.Trim()
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($Version)) {
+        $propsPath = Join-Path $root "Directory.Build.props"
+        if (Test-Path $propsPath) {
+            [xml]$propsXml = Get-Content -LiteralPath $propsPath
+            $Version = ($propsXml.Project.PropertyGroup.VersionPrefix | Select-Object -First 1).ToString().Trim()
+        }
     }
     if ([string]::IsNullOrWhiteSpace($Version)) { $Version = "1.0.0" }
 }

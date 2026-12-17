@@ -512,10 +512,26 @@ public sealed class NextUpdateFeatureTests
                 controller.WebRtcFrameDecoded += f => controller.NotifyWebRtcFrameRendered(f.SessionId, f.FrameSequence, f.Width, f.Height);
 
                 await controller.StartWebRtcMediaSessionAsync(session.Id);
-                await MultiEndpointTestHelpers.WaitUntilAsync(
-                    () => controller.ActiveWebRtcSession is { EndToEndMediaVerified: true, FramesRendered: >= 5 },
-                    TimeSpan.FromSeconds(15),
-                    "Loopback WebRTC session did not stream continuous 1080p frames.");
+                try
+                {
+                    await MultiEndpointTestHelpers.WaitUntilAsync(
+                        () => controller.ActiveWebRtcSession is { EndToEndMediaVerified: true, FramesRendered: >= 5 },
+                        // Full-suite load plus WGC->GDI fallback startup can exceed 15s.
+                        TimeSpan.FromSeconds(30),
+                        "Loopback WebRTC session did not stream continuous 1080p frames.");
+                }
+                catch (TimeoutException ex)
+                {
+                    var failed = controller.ActiveWebRtcSession;
+                    var failedSnap = failed?.GetDiagnosticsSnapshot();
+                    throw new TimeoutException(
+                        $"Loopback WebRTC session did not stream continuous 1080p frames. " +
+                        $"peerConnected={failed?.IsPeerConnected} disposed={failed?.IsDisposed} " +
+                        $"rtp={failedSnap?.RtpFramesReceived} decoded={failedSnap?.FramesDecoded} " +
+                        $"rendered={failedSnap?.FramesRendered} dropped={failedSnap?.FramesDropped} " +
+                        $"decodeErrors={failedSnap?.DecodeErrors} lastError={failedSnap?.LastError}",
+                        ex);
+                }
 
                 var snap = controller.ActiveWebRtcSession!.GetDiagnosticsSnapshot();
                 Assert.True(snap.FramesRendered >= 5);

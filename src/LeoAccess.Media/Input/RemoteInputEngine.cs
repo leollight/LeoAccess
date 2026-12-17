@@ -682,20 +682,27 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
         {
             while (!ct.IsCancellationRequested)
             {
-                RemoteInputEventDto? evt = null;
+                var executed = false;
+                // Read and execute under the same gate the synchronous button-up/key-up/
+                // ReleaseAll drain uses. Releasing the gate between dequeue and Execute lets
+                // the drain apply a later sequence first, so Execute would reject the already
+                // dequeued event as replayed/out-of-order and silently drop the input.
                 await _queueGate.WaitAsync(ct).ConfigureAwait(false);
                 try
                 {
-                    _inputQueue.Reader.TryRead(out evt);
+                    if (_inputQueue.Reader.TryRead(out var evt) && evt is not null)
+                    {
+                        Execute(evt);
+                        executed = true;
+                    }
                 }
                 finally
                 {
                     _queueGate.Release();
                 }
 
-                if (evt is not null)
+                if (executed)
                 {
-                    Execute(evt);
                     continue;
                 }
 

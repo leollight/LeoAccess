@@ -40,6 +40,19 @@ if (Test-Path $propsPath) {
     }
 }
 
+# The per-user Host Agent is versioned independently from the Controller/backend and the
+# legacy machine supervisor. Read its own <Version> so bundle verification checks the
+# right number for each executable.
+$agentVersion = $expectedVersion
+$agentProjectPath = Join-Path $RepoRoot "src\LeoAccess.Host.Agent\LeoAccess.Host.Agent.csproj"
+if (Test-Path $agentProjectPath) {
+    [xml]$agentProjectXml = Get-Content $agentProjectPath
+    $agentVersionValue = $agentProjectXml.Project.PropertyGroup.Version | Select-Object -First 1
+    if (-not [string]::IsNullOrWhiteSpace($agentVersionValue)) {
+        $agentVersion = $agentVersionValue.Trim()
+    }
+}
+
 $ArtifactsRoot = Join-Path $RepoRoot "artifacts"
 $BundleStage = Join-Path $ArtifactsRoot "Stage2G15Bundle"
 
@@ -143,10 +156,11 @@ start "" "%~dp0ControllerSetup\LeoAccess.Controller.Installer.exe"
     Write-Host "Verified CLI outputs: '$instVerOut' | '$svcVerOut'"
 
     foreach ($exe in @($instExe, $svcExe, $agentExe, $ctrlExe, $ctrlSetupExe)) {
+        $exeExpectedVersion = if ($exe -eq $agentExe) { $agentVersion } else { $expectedVersion }
         $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
-        Write-Host "FileVersionInfo $(Split-Path -Leaf $exe): ProductVersion=$($vi.ProductVersion) FileVersion=$($vi.FileVersion)"
-        if ($vi.ProductVersion -ne $expectedVersion) {
-            throw "Unexpected ProductVersion on '$exe': expected '$expectedVersion', actual '$($vi.ProductVersion)'."
+        Write-Host "FileVersionInfo $(Split-Path -Leaf $exe): ProductVersion=$($vi.ProductVersion) FileVersion=$($vi.FileVersion) (expected $exeExpectedVersion)"
+        if ($vi.ProductVersion -ne $exeExpectedVersion) {
+            throw "Unexpected ProductVersion on '$exe': expected '$exeExpectedVersion', actual '$($vi.ProductVersion)'."
         }
     }
 

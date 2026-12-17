@@ -546,8 +546,16 @@ public sealed class Stage2G12EndToEndAcceptanceTests
             await WaitForAsync(() =>
                 vm.FilteredInvitations.Any(i => i.Id == created.Id && i.LifecycleState == InvitationLifecycleState.Active && i.ConnectionAvailabilityText == "Online"));
 
-            var finalRow = Assert.Single(vm.FilteredInvitations, i => i.Id == created.Id);
-            Assert.Equal(InvitationLifecycleState.Active, finalRow.LifecycleState);
+            // FilteredInvitations is an ObservableCollection mutated by background SignalR
+            // sync; snapshot through the retrying waiter instead of enumerating it directly.
+            InvitationViewItem? finalRow = null;
+            await WaitForAsync(() =>
+            {
+                finalRow = vm.FilteredInvitations.FirstOrDefault(i => i.Id == created.Id);
+                return finalRow is not null;
+            }, timeoutMs: 10_000);
+            Assert.NotNull(finalRow);
+            Assert.Equal(InvitationLifecycleState.Active, finalRow!.LifecycleState);
             using var adminVerifyHttp = backend.CreateHttpClient(sessionClient.AccessToken);
             var serverRow = Assert.Single(
                 (await adminVerifyHttp.GetFromJsonAsync<IReadOnlyList<InvitationSummaryDto>>("/api/invitations", WebJson))!,

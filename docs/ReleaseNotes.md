@@ -1,7 +1,7 @@
 # Release Notes - `1.1.9.4` (Host-Scoped Files, Unified Unlock, Camera Audio & UI Cleanup)
 
 **Release Version:** Controller/backend `1.1.9.4`, per-user Host Agent `1.3.4`
-**Overall Readiness Status:** **`DEVELOPMENT RELEASE - UNSIGNED`** *(Automated suites: Contracts 36/36, Security 70/70, Backend 146 passed / 4 skipped, Windows integration 201 passed / 3 external-Coturn skips in the full desktop suite, with 2 order-dependent desktop-hook/adaptive tests that pass in isolation and as a class (9/9 and 12/12). Live two-computer acceptance remains partially pending.)*
+**Overall Readiness Status:** **`DEVELOPMENT RELEASE - UNSIGNED`** *(Automated suites: Contracts 36/36, Security 70/70, Backend 146 passed / 4 skipped, Windows integration 201 passed / 3 external-Coturn skips in the full desktop suite, with 2 order-dependent desktop/media tests (adaptive-quality, relay-only or host-hook family) that pass in isolation and as a class (Phase2B5 9/9, HostControlPolicy 12/12). Live two-computer acceptance remains partially pending.)*
 **Signing:** No code-signing certificate is available. This release is unsigned (`requireAuthenticodeSignature=false`); integrity is provided by SHA-256 manifests over every payload file. SmartScreen warnings are expected.
 
 ## New in `1.1.9.4`

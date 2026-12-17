@@ -982,11 +982,12 @@ public sealed class DevicesController : ControllerBase
             return Unauthorized(new { error = "Challenge nonce is missing, expired, or already used." });
         }
 
-        var activeKey = device.Keys
+        var activeKeys = device.Keys
+            .Where(k => k.RevokedAt == null)
             .OrderByDescending(k => k.CreatedAt)
-            .FirstOrDefault(k => k.RevokedAt == null);
+            .ToList();
 
-        if (activeKey is null)
+        if (activeKeys.Count == 0)
         {
             await RecordDeviceAuthFailureAsync(device, "No active public key bound to device.", remoteIp, now, cancellationToken);
             return StatusCode(StatusCodes.Status403Forbidden, new { error = "No active public key is bound to this device." });
@@ -1004,7 +1005,14 @@ public sealed class DevicesController : ControllerBase
             return BadRequest(new { error = "Invalid base64 challenge or signature." });
         }
 
-        if (!_identityService.VerifyChallengeSignature(activeKey.PublicKeyBase64, nonceBytes, sigBytes))
+        // A Host can legitimately have more than one active identity key after a repeat
+        // invitation: the interactive agent rotates its key while the machine service keeps
+        // its established key. Accept a signature from any non-revoked key so both can
+        // authenticate instead of one locking the device out.
+        var activeKey = activeKeys.FirstOrDefault(k =>
+            _identityService.VerifyChallengeSignature(k.PublicKeyBase64, nonceBytes, sigBytes));
+
+        if (activeKey is null)
         {
             await RecordDeviceAuthFailureAsync(device, "ECDSA challenge signature verification failed.", remoteIp, now, cancellationToken);
             return Unauthorized(new { error = "Device signature verification failed." });
@@ -1254,6 +1262,7 @@ public sealed class DevicesController : ControllerBase
         DevicePermissionEntity? ownerPermission = null;
         AuditEventEntity? audit = null;
         bool rotatedKey = false;
+        List<string>? activeKeyFingerprints = null;
 
         async Task<ActionResult?> ExecuteApprovalAsync()
         {
@@ -1343,8 +1352,16 @@ public sealed class DevicesController : ControllerBase
             if (!string.IsNullOrWhiteSpace(req.ProposedPublicKeyBase64)
                 && !string.IsNullOrWhiteSpace(req.ProposedKeyFingerprint))
             {
-                foreach (var oldKey in device.Keys.Where(k => k.RevokedAt == null && k.Fingerprint != req.ProposedKeyFingerprint))
-                    oldKey.RevokedAt = now;
+                // Preserve every existing non-revoked key. The interactive agent and the machine
+                // service can hold separate device identities; retiring the service's key here
+                // left it unable to reconnect after approval. Both keys remain valid and auth
+                // accepts a signature from any active key.
+                var activeFingerprints = device.Keys
+                    .Where(k => k.RevokedAt == null)
+                    .Select(k => k.Fingerprint)
+                    .ToList();
+                if (!activeFingerprints.Contains(req.ProposedKeyFingerprint, StringComparer.Ordinal))
+                    activeFingerprints.Add(req.ProposedKeyFingerprint);
 
                 if (!device.Keys.Any(k => k.Fingerprint == req.ProposedKeyFingerprint))
                 {
@@ -1358,11 +1375,12 @@ public sealed class DevicesController : ControllerBase
                     });
                 }
 
+                activeKeyFingerprints = activeFingerprints;
                 await RevokeTrackedDeviceCredentialsAsync(
                     device.Id,
                     "Repeat invitation approved and cryptographic key updated",
                     now,
-                    validFingerprintToKeep: req.ProposedKeyFingerprint,
+                    validFingerprintsToKeep: activeFingerprints,
                     explicitJtiToRevoke: null,
                     cancellationToken);
                 await InvalidatePendingDeviceChallengesAsync(device.Id, now, cancellationToken);
@@ -1428,9 +1446,11 @@ public sealed class DevicesController : ControllerBase
 
         if (rotatedKey && !string.IsNullOrWhiteSpace(req.ProposedKeyFingerprint))
         {
+            var fingerprintsToKeep = activeKeyFingerprints
+                ?? new List<string> { req.ProposedKeyFingerprint };
             await _notifier.DisconnectObsoleteDeviceConnectionsAsync(
                 device.Id,
-                req.ProposedKeyFingerprint,
+                fingerprintsToKeep,
                 "Repeat invitation approved with updated device key",
                 cancellationToken);
         }
@@ -3058,16 +3078,31 @@ public sealed class DevicesController : ControllerBase
         return activeSessions;
     }
 
-    private async Task RevokeTrackedDeviceCredentialsAsync(
+    private Task RevokeTrackedDeviceCredentialsAsync(
         Guid deviceId,
         string reason,
         DateTimeOffset now,
         string? validFingerprintToKeep,
         string? explicitJtiToRevoke,
+        CancellationToken cancellationToken) =>
+        RevokeTrackedDeviceCredentialsAsync(
+            deviceId,
+            reason,
+            now,
+            validFingerprintToKeep is null ? null : [validFingerprintToKeep],
+            explicitJtiToRevoke,
+            cancellationToken);
+
+    private async Task RevokeTrackedDeviceCredentialsAsync(
+        Guid deviceId,
+        string reason,
+        DateTimeOffset now,
+        IReadOnlyCollection<string>? validFingerprintsToKeep,
+        string? explicitJtiToRevoke,
         CancellationToken cancellationToken)
     {
         var candidates = new List<(string Jti, DateTimeOffset ExpiresAt)>();
-        foreach (var t in _tracker.ConsumeTrackedDeviceTokens(deviceId, validFingerprintToKeep))
+        foreach (var t in _tracker.ConsumeTrackedDeviceTokens(deviceId, validFingerprintsToKeep))
             candidates.Add((t.Jti, t.ExpiresAt));
 
         if (!string.IsNullOrWhiteSpace(explicitJtiToRevoke)

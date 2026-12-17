@@ -439,7 +439,14 @@ public sealed class SignallingConnectionTracker
         tokens[jti] = new TrackedDeviceToken(jti, fingerprint, expiresAt);
     }
 
-    public IReadOnlyList<TrackedDeviceToken> ConsumeTrackedDeviceTokens(Guid deviceId, string? activeFingerprintToKeep = null)
+    public IReadOnlyList<TrackedDeviceToken> ConsumeTrackedDeviceTokens(Guid deviceId, string? activeFingerprintToKeep = null) =>
+        ConsumeTrackedDeviceTokens(
+            deviceId,
+            activeFingerprintToKeep is null ? null : [activeFingerprintToKeep]);
+
+    public IReadOnlyList<TrackedDeviceToken> ConsumeTrackedDeviceTokens(
+        Guid deviceId,
+        IReadOnlyCollection<string>? activeFingerprintsToKeep)
     {
         if (!_issuedDeviceTokens.TryGetValue(deviceId, out var tokens))
             return Array.Empty<TrackedDeviceToken>();
@@ -454,7 +461,9 @@ public sealed class SignallingConnectionTracker
                 continue;
             }
 
-            if (activeFingerprintToKeep is null || !string.Equals(kvp.Value.Fingerprint, activeFingerprintToKeep, StringComparison.Ordinal))
+            var keep = activeFingerprintsToKeep is { Count: > 0 }
+                && activeFingerprintsToKeep.Contains(kvp.Value.Fingerprint, StringComparer.Ordinal);
+            if (!keep)
             {
                 if (tokens.TryRemove(kvp.Key, out var removed))
                     consumed.Add(removed);
@@ -477,7 +486,14 @@ public sealed class SignallingConnectionTracker
 
     public IReadOnlyList<TrackedDeviceConnection> InvalidateObsoleteDeviceConnections(
         Guid deviceId,
-        string? validFingerprintToKeep = null)
+        string? validFingerprintToKeep = null) =>
+        InvalidateObsoleteDeviceConnections(
+            deviceId,
+            validFingerprintToKeep is null ? null : [validFingerprintToKeep]);
+
+    public IReadOnlyList<TrackedDeviceConnection> InvalidateObsoleteDeviceConnections(
+        Guid deviceId,
+        IReadOnlyCollection<string>? validFingerprintsToKeep)
     {
         if (!_deviceConnections.TryGetValue(deviceId, out var connections))
             return Array.Empty<TrackedDeviceConnection>();
@@ -486,8 +502,9 @@ public sealed class SignallingConnectionTracker
         foreach (var kvp in connections)
         {
             var entry = kvp.Value;
-            if (validFingerprintToKeep is null
-                || !string.Equals(entry.Fingerprint, validFingerprintToKeep, StringComparison.Ordinal))
+            var keep = validFingerprintsToKeep is { Count: > 0 }
+                && validFingerprintsToKeep.Contains(entry.Fingerprint, StringComparer.Ordinal);
+            if (!keep)
             {
                 _invalidatedConnections[entry.ConnectionId] = 0;
                 _memberships.TryRemove(entry.ConnectionId, out _);
@@ -836,13 +853,24 @@ public sealed class ControlPlaneNotifier
             .SendAsync("SessionRevoked", new SessionTerminationDto(sessionId, reason), ct);
     }
 
-    public async Task DisconnectObsoleteDeviceConnectionsAsync(
+    public Task DisconnectObsoleteDeviceConnectionsAsync(
         Guid deviceId,
         string? validFingerprintToKeep,
         string reason,
+        CancellationToken ct) =>
+        DisconnectObsoleteDeviceConnectionsAsync(
+            deviceId,
+            validFingerprintToKeep is null ? null : [validFingerprintToKeep],
+            reason,
+            ct);
+
+    public async Task DisconnectObsoleteDeviceConnectionsAsync(
+        Guid deviceId,
+        IReadOnlyCollection<string>? validFingerprintsToKeep,
+        string reason,
         CancellationToken ct)
     {
-        var obsoleteConnections = _tracker.InvalidateObsoleteDeviceConnections(deviceId, validFingerprintToKeep);
+        var obsoleteConnections = _tracker.InvalidateObsoleteDeviceConnections(deviceId, validFingerprintsToKeep);
         if (obsoleteConnections.Count == 0)
             return;
 

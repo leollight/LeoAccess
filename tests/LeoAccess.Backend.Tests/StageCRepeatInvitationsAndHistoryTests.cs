@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using LeoAccess.Backend.Services;
 using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Permissions;
@@ -203,9 +204,10 @@ public sealed class StageCRepeatInvitationsAndHistoryTests
         Assert.Equal(DevicePermissionBundles.StandardControl, approved3.ConsentedPermissions);
         Assert.Equal("Invite Three", approved3.EnrolmentLinkName);
 
-        // New Key 3 now authenticates; old Key 1 is revoked cleanly on approval; still 1 device row!
+        // New Key 3 now authenticates; the machine service's established Key 1 remains valid so
+        // it can keep reconnecting after the repeat invitation; still 1 device row!
         Assert.Equal(HttpStatusCode.OK, await TryAuthenticateDeviceAsync(anonClient, device1.Id, k3));
-        Assert.Equal(HttpStatusCode.Unauthorized, await TryAuthenticateDeviceAsync(anonClient, device1.Id, k1));
+        Assert.Equal(HttpStatusCode.OK, await TryAuthenticateDeviceAsync(anonClient, device1.Id, k1));
 
         var finalDevices = await adminClient.GetFromJsonAsync<List<DeviceDto>>("/api/devices", WebJson);
         Assert.Single(finalDevices!);
@@ -323,7 +325,8 @@ public sealed class StageCRepeatInvitationsAndHistoryTests
         Assert.Equal(DevicePermissionBundles.StandardRemoteControl, approved.ConsentedPermissions);
 
         Assert.Equal(HttpStatusCode.OK, await TryAuthenticateDeviceAsync(anonClient, device.Id, k2));
-        Assert.Equal(HttpStatusCode.Unauthorized, await TryAuthenticateDeviceAsync(anonClient, device.Id, k1));
+        // The established machine-service key remains valid alongside the new key.
+        Assert.Equal(HttpStatusCode.OK, await TryAuthenticateDeviceAsync(anonClient, device.Id, k1));
 
         var history = await adminClient.GetFromJsonAsync<List<HostInvitationRequestDto>>(
             $"/api/devices/{device.Id}/invitation-history", WebJson);
@@ -335,5 +338,29 @@ public sealed class StageCRepeatInvitationsAndHistoryTests
         var pendingQueue = await adminClient.GetFromJsonAsync<List<DeviceDto>>(
             "/api/devices/pending-invitation-requests", WebJson);
         Assert.Empty(pendingQueue!);
+    }
+
+    [Fact]
+    public void InvalidateObsoleteDeviceConnections_KeepsAllActiveKeyFingerprints()
+    {
+        var tracker = new SignallingConnectionTracker();
+        var deviceId = Guid.NewGuid();
+        tracker.RegisterDeviceConnection(deviceId, "service-connection", "service-key", "jti-service", () => { });
+        tracker.RegisterDeviceConnection(deviceId, "agent-connection", "agent-key", "jti-agent", () => { });
+
+        // Repeat approval keeps both identities active, so neither connection is obsolete.
+        var removed = tracker.InvalidateObsoleteDeviceConnections(
+            deviceId,
+            ["service-key", "agent-key"]);
+        Assert.Empty(removed);
+        Assert.True(tracker.HasActiveDeviceConnection(deviceId));
+
+        // A later explicit rotation can still retire the old service identity.
+        var removedAfterRotation = tracker.InvalidateObsoleteDeviceConnections(
+            deviceId,
+            ["agent-key"]);
+        var retired = Assert.Single(removedAfterRotation);
+        Assert.Equal("service-key", retired.Fingerprint);
+        Assert.True(tracker.HasActiveDeviceConnection(deviceId));
     }
 }

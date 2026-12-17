@@ -976,7 +976,7 @@
                                         <TextBox x:Name="RenameDeviceBox"/>
                                     </DockPanel>
 
-                                    <WrapPanel Visibility="Collapsed">
+                                    <WrapPanel Margin="0,2,0,0">
                                         <Button x:Name="ApproveDeviceButton" Content="Approve" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="ApproveDeviceButton_Click"/>
                                         <Button x:Name="RejectDeviceButton" Content="Reject" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="RejectDeviceButton_Click"/>
                                         <Button x:Name="IssueReEnrolButton" Content="New Setup Code" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="IssueReEnrolButton_Click"/>

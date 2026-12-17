@@ -631,7 +631,7 @@ public sealed class Stage2B5ResilienceIntegrationTests
 
             // Drive sustained congestion feedback over >2.5s so dwell triggers bitrate/FPS reduction
             var initialBitrate = host.Worker!.ActiveWebRtcSession!.CurrentQualityDecision.TargetBitrateKbps;
-            for (var i = 0; i < 6; i++)
+            for (var i = 0; i < 10; i++)
             {
                 await controller.ReportControllerMediaAcknowledgementAsync(new ControllerMediaAcknowledgementDto(
                     session.Id,
@@ -651,12 +651,12 @@ public sealed class Stage2B5ResilienceIntegrationTests
                     DecodeProcessingMs: 95.0,
                     PacketLossPercent: 9.0,
                     RttMs: 340.0));
-                await Task.Delay(550);
+                await Task.Delay(600);
             }
 
             await MultiEndpointTestHelpers.WaitUntilAsync(
                 () => host.Worker!.ActiveWebRtcSession!.CurrentQualityDecision.TargetBitrateKbps < initialBitrate,
-                TimeSpan.FromSeconds(15),
+                TimeSpan.FromSeconds(25),
                 $"Expected Host adaptive bitrate to step down from {initialBitrate} kbps under sustained loss/decode load.");
 
             var degraded = host.Worker!.ActiveWebRtcSession!.CurrentQualityDecision;

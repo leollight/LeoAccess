@@ -47,6 +47,12 @@
         <GradientStop Color="#0E9F76" Offset="0"/>
         <GradientStop Color="#20C997" Offset="1"/>
     </LinearGradientBrush>
+    <LinearGradientBrush x:Key="SuccessGradientBrush" StartPoint="0,0" EndPoint="1,0.62">
+        <GradientStop Color="#0B7A5A" Offset="0"/>
+        <GradientStop Color="#10A37F" Offset="0.38"/>
+        <GradientStop Color="#1FCB9A" Offset="0.72"/>
+        <GradientStop Color="#5BE7BF" Offset="1"/>
+    </LinearGradientBrush>
     <LinearGradientBrush x:Key="SidebarGradientBrush" StartPoint="0,0" EndPoint="0.9,1">
         <GradientStop Color="#071A3A" Offset="0"/>
         <GradientStop Color="#0A2B63" Offset="0.58"/>
@@ -111,6 +117,7 @@
     <DropShadowEffect x:Key="CardGlow" Color="#1769FF" BlurRadius="28" ShadowDepth="0" Opacity="0.16"/>
     <DropShadowEffect x:Key="PrimaryGlow" Color="#1769FF" BlurRadius="18" ShadowDepth="0" Opacity="0.34"/>
     <DropShadowEffect x:Key="CyanGlow" Color="#00E5FF" BlurRadius="16" ShadowDepth="0" Opacity="0.28"/>
+    <DropShadowEffect x:Key="SuccessGlow" Color="#10A37F" BlurRadius="18" ShadowDepth="0" Opacity="0.30"/>
     <DropShadowEffect x:Key="SoftShadow" Color="#0B1B33" BlurRadius="18" ShadowDepth="2" Opacity="0.10"/>
 
     <Style TargetType="Window">
@@ -264,9 +271,9 @@
     </Style>
 
     <Style TargetType="Button" x:Key="SuccessButtonStyle">
-        <Setter Property="Background" Value="{DynamicResource SuccessBrush}"/>
+        <Setter Property="Background" Value="{DynamicResource SuccessGradientBrush}"/>
         <Setter Property="Foreground" Value="White"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource SuccessBorderBrush}"/>
+        <Setter Property="BorderBrush" Value="#335BE7BF"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="Padding" Value="13,7"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
@@ -284,7 +291,11 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Opacity" Value="0.92"/>
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.94"/>
+                            <Setter TargetName="Bd" Property="Effect" Value="{StaticResource SuccessGlow}"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.86"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Bd" Property="Opacity" Value="0.48"/>

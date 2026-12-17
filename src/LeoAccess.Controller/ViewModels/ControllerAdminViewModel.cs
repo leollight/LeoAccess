@@ -156,7 +156,9 @@ public sealed record SessionViewItem(
         _ => "UNKNOWN"
     };
 
-    public string HostIpDisplay => string.IsNullOrWhiteSpace(HostPublicIp) ? "-" : HostPublicIp;
+    public string HostIpDisplay => !string.IsNullOrWhiteSpace(HostPublicIp)
+        ? HostPublicIp!
+        : (!string.IsNullOrWhiteSpace(HostPrivateIp) ? HostPrivateIp! : "-");
     public string HostStateDisplay => HostState switch
     {
         HostState.InUse => "IN USE",

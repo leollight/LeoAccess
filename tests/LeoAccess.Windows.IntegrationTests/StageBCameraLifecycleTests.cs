@@ -177,6 +177,69 @@ public sealed class StageBCameraLifecycleTests
         });
     }
 
+    [Fact]
+    public async Task CameraWindow_FloatingPreviewReusesSameWindow_AndRestoresControlSurface()
+    {
+        await RunOnStaAsync(async () =>
+        {
+            var temp = Path.Combine(Path.GetTempPath(), $"leoaccess-camfloat-{Guid.NewGuid():N}.json");
+            var store = new ControllerConfigStore(temp);
+            var client = new SessionClient(store);
+            var device = new DeviceDto(
+                Id: Guid.NewGuid(),
+                DisplayName: "CAM-FLOAT-PC",
+                OperatingSystem: "Windows 11",
+                AppVersion: "1.1.9.5",
+                PublicKeyFingerprint: "fp-test",
+                Status: DeviceStatus.InSession,
+                IsApproved: true,
+                IsRevoked: false,
+                UnattendedAccessEnabled: true,
+                RegisteredAt: DateTimeOffset.UtcNow,
+                LastOnlineAt: DateTimeOffset.UtcNow,
+                Capabilities: new DeviceCapabilitiesDto(1, true, true, "VP8", false, true),
+                OwnerUserId: Guid.NewGuid(),
+                OwnerEmail: "owner@example.com",
+                MachineHardwareId: "hw-float",
+                EffectivePermissions: DevicePermissionBundles.StandardRemoteControl,
+                ConsentedPermissions: DevicePermissionBundles.StandardRemoteControl);
+            var vm = new ControllerAdminViewModel(
+                client,
+                new NoopClipboard(),
+                new AlwaysConfirm(),
+                new StubStepUp(),
+                a => _ = Dispatcher.CurrentDispatcher.BeginInvoke(a));
+            var camWindow = new CameraWindow(vm, device, enableLiveAudio: false);
+            try
+            {
+                var enter = typeof(CameraWindow).GetMethod(
+                    "EnterFloatingPreview", BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new InvalidOperationException("EnterFloatingPreview not found.");
+                enter.Invoke(camWindow, null);
+                Assert.True(camWindow.IsFloatingPreview);
+                Assert.True(camWindow.Topmost);
+                Assert.Equal(WindowStyle.ToolWindow, camWindow.WindowStyle);
+                Assert.Equal(Visibility.Collapsed, ((FrameworkElement)camWindow.FindName("HeaderPanel")!).Visibility);
+                Assert.Equal(Visibility.Collapsed, ((FrameworkElement)camWindow.FindName("CameraToolbarPanel")!).Visibility);
+
+                camWindow.RestoreToMainWindow();
+                Assert.False(camWindow.IsFloatingPreview);
+                Assert.False(camWindow.Topmost);
+                Assert.Equal(WindowStyle.SingleBorderWindow, camWindow.WindowStyle);
+                Assert.Equal(Visibility.Visible, ((FrameworkElement)camWindow.FindName("HeaderPanel")!).Visibility);
+                Assert.Equal(Visibility.Visible, ((FrameworkElement)camWindow.FindName("CameraToolbarPanel")!).Visibility);
+                Assert.Equal(1080, camWindow.Width);
+            }
+            finally
+            {
+                camWindow.Close();
+                await camWindow.CloseCleanupTask.WaitAsync(TimeSpan.FromSeconds(5));
+                try { File.Delete(temp); } catch { }
+                try { File.Delete(temp + ".key.dat"); } catch { }
+            }
+        });
+    }
+
     private static void SetField(object instance, string name, object value) =>
         (instance.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
          ?? throw new InvalidOperationException($"Field {name} not found.")).SetValue(instance, value);

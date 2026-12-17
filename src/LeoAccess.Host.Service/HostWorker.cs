@@ -67,6 +67,7 @@ public sealed class HostWorkerOptions
     public CaptureOptions WebRtcCaptureOptions { get; set; } = new();
     public bool EnableWebRtcAudio { get; set; } = OperatingSystem.IsWindows();
     public Func<IAudioCaptureSource>? WebRtcAudioCaptureSourceFactory { get; set; }
+    public Func<IAudioPlaybackSink>? WebRtcAudioPlaybackSinkFactory { get; set; }
 }
 
 public interface IHostSessionSupervisor
@@ -1965,7 +1966,10 @@ public sealed class HostWorker : BackgroundService
                     reportAdaptiveQualityAsync: ReportAdaptiveQualityStatusAsync,
                     audioCaptureSource: audioSource,
                     enableAudioTrack: enableAudio && audioSource is not null,
-                    grantedPermissions: perms);
+                    grantedPermissions: perms,
+                    remoteAudioPlaybackSink: enableAudio
+                        ? _options.WebRtcAudioPlaybackSinkFactory?.Invoke()
+                        : null);
             }
 
             await _activeWebRtcSession.ApplyRemoteOfferAndCreateAnswerAsync(offer.Sdp, CancellationToken.None);

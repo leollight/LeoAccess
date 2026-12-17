@@ -83,6 +83,7 @@ public sealed class SessionClient : IAsyncDisposable
     private readonly ReconnectBackoffPolicy _recoveryBackoff;
     private readonly TimeSpan _recoveryGracePeriod;
     private readonly Func<IAudioPlaybackSink>? _audioPlaybackSinkFactory;
+    private readonly Func<IAudioCaptureSource>? _microphoneSourceFactory;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
     private readonly SemaphoreSlim _inputSendGate = new(1, 1);
     private readonly SemaphoreSlim _webRtcSessionLock = new(1, 1);
@@ -114,6 +115,7 @@ public sealed class SessionClient : IAsyncDisposable
     private DeviceStatus _lastKnownHostStatus = DeviceStatus.Offline;
     private DevicePermission _activeSessionPermissions = DevicePermission.None;
     private bool _remoteAudioEnabled = true;
+    private bool _remoteMicrophoneEnabled;
     private IceTransportPolicy _activeSessionIcePolicy = IceTransportPolicy.All;
     private DateTimeOffset? _recoveryDeadlineUtc;
     private volatile bool _recoveryCancelledByUser;
@@ -138,12 +140,14 @@ public sealed class SessionClient : IAsyncDisposable
         TimeSpan[]? hubReconnectDelays = null,
         ReconnectBackoffPolicy? recoveryBackoff = null,
         Func<IAudioPlaybackSink>? audioPlaybackSinkFactory = null,
-        TimeSpan? recoveryGracePeriod = null)
+        TimeSpan? recoveryGracePeriod = null,
+        Func<IAudioCaptureSource>? microphoneSourceFactory = null)
     {
         _configStore = configStore ?? new ControllerConfigStore();
         _hubReconnectDelays = hubReconnectDelays;
         _audioPlaybackSinkFactory = audioPlaybackSinkFactory
             ?? (OperatingSystem.IsWindows() ? () => new LeoAccess.Media.Windows.WasapiAudioPlaybackSink() : null);
+        _microphoneSourceFactory = microphoneSourceFactory;
         _recoveryBackoff = recoveryBackoff ?? new ReconnectBackoffPolicy(
             initialDelay: TimeSpan.FromSeconds(2),
             maxDelay: TimeSpan.FromSeconds(30),
@@ -177,6 +181,7 @@ public sealed class SessionClient : IAsyncDisposable
     public event Action<RepeatInvitationResolutionDto>? RepeatInvitationResolvedReceived;
     public event Action<UserNotificationDto>? NotificationCreated;
     public event Action<HubConnectionState>? HubStateChanged;
+    public event Action<bool>? RemoteMicrophoneStateChanged;
     public event Action<CaptureFramePreviewDto>? CapturedFrameReceived;
     public event Action<CaptureDiagnosticsDto>? CaptureDiagnosticsReceived;
     public event Action<HostCursorPositionDto>? HostCursorReceived;
@@ -232,6 +237,7 @@ public sealed class SessionClient : IAsyncDisposable
             ? _stepUpToken
             : null;
     public Guid? ActiveSessionId => _activeSessionId;
+    public bool RemoteMicrophoneEnabled => Volatile.Read(ref _remoteMicrophoneEnabled);
     public Guid? ActiveHostDeviceId => _activeHostDeviceId;
     public DevicePermission ActiveSessionPermissions => _activeSessionPermissions;
     public bool RemoteAudioEnabled => _remoteAudioEnabled;
@@ -2728,6 +2734,52 @@ public sealed class SessionClient : IAsyncDisposable
         _ => "Connection interrupted"
     };
 
+    /// <summary>
+    /// Toggles the single Controller microphone transmission shared by the Remote Screen
+    /// toolbar and the Camera window. The microphone is part of the main remote session,
+    /// not a second/parallel camera-session microphone.
+    /// </summary>
+    public async Task SetRemoteMicrophoneEnabledAsync(bool enabled)
+    {
+        if (!_activeSessionPermissions.HasFlag(DevicePermission.AudioAccess))
+            throw new InvalidOperationException("Camera & Audio permission is required for the microphone.");
+
+        if (enabled == RemoteMicrophoneEnabled)
+            return;
+
+        var session = ActiveWebRtcSession;
+        try
+        {
+            if (session is { IsDisposed: false })
+                await session.SetMicrophoneCaptureEnabledAsync(enabled);
+            Volatile.Write(ref _remoteMicrophoneEnabled, enabled);
+            RemoteMicrophoneStateChanged?.Invoke(enabled);
+        }
+        catch
+        {
+            if (enabled)
+                Volatile.Write(ref _remoteMicrophoneEnabled, false);
+            RemoteMicrophoneStateChanged?.Invoke(false);
+            throw;
+        }
+    }
+
+    private async Task ApplyRemoteMicrophoneStateAsync(WebRtcControllerMediaSession session)
+    {
+        if (!RemoteMicrophoneEnabled || session.IsDisposed)
+            return;
+        try
+        {
+            await session.SetMicrophoneCaptureEnabledAsync(true);
+            RemoteMicrophoneStateChanged?.Invoke(true);
+        }
+        catch
+        {
+            Volatile.Write(ref _remoteMicrophoneEnabled, false);
+            RemoteMicrophoneStateChanged?.Invoke(false);
+        }
+    }
+
     private async Task StartWebRtcMediaSessionCoreAsync(Guid sessionId, bool isRecovery, CancellationToken ct)
     {
         EnsureAuthenticated();
@@ -2755,6 +2807,9 @@ public sealed class SessionClient : IAsyncDisposable
 
         var enableAudio = _activeSessionPermissions.HasFlag(DevicePermission.AudioAccess);
         var audioSink = enableAudio ? _audioPlaybackSinkFactory?.Invoke() : null;
+        var microphoneSource = enableAudio && OperatingSystem.IsWindows()
+            ? _microphoneSourceFactory?.Invoke() ?? new LeoAccess.Media.Windows.WasapiMicrophoneCaptureSource()
+            : null;
 
         var session = new WebRtcControllerMediaSession(
             sessionId,
@@ -2767,7 +2822,9 @@ public sealed class SessionClient : IAsyncDisposable
             onDecodedFrame: frame => WebRtcFrameDecoded?.Invoke(frame),
             onDiagnosticsUpdated: diag => WebRtcDiagnosticsUpdated?.Invoke(diag),
             audioPlaybackSink: audioSink,
-            enableAudioReceive: enableAudio);
+            enableAudioReceive: enableAudio,
+            microphoneSource: microphoneSource,
+            enableAudioSend: enableAudio);
         if (enableAudio)
             session.SetAudioPlaybackEnabled(_remoteAudioEnabled);
 
@@ -2821,6 +2878,7 @@ public sealed class SessionClient : IAsyncDisposable
                 CanCancel: false,
                 CanRetryNow: false,
                 RequiresNewConnection: false));
+            _ = ApplyRemoteMicrophoneStateAsync(session);
             return;
         }
 

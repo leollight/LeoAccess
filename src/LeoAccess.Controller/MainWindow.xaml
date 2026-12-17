@@ -237,7 +237,7 @@
                 </Grid.RowDefinitions>
 
                 <!-- Clean Commercial Leo Access Header (No top auth bar clutter) -->
-                <Border Grid.Row="0" Background="{DynamicResource TopBarBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,0,0,1" Padding="18,11">
+                <Border Grid.Row="0" Background="{DynamicResource TopBarBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,0,0,1" Padding="14,8">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -246,20 +246,22 @@
 
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                             <Image x:Name="HeaderEmblemImage" Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-emblem.png"
-                                   Width="168"
-                                   Height="168"
-                                   Margin="0,0,16,0"
+                                   Width="64"
+                                   Height="64"
+                                   Margin="0,0,12,0"
                                    RenderOptions.BitmapScalingMode="HighQuality"/>
                             <StackPanel VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-wordmark.png"
-                                           Height="38" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,4,0"/>
+                                           Height="28" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,4,0"/>
                                 </StackPanel>
                                 <TextBlock x:Name="ConfigStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
                             </StackPanel>
                         </StackPanel>
 
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse x:Name="ActiveSessionIndicator" Width="10" Height="10" Fill="#DC2626" Visibility="Collapsed"
+                                     ToolTip="A remote session is active" Margin="0,0,10,0" VerticalAlignment="Center"/>
                             <Button x:Name="NotificationBellButton" Style="{StaticResource SecondaryButtonStyle}" Width="42" Height="34" Padding="0" Margin="0,0,8,0" ToolTip="Notifications" Click="NotificationBellButton_Click">
                                 <Grid>
                                     <TextBlock Text="&#x1F514;" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -678,7 +680,6 @@
                         <DockPanel>
                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
                                 <ComboBox x:Name="RemoteScreenHostSelector" Width="170" Height="40" Margin="0,0,6,0" VerticalContentAlignment="Center" DisplayMemberPath="DisplayName" SelectionChanged="RemoteScreenHostSelector_SelectionChanged" ToolTip="Select a Host for the Remote Screen"/>
-                                <Button x:Name="RemoteScreenConnectButton" Content="Connect" Width="96" Height="40" Style="{StaticResource SuccessButtonStyle}" Margin="0,0,6,0" Click="RemoteScreenConnectButton_Click"/>
                                 <ComboBox x:Name="ControlModeComboBox" Width="128" MinWidth="112" Height="40" Margin="6,0,0,0" VerticalContentAlignment="Center"
                                           ToolTip="Shared Control lets the person at the Host keep using their mouse and keyboard. Exclusive Control gives this Controller priority."
                                           SelectionChanged="ControlModeComboBox_SelectionChanged">
@@ -689,11 +690,12 @@
                                           IsEnabled="False" Checked="PrivacyScreenToggle_Changed" Unchecked="PrivacyScreenToggle_Changed"
                                           ToolTip="Hides the Host monitor while the Controller keeps seeing the live desktop."/>
                                 <Button x:Name="ToggleAudioButton" Content="Audio: Off" Width="90" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleAudioButton_Click"/>
+                                <Button x:Name="ToggleMicrophoneButton" Content="Mic 🎙️" Width="104" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleMicrophoneButton_Click" ToolTip="Send your microphone to the Host"/>
                                 <Button x:Name="ToggleCameraButton" Content="Camera" Width="90" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleCameraButton_Click"/>
                                 <Button x:Name="UnlockRemoteHostButton" Content="Unlock" Width="90" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="UnlockRemoteHostButton_Click"/>
                                 <Button x:Name="ToggleHudButton" Content="Diagnostics: Off" Width="120" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="ToggleHudButton_Click"/>
                                 <Button x:Name="IceRestartButton" Content="Retry Now" Width="100" Height="40" Visibility="Collapsed" IsEnabled="False" Click="IceRestartButton_Click"/>
-                                <Button x:Name="DisconnectSessionButton" Content="Disconnect" Style="{StaticResource DangerButtonStyle}" Height="40" Margin="8,0,0,0" Padding="16,0,16,0" IsEnabled="False" Click="DisconnectSessionButton_Click"/>
+                                <Button x:Name="RemoteScreenConnectButton" Content="Connect" Width="110" Height="40" Style="{StaticResource SuccessButtonStyle}" Margin="6,0,0,0" Click="RemoteScreenConnectButton_Click"/>
                             </StackPanel>
                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                                 <TextBlock x:Name="ConnectionStatusHeadlineText" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Text="DISCONNECTED"/>
@@ -723,20 +725,8 @@
                             LostKeyboardFocus="ViewportBorder_LostKeyboardFocus">
                         <Grid>
                             <Image x:Name="RemoteVideoImage" Stretch="Uniform" UseLayoutRounding="True" SnapsToDevicePixels="True" RenderOptions.BitmapScalingMode="HighQuality" SizeChanged="RemoteVideoImage_SizeChanged"/>
-                            <Border x:Name="PrivacyScreenOverlay" Visibility="Collapsed" IsHitTestVisible="False" Panel.ZIndex="15"
-                                    Background="#F20B1220" CornerRadius="10">
-                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-                                    <TextBlock Text="&#xE72E;" FontFamily="Segoe MDL2 Assets" FontSize="42" HorizontalAlignment="Center" Foreground="#9FC0E2"/>
-                                    <TextBlock Text="Privacy Screen Active" Foreground="White" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,10,0,0"/>
-                                    <TextBlock Text="The Host display is hidden. Remote input remains active." Foreground="#9FC0E2" FontSize="12" HorizontalAlignment="Center" Margin="0,6,0,0"/>
-                                </StackPanel>
-                            </Border>
                             <StackPanel x:Name="ViewportToolbar" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Panel.ZIndex="20"
                                         Background="#B00F172A">
-                                <StackPanel.RenderTransform>
-                                    <TranslateTransform x:Name="ViewportToolbarTransform"/>
-                                </StackPanel.RenderTransform>
-                                <Thumb Width="20" Height="26" Background="#426080" Cursor="SizeAll" ToolTip="Drag toolbar" DragDelta="ViewportToolbar_DragDelta"/>
                                 <Button x:Name="ViewportMinimizeButton" Width="30" Height="26" Padding="0" ToolTip="Minimise remote viewer" Style="{StaticResource SecondaryButtonStyle}" Click="ViewportMinimizeButton_Click" Margin="0,0,4,0">
                                     <Path Data="M 3,12 H 21" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2" Width="18" Height="16" Stretch="Uniform"/>
                                 </Button>
@@ -807,6 +797,7 @@
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                                     <TextBox x:Name="GallerySearchBox" Width="220" Margin="0,0,8,0" TextChanged="GallerySearchBox_TextChanged" ToolTip="Search file name, host or date"/>
                                     <Button Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="GalleryRefreshButton_Click"/>
+                                    <Button x:Name="GalleryFileProtectionButton" Content="File Protection" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="GalleryFileProtectionButton_Click" ToolTip="Set a PIN and encrypt this Host's saved files at rest"/>
                                     <Button Content="Open Folder" Style="{StaticResource SecondaryButtonStyle}" Click="GalleryOpenFolderButton_Click"/>
                                 </StackPanel>
                                 <TextBlock Text="Gallery" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
@@ -824,6 +815,7 @@
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
                                     <controls:CenteredTextColumn Header="Type" Binding="{Binding MediaType}" Width="0.8*"/>
+                                    <controls:CenteredTextColumn Header="Storage" Binding="{Binding ProtectionDisplay}" Width="0.9*"/>
                                     <controls:CenteredTextColumn Header="File" Binding="{Binding FileName}" Width="2.2*"/>
                                     <controls:CenteredTextColumn Header="Host" Binding="{Binding HostName}" Width="1.3*"/>
                                     <controls:CenteredTextColumn Header="Date" Binding="{Binding DisplayDate}" Width="1.1*"/>
@@ -932,7 +924,7 @@
                                     <DataGrid.Columns>
                                         <controls:CenteredTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.7*"/>
                                         <controls:CenteredTextColumn Header="State" Binding="{Binding HostStateDisplay}" Width="1.2*"/>
-                                        <controls:CenteredTextColumn Header="IP Address" Binding="{Binding ObservedPublicIp}" Width="1.2*"/>
+                                        <controls:CenteredTextColumn Header="IP Address" Binding="{Binding IpAddressDisplay}" Width="1.2*"/>
                                         <controls:CenteredTextColumn Header="Activity" Binding="{Binding ActivityDisplay}" Width="0.9*"/>
                                         <controls:CenteredTextColumn Header="Permissions" Binding="{Binding PermissionsDisplay}" Width="1.4*"/>
                                     </DataGrid.Columns>

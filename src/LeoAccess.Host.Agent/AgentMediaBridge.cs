@@ -1,4 +1,4 @@
-﻿using System.Net.Http;
+using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -183,7 +183,10 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                         logWarning: message => _log.Warn($"[WebRTC] {message}"),
                         audioCaptureSource: audioSource,
                         enableAudioTrack: audioSource is not null,
-                        grantedPermissions: _permissions);
+                        grantedPermissions: _permissions,
+                        remoteAudioPlaybackSink: _permissions.HasFlag(DevicePermission.AudioAccess)
+                            ? new WasapiAudioPlaybackSink()
+                            : null);
                 }
                 catch
                 {

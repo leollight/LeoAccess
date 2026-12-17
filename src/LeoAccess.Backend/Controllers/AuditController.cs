@@ -289,11 +289,19 @@ public sealed class AuditController : ControllerBase
                     && enrolmentTokensById.TryGetValue(tokenId, out var found)
                     ? found
                     : null;
-                var grant = grantLookup.TryGetValue((callerId, d.Id), out var callerGrant)
-                    ? callerGrant
+                var ownerGrant = isAdmin
+                    && d.OwnerUserId.HasValue
+                    && grantLookup.TryGetValue((d.OwnerUserId.Value, d.Id), out var foundOwnerGrant)
+                        ? foundOwnerGrant
+                        : null;
+                var callerGrant = grantLookup.TryGetValue((callerId, d.Id), out var foundCallerGrant)
+                    ? foundCallerGrant
                     : null;
+                var grant = ownerGrant ?? callerGrant;
                 var effective = isAdmin
-                    ? d.ConsentedPermissions
+                    ? (grant is null
+                        ? d.ConsentedPermissions
+                        : DevicePermissionGroups.Normalize(grant.Permissions & d.ConsentedPermissions))
                     : _sessionAuth.ResolveEffectivePermissions(
                         callerRole,
                         grant?.Permissions ?? DevicePermission.None,

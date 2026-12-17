@@ -22,7 +22,10 @@ public partial class CameraWindow : Window
 {
     private bool _cameraAudioMuted;
     private bool _remoteMicEnabled;
+    private bool _floatingPreview;
     private Window? _mainWindow;
+
+    public bool IsFloatingPreview => _floatingPreview;
 
     private readonly ControllerAdminViewModel _adminVm;
     private readonly SessionClient _sessionClient;
@@ -55,21 +58,34 @@ public partial class CameraWindow : Window
 
     public Task CloseCleanupTask => _closeCleanupTcs.Task;
 
-    public CameraWindow(ControllerAdminViewModel adminVm, DeviceDto device, bool enableLiveAudio = true)
+    public CameraWindow(
+        ControllerAdminViewModel adminVm,
+        DeviceDto device,
+        bool enableLiveAudio = true,
+        LocalGalleryService? gallery = null)
     {
         InitializeComponent();
         CaptureExclusion.Exclude(this);
+        StateChanged += CameraWindow_StateChanged;
         _adminVm = adminVm;
         _sessionClient = adminVm.Client;
         _device = device;
         _playLiveAudio = enableLiveAudio;
         SpeakerButton.IsEnabled = CanUseCameraAudio;
         MicrophoneButton.IsEnabled = CanUseCameraAudio;
-        SpeakerButton.Content = "\uE767";
-        MicrophoneButton.Content = "\uE720 OFF";
-        _gallery = new LocalGalleryService(
-            _sessionClient.SignedInAccountId,
-            string.Equals(_sessionClient.SignedInRole, AppRoles.Administrator, StringComparison.OrdinalIgnoreCase));
+        SpeakerButton.Content = "🔊";
+        SetMicrophoneVisual(_sessionClient.RemoteMicrophoneEnabled);
+        if (gallery is null)
+        {
+            _gallery = new LocalGalleryService(
+                _sessionClient.SignedInAccountId,
+                string.Equals(_sessionClient.SignedInRole, AppRoles.Administrator, StringComparison.OrdinalIgnoreCase),
+                new LocalFileProtection());
+        }
+        else
+        {
+            _gallery = gallery;
+        }
         DeviceNameText.Text = $"{device.DisplayName} · {device.ActivityDisplay} · {device.Status}";
         _liveTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
         {
@@ -94,6 +110,7 @@ public partial class CameraWindow : Window
         _sessionClient.CameraIceCandidateReceived += OnCameraIceCandidateReceived;
         _sessionClient.CameraStatusReceived += OnCameraStatusReceived;
         _sessionClient.CameraRevoked += OnCameraRevoked;
+        _sessionClient.RemoteMicrophoneStateChanged += OnRemoteMicrophoneStateChanged;
         Loaded += async (_, _) =>
         {
             SetMode(photo: true);
@@ -111,6 +128,7 @@ public partial class CameraWindow : Window
             _sessionClient.CameraIceCandidateReceived -= OnCameraIceCandidateReceived;
             _sessionClient.CameraStatusReceived -= OnCameraStatusReceived;
             _sessionClient.CameraRevoked -= OnCameraRevoked;
+            _sessionClient.RemoteMicrophoneStateChanged -= OnRemoteMicrophoneStateChanged;
             try
             {
                 await _lifecycleLock.WaitAsync();
@@ -252,9 +270,7 @@ public partial class CameraWindow : Window
                 reportStateAsync: (_, _) => Task.CompletedTask,
                 onDecodedFrame: HandleLiveCameraFrame,
                 audioPlaybackSink: _audioSink,
-                enableAudioReceive: CanUseCameraAudio,
-                microphoneSource: CanUseCameraAudio ? new WasapiMicrophoneCaptureSource() : null,
-                enableAudioSend: CanUseCameraAudio);
+                enableAudioReceive: CanUseCameraAudio);
 
             await _sessionClient.StartCameraStreamAsync(sessionId, ct);
             await _livePeer.StartAndSendOfferAsync(ct);
@@ -682,22 +698,21 @@ public partial class CameraWindow : Window
 
         try
         {
-            StatusText.Text = "Capturing photograph…";
+            // Reuse the current live frame. The old implementation always asked the Host for a
+            // fresh still and waited 250 ms, which made a shutter press feel disconnected.
             var jpeg = _lastJpeg;
-
-            // Ask the Host camera for a fresh full-resolution still. Fall back to the newest live
-            // frame only if the snapshot request cannot be completed.
-            try
+            if (jpeg is null || jpeg.Length == 0)
             {
-                await _adminVm.RequestCameraSnapshotAsync(_device.Id);
-                await Task.Delay(250);
-                var fresh = await _adminVm.GetLatestCameraSnapshotAsync(_device.Id);
-                if (fresh.Length > 0)
-                    jpeg = fresh;
-            }
-            catch
-            {
-                // Live frame fallback below.
+                try
+                {
+                    var fresh = await _adminVm.GetLatestCameraSnapshotAsync(_device.Id);
+                    if (fresh.Length > 0)
+                        jpeg = fresh;
+                }
+                catch
+                {
+                    // Report the useful error below.
+                }
             }
 
             if (jpeg is null || jpeg.Length == 0)
@@ -706,11 +721,14 @@ public partial class CameraWindow : Window
                 return;
             }
 
+            StartPhotoFlash();
             SyncGalleryAccount();
-            var item = _gallery.SavePhoto(_device.Id, _device.DisplayName, jpeg);
+            var saved = await Task.Run(() => _gallery.SavePhoto(_device.Id, _device.DisplayName, jpeg));
             ControllerSounds.Play(ControllerSound.PhotoShutter);
             _statusHoldUntil = DateTimeOffset.UtcNow.AddSeconds(6);
-            StatusText.Text = $"Photo saved locally to {item.FilePath}";
+            StatusText.Text = saved.IsProtected
+                ? $"Photo saved to protected storage ({saved.FileName})."
+                : $"Photo saved locally to {saved.FileName}";
         }
         catch (Exception ex)
         {
@@ -720,6 +738,21 @@ public partial class CameraWindow : Window
         {
             CaptureButton.IsEnabled = true;
         }
+    }
+
+    private void StartPhotoFlash()
+    {
+        var flash = new System.Windows.Media.Animation.DoubleAnimation
+        {
+            From = 0.72,
+            To = 0,
+            Duration = TimeSpan.FromMilliseconds(130),
+            EasingFunction = new System.Windows.Media.Animation.QuadraticEase
+            {
+                EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut
+            }
+        };
+        PhotoFlashOverlay.BeginAnimation(UIElement.OpacityProperty, flash);
     }
 
     private void StartRecording(byte[]? firstJpeg)
@@ -826,9 +859,10 @@ public partial class CameraWindow : Window
             }
 
             ControllerSounds.Play(ControllerSound.RecordingStop);
-            StatusText.Text = item.HasAudio
-                ? $"Video saved locally to {item.FilePath} (with audio)."
-                : $"Video saved locally to {item.FilePath}.";
+            var audioSuffix = item.HasAudio ? " (with audio)" : string.Empty;
+            StatusText.Text = item.IsProtected
+                ? $"Video saved to protected storage ({item.FileName}){audioSuffix}."
+                : $"Video saved locally to {item.FileName}{audioSuffix}.";
         }
         catch (Exception ex)
         {
@@ -845,7 +879,7 @@ public partial class CameraWindow : Window
     {
         _cameraAudioMuted = !_cameraAudioMuted;
         _audioSink?.SetPlaybackMuted(_cameraAudioMuted);
-        SpeakerButton.Content = _cameraAudioMuted ? "\uE74F" : "\uE767";
+        SpeakerButton.Content = _cameraAudioMuted ? "🔇" : "🔊";
         SpeakerButton.ToolTip = _cameraAudioMuted
             ? "Unmute Host camera audio"
             : "Mute Host camera audio";
@@ -854,7 +888,7 @@ public partial class CameraWindow : Window
 
     private async void MicrophoneButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_livePeer is null || !CanUseCameraAudio)
+        if (!CanUseCameraAudio)
         {
             StatusText.Text = "Camera & Audio permission is required for the remote microphone.";
             return;
@@ -863,12 +897,10 @@ public partial class CameraWindow : Window
         MicrophoneButton.IsEnabled = false;
         try
         {
-            _remoteMicEnabled = !_remoteMicEnabled;
-            await _livePeer.SetMicrophoneCaptureEnabledAsync(_remoteMicEnabled);
-            MicrophoneButton.Content = _remoteMicEnabled ? "\uE720 ON" : "\uE720 OFF";
-            MicrophoneButton.ToolTip = _remoteMicEnabled
-                ? "Stop sending your microphone to the Host"
-                : "Send your microphone to the Host";
+            var next = !_sessionClient.RemoteMicrophoneEnabled;
+            await _sessionClient.SetRemoteMicrophoneEnabledAsync(next);
+            _remoteMicEnabled = _sessionClient.RemoteMicrophoneEnabled;
+            SetMicrophoneVisual(_remoteMicEnabled);
             StatusText.Text = _remoteMicEnabled
                 ? "Your microphone is live on the Host."
                 : "Your microphone is muted.";
@@ -876,13 +908,30 @@ public partial class CameraWindow : Window
         catch (Exception ex)
         {
             _remoteMicEnabled = false;
-            MicrophoneButton.Content = "\uE720 OFF";
+            SetMicrophoneVisual(false);
             StatusText.Text = $"Microphone unavailable: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
         }
         finally
         {
             MicrophoneButton.IsEnabled = CanUseCameraAudio;
         }
+    }
+
+    private void OnRemoteMicrophoneStateChanged(bool enabled)
+    {
+        if (_isClosing)
+            return;
+        Dispatcher.BeginInvoke(() => SetMicrophoneVisual(enabled));
+    }
+
+    private void SetMicrophoneVisual(bool enabled)
+    {
+        _remoteMicEnabled = enabled;
+        MicrophoneButton.Content = "🎙️";
+        MicrophoneButton.ToolTip = enabled
+            ? "Stop sending your microphone to the Host"
+            : "Send your microphone to the Host";
+        MicrophoneButton.Style = (Style)FindResource(enabled ? "DangerButtonStyle" : "SecondaryButtonStyle");
     }
 
     public void SetMainWindow(Window? mainWindow) => _mainWindow = mainWindow;
@@ -895,6 +944,62 @@ public partial class CameraWindow : Window
         ShowInTaskbar = true;
         if (floating && Owner is not null)
             Owner = null;
+    }
+
+    private void CameraWindow_StateChanged(object? sender, EventArgs e)
+    {
+        if (_isClosing || WindowState != WindowState.Minimized)
+            return;
+
+        if (_floatingPreview)
+            RestoreToMainWindow();
+        else
+            EnterFloatingPreview();
+    }
+
+    private void EnterFloatingPreview()
+    {
+        _floatingPreview = true;
+        Topmost = true;
+        ShowInTaskbar = true;
+        Owner = null;
+        WindowStyle = WindowStyle.ToolWindow;
+        ResizeMode = ResizeMode.CanResize;
+        WindowState = WindowState.Normal;
+        // The floating viewer is the live feed, not a second full control surface.
+        HeaderPanel.Visibility = Visibility.Collapsed;
+        CameraToolbarPanel.Visibility = Visibility.Collapsed;
+        StatusText.Visibility = Visibility.Collapsed;
+        Width = 360;
+        Height = 280;
+        var area = SystemParameters.WorkArea;
+        Left = Math.Max(area.Left + 16, area.Right - Width - 24);
+        Top = Math.Max(area.Top + 16, area.Bottom - Height - 24);
+        Activate();
+    }
+
+    public void RestoreToMainWindow()
+    {
+        if (_isClosing)
+            return;
+
+        _floatingPreview = false;
+        Topmost = false;
+        WindowStyle = WindowStyle.SingleBorderWindow;
+        ResizeMode = ResizeMode.CanResize;
+        Width = 1080;
+        Height = 760;
+        WindowState = WindowState.Normal;
+        HeaderPanel.Visibility = Visibility.Visible;
+        CameraToolbarPanel.Visibility = Visibility.Visible;
+        StatusText.Visibility = Visibility.Visible;
+        if (_mainWindow is not null)
+        {
+            Owner = _mainWindow;
+            _mainWindow.WindowState = WindowState.Normal;
+            _mainWindow.Activate();
+        }
+        Activate();
     }
 
     private void ExpandButton_Click(object sender, RoutedEventArgs e)

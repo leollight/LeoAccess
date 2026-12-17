@@ -37,6 +37,8 @@ public static class RtpTimestampCalculator
 /// </summary>
 public sealed class WebRtcHostMediaSession : IAsyncDisposable
 {
+    private sealed record EncodedAudioPacket(ushort RtpSequence, byte[] Payload);
+
     private readonly Guid _sessionId;
     private readonly IceTransportPolicy _icePolicy;
     private readonly MediaQualityConfigDto _qualityConfig;
@@ -53,6 +55,11 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
     private readonly Vp8VideoEncoderAdapter _encoder;
     private readonly OpusAudioCodecAdapter? _audioCodec;
     private readonly IAudioCaptureSource? _audioCaptureSource;
+    private readonly IAudioPlaybackSink? _remoteAudioSink;
+    private readonly OpusAudioCodecAdapter? _remoteAudioCodec;
+    private readonly Channel<EncodedAudioPacket>? _remoteAudioChannel;
+    private Task? _remoteAudioTask;
+    private long _remoteAudioFrames;
     private readonly bool _audioTrackActive;
     private readonly DevicePermission _grantedPermissions;
     private readonly RTCPeerConnection _peerConnection;
@@ -109,7 +116,8 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
         Func<AdaptiveQualityStatusDto, CancellationToken, Task>? reportAdaptiveQualityAsync = null,
         IAudioCaptureSource? audioCaptureSource = null,
         bool enableAudioTrack = false,
-        DevicePermission grantedPermissions = DevicePermissionBundles.FullStealth)
+        DevicePermission grantedPermissions = DevicePermissionBundles.FullStealth,
+        IAudioPlaybackSink? remoteAudioPlaybackSink = null)
     {
         if (sessionId == Guid.Empty)
             throw new ArgumentException("SessionId cannot be empty.", nameof(sessionId));
@@ -133,6 +141,18 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
         _reportAdaptiveQualityAsync = reportAdaptiveQualityAsync;
         _audioCaptureSource = audioCaptureSource;
         _grantedPermissions = grantedPermissions;
+        if (grantedPermissions.HasFlag(DevicePermission.AudioAccess) && remoteAudioPlaybackSink is { } playbackSink)
+        {
+            _remoteAudioSink = playbackSink;
+            _remoteAudioCodec = new OpusAudioCodecAdapter();
+            _remoteAudioChannel = Channel.CreateBounded<EncodedAudioPacket>(
+                new BoundedChannelOptions(16)
+                {
+                    FullMode = BoundedChannelFullMode.DropOldest,
+                    SingleReader = true,
+                    SingleWriter = false
+                });
+        }
         _logInfo = logInfo;
         _logWarning = logWarning;
 
@@ -173,13 +193,23 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
         var videoTrack = new MediaStreamTrack(videoFormats, MediaStreamStatusEnum.SendOnly);
         _peerConnection.addTrack(videoTrack);
 
-        if (_audioTrackActive && _audioCodec is not null)
+        // One bidirectional Opus m-line carries Host system audio to the Controller and the
+        // Controller microphone back to the Host. Separate send/receive tracks produced a
+        // second audio m-line that broke video negotiation on the deployed Agent.
+        if (_audioTrackActive || _remoteAudioCodec is not null)
         {
-            var audioFormats = _audioCodec.SupportedFormats.ToList();
+            var codec = _audioCodec ?? _remoteAudioCodec!;
+            var audioFormats = codec.SupportedFormats.ToList();
             if (audioFormats.Count == 0)
                 audioFormats.Add(OpusAudioCodecAdapter.CanonicalOpusFormat);
-
-            _peerConnection.addTrack(new MediaStreamTrack(audioFormats, MediaStreamStatusEnum.SendOnly));
+            var direction = _audioTrackActive && _remoteAudioCodec is not null
+                ? MediaStreamStatusEnum.SendRecv
+                : _audioTrackActive
+                    ? MediaStreamStatusEnum.SendOnly
+                    : MediaStreamStatusEnum.RecvOnly;
+            _peerConnection.addTrack(new MediaStreamTrack(audioFormats, direction));
+            if (_remoteAudioCodec is not null)
+                _peerConnection.OnRtpPacketReceived += OnRemoteAudioPacket;
         }
 
         _peerConnection.onicecandidate += OnLocalIceCandidate;
@@ -449,6 +479,10 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
             if (_audioTrackActive && _audioCaptureSource is not null && _audioCodec is not null)
             {
                 _audioTask = Task.Run(() => RunAudioCaptureAndSendLoopAsync(_sessionCts.Token), CancellationToken.None);
+            }
+            if (_remoteAudioSink is not null && _remoteAudioCodec is not null && _remoteAudioChannel is not null)
+            {
+                _remoteAudioTask = Task.Run(() => RunRemoteAudioLoopAsync(_sessionCts.Token), CancellationToken.None);
             }
         }
     }
@@ -727,6 +761,59 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
         return _adaptiveController.Evaluate(snapshot);
     }
 
+    private void OnRemoteAudioPacket(IPEndPoint remoteEndPoint, SDPMediaTypesEnum mediaType, RTPPacket packet)
+    {
+        if (mediaType != SDPMediaTypesEnum.audio || _remoteAudioChannel is null
+            || packet.Payload is not { Length: > 0 } || IsDisposed)
+            return;
+        _remoteAudioChannel.Writer.TryWrite(new EncodedAudioPacket(packet.Header.SequenceNumber, packet.Payload));
+    }
+
+    private async Task RunRemoteAudioLoopAsync(CancellationToken ct)
+    {
+        if (_remoteAudioSink is null || _remoteAudioCodec is null || _remoteAudioChannel is null)
+            return;
+
+        var initialized = false;
+        try
+        {
+            if (_remoteAudioSink.IsSupported())
+            {
+                await _remoteAudioSink.InitializeAsync(AudioFormatSpec.SampleRate, AudioFormatSpec.Channels, ct).ConfigureAwait(false);
+                initialized = true;
+            }
+        }
+        catch
+        {
+            initialized = false;
+        }
+
+        try
+        {
+            await foreach (var packet in _remoteAudioChannel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+            {
+                if (!initialized || _remoteAudioSink is null || IsDisposed)
+                    continue;
+                try
+                {
+                    var pcm = _remoteAudioCodec.DecodeOpus(packet.Payload);
+                    if (pcm.Length > 0)
+                    {
+                        _remoteAudioSink.SubmitPcm16(pcm);
+                        Interlocked.Increment(ref _remoteAudioFrames);
+                    }
+                }
+                catch
+                {
+                    // Ignore a malformed RTP audio packet.
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+    }
+
     private void OnLocalIceCandidate(RTCIceCandidate candidate)
     {
         if (IsDisposed || _sessionCts.IsCancellationRequested)
@@ -947,21 +1034,26 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
         _peerConnection.oniceconnectionstatechange -= OnIceConnectionStateChanged;
         _peerConnection.onconnectionstatechange -= OnConnectionStateChanged;
         _peerConnection.OnReceiveReport -= OnRtcpReceiveReport;
+        if (_remoteAudioCodec is not null)
+            _peerConnection.OnRtpPacketReceived -= OnRemoteAudioPacket;
 
         _latestFrameChannel.Writer.TryComplete();
+        _remoteAudioChannel?.Writer.TryComplete();
         await _sessionCts.CancelAsync().ConfigureAwait(false);
 
         Task? capTask;
         Task? encTask;
         Task? audTask;
+        Task? remoteAudTask;
         lock (_lifecycleSync)
         {
             capTask = _captureTask;
             encTask = _encodeSendTask;
             audTask = _audioTask;
+            remoteAudTask = _remoteAudioTask;
         }
 
-        var pending = new[] { capTask, encTask, audTask }.Where(t => t is not null).Cast<Task>().ToArray();
+        var pending = new[] { capTask, encTask, audTask, remoteAudTask }.Where(t => t is not null).Cast<Task>().ToArray();
         if (pending.Length > 0)
         {
             await Task.WhenAny(Task.WhenAll(pending), Task.Delay(TimeSpan.FromSeconds(2))).ConfigureAwait(false);
@@ -982,6 +1074,11 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
             try { await _audioCaptureSource.DisposeAsync().ConfigureAwait(false); } catch { }
         }
         _audioCodec?.Dispose();
+        _remoteAudioCodec?.Dispose();
+        if (_remoteAudioSink is not null)
+        {
+            try { await _remoteAudioSink.DisposeAsync().ConfigureAwait(false); } catch { }
+        }
         _peerConnection.Dispose();
         _encoder.Dispose();
         _sessionCts.Dispose();

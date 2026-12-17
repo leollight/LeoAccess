@@ -43,17 +43,22 @@ public sealed class Stage2CIntegrationTests
 
         var fakeLoopbackSource = new FakePlaybackLoopbackAudioSource();
         var fakePlaybackSink = new FakeAudioPlaybackSink();
+        var fakeMicrophoneSource = new FakePlaybackLoopbackAudioSource();
+        var hostMicrophoneSink = new FakeAudioPlaybackSink();
         var videoCapture = new StaticPatternCapture(320, 240);
 
         await using var host = new SimulatedHostEndpoint("AUDIO-HOST-2C", $"hw-2c-aud-{Guid.NewGuid():N}");
         var enrolled = await host.EnrolAsync(backend.BaseUrl, pkg.GetProperty("bootstrap").GetProperty("enrolmentToken").GetString()!);
 
         // Configure SimulatedHostEndpoint with Worker options supporting fake loopback audio source
-        await host.StartWorkerWithAudioAsync(videoCapture, fakeLoopbackSource);
+        await host.StartWorkerWithAudioAsync(videoCapture, fakeLoopbackSource, () => hostMicrophoneSink);
         await MultiEndpointTestHelpers.WaitUntilAsync(() => host.Worker!.HubState == HubConnectionState.Connected, TimeSpan.FromSeconds(10), "Host SignalR connect failed.");
 
         var ctrlStore = MultiEndpointTestHelpers.CreateIsolatedControllerConfigStore(out var ctrlDir);
-        await using var controller = new SessionClient(ctrlStore, audioPlaybackSinkFactory: () => fakePlaybackSink);
+        await using var controller = new SessionClient(
+            ctrlStore,
+            audioPlaybackSinkFactory: () => fakePlaybackSink,
+            microphoneSourceFactory: () => fakeMicrophoneSource);
 
         try
         {
@@ -84,6 +89,16 @@ public sealed class Stage2CIntegrationTests
                 TimeSpan.FromSeconds(10),
                 "Audio stream did not recover cleanly after temporary WASAPI device interruption.");
 
+            // Controller microphone return path shares the bidirectional audio m-line and
+            // must reach the Host playback sink without disturbing video.
+            await controller.SetRemoteMicrophoneEnabledAsync(true);
+            await MultiEndpointTestHelpers.WaitUntilAsync(
+                () => hostMicrophoneSink.PlayedFrames.Count >= 5 && controller.ActiveWebRtcSession!.IsPeerConnected,
+                TimeSpan.FromSeconds(10),
+                "Controller microphone audio did not reach the Host playback sink.");
+            Assert.Contains(hostMicrophoneSink.PlayedFrames, buf => buf.Max(Math.Abs) > 200);
+            await controller.SetRemoteMicrophoneEnabledAsync(false);
+
             // Mute/Unmute from Controller updates Host audio transmission
             await controller.SetRemoteAudioEnabledAsync(session.Id, enabled: false, controlActive: false);
             await MultiEndpointTestHelpers.WaitUntilAsync(
@@ -100,7 +115,8 @@ public sealed class Stage2CIntegrationTests
             // Session termination must immediately dispose audio capture source & playback sink and leave zero audio files on disk
             await controller.TerminateSessionAsync(session.Id);
             await MultiEndpointTestHelpers.WaitUntilAsync(
-                () => fakeLoopbackSource.Disposed && fakePlaybackSink.Disposed,
+                () => fakeLoopbackSource.Disposed && fakePlaybackSink.Disposed
+                    && fakeMicrophoneSource.Disposed && hostMicrophoneSink.Disposed,
                 TimeSpan.FromSeconds(5),
                 "Audio capture source or playback sink was not disposed on session end.");
 

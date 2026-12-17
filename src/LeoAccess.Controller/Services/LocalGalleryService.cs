@@ -7,7 +7,12 @@ namespace LeoAccess.Controller.Services;
 public sealed class GalleryItem
 {
     public string FilePath { get; init; } = string.Empty;
-    public string FileName => Path.GetFileName(FilePath);
+    public string DisplayName { get; init; } = string.Empty;
+    public bool IsProtected { get; init; }
+    public string ProtectionDisplay => IsProtected ? "Protected" : "Local";
+    public string FileName => string.IsNullOrWhiteSpace(DisplayName)
+        ? Path.GetFileName(FilePath)
+        : DisplayName;
     public string MediaType { get; init; } = "Photo";
     public string HostName { get; init; } = string.Empty;
     public Guid HostId { get; init; }
@@ -39,9 +44,14 @@ public sealed class LocalGalleryService
     private List<GalleryRecord> _records = new();
     private string _accountCode = string.Empty;
     private bool _isAdministrator;
+    private LocalFileProtection? _fileProtection;
 
-    public LocalGalleryService(string? accountCode = null, bool isAdministrator = false)
+    public LocalGalleryService(
+        string? accountCode = null,
+        bool isAdministrator = false,
+        LocalFileProtection? fileProtection = null)
     {
+        _fileProtection = fileProtection;
         var customRoot = Environment.GetEnvironmentVariable("LEOACCESS_CONTROLLER_ROOT");
         if (!string.IsNullOrWhiteSpace(customRoot))
         {
@@ -63,6 +73,19 @@ public sealed class LocalGalleryService
     }
 
     /// <summary>
+    /// Attaches the local encrypted file store. From this point, files for a Host whose
+    /// protection vault is configured are encrypted transparently when saved and decrypted
+    /// transparently for thumbnails, opening and previews.
+    /// </summary>
+    public void AttachFileProtection(LocalFileProtection protection)
+    {
+        _fileProtection = protection ?? throw new ArgumentNullException(nameof(protection));
+        _fileProtection.SetAccount(_accountCode);
+    }
+
+    public LocalFileProtection? FileProtection => _fileProtection;
+
+    /// <summary>
     /// Selects the signed-in account. Gallery files and index rows are partitioned by the
     /// permanent seven-character AccountCode so account switching on one Windows profile never
     /// exposes another account's captures.
@@ -78,6 +101,7 @@ public sealed class LocalGalleryService
 
         _accountCode = normalized;
         _isAdministrator = isAdministrator;
+        _fileProtection?.SetAccount(_accountCode);
         MigrateLegacyPicturesGallery();
         return true;
     }
@@ -121,11 +145,14 @@ public sealed class LocalGalleryService
         var folder = FolderForHost(hostId, hostName);
         Directory.CreateDirectory(folder);
         var now = DateTimeOffset.Now;
-        var path = Path.Combine(folder, $"{now:yyyyMMdd_HHmmss}_{Sanitize(hostName)}_photo.jpg");
+        var originalName = $"{now:yyyyMMdd_HHmmss}_{Sanitize(hostName)}_photo.jpg";
+        var path = Path.Combine(folder, originalName);
         File.WriteAllBytes(path, jpegBytes);
+        path = ProtectIfConfigured(hostId, hostName, path);
         var record = new GalleryRecord
         {
             FilePath = path,
+            DisplayName = originalName,
             HostName = hostName,
             HostId = hostId,
             AccountCode = _accountCode,
@@ -152,9 +179,12 @@ public sealed class LocalGalleryService
     public GalleryItem AddVideo(Guid hostId, string hostName, string path, DateTimeOffset capturedAt, double durationSeconds, bool hasAudio = false)
     {
         EnsureAccountScope();
+        var originalName = Path.GetFileName(path);
+        path = ProtectIfConfigured(hostId, hostName, path);
         var record = new GalleryRecord
         {
             FilePath = path,
+            DisplayName = originalName,
             HostName = hostName,
             HostId = hostId,
             AccountCode = _accountCode,
@@ -175,6 +205,7 @@ public sealed class LocalGalleryService
         if (string.IsNullOrWhiteSpace(_accountCode))
             return Array.Empty<GalleryItem>();
 
+        List<GalleryRecord> snapshot;
         lock (_sync)
         {
             var query = _records.Where(MatchesAccountScope);
@@ -190,8 +221,12 @@ public sealed class LocalGalleryService
             if (!string.IsNullOrWhiteSpace(search))
                 query = query.Where(r => r.FilePath.Contains(search, StringComparison.OrdinalIgnoreCase)
                     || r.HostName.Contains(search, StringComparison.OrdinalIgnoreCase));
-            return query.OrderByDescending(r => r.CapturedAt).Select(ToItem).ToList();
+            snapshot = query.OrderByDescending(r => r.CapturedAt).ToList();
         }
+
+        // Thumbnail decryption takes the file-protection lock. Build items outside the
+        // gallery lock so a concurrent encrypted save cannot deadlock the two locks.
+        return snapshot.Select(ToItem).ToList();
     }
 
     /// <summary>
@@ -299,8 +334,14 @@ public sealed class LocalGalleryService
             if (!File.Exists(fullPath))
                 return new GalleryDeleteResult(false, false, "The selected file no longer exists on disk.");
 
-            var extension = Path.GetExtension(fullPath);
-            var requested = Path.GetFileNameWithoutExtension(requestedName.Trim());
+            var displayName = DisplayNameOf(fullPath, record);
+            var isProtected = _fileProtection?.IsProtectedPath(fullPath) == true;
+            var extension = isProtected
+                ? Path.GetExtension(displayName) + LocalFileProtection.ProtectedExtension
+                : Path.GetExtension(fullPath);
+            var requested = isProtected
+                ? Path.GetFileNameWithoutExtension(requestedName.Trim())
+                : Path.GetFileNameWithoutExtension(requestedName.Trim());
             if (string.IsNullOrWhiteSpace(requested))
                 return new GalleryDeleteResult(false, true, "Enter a valid file name.");
             var invalid = Path.GetInvalidFileNameChars();
@@ -330,12 +371,118 @@ public sealed class LocalGalleryService
             if (record is not null)
             {
                 record.FilePath = targetPath;
+                record.DisplayName = isProtected
+                    ? requested + Path.GetExtension(displayName)
+                    : targetName;
                 SaveIndex();
             }
             WriteDeletionLog(targetPath, record?.HostName, "Renamed", $"from {Path.GetFileName(fullPath)}");
             return new GalleryDeleteResult(true, true, null);
         }
     }
+
+    /// <summary>
+    /// Encrypts every existing plaintext gallery file for one Host. The index switches to the
+    /// protected path atomically per file; failures leave the original file and record intact.
+    /// </summary>
+    public ProtectExistingFilesResult ProtectExistingFiles(Guid hostId, string hostName)
+    {
+        EnsureAccountScope();
+        if (_fileProtection is null)
+            return new ProtectExistingFilesResult(0, 0, 0, "File protection is not available.");
+
+        var status = _fileProtection.GetStatus(hostId, hostName);
+        if (!status.Configured)
+            return new ProtectExistingFilesResult(0, 0, 0, "Set a PIN for this Host before protecting existing files.");
+        if (!status.Unlocked)
+            return new ProtectExistingFilesResult(0, 0, 0, "Unlock file protection for this Host before protecting existing files.");
+
+        List<GalleryRecord> targets;
+        lock (_sync)
+        {
+            targets = _records.Where(r =>
+                    string.Equals(r.AccountCode, _accountCode, StringComparison.OrdinalIgnoreCase)
+                    && ((hostId != Guid.Empty && r.HostId == hostId)
+                        || (r.HostId == Guid.Empty
+                            && string.Equals(r.HostName, hostName, StringComparison.OrdinalIgnoreCase)))
+                    && File.Exists(r.FilePath))
+                .ToList();
+        }
+
+        var protectedCount = 0;
+        var already = 0;
+        var failed = 0;
+        foreach (var record in targets)
+        {
+            if (_fileProtection.IsProtectedPath(record.FilePath))
+            {
+                already++;
+                continue;
+            }
+
+            var originalName = DisplayNameOf(record.FilePath, record);
+            try
+            {
+                // Do not hold the gallery lock while a large file is encrypted; CameraWindow
+                // may be saving a capture on a background worker at the same time.
+                var protectedPath = _fileProtection.ProtectFile(hostId, hostName, record.FilePath);
+                lock (_sync)
+                {
+                    record.FilePath = protectedPath;
+                    record.DisplayName = originalName;
+                    // Legacy rows matched by display name inherit the identity-qualified Host
+                    // now, so the vault's associated data matches every future read.
+                    if (hostId != Guid.Empty)
+                        record.HostId = hostId;
+                    record.HostName = hostName;
+                }
+                protectedCount++;
+            }
+            catch
+            {
+                failed++;
+            }
+        }
+
+        if (protectedCount > 0)
+        {
+            lock (_sync)
+                SaveIndex();
+        }
+        var message = protectedCount == 0 && failed == 0
+            ? $"{already} file(s) are already protected."
+            : $"{protectedCount} file(s) protected, {already} already protected, {failed} failed.";
+        return new ProtectExistingFilesResult(protectedCount, already, failed, message);
+    }
+
+    /// <summary>
+    /// Returns a path the Windows shell can open. Plain files are returned directly; protected
+    /// files are decrypted to the short-lived viewer temp folder and the access is audited.
+    /// </summary>
+    public string PrepareForOpen(GalleryItem item)
+    {
+        if (!File.Exists(item.FilePath))
+            throw new FileNotFoundException("The gallery file no longer exists.", item.FilePath);
+        if (_fileProtection?.IsProtectedPath(item.FilePath) != true)
+            return item.FilePath;
+        return _fileProtection.DecryptToOpenTemp(item.HostId, item.HostName, item.FilePath);
+    }
+
+    private string ProtectIfConfigured(Guid hostId, string hostName, string path)
+    {
+        if (_fileProtection is null || !_fileProtection.GetStatus(hostId, hostName).Configured)
+            return path;
+        return _fileProtection.ProtectFile(hostId, hostName, path);
+    }
+
+    private string DisplayNameOf(string path, GalleryRecord? record)
+    {
+        if (!string.IsNullOrWhiteSpace(record?.DisplayName))
+            return record!.DisplayName;
+        return _fileProtection?.DisplayNameForPath(path) ?? Path.GetFileName(path);
+    }
+
+    private string DisplayNameOf(string path) => DisplayNameOf(path, null);
 
     /// <summary>
     /// Moves captures from the pre-1.1.9.4 layout (<c>Pictures\LEO Access\&lt;account&gt;\&lt;host&gt;</c>)
@@ -439,10 +586,15 @@ public sealed class LocalGalleryService
         path.EndsWith(".avi", StringComparison.OrdinalIgnoreCase)
         || path.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsGalleryFile(string path) =>
-        path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
-        || path.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
-        || IsVideoFile(path);
+    private static bool IsGalleryFile(string path)
+    {
+        var plain = path.EndsWith(LocalFileProtection.ProtectedExtension, StringComparison.OrdinalIgnoreCase)
+            ? path[..^LocalFileProtection.ProtectedExtension.Length]
+            : path;
+        return plain.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
+            || plain.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
+            || IsVideoFile(plain);
+    }
 
     private void AddRecord(GalleryRecord record)
     {
@@ -471,10 +623,8 @@ public sealed class LocalGalleryService
             return;
         foreach (var file in Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories))
         {
-            if (!file.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
-                && !file.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
-                && !file.EndsWith(".avi", StringComparison.OrdinalIgnoreCase)
-                && !file.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
+            var plainName = _fileProtection?.DisplayNameForPath(file) ?? file;
+            if (!IsGalleryFile(plainName) || file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
                 continue;
 
             var relative = Path.GetRelativePath(_root, file);
@@ -513,10 +663,10 @@ public sealed class LocalGalleryService
             _records.Add(new GalleryRecord
             {
                 FilePath = file,
+                DisplayName = _fileProtection?.DisplayNameForPath(file) ?? Path.GetFileName(file),
                 HostName = inferredHost,
                 AccountCode = inferredAccount,
-                MediaType = file.EndsWith(".avi", StringComparison.OrdinalIgnoreCase)
-                    || file.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) ? "Video" : "Photo",
+                MediaType = IsVideoFile(plainName) ? "Video" : "Photo",
                 CapturedAt = info.CreationTime
             });
         }
@@ -566,9 +716,10 @@ public sealed class LocalGalleryService
         }
     }
 
-    private static GalleryItem ToItem(GalleryRecord record)
+    private GalleryItem ToItem(GalleryRecord record)
     {
         BitmapSource? thumb = null;
+        var isProtected = _fileProtection?.IsProtectedPath(record.FilePath) == true;
         try
         {
             if (record.MediaType == "Photo" && File.Exists(record.FilePath))
@@ -576,7 +727,16 @@ public sealed class LocalGalleryService
                 var image = new BitmapImage();
                 image.BeginInit();
                 image.CacheOption = BitmapCacheOption.OnLoad;
-                image.UriSource = new Uri(record.FilePath);
+                if (isProtected)
+                {
+                    var bytes = _fileProtection!.ReadAllBytes(
+                        record.HostId, record.HostName, record.FilePath, auditAccess: false);
+                    image.StreamSource = new MemoryStream(bytes, writable: false);
+                }
+                else
+                {
+                    image.UriSource = new Uri(record.FilePath);
+                }
                 image.DecodePixelWidth = 160;
                 image.EndInit();
                 image.Freeze();
@@ -585,12 +745,14 @@ public sealed class LocalGalleryService
         }
         catch
         {
-            // Thumbnail failure must not hide the item.
+            // Thumbnail failure must not hide the item (for example while a vault is locked).
         }
 
         return new GalleryItem
         {
             FilePath = record.FilePath,
+            DisplayName = DisplayNameOf(record.FilePath, record),
+            IsProtected = isProtected,
             MediaType = record.MediaType,
             HostName = record.HostName,
             HostId = record.HostId,
@@ -612,6 +774,7 @@ public sealed class LocalGalleryService
     private sealed class GalleryRecord
     {
         public string FilePath { get; set; } = string.Empty;
+        public string DisplayName { get; set; } = string.Empty;
         public string HostName { get; set; } = string.Empty;
         public Guid HostId { get; set; }
         public string AccountCode { get; set; } = string.Empty;

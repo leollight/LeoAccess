@@ -27,7 +27,6 @@ public sealed class RemoteOverlayWindow : Window
     private readonly bool _fullScreen;
     private readonly Button _closeButton;
     private readonly Button _modeButton;
-    private readonly Button _disconnectButton;
 
     private int _videoWidth = 1920;
     private int _videoHeight = 1080;
@@ -45,8 +44,9 @@ public sealed class RemoteOverlayWindow : Window
     public event Action<int>? WheelChanged;
     public event Action<Key, bool>? KeyChanged;
     public event Action? ToggleModeRequested;
-    public event Action? DisconnectRequested;
+    public event Action? PrivacyToggleRequested;
     public event Action? InputReleaseRequested;
+    public event Action<Point>? ToolbarOffsetChanged;
 
     public void SetSessionState(bool canControl, bool sessionActive, bool allowHideLocalCursor = false)
     {
@@ -54,7 +54,6 @@ public sealed class RemoteOverlayWindow : Window
         _sessionAvailable = sessionActive;
         _allowHideLocalCursor = allowHideLocalCursor;
         _modeButton.IsEnabled = canControl;
-        _disconnectButton.Visibility = sessionActive ? Visibility.Visible : Visibility.Collapsed;
         if (!sessionActive)
             SetPointerInsideVideo(false);
         UpdateControllerCursor();
@@ -101,7 +100,7 @@ public sealed class RemoteOverlayWindow : Window
         PointerInsideVideoChanged?.Invoke(inside);
     }
 
-    public RemoteOverlayWindow(RemoteVideoRenderer renderer, Window owner, bool fullScreen)
+    public RemoteOverlayWindow(RemoteVideoRenderer renderer, Window owner, bool fullScreen, Point toolbarOffset = default)
     {
         _renderer = renderer;
         _owner = owner;
@@ -141,7 +140,7 @@ public sealed class RemoteOverlayWindow : Window
 
         _closeButton = new Button
         {
-            Content = "Exit Full Screen",
+            Content = fullScreen ? "Exit Full Screen" : "Close Viewer",
             Padding = new Thickness(12, 5, 12, 5),
             Opacity = 0.9
         };
@@ -157,19 +156,6 @@ public sealed class RemoteOverlayWindow : Window
         };
         _modeButton.Click += (_, _) => ToggleModeRequested?.Invoke();
 
-        _disconnectButton = new Button
-        {
-            Content = "Disconnect",
-            Padding = new Thickness(12, 5, 12, 5),
-            Opacity = 0.95,
-            Margin = new Thickness(0, 0, 8, 0),
-            Visibility = Visibility.Collapsed,
-            Background = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26)),
-            Foreground = Brushes.White,
-            FontWeight = FontWeights.SemiBold
-        };
-        _disconnectButton.Click += (_, _) => DisconnectRequested?.Invoke();
-
         var actions = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -177,7 +163,7 @@ public sealed class RemoteOverlayWindow : Window
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(12),
             Background = new SolidColorBrush(Color.FromArgb(0xB0, 0x0F, 0x17, 0x2A)),
-            RenderTransform = new TranslateTransform()
+            RenderTransform = new TranslateTransform(toolbarOffset.X, toolbarOffset.Y)
         };
         var dragHandle = new Thumb
         {
@@ -188,15 +174,20 @@ public sealed class RemoteOverlayWindow : Window
         };
         dragHandle.DragDelta += (_, e) =>
         {
-            if (actions.RenderTransform is TranslateTransform t)
-            {
-                t.X += e.HorizontalChange;
-                t.Y += e.VerticalChange;
-            }
+            if (actions.RenderTransform is not TranslateTransform t)
+                return;
+
+            t.X += e.HorizontalChange;
+            t.Y += e.VerticalChange;
+            // Keep the detached-viewer toolkit inside the rendered surface.
+            var maxX = Math.Max(0, _image.ActualWidth - actions.ActualWidth - 8);
+            var maxY = Math.Max(0, _image.ActualHeight - actions.ActualHeight - 8);
+            t.X = Math.Clamp(t.X, -maxX, 0);
+            t.Y = Math.Clamp(t.Y, 0, maxY);
+            ToolbarOffsetChanged?.Invoke(new Point(t.X, t.Y));
         };
         actions.Children.Add(dragHandle);
         actions.Children.Add(_modeButton);
-        actions.Children.Add(_disconnectButton);
         actions.Children.Add(_closeButton);
 
         var grid = new Grid();
@@ -215,7 +206,7 @@ public sealed class RemoteOverlayWindow : Window
         KeyboardNavigation.SetDirectionalNavigation(grid, KeyboardNavigationMode.None);
         grid.MouseMove += (_, e) =>
         {
-            if (_closeButton.IsMouseOver || _modeButton.IsMouseOver || _disconnectButton.IsMouseOver)
+            if (_closeButton.IsMouseOver || _modeButton.IsMouseOver)
             {
                 if (!_image.IsMouseCaptured)
                 {
@@ -243,7 +234,7 @@ public sealed class RemoteOverlayWindow : Window
         };
         _image.MouseDown += (_, e) =>
         {
-            if (_closeButton.IsMouseOver || _modeButton.IsMouseOver || _disconnectButton.IsMouseOver)
+            if (_closeButton.IsMouseOver || _modeButton.IsMouseOver)
                 return;
             var position = e.GetPosition(_image);
             if (!IsInsideVideo(position))
@@ -281,7 +272,7 @@ public sealed class RemoteOverlayWindow : Window
         };
         _image.MouseWheel += (_, e) =>
         {
-            if (_closeButton.IsMouseOver || _modeButton.IsMouseOver || _disconnectButton.IsMouseOver)
+            if (_closeButton.IsMouseOver || _modeButton.IsMouseOver)
                 return;
             if (!IsInsideVideo(e.GetPosition(_image)))
                 return;
@@ -294,6 +285,14 @@ public sealed class RemoteOverlayWindow : Window
             {
                 e.Handled = true;
                 Close();
+                return;
+            }
+
+            var actualKey = ResolveActualKey(e);
+            if (actualKey == Key.P && Keyboard.Modifiers == ModifierKeys.Alt)
+            {
+                e.Handled = true;
+                PrivacyToggleRequested?.Invoke();
                 return;
             }
 

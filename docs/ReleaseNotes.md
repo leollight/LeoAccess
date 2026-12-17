@@ -1,3 +1,24 @@
+# Release Notes - `1.1.9.5` (Remote Control UX, Microphone Return Path & Protected Files)
+
+**Release Version:** Controller/backend `1.1.9.5`, per-user Host Agent `1.3.6`
+**Overall Readiness Status:** **`DEVELOPMENT RELEASE - UNSIGNED`** *(Contracts 36/36, Security 70/70, Backend 146 passed / 4 skipped, Windows integration 206 passed / 3 external skips in the full desktop suite (209 total). Live two-computer acceptance remains partially pending; see the acceptance checklist in the final report.)*
+**Signing:** No code-signing certificate is available. This release is unsigned; integrity is provided by SHA-256 manifests over every payload file. SmartScreen warnings are expected.
+
+## New in `1.1.9.5`
+- **One Remote Screen connection control:** the Remote Desktop toolbar now owns the only Connect/Disconnect button, at the far right. The duplicate disconnect control and the detached-viewer Disconnect button are removed.
+- **Viewer toolbars:** the in-app viewer toolkit is fixed and non-draggable. Detached/floating and full-screen toolbars remain draggable, stay clamped inside the rendered surface, and remember their position for the current session only.
+- **Host system audio and microphone return path (Agent 1.3.6 hotfix):** the Audio control carries Host system audio independently of the camera. A compact `Mic` control sits beside it and turns red/ON only after the first encoded microphone packet is actually sent. The camera microphone delegates to the same main-session microphone; the Host Agent receives Opus over the existing bidirectional WebRTC audio m-line and plays it through WASAPI. Agent 1.3.6 merges Host system-audio send and Controller microphone receive onto that single m-line; the first 1.3.5 build used two audio m-lines and stalled video negotiation on the live Host.
+- **Camera UI and lifecycle:** duplicate Reduce/Expand/Close controls are removed; `Photo`, `Video` and `Gallery` actions are restored with emoji styling; speaker state uses `🔊`/`🔇`; the microphone is a compact red-when-ON `🎙️` control. Photo capture reuses the current live frame immediately, flashes briefly, saves asynchronously, plays the shutter only after success, and shares the main Gallery index so the capture appears in Files. Minimising the camera turns the same window into a small topmost live feed; restoring reuses the live session; closing releases the Host camera.
+- **Shortcuts:** Esc exits full-screen; Alt+P toggles Host Privacy Mode from the focused viewer without leaking the key to the Host. Emergency release remains unchanged.
+- **Privacy Screen truth:** the Host physical monitor is blanked by capture-excluded overlays while WGC/DXGI continues to deliver the real desktop to the Controller. The Controller-side full-screen Privacy overlay was removed, so the remote viewer no longer sees a masking panel.
+- **Connection truth:** `Reconnecting` is based on genuinely interrupted media (last rendered frame), not a lifetime frame counter or a transient SignalR state. Codec/transport details are confined to Diagnostics; normal screens show `Connected | <resolution> live desktop`.
+- **Permissions and Host address:** Host Devices shows the owning account's actual per-Host grant (View Only / Standard Control / Full Access) and refreshes after saves. The Host Agent reports its primary private IPv4 address; the Controller prefers the Host-observed public address, falls back to the Host-reported private address, and never substitutes the Controller's own address.
+- **Active-session indicator:** a blinking red header dot appears whenever any remote session is active and clears when all sessions disconnect.
+- **Protected Files:** Files > File Protection supports a per-Host, per-account PIN (4-12 digits). Files are encrypted at rest with AES-256-GCM and a random 256-bit master key; the key is wrapped with PBKDF2-SHA256 and DPAPI CurrentUser auto-unlock. New gallery photos/videos and keylog exports are encrypted transparently, existing gallery/keylog files can be protected from the dialog, and protect/unlock/lock/read events are written to a local JSONL audit log. The app opens protected gallery files transparently for the authenticated Windows user; another Windows profile needs the PIN.
+- **Visual consistency:** success buttons use a blue-style green gradient, and the header emblem/padding are reduced to return vertical space to content.
+
+---
+
 # Release Notes - `1.1.9.4` (Host-Scoped Files, Unified Unlock, Camera Audio & UI Cleanup)
 
 **Release Version:** Controller/backend `1.1.9.4`, per-user Host Agent `1.3.4`

@@ -135,7 +135,8 @@ public sealed class RemoteCursorRenderingTests
 
                 var exclusiveItem = (System.Windows.Controls.ComboBoxItem)GetField(window, "ExclusiveControlModeItem")!;
                 var privacy = (System.Windows.Controls.CheckBox)GetField(window, "PrivacyScreenToggle")!;
-                var disconnect = (System.Windows.Controls.Button)GetField(window, "DisconnectSessionButton")!;
+                var disconnect = (System.Windows.Controls.Button)GetField(window, "RemoteScreenConnectButton")!;
+                Assert.Null(window.FindName("DisconnectSessionButton"));
 
                 Assert.Equal("Exclusive Control", exclusiveItem.Content);
                 Assert.Equal("Privacy Screen", privacy.Content);

@@ -121,6 +121,27 @@ public sealed class DevicesController : ControllerBase
                 .ToListAsync(cancellationToken);
         var grantsByDevice = grants.ToDictionary(g => g.DeviceId);
 
+        // The administrator's Host Devices column shows the permissions actually assigned
+        // to the Host's owning account, not the administrator's own separate grant.
+        var ownerGrantsByDevice = new Dictionary<Guid, DevicePermissionEntity>();
+        if (isAdmin)
+        {
+            var deviceIds = devices.Select(d => d.Id).ToList();
+            var ownerIds = devices
+                .Where(d => d.OwnerUserId.HasValue)
+                .Select(d => d.OwnerUserId!.Value)
+                .Distinct()
+                .ToList();
+            if (ownerIds.Count > 0)
+            {
+                ownerGrantsByDevice = (await _db.DevicePermissions.AsNoTracking()
+                        .Where(p => ownerIds.Contains(p.UserId) && deviceIds.Contains(p.DeviceId))
+                        .ToListAsync(cancellationToken))
+                    .GroupBy(p => p.DeviceId)
+                    .ToDictionary(g => g.Key, g => g.First());
+            }
+        }
+
         var enrolmentTokenIds = devices
             .Where(d => d.EnrolledViaTokenId.HasValue)
             .Select(d => d.EnrolledViaTokenId!.Value)
@@ -134,9 +155,19 @@ public sealed class DevicesController : ControllerBase
 
         return Ok(devices.Select(d =>
         {
-            var grant = grantsByDevice.TryGetValue(d.Id, out var found) ? found : null;
+            var callerGrant = grantsByDevice.TryGetValue(d.Id, out var found) ? found : null;
+            var ownerGrant = isAdmin
+                && d.OwnerUserId.HasValue
+                && ownerGrantsByDevice.TryGetValue(d.Id, out var foundOwnerGrant)
+                    ? foundOwnerGrant
+                    : null;
+            var grant = ownerGrant ?? callerGrant;
+            // Administrator display follows the owning account's per-Host grant when one
+            // exists; only fall back to the Host consent ceiling when none is stored.
             var effective = isAdmin
-                ? d.ConsentedPermissions
+                ? (grant is null
+                    ? d.ConsentedPermissions
+                    : DevicePermissionGroups.Normalize(grant.Permissions & d.ConsentedPermissions))
                 : _sessionAuth.ResolveEffectivePermissions(
                     caller?.Role ?? AppRoles.User,
                     grant?.Permissions ?? DevicePermission.None,

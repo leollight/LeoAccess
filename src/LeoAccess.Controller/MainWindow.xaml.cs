@@ -114,12 +114,14 @@ public partial class MainWindow : Window
     private CaptureDiagnosticsDto? _lastCaptureDiag;
     private bool _isClosing;
     private RemoteOverlayWindow? _remoteFloatingWindow;
+    private Point _overlayToolbarOffset;
     private RemoteOverlayWindow? _remoteFullScreenWindow;
     private CameraWindow? _activeCameraWindow;
     private Task? _activeCameraCleanupTask;
     private bool _openingCameraWindow;
     private readonly LoopbackTestHostManager _testHostManager;
-    private readonly LocalGalleryService _galleryService = new();
+    private readonly LocalFileProtection _fileProtection = new();
+    private readonly LocalGalleryService _galleryService;
     private readonly InjectedInputMonitor _injectedInput = new();
     private bool _isPasswordVisible;
     private bool _isAuthRegPasswordVisible;
@@ -161,7 +163,7 @@ public partial class MainWindow : Window
     private Guid? _galleryHostFilterId;
     private string? _keylogHostFilter;
     private Guid? _keylogHostFilterId;
-    private readonly LocalKeylogService _localKeylogs = new();
+    private readonly LocalKeylogService _localKeylogs;
     private DispatcherTimer? _globalErrorToastTimer;
     private DispatcherTimer? _profileStatusToastTimer;
     private string? _emailConfigSnapshot;
@@ -196,6 +198,8 @@ public partial class MainWindow : Window
         IConfirmationService? confirmationService,
         IStepUpAuthPrompt? stepUpAuthPrompt)
     {
+        _galleryService = new LocalGalleryService(fileProtection: _fileProtection);
+        _localKeylogs = new LocalKeylogService(_fileProtection);
         InitializeComponent();
         CaptureExclusion.Exclude(this);
         KeyboardNavigation.SetTabNavigation(ViewportBorder, KeyboardNavigationMode.None);
@@ -428,12 +432,13 @@ public partial class MainWindow : Window
             if (_activeRemoteHost is not null && dev.Id == _activeRemoteHost.Id)
             {
                 _activeRemoteHost = dev;
-                ConnectionHostIpText.Text = $"Host IP: {dev.ObservedPublicIp ?? dev.ReportedPrivateIp ?? "-"}";
+                ConnectionHostIpText.Text = $"Host IP: {HostAddressForDisplay(dev.ObservedPublicIp, dev.ReportedPrivateIp, dev)}";
                 UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
             }
         });
         _sessionClient.SessionInvalidated += msg => BeginUi(() => _ = HandleSessionInvalidatedAsync(msg));
         _sessionClient.WebRtcFrameDecoded += OnWebRtcFrameDecoded;
+        _sessionClient.RemoteMicrophoneStateChanged += enabled => BeginUi(() => UpdateMicrophoneButton(enabled));
         _sessionClient.CameraRevoked += (sessionId, reason) => BeginUi(() =>
         {
             if (_activeSessionId == sessionId || _activeSessionId is null)
@@ -481,6 +486,15 @@ public partial class MainWindow : Window
                 return;
 
             var translated = ConnectionStatusTranslator.FromRecoveryProgress(progress, _activeHostDisplayName);
+            if (_hasRenderedWebRtcFrame
+                && _lastWebRtcFrameUtc != DateTime.MinValue
+                && DateTime.UtcNow - _lastWebRtcFrameUtc < TimeSpan.FromSeconds(3)
+                && _sessionClient.ActiveWebRtcSession is { IsPeerConnected: true })
+            {
+                translated = ConnectionStatusTranslator.FromPhase(
+                    FriendlyConnectionState.Connected,
+                    _activeHostDisplayName);
+            }
             UpdateFriendlyConnectionBanner(translated);
             if (_activeSessionId is not null)
             {
@@ -518,7 +532,7 @@ public partial class MainWindow : Window
                 _activeHostDisplayName,
                 UserFriendlyErrorMapper.ToFriendlyMessage(reason)));
             ResetDiagnosticsHud($"Session ended ({reason})");
-            PreviewMetaText.Text = $"Session ended ({reason}).";
+            PreviewMetaText.Text = "Session ended.";
             SyncChromeFromViewModel();
         });
 
@@ -566,7 +580,7 @@ public partial class MainWindow : Window
 
                 _videoRenderer.SubmitPreview(bmp);
                 _lastRenderedFrameUtc = nowUtc;
-                PreviewMetaText.Text = $"Preview Fallback #{frame.FrameNumber} ({frame.ProviderName}) | Monitor {frame.MonitorIndex} | {frame.Width}x{frame.Height}";
+                PreviewMetaText.Text = $"Connected | {frame.Width}x{frame.Height} live desktop";
                 if (firstRenderedFrame)
                 {
                     // The Host preview is a real live picture of the screen. Treat the first
@@ -1250,6 +1264,7 @@ public partial class MainWindow : Window
         KpiPendingDevicesText.Text = _adminVm.PendingDevicesCount.ToString();
         KpiActiveSessionsText.Text = _adminVm.ActiveConnectionsCount.ToString();
         KpiActiveInvitationsText.Text = _adminVm.ActiveInvitationsCount.ToString();
+        UpdateActiveSessionIndicator();
 
         var liveStatus = _adminVm.LiveStatusSnapshot;
         if (liveStatus.ShowOverviewBanner)
@@ -4138,13 +4153,25 @@ public partial class MainWindow : Window
                 || i.DisplayDate.Contains(search, StringComparison.OrdinalIgnoreCase))
             .ToList();
         GalleryItemsList.ItemsSource = items;
+        var protectionNote = string.Empty;
+        if (_galleryHostFilter is not null)
+        {
+            var protection = _fileProtection.GetStatus(
+                _galleryHostFilterId ?? Guid.Empty, _galleryHostFilter);
+            if (protection.Configured)
+            {
+                protectionNote = protection.Unlocked
+                    ? " Protected files: unlocked for this Windows user."
+                    : " Protected files: locked; use File Protection to enter the PIN.";
+            }
+        }
         GalleryStatusText.Text = items.Count == 0
             ? _galleryHostFilter is null
                 ? "No saved photos or videos for this account yet. Open a Host camera, take a photo or record a video."
-                : $"No saved photos or videos for {_galleryHostFilter} yet."
+                : $"No saved photos or videos for {_galleryHostFilter} yet.{protectionNote}"
             : _galleryHostFilter is null
-                ? $"{items.Count} saved item(s) in {_galleryService.Root}."
-                : $"{items.Count} saved item(s) for {_galleryHostFilter} in {_galleryService.Root}.";
+                ? $"{items.Count} saved item(s) in {_galleryService.Root}.{protectionNote}"
+                : $"{items.Count} saved item(s) for {_galleryHostFilter} in {_galleryService.Root}.{protectionNote}";
         }
         finally
         {
@@ -4173,11 +4200,55 @@ public partial class MainWindow : Window
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder) { UseShellExecute = true });
     }
 
+    private void GalleryFileProtectionButton_Click(object sender, RoutedEventArgs e)
+    {
+        Guid hostId = Guid.Empty;
+        string? hostName = null;
+
+        if (GalleryItemsList.SelectedItem is GalleryItem selectedItem)
+        {
+            hostId = selectedItem.HostId;
+            hostName = selectedItem.HostName;
+        }
+        else if (!string.IsNullOrWhiteSpace(_galleryHostFilter))
+        {
+            hostId = _galleryHostFilterId ?? Guid.Empty;
+            hostName = _galleryHostFilter;
+        }
+        else if (_activeRemoteHost is DeviceDto activeHost)
+        {
+            hostId = activeHost.Id;
+            hostName = activeHost.DisplayName;
+        }
+
+        if (string.IsNullOrWhiteSpace(hostName))
+        {
+            GalleryStatusText.Text = "Select a Host or one of its gallery files before configuring File Protection.";
+            return;
+        }
+
+        var dialog = new FileProtectionDialog(_fileProtection, _galleryService, hostId, hostName, _localKeylogs)
+        {
+            Owner = this
+        };
+        dialog.ShowDialog();
+        RefreshGallery();
+        GalleryStatusText.Text = dialog.ResultMessage;
+    }
+
     private void GalleryItemsList_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
-        if (GalleryItemsList.SelectedItem is not GalleryItem item || !File.Exists(item.FilePath))
+        if (GalleryItemsList.SelectedItem is not GalleryItem item)
             return;
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(item.FilePath) { UseShellExecute = true });
+        try
+        {
+            var path = _galleryService.PrepareForOpen(item);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            GalleryStatusText.Text = $"Could not open '{item.FileName}': {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
+        }
     }
 
     private void GalleryItemsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -5154,7 +5225,7 @@ public partial class MainWindow : Window
         if (_activeSessionId is null && RemoteScreenHostSelector.SelectedItem is DeviceDto selected)
         {
             _activeRemoteHost = selected;
-            ConnectionHostIpText.Text = $"Host IP: {selected.ObservedPublicIp ?? selected.ReportedPrivateIp ?? "-"}";
+            ConnectionHostIpText.Text = $"Host IP: {HostAddressForDisplay(selected.ObservedPublicIp, selected.ReportedPrivateIp, selected)}";
             UpdateRemoteScreenConnectButton();
         }
     }
@@ -5238,6 +5309,17 @@ public partial class MainWindow : Window
 
     private static bool IsDeviceLive(DeviceDto device) =>
         device.Status is DeviceStatus.Online or DeviceStatus.InSession;
+
+    private static string HostAddressForDisplay(string? publicIp, string? privateIp, DeviceDto? device = null) =>
+        !string.IsNullOrWhiteSpace(publicIp)
+            ? publicIp!
+            : !string.IsNullOrWhiteSpace(privateIp)
+                ? privateIp!
+                : !string.IsNullOrWhiteSpace(device?.ObservedPublicIp)
+                    ? device!.ObservedPublicIp!
+                    : !string.IsNullOrWhiteSpace(device?.ReportedPrivateIp)
+                        ? device!.ReportedPrivateIp!
+                        : "Unavailable";
 
 
     private void InviteBundleCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -6579,7 +6661,7 @@ public partial class MainWindow : Window
             _activeHostDisplayName = selected.DisplayName;
             _activeRemoteHost = selected;
             SyncRemoteScreenHostSelection(selected);
-            ConnectionHostIpText.Text = $"Host IP: {selected.ObservedPublicIp ?? selected.ReportedPrivateIp ?? "-"}";
+            ConnectionHostIpText.Text = $"Host IP: {HostAddressForDisplay(selected.ObservedPublicIp, selected.ReportedPrivateIp, selected)}";
             ToggleCameraButton.Content = "Camera";
             _loopbackSession = IsLoopbackHost(selected);
             _loopbackAudioPlaybackMuted = false;
@@ -6612,6 +6694,8 @@ public partial class MainWindow : Window
             }
 
             var (session, detail) = await _sessionClient.ConnectToDeviceAsync(selected, unattended: selected.UnattendedAccessEnabled);
+            ConnectionHostIpText.Text = $"Host IP: {HostAddressForDisplay(session.HostPublicIp, session.HostPrivateIp, selected)}";
+            _overlayToolbarOffset = default;
             createdSessionId = session.Id;
             _activeSessionId = session.Id;
             _remoteControlActive = false;
@@ -6747,6 +6831,35 @@ public partial class MainWindow : Window
         }
     }
 
+    private void UpdateActiveSessionIndicator()
+    {
+        if (ActiveSessionIndicator is null)
+            return;
+
+        var active = _adminVm.ActiveSessionsCount > 0 || _activeSessionId is not null;
+        if (!active)
+        {
+            ActiveSessionIndicator.BeginAnimation(UIElement.OpacityProperty, null);
+            ActiveSessionIndicator.Opacity = 1;
+            ActiveSessionIndicator.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        ActiveSessionIndicator.Visibility = Visibility.Visible;
+        if (ActiveSessionIndicator.HasAnimatedProperties)
+            return;
+
+        var blink = new System.Windows.Media.Animation.DoubleAnimation
+        {
+            From = 1.0,
+            To = 0.28,
+            Duration = TimeSpan.FromSeconds(0.85),
+            AutoReverse = true,
+            RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever
+        };
+        ActiveSessionIndicator.BeginAnimation(UIElement.OpacityProperty, blink);
+    }
+
     private void UpdateFriendlyConnectionBanner(FriendlyConnectionStatus status)
     {
         var bannerKey = $"{status.Headline}|{status.Detail}|{_hasRenderedWebRtcFrame}";
@@ -6808,14 +6921,15 @@ public partial class MainWindow : Window
                 return;
             if (_remoteFloatingWindow is null || !_remoteFloatingWindow.IsVisible)
             {
-                var floating = new RemoteOverlayWindow(_videoRenderer, this, fullScreen: false);
+                var floating = new RemoteOverlayWindow(_videoRenderer, this, fullScreen: false, _overlayToolbarOffset);
                 _remoteFloatingWindow = floating;
                 floating.Closed += (_, _) =>
                 {
                     if (ReferenceEquals(_remoteFloatingWindow, floating))
                         _remoteFloatingWindow = null;
                 };
-                WireRemoteOverlayInput(floating);
+                floating.ToolbarOffsetChanged += offset => _overlayToolbarOffset = offset;
+            WireRemoteOverlayInput(floating);
                 floating.Show();
                 UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
                 floating.FocusContent();
@@ -6833,20 +6947,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ViewportToolbar_DragDelta(object sender, System.Windows.Controls.Primitives.DragDeltaEventArgs e)
-    {
-        if (ViewportToolbarTransform is null)
-            return;
-        ViewportToolbarTransform.X += e.HorizontalChange;
-        ViewportToolbarTransform.Y += e.VerticalChange;
-
-        // Keep the toolbar inside the viewport so it can never be dragged out of reach.
-        // It is right-aligned, so X=0 is the right edge and valid movement is negative.
-        var minX = -Math.Max(0, ViewportBorder.ActualWidth - ViewportToolbar.ActualWidth - 16);
-        var maxY = Math.Max(0, ViewportBorder.ActualHeight - ViewportToolbar.ActualHeight - 16);
-        ViewportToolbarTransform.X = Math.Clamp(ViewportToolbarTransform.X, minX, 0);
-        ViewportToolbarTransform.Y = Math.Clamp(ViewportToolbarTransform.Y, 0, maxY);
-    }
 
     private void ViewportMinimizeButton_Click(object sender, RoutedEventArgs e)
     {
@@ -6883,11 +6983,12 @@ public partial class MainWindow : Window
 
         if (WindowState == WindowState.Minimized)
             WindowState = WindowState.Normal;
-        _remoteFullScreenWindow = new RemoteOverlayWindow(_videoRenderer, this, fullScreen: true)
+        _remoteFullScreenWindow = new RemoteOverlayWindow(_videoRenderer, this, fullScreen: true, _overlayToolbarOffset)
         {
             Owner = this
         };
         _remoteFullScreenWindow.Closed += (_, _) => _remoteFullScreenWindow = null;
+        _remoteFullScreenWindow.ToolbarOffsetChanged += offset => _overlayToolbarOffset = offset;
         WireRemoteOverlayInput(_remoteFullScreenWindow);
         _remoteFullScreenWindow.Show();
         _remoteFullScreenWindow.Activate();
@@ -7014,8 +7115,8 @@ public partial class MainWindow : Window
             ? null
             : (isAdmin ? snapshot.LastError : AuditSecretRedactor.RedactIpAddresses(AuditSecretRedactor.Sanitize(snapshot.LastError)));
         PreviewMetaText.Text = string.IsNullOrWhiteSpace(safeLastError)
-            ? $"WebRTC VP8/Opus | {resText} | Rendered {snapshot.FramesRendered} frames | Path: {candDisplay}"
-            : $"WebRTC Warning: {safeLastError}";
+            ? $"Connected | {resText}"
+            : "Connected | connection warning (open Diagnostics for details)";
     }
 
     private void ResetDiagnosticsHud(string status)
@@ -7285,6 +7386,42 @@ public partial class MainWindow : Window
         }
     }
 
+    private void UpdateMicrophoneButton(bool enabled)
+    {
+        if (ToggleMicrophoneButton is null)
+            return;
+        // ON is only truthful while a session is actually live.
+        var live = enabled && _activeSessionId is not null;
+        ToggleMicrophoneButton.Content = live ? "Mic ON 🎙️" : "Mic 🎙️";
+        ToggleMicrophoneButton.Style = (Style)FindResource(live ? "DangerButtonStyle" : "SecondaryButtonStyle");
+        ToggleMicrophoneButton.ToolTip = live
+            ? "Stop sending your microphone to the Host"
+            : "Send your microphone to the Host";
+    }
+
+    private async void ToggleMicrophoneButton_Click(object sender, RoutedEventArgs e)
+    {
+        ToggleMicrophoneButton.IsEnabled = false;
+        try
+        {
+            await _sessionClient.SetRemoteMicrophoneEnabledAsync(!_sessionClient.RemoteMicrophoneEnabled);
+            UpdateMicrophoneButton(_sessionClient.RemoteMicrophoneEnabled);
+            SetActivityStatus(_sessionClient.RemoteMicrophoneEnabled
+                ? "Your microphone is live on the Host."
+                : "Your microphone is muted.");
+        }
+        catch (Exception ex)
+        {
+            UpdateMicrophoneButton(false);
+            SetActivityStatus($"Microphone unavailable: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}");
+        }
+        finally
+        {
+            ToggleMicrophoneButton.IsEnabled = _activeSessionId is not null
+                && _sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.AudioAccess);
+        }
+    }
+
     private async void ToggleCameraButton_Click(object sender, RoutedEventArgs e)
     {
         if (_activeRemoteHost is not DeviceDto host)
@@ -7302,6 +7439,8 @@ public partial class MainWindow : Window
         {
             if (existing.WindowState == WindowState.Minimized)
                 existing.WindowState = WindowState.Normal;
+            if (existing.IsFloatingPreview)
+                existing.RestoreToMainWindow();
             existing.Activate();
             return;
         }
@@ -7323,7 +7462,7 @@ public partial class MainWindow : Window
             if (_isClosing || _activeSessionId is null)
                 return;
 
-            var camera = new CameraWindow(_adminVm, host, enableLiveAudio: true) { Owner = this };
+            var camera = new CameraWindow(_adminVm, host, enableLiveAudio: true, _galleryService) { Owner = this };
             camera.SetMainWindow(this);
             _activeCameraWindow = camera;
             camera.Closed += (_, _) =>
@@ -7545,7 +7684,6 @@ public partial class MainWindow : Window
     }
     private void UpdateSessionControlButtons(bool isConnected, DevicePermission perms)
     {
-        DisconnectSessionButton.IsEnabled = isConnected;
         IceRestartButton.IsEnabled = isConnected;
 
         var frameReady = isConnected
@@ -7572,6 +7710,8 @@ public partial class MainWindow : Window
         _remoteFullScreenWindow?.SetControlMode(_controlMode, _privacyScreenEnabled);
         ToggleAudioButton.IsEnabled = canAudio;
         ToggleAudioButton.Content = _remoteAudioEnabled && canAudio ? "Audio: On" : "Audio: Off";
+        ToggleMicrophoneButton.IsEnabled = canAudio;
+        UpdateMicrophoneButton(_sessionClient.RemoteMicrophoneEnabled);
         var canCamera = frameReady && perms.HasFlag(DevicePermission.CameraAccess);
         ToggleCameraButton.IsEnabled = canCamera;
         if (!canCamera)
@@ -7581,6 +7721,7 @@ public partial class MainWindow : Window
         UnlockRemoteHostButton.IsEnabled = _activeRemoteHost is { } unlockHost
             && unlockHost.ConsentedPermissions.HasFlag(DevicePermission.RemoteUnlock);
         UpdateRemoteScreenConnectButton();
+        UpdateActiveSessionIndicator();
 
         ControlModeComboBox.IsEnabled = canChangeMode;
         ExclusiveControlModeItem.IsEnabled = canChangeMode;
@@ -8145,7 +8286,6 @@ public partial class MainWindow : Window
 
     private void SetPrivacySelection(bool selected)
     {
-        UpdatePrivacyOverlay(selected);
         if (PrivacyScreenToggle.IsChecked == selected)
             return;
 
@@ -8158,13 +8298,6 @@ public partial class MainWindow : Window
         {
             _suppressControlModeUi = false;
         }
-    }
-
-    private void UpdatePrivacyOverlay(bool active)
-    {
-        if (PrivacyScreenOverlay is null)
-            return;
-        PrivacyScreenOverlay.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void SavePreferredControlMode(ControlMode mode)
@@ -8658,10 +8791,18 @@ public partial class MainWindow : Window
     {
         if (_injectedInput.IsInjectedKeyboard())
             return;
+
+        var actualKey = ResolveActualKey(e);
+        if (actualKey == Key.P && Keyboard.Modifiers == ModifierKeys.Alt && _activeSessionId is not null)
+        {
+            e.Handled = true;
+            await ApplyPrivacyAsync(!_privacyScreenEnabled);
+            return;
+        }
+
         if (!_remoteControlActive || _activeSessionId is not Guid sid || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlKeyboard))
             return;
 
-        var actualKey = ResolveActualKey(e);
         var vk = (ushort)Math.Clamp(KeyInterop.VirtualKeyFromKey(actualKey), 0, 0xFE);
         if (vk == 0)
             return;
@@ -8736,7 +8877,7 @@ public partial class MainWindow : Window
             _ = ToggleControlModeAsync(fromShortcut: true);
             overlay.FocusContent();
         };
-        overlay.DisconnectRequested += () => DisconnectSessionButton_Click(overlay, new RoutedEventArgs());
+        overlay.PrivacyToggleRequested += () => _ = ApplyPrivacyAsync(!_privacyScreenEnabled);
         overlay.InputReleaseRequested += () =>
         {
             if (isActiveOverride(overlay))

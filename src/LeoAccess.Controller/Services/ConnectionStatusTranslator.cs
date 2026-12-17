@@ -164,9 +164,13 @@ public static class ConnectionStatusTranslator
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
+        // "Frames rendered" is a lifetime counter. Use the last rendered-frame time so a
+        // genuinely interrupted stream shows Reconnecting instead of staying Connected forever.
+        var recentFrame = snapshot.LastFrameRenderedAtUtc is DateTimeOffset renderedAt
+            && DateTimeOffset.UtcNow - renderedAt < TimeSpan.FromSeconds(2.5);
         return FromConnectionTelemetry(
             snapshot.ConnectionState,
-            snapshot.EndToEndMediaVerified || snapshot.FramesRendered > 0,
+            snapshot.EndToEndMediaVerified || recentFrame,
             snapshot.VideoWidth,
             snapshot.VideoHeight,
             snapshot.ReconnectAttemptCount,
@@ -195,9 +199,10 @@ public static class ConnectionStatusTranslator
                 UserFriendlyErrorMapper.ToFriendlyMessage(lastError));
         }
 
-        if (stateText.Contains("Disconnected", StringComparison.OrdinalIgnoreCase)
-            || stateText.Contains("Restarting", StringComparison.OrdinalIgnoreCase)
-            || (reconnectAttempts > 0 && !hasRenderedFrames && !stateText.Contains("Connected", StringComparison.OrdinalIgnoreCase)))
+        if (!hasRenderedFrames
+            && (stateText.Contains("Disconnected", StringComparison.OrdinalIgnoreCase)
+                || stateText.Contains("Restarting", StringComparison.OrdinalIgnoreCase)
+                || (reconnectAttempts > 0 && !stateText.Contains("Connected", StringComparison.OrdinalIgnoreCase))))
         {
             return FromPhase(FriendlyConnectionState.Reconnecting, target);
         }

@@ -1137,7 +1137,7 @@ public sealed class AgentRuntime
             {
                 Content = JsonContent.Create(new UpdateDeviceStatusDto(
                     status,
-                    ReportedPrivateIp: null,
+                    ReportedPrivateIp: GetPrimaryPrivateIp(),
                     PowerState: powerState,
                     IsSessionLocked: isSessionLocked ?? ActivityMonitor.IsSessionLockedNow(),
                     MacAddress: GetPrimaryMacAddress(),
@@ -1258,6 +1258,47 @@ public sealed class AgentRuntime
     }
 
     // ------------------------------------------------------------------ lifecycle
+
+    private static string? GetPrimaryPrivateIp()
+    {
+        try
+        {
+            static bool IsVirtualAdapter(NetworkInterface n)
+            {
+                var text = $"{n.Name} {n.Description}";
+                return text.Contains("vEthernet", StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("Hyper-V", StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("VMware", StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("VirtualBox", StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("Docker", StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("WSL", StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("Loopback", StringComparison.OrdinalIgnoreCase);
+            }
+
+            var addresses = NetworkInterface.GetAllNetworkInterfaces()
+                .Where(n => n.OperationalStatus == OperationalStatus.Up
+                    && n.NetworkInterfaceType != NetworkInterfaceType.Loopback
+                    && n.NetworkInterfaceType != NetworkInterfaceType.Tunnel
+                    && !IsVirtualAdapter(n))
+                .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+                .Select(a => a.Address)
+                .Where(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork
+                    && !System.Net.IPAddress.IsLoopback(a))
+                .Select(a => a.ToString())
+                .Where(a => !a.StartsWith("169.254.", StringComparison.Ordinal))
+                .ToList();
+
+            return addresses
+                .OrderByDescending(a => a.StartsWith("192.168.", StringComparison.Ordinal)
+                    || a.StartsWith("10.", StringComparison.Ordinal)
+                    || a.StartsWith("172.", StringComparison.Ordinal))
+                .FirstOrDefault();
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     private static string? GetPrimaryMacAddress()
     {

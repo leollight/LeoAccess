@@ -350,7 +350,10 @@ internal sealed class SimulatedHostEndpoint : IAsyncDisposable
         return result;
     }
 
-    public Task StartWorkerWithAudioAsync(IScreenCapture captureProvider, IAudioCaptureSource audioCaptureSource) =>
+    public Task StartWorkerWithAudioAsync(
+        IScreenCapture captureProvider,
+        IAudioCaptureSource audioCaptureSource,
+        Func<IAudioPlaybackSink>? playbackSinkFactory = null) =>
         StartWorkerAsync(
             enablePipeServerLoop: false,
             enableWebRtcHostPipeline: true,
@@ -358,7 +361,8 @@ internal sealed class SimulatedHostEndpoint : IAsyncDisposable
             qualityConfig: new MediaQualityConfigDto(MaxWidth: 320, MaxHeight: 240, MinFps: 5, TargetFps: 15, MaxBitrateKbps: 1500),
             captureOptions: new CaptureOptions(MonitorIndex: 0, TargetFps: 15),
             enableWebRtcAudio: true,
-            audioCaptureSourceFactory: () => audioCaptureSource);
+            audioCaptureSourceFactory: () => audioCaptureSource,
+            audioPlaybackSinkFactory: playbackSinkFactory);
 
     public async Task StartWorkerAsync(
         bool enablePipeServerLoop = false,
@@ -367,7 +371,8 @@ internal sealed class SimulatedHostEndpoint : IAsyncDisposable
         MediaQualityConfigDto? qualityConfig = null,
         CaptureOptions? captureOptions = null,
         bool? enableWebRtcAudio = null,
-        Func<IAudioCaptureSource>? audioCaptureSourceFactory = null)
+        Func<IAudioCaptureSource>? audioCaptureSourceFactory = null,
+        Func<IAudioPlaybackSink>? audioPlaybackSinkFactory = null)
     {
         if (Configuration is null)
             throw new InvalidOperationException("Enrol host before starting HostWorker.");
@@ -390,6 +395,7 @@ internal sealed class SimulatedHostEndpoint : IAsyncDisposable
             WebRtcCaptureOptions = captureOptions ?? new CaptureOptions(),
             EnableWebRtcAudio = enableWebRtcAudio ?? false,
             WebRtcAudioCaptureSourceFactory = audioCaptureSourceFactory,
+            WebRtcAudioPlaybackSinkFactory = audioPlaybackSinkFactory,
             BackendPollInterval = TimeSpan.FromMilliseconds(150),
             AuthFailureInitialBackoff = TimeSpan.FromMilliseconds(80),
             AuthFailureMaxBackoff = TimeSpan.FromMilliseconds(300),

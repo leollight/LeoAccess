@@ -53,6 +53,14 @@ public sealed record DeviceDto(
     };
 
     /// <summary>Public IP shown in pending-approval queues, with a private-IP fallback.</summary>
+    /// <summary>Host address for the Devices list: public when observed, otherwise the
+    /// Host-reported private address. Never falls back to the Controller's address.</summary>
+    [JsonIgnore]
+    public string IpAddressDisplay =>
+        !string.IsNullOrWhiteSpace(ObservedPublicIp)
+            ? ObservedPublicIp!
+            : (!string.IsNullOrWhiteSpace(ReportedPrivateIp) ? ReportedPrivateIp! : "Unavailable");
+
     [JsonIgnore]
     public string PendingApprovalIpDisplay =>
         !string.IsNullOrWhiteSpace(ObservedPublicIp)

@@ -75,6 +75,12 @@ public static class LocalHostStorage
 public sealed class LocalKeylogService
 {
     private readonly object _sync = new();
+    private readonly LocalFileProtection? _protection;
+
+    public LocalKeylogService(LocalFileProtection? protection = null)
+    {
+        _protection = protection;
+    }
 
     public string WriteText(
         string? accountCode,
@@ -104,7 +110,60 @@ public sealed class LocalKeylogService
         {
             Directory.CreateDirectory(keylogs);
             File.WriteAllText(path, builder.ToString(), new UTF8Encoding(true));
+            if (_protection is not null)
+            {
+                try
+                {
+                    if (_protection.GetStatus(hostId, hostName).Configured)
+                        path = _protection.ProtectFile(hostId, hostName, path);
+                }
+                catch
+                {
+                    // Keep the plaintext export available if the vault is deliberately locked;
+                    // the server-side Key-Log grid remains the authoritative view.
+                }
+            }
         }
         return path;
+    }
+
+    /// <summary>Encrypts every existing plaintext keylog export for one Host.</summary>
+    public ProtectExistingFilesResult ProtectExistingFiles(string? accountCode, Guid hostId, string hostName)
+    {
+        if (_protection is null)
+            return new ProtectExistingFilesResult(0, 0, 0, "File protection is not available.");
+        var status = _protection.GetStatus(hostId, hostName);
+        if (!status.Configured)
+            return new ProtectExistingFilesResult(0, 0, 0, "Set a PIN for this Host before protecting existing files.");
+        if (!status.Unlocked)
+            return new ProtectExistingFilesResult(0, 0, 0, "Unlock file protection for this Host before protecting existing files.");
+
+        var (_, keylogs) = LocalHostStorage.EnsureHost(accountCode, hostId, hostName);
+        var protectedCount = 0;
+        var already = 0;
+        var failed = 0;
+        foreach (var file in Directory.EnumerateFiles(keylogs, "keylog-*", SearchOption.TopDirectoryOnly))
+        {
+            if (file.EndsWith(LocalFileProtection.ProtectedExtension, StringComparison.OrdinalIgnoreCase))
+            {
+                already++;
+                continue;
+            }
+
+            try
+            {
+                _protection.ProtectFile(hostId, hostName, file);
+                protectedCount++;
+            }
+            catch
+            {
+                failed++;
+            }
+        }
+
+        var message = protectedCount == 0 && failed == 0
+            ? $"{already} keylog file(s) are already protected."
+            : $"{protectedCount} keylog file(s) protected, {already} already protected, {failed} failed.";
+        return new ProtectExistingFilesResult(protectedCount, already, failed, message);
     }
 }

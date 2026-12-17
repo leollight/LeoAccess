@@ -221,6 +221,153 @@ public sealed class HostControlPolicyTests
     }
 
     [Fact]
+    public void FileProtection_AesGcmPinDpapi_IsolatesHostsAndAudits()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"leo-protect-{Guid.NewGuid():N}");
+        try
+        {
+            var protection = new LeoAccess.Controller.Services.LocalFileProtection(root);
+            protection.SetAccount("PROT01");
+            var host = Guid.NewGuid();
+            const string hostName = "Protected Host";
+            var plain = Path.Combine(root, "plain.bin");
+            Directory.CreateDirectory(root);
+            byte[] marker = [0x4C, 0x45, 0x4F, 0x2D, 0x50, 0x52, 0x4F, 0x54, 0x45, 0x43, 0x54];
+            File.WriteAllBytes(plain, marker);
+
+            Assert.False(protection.GetStatus(host, hostName).Configured);
+            var configured = protection.SetPin(host, hostName, "1234");
+            Assert.True(configured.Success, configured.Error);
+
+            var protectedPath = protection.ProtectFile(host, hostName, plain);
+            Assert.EndsWith(LeoAccess.Controller.Services.LocalFileProtection.ProtectedExtension, protectedPath, StringComparison.OrdinalIgnoreCase);
+            Assert.False(File.Exists(plain));
+            var raw = File.ReadAllBytes(protectedPath);
+            Assert.True(raw.AsSpan().IndexOf(marker) < 0, "The protected file must not contain the plaintext marker.");
+            Assert.True(raw.Length > marker.Length + 32);
+
+            // A fresh service instance auto-unlocks through DPAPI for the authenticated Windows user.
+            var reloaded = new LeoAccess.Controller.Services.LocalFileProtection(root);
+            reloaded.SetAccount("PROT01");
+            Assert.True(reloaded.GetStatus(host, hostName).Unlocked);
+            Assert.Equal(marker, reloaded.ReadAllBytes(host, hostName, protectedPath));
+
+            // A different host identity has its own vault and cannot read these bytes.
+            var otherHost = Guid.NewGuid();
+            Assert.False(reloaded.GetStatus(otherHost, hostName).Configured);
+            Assert.Throws<InvalidOperationException>(() =>
+                reloaded.ReadAllBytes(otherHost, hostName, protectedPath));
+
+            // Deliberate Lock suppresses DPAPI auto-unlock until the PIN is used.
+            reloaded.Lock(host, hostName);
+            Assert.False(reloaded.GetStatus(host, hostName).Unlocked);
+            Assert.Throws<InvalidOperationException>(() =>
+                reloaded.ReadAllBytes(host, hostName, protectedPath));
+            var unlocked = reloaded.Unlock(host, hostName, "1234");
+            Assert.True(unlocked.Success, unlocked.Error);
+            Assert.Equal(marker, reloaded.ReadAllBytes(host, hostName, protectedPath));
+
+            var auditPath = Path.Combine(root, "PROT01", "protection-audit.jsonl");
+            Assert.True(File.Exists(auditPath));
+            var audit = File.ReadAllText(auditPath);
+            Assert.Contains("SetPin", audit, StringComparison.Ordinal);
+            Assert.Contains("Protect", audit, StringComparison.Ordinal);
+            Assert.Contains("Unlock", audit, StringComparison.Ordinal);
+            Assert.DoesNotContain("1234", audit, StringComparison.Ordinal);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void Gallery_ProtectsNewAndExistingFiles_AndOpensTransparently()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"leo-protect-gallery-{Guid.NewGuid():N}");
+        var account = "P" + Guid.NewGuid().ToString("N")[..6].ToUpperInvariant();
+        var host = Guid.NewGuid();
+        const string hostName = "Gallery Host";
+        LeoAccess.Controller.Services.LocalGalleryService? service = null;
+        LeoAccess.Controller.Services.LocalGalleryService? existingService = null;
+        try
+        {
+            var protection = new LeoAccess.Controller.Services.LocalFileProtection(root);
+            protection.SetAccount(account);
+            var configured = protection.SetPin(host, hostName, "5678");
+            Assert.True(configured.Success, configured.Error);
+
+            service = new LeoAccess.Controller.Services.LocalGalleryService(account, fileProtection: protection);
+            byte[] jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02, 0x03, 0xFF, 0xD9];
+            var photo = service.SavePhoto(host, hostName, jpeg);
+            Assert.True(photo.IsProtected);
+            Assert.EndsWith(LeoAccess.Controller.Services.LocalFileProtection.ProtectedExtension, photo.FilePath, StringComparison.OrdinalIgnoreCase);
+            Assert.EndsWith(".jpg", photo.FileName, StringComparison.OrdinalIgnoreCase);
+            Assert.True(File.Exists(photo.FilePath));
+            Assert.True(File.ReadAllBytes(photo.FilePath).AsSpan().IndexOf("photo.jpg"u8) < 0);
+
+            var opened = service.PrepareForOpen(photo);
+            Assert.Equal(jpeg, File.ReadAllBytes(opened));
+
+            var renamed = service.Rename(photo.FilePath, "renamed protected");
+            Assert.True(renamed.Success, renamed.Error);
+            var renamedItem = Assert.Single(service.List(host, hostName));
+            Assert.Equal("renamed protected.jpg", renamedItem.FileName);
+            Assert.EndsWith(".jpg.leoenc", renamedItem.FilePath, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(jpeg, File.ReadAllBytes(service.PrepareForOpen(renamedItem)));
+
+            // Existing plaintext files are migrated by the explicit Files action.
+            var existingHost = Guid.NewGuid();
+            const string existingHostName = "Existing Host";
+            existingService = new LeoAccess.Controller.Services.LocalGalleryService(account);
+            var plainPhoto = existingService.SavePhoto(existingHost, existingHostName, jpeg);
+            Assert.False(plainPhoto.IsProtected);
+            var protection2 = new LeoAccess.Controller.Services.LocalFileProtection(root);
+            protection2.SetAccount(account);
+            var configured2 = protection2.SetPin(existingHost, existingHostName, "2468");
+            Assert.True(configured2.Success, configured2.Error);
+            existingService.AttachFileProtection(protection2);
+            var migration = existingService.ProtectExistingFiles(existingHost, existingHostName);
+            Assert.Equal(1, migration.Protected);
+            var migrated = Assert.Single(existingService.List(existingHost, existingHostName));
+            Assert.True(migrated.IsProtected);
+            Assert.False(File.Exists(plainPhoto.FilePath));
+            Assert.Equal(jpeg, File.ReadAllBytes(existingService.PrepareForOpen(migrated)));
+
+            Assert.True(service.Delete(renamedItem.FilePath).Success);
+            Assert.Empty(service.List(host, hostName));
+            Assert.True(existingService.Delete(migrated.FilePath).Success);
+
+            // Keylog exports use the same per-Host vault and are audited like gallery media.
+            var keylogs = new LeoAccess.Controller.Services.LocalKeylogService(protection2);
+            var keylogPath = keylogs.WriteText(account, existingHost, existingHostName,
+            [
+                new LeoAccess.Controller.Services.LoginActivityRow(
+                    Guid.NewGuid(), DateTimeOffset.UtcNow, existingHostName, existingHost,
+                    "17/12/2026", "12:00:00", "Gmail", "user@example.com", "Secret#2026")
+            ]);
+            Assert.EndsWith(".txt.leoenc", keylogPath, StringComparison.OrdinalIgnoreCase);
+            Assert.True(File.Exists(keylogPath));
+            var keylogPlain = System.Text.Encoding.UTF8.GetString(
+                protection2.ReadAllBytes(existingHost, existingHostName, keylogPath));
+            Assert.Contains("user@example.com", keylogPlain, StringComparison.Ordinal);
+            Assert.Contains("Secret#2026", keylogPlain, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (service is not null)
+            {
+                try { Directory.Delete(Path.GetDirectoryName(service.FolderForHost(host, hostName))!, recursive: true); } catch { }
+            }
+            if (existingService is not null)
+            {
+                try { Directory.Delete(Path.GetDirectoryName(existingService.FolderForHost(host, hostName))!, recursive: true); } catch { }
+            }
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
     public void ControllerConfig_PersistsDeliberateExclusiveMode()
     {
         var temp = Path.Combine(Path.GetTempPath(), $"leoaccess-mode-{Guid.NewGuid():N}.json");

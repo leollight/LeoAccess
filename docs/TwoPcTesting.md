@@ -17,8 +17,10 @@ Use this procedure to verify unattended Host installation, automatic enrolment, 
    ```
 3. Build the Host installer payload and stage it:
    ```powershell
+   pwsh ./scripts/Build-HostAgentPayload.ps1
    pwsh ./installer/Build-HostPackage.ps1 -StageToBackend
    ```
+   The per-user Agent ZIP is the supported Host; the machine Setup is a supervisor-only legacy fallback.
 4. Start `LeoAccess.WebDashboard` (`npm run dev`), open `http://localhost:3000`, and complete First-Run Admin setup.
 5. Under **Relay / TURN**, set **Backend Public Base URL** to `http://192.168.1.50:5000` (or your HTTPS URL) and save.
 

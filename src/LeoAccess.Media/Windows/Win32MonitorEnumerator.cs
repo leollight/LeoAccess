@@ -78,9 +78,7 @@ public static unsafe class Win32MonitorEnumerator
                 if (!GetUserObjectInformationW(hDesk, 2 /* UOI_NAME */, ptr, (uint)(nameBuf.Length * sizeof(char)), out _))
                     return true;
 
-                var desktopName = new string(ptr).TrimEnd('\0');
-                return !string.Equals(desktopName, "Winlogon", StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(desktopName, "Screen-saver", StringComparison.OrdinalIgnoreCase);
+                return IsInteractiveDesktopName(new string(ptr).TrimEnd('\0'));
             }
         }
         finally
@@ -88,6 +86,38 @@ public static unsafe class Win32MonitorEnumerator
             CloseDesktop(hDesk);
         }
     }
+
+    /// <summary>
+    /// Returns the current input desktop name ("Default", "Winlogon", "Screen-saver", ...)
+    /// or null when the desktop cannot be opened. Used in Host diagnostics to distinguish a
+    /// locked secure desktop from a wedged capture pipeline.
+    /// </summary>
+    public static string? GetInputDesktopName()
+    {
+        var hDesk = OpenInputDesktop(0, false, DESKTOP_READOBJECTS);
+        if (hDesk == IntPtr.Zero)
+            return null;
+
+        try
+        {
+            var nameBuf = new char[128];
+            fixed (char* ptr = nameBuf)
+            {
+                if (!GetUserObjectInformationW(hDesk, 2 /* UOI_NAME */, ptr, (uint)(nameBuf.Length * sizeof(char)), out _))
+                    return null;
+
+                return new string(ptr).TrimEnd('\0');
+            }
+        }
+        finally
+        {
+            CloseDesktop(hDesk);
+        }
+    }
+
+    private static bool IsInteractiveDesktopName(string desktopName) =>
+        !string.Equals(desktopName, "Winlogon", StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(desktopName, "Screen-saver", StringComparison.OrdinalIgnoreCase);
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvStdcall) })]
     private static int MonitorEnumCallback(IntPtr hMonitor, IntPtr hdcMonitor, RECT* lprcMonitor, IntPtr dwData)

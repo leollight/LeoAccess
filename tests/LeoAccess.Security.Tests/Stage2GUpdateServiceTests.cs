@@ -39,6 +39,11 @@ public sealed class Stage2GUpdateServiceTests
         Assert.True(ReleaseVersionComparer.Compare("1.0.0", "1.0.0-stage2g") > 0);
         Assert.True(ReleaseVersionComparer.Compare("1.0.1", "1.0.0") > 0);
         Assert.Equal(0, ReleaseVersionComparer.Compare("v1.0.0-stage2g", "1.0.0-stage2g"));
+        // Four-part Host hotfix versions must order by revision.
+        Assert.True(ReleaseVersionComparer.Compare("1.1.9.2", "1.1.9.1") > 0);
+        Assert.True(ReleaseVersionComparer.Compare("1.1.9.1", "1.1.9") > 0);
+        Assert.True(ReleaseVersionComparer.Compare("1.2.0", "1.1.9.9") > 0);
+        Assert.Equal(0, ReleaseVersionComparer.Compare("1.1.9.1", "1.1.9.1"));
     }
 
     [Fact]

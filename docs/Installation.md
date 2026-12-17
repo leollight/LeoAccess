@@ -33,8 +33,10 @@ On first launch, create the primary administrator account via the First-Run Setu
 ## 3. Building & Staging the Unattended Host Installer
 Build the self-contained Host installer and stage it into the backend so dashboard ZIP downloads bundle the real installer automatically:
 ```powershell
+pwsh ./scripts/Build-HostAgentPayload.ps1
 pwsh ./installer/Build-HostPackage.ps1 -Configuration Release -Runtime win-x64 -SelfContained -StageToBackend
 ```
+The per-user Agent ZIP is the supported Host and is required by the invitation macro. The machine Setup is now supervisor-only.
 *(Optional WiX v4 MSI build: `wix build installer/wix/LeoAccess.Host.wxs -d PayloadDir=artifacts\HostInstaller\Payload -o artifacts\LeoAccess.Host.msi`.)*
 
 ## 4. Installing the Unattended Host on a Target Client PC

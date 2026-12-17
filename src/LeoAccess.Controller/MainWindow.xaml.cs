@@ -96,6 +96,7 @@ public partial class MainWindow : Window
     private int _controlHeartbeatFailures;
     private bool _controlModeChanging;
     private bool _hostConnectionBusy;
+    private readonly SemaphoreSlim _connectGate = new(1, 1);
     private byte[]? _inviteDocumentUploadBytes;
     private string? _inviteDocumentUploadName;
     private bool _remoteAudioEnabled = true;
@@ -288,6 +289,10 @@ public partial class MainWindow : Window
             _remoteFloatingWindow?.Close();
             _remoteFullScreenWindow?.Close();
             await StopRemoteControlAsync(sendReleaseAll: true, "LEO ACCESS window closing", releasePrivacy: true);
+            if (_activeSessionId is Guid closingSessionId)
+            {
+                try { await _sessionClient.TerminateSessionAsync(closingSessionId).WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
+            }
             await _testHostManager.DisposeAsync();
             _videoRenderer.Dispose();
             _injectedInput.Dispose();
@@ -554,6 +559,15 @@ public partial class MainWindow : Window
                 PreviewMetaText.Text = $"Preview Fallback #{frame.FrameNumber} ({frame.ProviderName}) | Monitor {frame.MonitorIndex} | {frame.Width}x{frame.Height}";
                 if (firstRenderedFrame)
                 {
+                    // The Host preview is a real live picture of the screen. Treat the first
+                    // preview frame as a completed connection even when the VP8/WebRTC lane is
+                    // still negotiating or stalled, otherwise the Controller waits for a
+                    // rendered WebRTC frame and tears down a session that is already usable.
+                    UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(
+                        FriendlyConnectionState.Connected,
+                        _activeHostDisplayName,
+                        "Connected via the Host's live screen preview."));
+                    ControllerSounds.Play(ControllerSound.HostConnected);
                     UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
                 }
             }
@@ -4611,7 +4625,12 @@ public partial class MainWindow : Window
 
     internal async Task SignOutProgrammaticallyAsync()
     {
+        var signingOutSessionId = _activeSessionId;
         await StopRemoteControlAsync(sendReleaseAll: true, "Signing out");
+        if (signingOutSessionId is Guid signingOutSession)
+        {
+            try { await _sessionClient.TerminateSessionAsync(signingOutSession).WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
+        }
         _activeSessionId = null;
         _remoteControlActive = false;
         _hasRenderedWebRtcFrame = false;
@@ -4856,6 +4875,12 @@ public partial class MainWindow : Window
             if (_activeSessionId != sessionId)
                 return false;
             if (_hasRenderedWebRtcFrame)
+                return true;
+
+            // A rendered Host preview frame is a live screen too. This keeps the session
+            // alive when the realtime WebRTC lane is still establishing or stalled.
+            if (_lastRenderedFrameUtc != DateTime.MinValue
+                && DateTime.UtcNow - _lastRenderedFrameUtc < TimeSpan.FromSeconds(3))
                 return true;
 
             try
@@ -6761,6 +6786,19 @@ public partial class MainWindow : Window
 
     private async Task<bool> StartRemoteSessionAsync(DeviceDto selected, bool navigateToRemoteScreen = true)
     {
+        if (_activeSessionId is not null)
+        {
+            SetActivityStatus("Disconnect the active Host before connecting another computer.");
+            return false;
+        }
+
+        if (!await _connectGate.WaitAsync(0))
+        {
+            SetActivityStatus("A connection is already starting. Wait for it to finish.");
+            return false;
+        }
+
+        Guid? createdSessionId = null;
         try
         {
             _activeHostDisplayName = selected.DisplayName;
@@ -6798,6 +6836,7 @@ public partial class MainWindow : Window
             }
 
             var (session, detail) = await _sessionClient.ConnectToDeviceAsync(selected, unattended: selected.UnattendedAccessEnabled);
+            createdSessionId = session.Id;
             _activeSessionId = session.Id;
             _remoteControlActive = false;
             _autoInputPointerInside = false;
@@ -6849,6 +6888,10 @@ public partial class MainWindow : Window
 
             if (navigateToRemoteScreen)
             {
+                // Navigate first so the Remote Video image is visible while the first
+                // WebRTC or Host preview frame is rendered. All Connect entry points then
+                // take the user to the same Remote Screen page.
+                NavigateToSection(AdminNavSection.LeoAccess);
                 var connected = await WaitForRemoteConnectionAsync(session.Id, TimeSpan.FromSeconds(20));
                 if (!connected)
                 {
@@ -6872,8 +6915,6 @@ public partial class MainWindow : Window
                     UpdateHostConnectionButton(DevicesList?.SelectedItem as DeviceDto);
                     return false;
                 }
-
-                NavigateToSection(AdminNavSection.LeoAccess);
             }
 
             if (_preferredPrivacyScreenEnabled)
@@ -6890,12 +6931,25 @@ public partial class MainWindow : Window
             ActivityStatusText.Text = friendly;
             UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.ConnectionFailed, _activeHostDisplayName, friendly));
             _shortcutMonitor?.SetEnabled(false);
+
+            // A session created by POST /api/sessions must not survive a failed WebRTC
+            // startup. Otherwise the Host stays InSession and the session lingers until
+            // the backend's five-minute signalling timeout.
+            if (createdSessionId is Guid failedSessionId)
+            {
+                try { await _sessionClient.TerminateSessionAsync(failedSessionId); } catch { }
+            }
+
             _activeSessionId = null;
             _videoRenderer.ClearSession();
             UpdateSessionControlButtons(isConnected: false, DevicePermission.None);
             ResetDiagnosticsHud("WebRTC startup failed");
             UpdateHostConnectionButton(DevicesList?.SelectedItem as DeviceDto);
             return false;
+        }
+        finally
+        {
+            _connectGate.Release();
         }
     }
 

@@ -67,6 +67,16 @@ try {
 
     Copy-Item (Join-Path $ArtifactsRoot "ControllerSetup") $ctrlSetupDst -Recurse -Force
     Copy-Item (Join-Path $ArtifactsRoot "HostInstaller") $hostDst -Recurse -Force
+    # Build-HostAgentPayload stages the per-user agent ZIP under App_Data, not under
+    # artifacts\HostInstaller. Copy it into the bundle Host folder so a bundle deployment
+    # keeps the invitation macro's /install endpoint working.
+    $agentStage = Join-Path $RepoRoot "src\LeoAccess.Backend\App_Data\HostInstaller"
+    foreach ($agentArtifact in @("LeoAccess.Host.Agent.zip", "host-agent-manifest.json")) {
+        $src = Join-Path $agentStage $agentArtifact
+        if (Test-Path $src) {
+            Copy-Item $src (Join-Path $hostDst $agentArtifact) -Force
+        }
+    }
     if (Test-Path (Join-Path $hostDst "LeoAccessHost-Setup.exe")) {
         Copy-Item (Join-Path $hostDst "LeoAccessHost-Setup.exe") (Join-Path $BundleStage "LeoAccessHost-Setup.exe") -Force
     }
@@ -81,6 +91,19 @@ try {
         throw "Host\host-package-manifest.json verification failed: $errs"
     }
     Write-Host "Verified Host\host-package-manifest.json ($($hostVerify.files.Count) executable hashes valid, signed=$($hostVerify.requireAuthenticodeSignature), devUnsigned=$($hostVerify.isDevelopmentUnsigned))"
+
+    $agentZipPath = Join-Path $hostDst "LeoAccess.Host.Agent.zip"
+    $agentManifestPath = Join-Path $hostDst "host-agent-manifest.json"
+    if (-not (Test-Path $agentZipPath) -or -not (Test-Path $agentManifestPath)) {
+        throw "Bundle Host folder is missing the per-user agent ZIP or host-agent-manifest.json."
+    }
+    $agentManifestObj = Get-Content -Path $agentManifestPath -Raw | ConvertFrom-Json
+    $agentZipHash = (Get-FileHash -Path $agentZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $agentZipSize = (Get-Item $agentZipPath).Length
+    if ($agentZipHash -ne $agentManifestObj.sha256.ToLowerInvariant() -or $agentZipSize -ne [int64]$agentManifestObj.sizeBytes) {
+        throw "Bundle Host\LeoAccess.Host.Agent.zip does not match host-agent-manifest.json (size/hash mismatch)."
+    }
+    Write-Host "Verified per-user Host Agent ZIP and manifest ($agentZipSize bytes, SHA256=$agentZipHash)."
 
     $ctrlManifestPath = Join-Path $ctrlSetupDst "controller-package-manifest.json"
     if (-not (Test-Path $ctrlManifestPath)) {

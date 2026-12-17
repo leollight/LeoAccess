@@ -168,6 +168,8 @@ public interface IScreenCapture : IAsyncDisposable
 
 public sealed class CaptureManager
 {
+    private static readonly TimeSpan ProviderInitTimeout = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan FrameCallTimeout = TimeSpan.FromSeconds(3);
     private readonly IReadOnlyList<IScreenCapture> _providers;
 
     public CaptureManager(IEnumerable<IScreenCapture> providers) =>
@@ -183,8 +185,11 @@ public sealed class CaptureManager
                 // WGC is preferred because it composites the actual Host cursor into captured frames
                 // (IsCursorCaptureEnabled). DXGI Desktop Duplication remains the fallback for systems
                 // where WGC is unavailable; it composites the cursor itself in the same frame.
+                // GDI BitBlt is the final CPU fallback for drivers whose D3D capture path wedges
+                // after a display sleep/resume and then never raises another frame.
                 new Windows.WindowsGraphicsCaptureProvider(),
-                new Windows.DxgiDesktopDuplicationProvider()
+                new Windows.DxgiDesktopDuplicationProvider(),
+                new Windows.GdiScreenCaptureProvider()
             };
         }
 #endif
@@ -226,13 +231,24 @@ public sealed class CaptureManager
 
             try
             {
-                await provider.InitializeAsync(options, cancellationToken);
+                // A wedged GPU driver can block D3D11CreateDevice/GraphicsCaptureItem creation
+                // forever. The providers do their blocking work synchronously before returning
+                // a Task, so run the call on the pool and bound the wait; otherwise WaitAsync
+                // cannot observe the timeout. The abandoned task is harmless and the loop
+                // rotates to the next provider.
+                await Task.Run(async () => await provider.InitializeAsync(options, cancellationToken), cancellationToken)
+                    .WaitAsync(ProviderInitTimeout, cancellationToken);
                 return provider;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 await SafeDisposeProviderAsync(provider);
                 throw;
+            }
+            catch (TimeoutException)
+            {
+                await SafeDisposeProviderAsync(provider);
+                errors.Add($"{provider.ProviderName}: initialization timed out after {ProviderInitTimeout.TotalSeconds:0}s.");
             }
             catch (CaptureSessionUnavailableException ex)
             {
@@ -262,11 +278,12 @@ public sealed class CaptureManager
     {
         try
         {
-            await provider.DisposeAsync();
+            await Task.Run(async () => await provider.DisposeAsync())
+                .WaitAsync(TimeSpan.FromSeconds(2));
         }
         catch
         {
-            // Ignore cleanup errors on failed initialization.
+            // Ignore cleanup errors or a hung provider on failed initialization.
         }
     }
 
@@ -305,7 +322,26 @@ public sealed class CaptureManager
                 while (!cancellationToken.IsCancellationRequested)
                 {
                     var frameStartMs = sw.ElapsedMilliseconds;
-                    var frame = await active.CaptureNextFrameAsync(cancellationToken);
+                    VideoFrame? frame;
+                    try
+                    {
+                        frame = await active.CaptureNextFrameAsync(cancellationToken)
+                            .WaitAsync(FrameCallTimeout, cancellationToken);
+                    }
+                    catch (TimeoutException)
+                    {
+                        onDiagnostics?.Invoke(new CaptureDiagnostics(
+                            active.ProviderName,
+                            options.MonitorIndex,
+                            0,
+                            0,
+                            0,
+                            measuredFps,
+                            "Reinitializing",
+                            $"{active.ProviderName} capture call timed out after {FrameCallTimeout.TotalSeconds:0}s; trying the next capture provider.",
+                            IsSessionUnavailable: false));
+                        break;
+                    }
                     var nowMs = sw.ElapsedMilliseconds;
 
                     if (frame is not null)
@@ -421,7 +457,19 @@ public sealed class CaptureManager
             {
                 if (active is not null)
                 {
-                    await active.DisposeAsync();
+                    try
+                    {
+                        await Task.Run(async () => await active.DisposeAsync())
+                            .WaitAsync(TimeSpan.FromSeconds(2), cancellationToken);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        // The outside loop exits on its cancellation check.
+                    }
+                    catch
+                    {
+                        // A wedged provider must not freeze the capture loop; rotate to the next one.
+                    }
 
                     // Rotate away from a provider that never produced a single frame (the watchdog break
                     // above). Once every provider has been tried, clear the exclusions and retry after a

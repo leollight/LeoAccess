@@ -2162,6 +2162,13 @@ public sealed class SessionClient : IAsyncDisposable
     {
         EnsureAuthenticated();
         await EnsureControlHubConnectedAsync(ct);
+
+        // Never leave a previous session Authorised/Connected when a new Connect begins.
+        if (_activeSessionId is Guid previousSession && previousSession != Guid.Empty)
+        {
+            try { await TerminateSessionAsync(previousSession, ct: ct); } catch { }
+        }
+
         CancelActiveRecovery();
         await StopWebRtcMediaSessionAsync();
 

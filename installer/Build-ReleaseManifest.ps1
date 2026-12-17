@@ -34,6 +34,25 @@ if (-not (Test-Path $installer)) { throw "Controller installer not found: $insta
 if (-not (Test-Path $controllerExe)) { throw "Controller payload not found: $controllerExe" }
 if ([string]::IsNullOrWhiteSpace($ReleaseNotes)) { throw "Release notes are required." }
 
+# The updater compares the installed FileVersion with this manifest. A manifest that
+# advertises a different version than the staged binaries causes an endless update loop,
+# so fail the release build instead of shipping the mismatch.
+$stagedVersionManifest = Join-Path $ControllerSetupDirectory "version-manifest.json"
+if (Test-Path $stagedVersionManifest) {
+    $staged = Get-Content -LiteralPath $stagedVersionManifest -Raw | ConvertFrom-Json
+    if (-not [string]::IsNullOrWhiteSpace($staged.version) -and $staged.version.Trim() -ne $Version.Trim()) {
+        throw "Version mismatch: release manifest requests '$Version' but the staged Controller package was built as '$($staged.version)'. Rebuild with -Version $Version."
+    }
+}
+if ($Version -match '^\d+(\.\d+){1,3}$') {
+    foreach ($candidate in @($installer, $controllerExe)) {
+        $fileVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($candidate).FileVersion
+        if (-not [string]::IsNullOrWhiteSpace($fileVersion) -and $fileVersion -notlike "$Version*") {
+            throw "Version mismatch: release manifest requests '$Version' but '$candidate' reports FileVersion '$fileVersion'. Rebuild with -Version $Version."
+        }
+    }
+}
+
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 $updateZip = Join-Path $OutputDirectory "ControllerUpdate.zip"
 if (Test-Path $updateZip) { Remove-Item $updateZip -Force }
@@ -68,7 +87,7 @@ Downloading the Controller never grants Host access automatically.
     $writer = New-Object System.IO.StreamWriter($readmeEntry.Open(), (New-Object System.Text.UTF8Encoding($false)))
     try { $writer.Write($readme) } finally { $writer.Dispose() }
 
-    $payload = Join-Path $ControllerSetupDirectory "Payload"
+    $payload = (Resolve-Path -LiteralPath (Join-Path $ControllerSetupDirectory "Payload")).Path
     if (-not (Test-Path $payload)) { throw "Controller setup payload not found: $payload" }
     Get-ChildItem -LiteralPath $payload -Recurse -File | ForEach-Object {
         $relative = $_.FullName.Substring($payload.Length).TrimStart('\', '/').Replace('\', '/')

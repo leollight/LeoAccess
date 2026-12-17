@@ -29,7 +29,7 @@ if ! grep -q '^ASPNETCORE_ENVIRONMENT=' "${ENV_FILE}"; then
   echo "ASPNETCORE_ENVIRONMENT=Production" >> "${ENV_FILE}"
 fi
 if ! grep -q '^ASPNETCORE_URLS=' "${ENV_FILE}"; then
-  echo "ASPNETCORE_URLS=http://127.0.0.1:5000" >> "${ENV_FILE}"
+  echo "ASPNETCORE_URLS=http://127.0.0.1:55181" >> "${ENV_FILE}"
 fi
 if ! grep -q '^Relay__PublicBaseUrl=' "${ENV_FILE}"; then
   echo "Relay__PublicBaseUrl=https://${BACKEND_DOMAIN}" >> "${ENV_FILE}"
@@ -48,6 +48,19 @@ dotnet publish "${SOLUTION_ROOT}/src/LeoAccess.Backend/LeoAccess.Backend.csproj"
 export PATH="${PATH}:/root/.dotnet/tools"
 if ! command -v dotnet-ef >/dev/null 2>&1; then
   dotnet tool install --global dotnet-ef --version 10.0.0 || dotnet tool install --global dotnet-ef
+fi
+
+# Always take a pre-migration backup when the database is local. Never block a deploy
+# because pg_dump is unavailable, but make the failure visible.
+if command -v pg_dump >/dev/null 2>&1; then
+  mkdir -p /var/backups/leoaccess
+  backup_file="/var/backups/leoaccess/leoaccess_prod-pre-migrate-$(date -u +%Y%m%dT%H%M%SZ).dump"
+  if su - postgres -c "pg_dump -Fc leoaccess_prod" > "${backup_file}" 2>/tmp/leoaccess-predeploy-backup.err; then
+    chmod 600 "${backup_file}"
+    echo "Pre-migration backup: ${backup_file}"
+  else
+    echo "WARNING: pre-migration backup failed; see /tmp/leoaccess-predeploy-backup.err" >&2
+  fi
 fi
 
 dotnet ef database update \

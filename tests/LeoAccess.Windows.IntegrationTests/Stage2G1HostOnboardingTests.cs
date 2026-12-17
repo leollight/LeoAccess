@@ -413,7 +413,9 @@ public sealed class Stage2G1HostOnboardingTests
 
             Assert.DoesNotContain(vm.PendingApprovalDevices, d => d.Id == host.Id && d.PendingInvitationRequestId.HasValue);
             Assert.Equal(System.Net.HttpStatusCode.OK, await TryAuthenticateDeviceAsync(anon, host.Id, k2));
-            Assert.Equal(System.Net.HttpStatusCode.Unauthorized, await TryAuthenticateDeviceAsync(anon, host.Id, k1));
+            // Key continuity: the old key stays valid through repeat approval, so a running
+            // Host that has not yet promoted its staged key remains connected.
+            Assert.Equal(System.Net.HttpStatusCode.OK, await TryAuthenticateDeviceAsync(anon, host.Id, k1));
 
             // The device-level Approve entry point must also route a pending repeat request
             // correctly for callers that do not go through the queue helper.
@@ -442,7 +444,8 @@ public sealed class Stage2G1HostOnboardingTests
 
             Assert.DoesNotContain(vm.PendingApprovalDevices, d => d.Id == host.Id && d.PendingInvitationRequestId.HasValue);
             Assert.Equal(System.Net.HttpStatusCode.OK, await TryAuthenticateDeviceAsync(anon, host.Id, k3));
-            Assert.Equal(System.Net.HttpStatusCode.Unauthorized, await TryAuthenticateDeviceAsync(anon, host.Id, k2));
+            // Key continuity keeps every approved key active through a repeat request.
+            Assert.Equal(System.Net.HttpStatusCode.OK, await TryAuthenticateDeviceAsync(anon, host.Id, k2));
         }
         finally
         {

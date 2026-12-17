@@ -351,6 +351,8 @@ public static class ReleaseVersionComparer
         if (cmp != 0) return cmp;
         cmp = l.Patch.CompareTo(r.Patch);
         if (cmp != 0) return cmp;
+        cmp = l.Build.CompareTo(r.Build);
+        if (cmp != 0) return cmp;
 
         // Release (no prerelease suffix) is newer than any prerelease of the same version.
         if (string.IsNullOrEmpty(l.PreRelease) && !string.IsNullOrEmpty(r.PreRelease)) return 1;
@@ -358,10 +360,10 @@ public static class ReleaseVersionComparer
         return string.Compare(l.PreRelease, r.PreRelease, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static (int Major, int Minor, int Patch, string PreRelease) Parse(string? raw)
+    private static (int Major, int Minor, int Patch, int Build, string PreRelease) Parse(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
-            return (0, 0, 0, string.Empty);
+            return (0, 0, 0, 0, string.Empty);
 
         var trimmed = raw.Trim().TrimStart('v', 'V');
         var plusIdx = trimmed.IndexOf('+');
@@ -375,7 +377,10 @@ public static class ReleaseVersionComparer
         var major = parts.Length > 0 && int.TryParse(parts[0], out var mj) ? mj : 0;
         var minor = parts.Length > 1 && int.TryParse(parts[1], out var mn) ? mn : 0;
         var patch = parts.Length > 2 && int.TryParse(parts[2], out var pt) ? pt : 0;
-        return (major, minor, patch, pre);
+        // The Host/Controller use a fourth numeric component (1.1.9.1). It must take
+        // part in ordering or a 1.1.9.2 fix is reported as "already latest".
+        var build = parts.Length > 3 && int.TryParse(parts[3], out var bd) ? bd : 0;
+        return (major, minor, patch, build, pre);
     }
 }
 

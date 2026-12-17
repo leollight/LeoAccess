@@ -121,6 +121,14 @@ public sealed class AgentMediaBridge : IAsyncDisposable
             if (_sessionId != offer.SessionId)
                 return;
 
+            // Never stream the desktop without ViewScreen permission. This closes the
+            // control-only/camera-only offer path that previously leaked the screen.
+            if ((_permissions & DevicePermission.ViewScreen) == 0)
+            {
+                _log.Info($"WebRTC offer for session {offer.SessionId} ignored: ViewScreen permission is not granted.");
+                return;
+            }
+
             if (_session is null)
             {
                 var iceConfig = await FetchIceConfigAsync(offer.SessionId);
@@ -311,6 +319,15 @@ public sealed class AgentMediaBridge : IAsyncDisposable
             _controlMode = confirmedMode;
             _privacyRequested = privacyActive;
             _controlActive = state.ControlActive;
+
+            try
+            {
+                _session?.SetAudioEnabled(state.AudioEnabled && _permissions.HasFlag(DevicePermission.AudioAccess));
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Audio toggle failed for session {state.SessionId}: {ex.Message}");
+            }
 
             if (_controlActive && state.SessionId == _sessionId)
                 await SendLastPointerAsync(state.SessionId);

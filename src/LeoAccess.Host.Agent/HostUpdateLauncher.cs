@@ -69,6 +69,62 @@ public static class HostUpdateLauncher
         return script.ToString();
     }
 
+    /// <summary>
+    /// File-level updater for the per-user single-file agent. The agent's ProgramDir is
+    /// shared with the Controller installation (%LOCALAPPDATA%\Programs\LeoAccess\Controller),
+    /// so the legacy directory-level /MIR swap would delete the Controller. This script only
+    /// replaces the agent executable and never touches sibling directories.
+    /// </summary>
+    public static string BuildFileUpdaterScript(
+        string payloadDirectory,
+        string stagingRoot,
+        string targetProgramDirectory,
+        string executableName,
+        int processId,
+        string? serverUrl = null)
+    {
+        var payload = Path.GetFullPath(payloadDirectory).TrimEnd('\\', '/');
+        var staging = Path.GetFullPath(stagingRoot).TrimEnd('\\', '/');
+        var target = Path.GetFullPath(targetProgramDirectory).TrimEnd('\\', '/');
+        var targetExe = Path.Combine(target, executableName);
+        var payloadExe = Path.Combine(payload, executableName);
+        var backupExe = $"{targetExe}.backup-{Guid.NewGuid():N}";
+        var relaunchArgs = string.IsNullOrWhiteSpace(serverUrl)
+            ? string.Empty
+            : $" --server \"{Escape(serverUrl.Trim())}\"";
+
+        var script = new StringBuilder();
+        script.AppendLine("@echo off");
+        script.AppendLine("setlocal");
+        script.AppendLine("set waitTries=0");
+        script.AppendLine(":wait_for_exit");
+        script.AppendLine($"tasklist /FI \"PID eq {processId}\" /NH 2>nul | find \"{processId}\" >nul");
+        script.AppendLine("if not errorlevel 1 (");
+        script.AppendLine("  set /a waitTries+=1");
+        script.AppendLine("  if %waitTries% GEQ 30 goto swap_start");
+        script.AppendLine("  timeout /t 1 /nobreak >nul");
+        script.AppendLine("  goto wait_for_exit");
+        script.AppendLine(")");
+        script.AppendLine(":swap_start");
+        script.AppendLine($"if exist \"{Escape(targetExe)}\" move /y \"{Escape(targetExe)}\" \"{Escape(backupExe)}\" >nul 2>&1");
+        script.AppendLine($"if exist \"{Escape(targetExe)}\" goto rollback");
+        script.AppendLine($"copy /y \"{Escape(payloadExe)}\" \"{Escape(targetExe)}\" >nul 2>&1");
+        script.AppendLine("if errorlevel 1 goto rollback");
+        script.AppendLine($"if not exist \"{Escape(targetExe)}\" goto rollback");
+        script.AppendLine($"if exist \"{Escape(backupExe)}\" del /f /q \"{Escape(backupExe)}\" >nul 2>&1");
+        script.AppendLine($"start \"\" \"{Escape(targetExe)}\"{relaunchArgs}");
+        script.AppendLine($"if exist \"{Escape(staging)}\" rmdir /s /q \"{Escape(staging)}\" >nul 2>&1");
+        script.AppendLine("del \"%~f0\" >nul 2>&1");
+        script.AppendLine("exit /b 0");
+        script.AppendLine(":rollback");
+        script.AppendLine($"if exist \"{Escape(backupExe)}\" move /y \"{Escape(backupExe)}\" \"{Escape(targetExe)}\" >nul 2>&1");
+        script.AppendLine($"if exist \"{Escape(targetExe)}\" start \"\" \"{Escape(targetExe)}\"{relaunchArgs}");
+        script.AppendLine($"if exist \"{Escape(staging)}\" rmdir /s /q \"{Escape(staging)}\" >nul 2>&1");
+        script.AppendLine("del \"%~f0\" >nul 2>&1");
+        script.AppendLine("exit /b 1");
+        return script.ToString();
+    }
+
     public static void Launch(
         string payloadDirectory,
         string stagingRoot,
@@ -78,7 +134,7 @@ public static class HostUpdateLauncher
         string? serverUrl = null)
     {
         var scriptPath = Path.Combine(Path.GetTempPath(), $"LeoAccess-HostUpdate-{Guid.NewGuid():N}.cmd");
-        var scriptContent = BuildUpdaterScript(
+        var scriptContent = BuildFileUpdaterScript(
             payloadDirectory,
             stagingRoot,
             targetProgramDirectory,
@@ -86,11 +142,12 @@ public static class HostUpdateLauncher
             processId,
             serverUrl);
 
-        File.WriteAllText(scriptPath, scriptContent, Encoding.ASCII);
+        // UTF-8 without BOM + chcp keeps non-ASCII profile paths intact.
+        File.WriteAllText(scriptPath, "chcp 65001 >nul\r\n" + scriptContent, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         Process.Start(new ProcessStartInfo
         {
             FileName = "cmd.exe",
-            Arguments = $"/c \"\"{scriptPath}\"\"",
+            Arguments = $"/d /c \"\"{scriptPath}\"\"",
             UseShellExecute = false,
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden

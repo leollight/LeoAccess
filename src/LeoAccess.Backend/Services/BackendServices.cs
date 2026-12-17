@@ -849,6 +849,7 @@ public sealed class ControlPlaneNotifier
     public Task NotifySessionRevokedAsync(Guid sessionId, string reason, CancellationToken ct)
     {
         SignallingHub.InvalidateSessionVerifications(sessionId: sessionId);
+        SignallingHub.ClearSessionAnswerOwner(sessionId);
         return _hubContext.Clients.Group(SignallingHub.SessionGroupName(sessionId))
             .SendAsync("SessionRevoked", new SessionTerminationDto(sessionId, reason), ct);
     }
@@ -1401,7 +1402,7 @@ public sealed class HostUpdatePackageService
             }
 
             var version = root.TryGetProperty("version", out var verEl) ? verEl.GetString()?.Trim() : null;
-            if (!TryParseSemanticVersion(version, out var manifestMajor, out var manifestMinor, out var manifestPatch))
+            if (!TryParseSemanticVersion(version, out var manifestMajor, out var manifestMinor, out var manifestPatch, out var manifestBuild))
                 return ClearCacheAndFail();
 
             var minCtrlVersion = root.TryGetProperty("minControllerVersion", out var minCtrlEl) ? minCtrlEl.GetString()?.Trim() : null;
@@ -1410,7 +1411,7 @@ public sealed class HostUpdatePackageService
 
             // Verify the actual archive contains LeoAccess.Host.Agent.exe and, whenever it is a real PE
             // executable, that its embedded LeoAccess.Host.Agent version matches the manifest version.
-            if (!VerifyHostAgentZipVersion(zipPath, manifestMajor, manifestMinor, manifestPatch))
+            if (!VerifyHostAgentZipVersion(zipPath, manifestMajor, manifestMinor, manifestPatch, manifestBuild))
                 return ClearCacheAndFail();
 
             var minimumOsBuild = root.TryGetProperty("minimumOsBuild", out var minOsEl) ? minOsEl.GetString()?.Trim() : "17763";
@@ -1466,11 +1467,15 @@ public sealed class HostUpdatePackageService
     public static bool IsValidSemanticVersion(string? value) =>
         TryParseSemanticVersion(value, out _, out _, out _);
 
-    public static bool TryParseSemanticVersion(string? value, out int major, out int minor, out int patch)
+    public static bool TryParseSemanticVersion(string? value, out int major, out int minor, out int patch) =>
+        TryParseSemanticVersion(value, out major, out minor, out patch, out _);
+
+    public static bool TryParseSemanticVersion(string? value, out int major, out int minor, out int patch, out int build)
     {
         major = 0;
         minor = 0;
         patch = 0;
+        build = 0;
         if (string.IsNullOrWhiteSpace(value))
             return false;
 
@@ -1487,8 +1492,11 @@ public sealed class HostUpdatePackageService
             return false;
         }
 
-        if (parts.Length == 4 && (!int.TryParse(parts[3], out var rev) || rev < 0))
-            return false;
+        if (parts.Length == 4)
+        {
+            if (!int.TryParse(parts[3], out build) || build < 0)
+                return false;
+        }
 
         return true;
     }
@@ -1505,7 +1513,7 @@ public sealed class HostUpdatePackageService
         return null;
     }
 
-    private static bool VerifyHostAgentZipVersion(string zipPath, int expectedMajor, int expectedMinor, int expectedPatch)
+    private static bool VerifyHostAgentZipVersion(string zipPath, int expectedMajor, int expectedMinor, int expectedPatch, int expectedBuild)
     {
         using var archive = ZipFile.OpenRead(zipPath);
         var exeEntry = archive.Entries.FirstOrDefault(e =>
@@ -1607,19 +1615,20 @@ public sealed class HostUpdatePackageService
             }
         }
 
-        if (!TryExtractHostAgentPeVersion(rsrcBytes, out var peMajor, out var peMinor, out var pePatch))
+        if (!TryExtractHostAgentPeVersion(rsrcBytes, out var peMajor, out var peMinor, out var pePatch, out var peBuild))
             return false;
 
-        return peMajor == expectedMajor && peMinor == expectedMinor && pePatch == expectedPatch;
+        return peMajor == expectedMajor && peMinor == expectedMinor && pePatch == expectedPatch && peBuild == expectedBuild;
     }
 
-    private static bool TryExtractHostAgentPeVersion(byte[] rsrcBytes, out int major, out int minor, out int patch)
+    private static bool TryExtractHostAgentPeVersion(byte[] rsrcBytes, out int major, out int minor, out int patch, out int build)
     {
         major = 0;
         minor = 0;
         patch = 0;
+        build = 0;
         var hasFallback = false;
-        int fbMajor = 0, fbMinor = 0, fbPatch = 0;
+        int fbMajor = 0, fbMinor = 0, fbPatch = 0, fbBuild = 0;
 
         for (var i = 0; i <= rsrcBytes.Length - 52; i++)
         {
@@ -1631,6 +1640,7 @@ public sealed class HostUpdatePackageService
             var curMajor = (int)(prodMs >> 16);
             var curMinor = (int)(prodMs & 0xFFFF);
             var curPatch = (int)(prodLs >> 16);
+            var curBuild = (int)(prodLs & 0xFFFF);
 
             var windowLen = Math.Min(2048, rsrcBytes.Length - i);
             var text = Encoding.Unicode.GetString(rsrcBytes, i, windowLen);
@@ -1639,6 +1649,7 @@ public sealed class HostUpdatePackageService
                 major = curMajor;
                 minor = curMinor;
                 patch = curPatch;
+                build = curBuild;
                 return true;
             }
 
@@ -1649,6 +1660,7 @@ public sealed class HostUpdatePackageService
                 fbMajor = curMajor;
                 fbMinor = curMinor;
                 fbPatch = curPatch;
+                fbBuild = curBuild;
             }
         }
 
@@ -1657,6 +1669,7 @@ public sealed class HostUpdatePackageService
             major = fbMajor;
             minor = fbMinor;
             patch = fbPatch;
+            build = fbBuild;
             return true;
         }
 

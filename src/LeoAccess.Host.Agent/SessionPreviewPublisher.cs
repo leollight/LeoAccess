@@ -29,6 +29,15 @@ internal sealed class SessionPreviewPublisher : IAsyncDisposable
     private long _frameNumber;
     private Guid _sessionId;
 
+    public Guid SessionId
+    {
+        get
+        {
+            lock (_sync)
+                return _sessionId;
+        }
+    }
+
     public SessionPreviewPublisher(AgentLogger log, Func<CaptureFramePreviewDto, Task> sendAsync)
     {
         _log = log ?? throw new ArgumentNullException(nameof(log));
@@ -90,13 +99,19 @@ internal sealed class SessionPreviewPublisher : IAsyncDisposable
 
     private async Task RunCaptureAsync(Guid sessionId, ChannelWriter<CaptureFramePreviewDto> writer, CancellationToken ct)
     {
-        // WGC first here on purpose: the WebRTC session now prefers DXGI (exclusive desktop duplication),
-        // so the preview avoids contending for the same duplicator and still works when DXGI is busy.
+        // GDI first: preview is only 2 fps and must survive display-driver states where the
+        // D3D capture paths initialise but never raise a frame. WGC/DXGI remain as fallbacks
+        // for desktops where GDI BitBlt is unavailable.
         var captureManager = new CaptureManager(new IScreenCapture[]
         {
+            new GdiScreenCaptureProvider(),
             new WindowsGraphicsCaptureProvider(),
             new DxgiDesktopDuplicationProvider()
         });
+
+        var desktopName = Win32MonitorEnumerator.GetInputDesktopName() ?? "unknown";
+        _log.Info($"Preview capture starting for session {sessionId} (desktop={desktopName}, monitor=0, fps=2).");
+        var lastDiagnosticStatus = string.Empty;
 
         try
         {
@@ -112,6 +127,8 @@ internal sealed class SessionPreviewPublisher : IAsyncDisposable
                         return Task.CompletedTask;
 
                     var frameNumber = Interlocked.Increment(ref _frameNumber);
+                    if (frameNumber == 1)
+                        _log.Info($"Preview first frame for session {sessionId}: {frame.Width}x{frame.Height} via {diag.ProviderName}.");
                     writer.TryWrite(new CaptureFramePreviewDto(
                         sessionId,
                         frame.MonitorIndex,
@@ -123,7 +140,14 @@ internal sealed class SessionPreviewPublisher : IAsyncDisposable
                         DateTimeOffset.UtcNow));
                     return Task.CompletedTask;
                 },
-                onDiagnostics: null,
+                onDiagnostics: diag =>
+                {
+                    var status = $"{diag.ProviderName}:{diag.Status}";
+                    if (string.Equals(status, lastDiagnosticStatus, StringComparison.Ordinal))
+                        return;
+                    lastDiagnosticStatus = status;
+                    _log.Info($"Preview capture status for session {sessionId}: {diag.ProviderName} {diag.Status} {diag.LastError}");
+                },
                 ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)

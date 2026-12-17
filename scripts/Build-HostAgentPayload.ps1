@@ -25,15 +25,35 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     if ([string]::IsNullOrWhiteSpace($Version)) { $Version = "1.0.0" }
 }
 if ([string]::IsNullOrWhiteSpace($MinControllerVersion)) {
-    $MinControllerVersion = $Version
+    # The Agent has its own version line; the minimum Controller must come from the
+    # Controller/backend version, not from the Agent version.
+    $MinControllerVersion = "1.1.9"
+    $propsPath = Join-Path $root "Directory.Build.props"
+    if (Test-Path $propsPath) {
+        [xml]$propsXml = Get-Content -LiteralPath $propsPath
+        $controllerVersion = $propsXml.Project.PropertyGroup.InformationalVersion | Select-Object -First 1
+        if (-not [string]::IsNullOrWhiteSpace($controllerVersion)) {
+            $MinControllerVersion = $controllerVersion.Trim()
+        }
+    }
 }
 
 if (Test-Path $publishDir) { Remove-Item $publishDir -Recurse -Force }
 
-Write-Host "Publishing host agent ($Runtime, self-contained single-file)..."
+# The manifest version is embedded in every invitation document and checked by the
+# updater, so the published binary must carry the same version. Never rely on the
+# repository default here.
+$numericVersion = (($Version -replace '^[vV]', '') -split '-')[0]
+if ($numericVersion -notmatch '^\d+(\.\d+){1,3}$') { $numericVersion = "1.0.0" }
+
+Write-Host "Publishing host agent $Version ($Runtime, self-contained single-file)..."
 dotnet publish $project -c Release -r $Runtime --self-contained true `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-    -p:EnableCompressionInSingleFile=true -o $publishDir --nologo -v q
+    -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false `
+    -p:Version=$Version -p:VersionPrefix=$Version `
+    -p:AssemblyVersion=$numericVersion -p:FileVersion=$numericVersion `
+    -p:InformationalVersion=$Version `
+    -o $publishDir --nologo -v q
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
@@ -56,6 +76,10 @@ $manifest = [ordered]@{
     runtime              = $Runtime
     sizeBytes            = (Get-Item $zipPath).Length
     sha256               = $zipHash
+    requireAuthenticodeSignature = $false
+    expectedSignerSubject = $null
+    expectedSignerThumbprint = $null
+    requireTimestamp     = $false
     generatedAtUtc       = (Get-Date).ToUniversalTime().ToString("u")
 }
 $manifestPath = Join-Path $OutputDir "host-agent-manifest.json"

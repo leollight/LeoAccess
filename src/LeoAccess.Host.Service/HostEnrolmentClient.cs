@@ -75,13 +75,35 @@ public static class HostEnrolmentClient
             }
 
             var identityPath = store.ResolveIdentityKeyFilePath();
-            store.WriteProtectedIdentityKeyFile(identityPath, protectedPrivateKey);
-
             var config = store.LoadOrCreate();
+            var existingIdentity = config.DeviceId is Guid existingDeviceId
+                && existingDeviceId != Guid.Empty
+                && File.Exists(string.IsNullOrWhiteSpace(config.IdentityFilePath) ? identityPath : config.IdentityFilePath);
+
             config.BackendBaseUrl = serverUrl.TrimEnd('/');
             config.DeviceId = registeredDevice.Id;
             config.DeviceDisplayName = registeredDevice.DisplayName;
+            config.IdentityFilePath = string.IsNullOrWhiteSpace(config.IdentityFilePath) ? identityPath : config.IdentityFilePath;
+
+            if (registeredDevice.IsRepeatInvitationApproval && existingIdentity)
+            {
+                // The backend keeps the old key active until the repeat request is approved.
+                // Never overwrite the only local key with the unapproved one, or a rejected/
+                // expired repeat request permanently locks the machine Host out.
+                var stagedPath = store.ResolveStagedIdentityKeyFilePath();
+                store.WriteProtectedIdentityKeyFile(stagedPath, protectedPrivateKey);
+                config.StagedIdentityFilePath = stagedPath;
+                config.StagedKeyFingerprint = fingerprint;
+                config.PendingEnrolmentToken = null;
+                store.Save(config);
+                return new HostEnrolmentResult(registeredDevice, config, fingerprint);
+            }
+
+            store.WriteProtectedIdentityKeyFile(identityPath, protectedPrivateKey);
             config.PublicKeyFingerprint = registeredDevice.PublicKeyFingerprint;
+            config.StagedIdentityFilePath = null;
+            config.StagedKeyFingerprint = null;
+            config.PendingEnrolmentToken = null;
             config.IdentityFilePath = identityPath;
             store.Save(config);
 

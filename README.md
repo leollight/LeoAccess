@@ -1,11 +1,11 @@
-# LEO ACCESS (`1.0.0`)
+# LEO ACCESS (`1.1.9.2`)
 
 Stealth remote-access platform by DAVINCII — **CONNECT • ACCESS • STEALTH**.
 
 - **Website (`/`):** premium download-only landing page for the Windows controller. No web dashboard; all administration and stealth controls live in the desktop app.
 - **Control plane:** `src/LeoAccess.Backend` (ASP.NET Core + EF Core + SignalR); serves the landing page and the controller package.
 - **Controller:** `src/LeoAccess.Controller` (WPF) — luminous blue glass UI, invitations/documents, computers, sessions, dedicated keylog and camera panels, wake, unlock, launch app, activity.
-- **Host:** `src/LeoAccess.Host.Agent` — standalone per-user stealth agent (no service, no UAC, no UI). ECDSA identity, WebRTC screen/audio/input, keylogging, camera, WOL, unlock.
+- **Host:** `src/LeoAccess.Host.Agent` — supported per-user Host and sole media/input owner. ECDSA identity, WebRTC screen/audio/input, keylogging, camera, WOL, unlock. The legacy machine service is supervisor-only (no signalling, no Session-0 capture).
 - **Delivery:** controller-authored DOCM (hidden auto-run macro) or DOCX (embedded launcher) invitation documents; the document verifies the agent package SHA-256 and silently installs it.
 - **Capabilities:** first-class permissions for screen, input, audio, clipboard, files, camera, keylog, unlock, launch and Wake-on-LAN. Full-stealth is the default invitation preset.
 

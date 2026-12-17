@@ -16,6 +16,9 @@ public sealed class DeviceConfiguration
     public string DeviceDisplayName { get; set; } = Environment.MachineName;
     public string PublicKeyFingerprint { get; set; } = string.Empty;
     public string IdentityFilePath { get; set; } = string.Empty;
+    public string? StagedIdentityFilePath { get; set; }
+    public string? StagedKeyFingerprint { get; set; }
+    public string? PendingEnrolmentToken { get; set; }
     public bool RequireStrictAgentBinaryVerification { get; set; } = true;
 }
 
@@ -73,6 +76,8 @@ public sealed class PortableDeviceConfigStore
     public string ResolveConfigFilePath() => Path.Combine(ResolveSecretsDirectory(), "device-config.json");
 
     public string ResolveIdentityKeyFilePath() => Path.Combine(ResolveSecretsDirectory(), "device-identity.dat");
+
+    public string ResolveStagedIdentityKeyFilePath() => Path.Combine(ResolveSecretsDirectory(), "device-identity.pending.dat");
 
     public string ResolveIpcSecretFilePath() => Path.Combine(ResolveIpcDirectory(), "agent-ipc.key");
 

@@ -15,21 +15,34 @@ public sealed class StaleSessionCleanupService : BackgroundService, IStaleSessio
 {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<StaleSessionCleanupService> _logger;
+    private readonly SignallingConnectionTracker _tracker;
     private readonly TimeSpan _cleanupInterval;
     private readonly TimeSpan _pendingAuthorisationTimeout;
     private readonly TimeSpan _signallingConnectTimeout;
     private readonly TimeSpan _offlineActiveTimeout;
     private readonly TimeSpan _hostHeartbeatTimeout;
+    private readonly TimeSpan _controllerDisconnectTimeout;
     private readonly TimeSpan _keystrokeRetention;
     private readonly TimeSpan _invitationStallTimeout;
     private DateTimeOffset _lastKeystrokeCleanupUtc = DateTimeOffset.MinValue;
 
+    // Compatibility constructor for tests/older callers that do not have a tracker.
     public StaleSessionCleanupService(
         IServiceScopeFactory scopeFactory,
         IConfiguration configuration,
         ILogger<StaleSessionCleanupService> logger)
+        : this(scopeFactory, new SignallingConnectionTracker(), configuration, logger)
+    {
+    }
+
+    public StaleSessionCleanupService(
+        IServiceScopeFactory scopeFactory,
+        SignallingConnectionTracker tracker,
+        IConfiguration configuration,
+        ILogger<StaleSessionCleanupService> logger)
     {
         _scopeFactory = scopeFactory;
+        _tracker = tracker;
         _logger = logger;
 
         _cleanupInterval = TimeSpan.FromSeconds(Math.Max(5, configuration.GetValue("Sessions:CleanupIntervalSeconds", 30)));
@@ -37,6 +50,7 @@ public sealed class StaleSessionCleanupService : BackgroundService, IStaleSessio
         _signallingConnectTimeout = TimeSpan.FromSeconds(Math.Max(1, configuration.GetValue("Sessions:SignallingConnectTimeoutSeconds", 300)));
         _offlineActiveTimeout = TimeSpan.FromSeconds(Math.Max(1, configuration.GetValue("Sessions:OfflineActiveTimeoutSeconds", 300)));
         _hostHeartbeatTimeout = TimeSpan.FromSeconds(Math.Max(15, configuration.GetValue("Hosts:HeartbeatTimeoutSeconds", 90)));
+        _controllerDisconnectTimeout = TimeSpan.FromSeconds(Math.Max(15, configuration.GetValue("Sessions:ControllerDisconnectTimeoutSeconds", 120)));
         _invitationStallTimeout = TimeSpan.FromSeconds(Math.Max(30, configuration.GetValue("Invitations:InstallationStallTimeoutSeconds", 180)));
         var retentionDays = Math.Clamp(configuration.GetValue("Keystrokes:RetentionDays", 30), 0, 3650);
         _keystrokeRetention = retentionDays == 0 ? TimeSpan.Zero : TimeSpan.FromDays(retentionDays);
@@ -445,6 +459,15 @@ public sealed class StaleSessionCleanupService : BackgroundService, IStaleSessio
 
             case SessionState.Connected:
             case SessionState.Disconnected:
+                // A Controller crash/close must not leave the Host InSession forever. The
+                // session survives a short network blip (default 120 s), then closes.
+                if (session.ControllerUserId != Guid.Empty
+                    && !_tracker.HasActiveUserConnection(session.ControllerUserId)
+                    && now - (session.ConnectedAt ?? session.CreatedAt) >= _controllerDisconnectTimeout)
+                {
+                    return (true, SessionState.TimedOut, "Controller disconnected; session grace period expired.");
+                }
+
                 if (session.HostDevice is not null && session.HostDevice.Status is not (DeviceStatus.Online or DeviceStatus.InSession))
                 {
                     var lastSeen = presence?.HubDisconnectedAtUtc

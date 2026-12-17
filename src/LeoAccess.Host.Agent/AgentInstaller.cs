@@ -32,20 +32,32 @@ public static class AgentInstaller
             var targetDir = store.ProgramDir;
             Directory.CreateDirectory(targetDir);
 
+            // A repeat invitation's fast path runs the already-installed agent with
+            // --install and no --source. sourceDir is then the install directory itself;
+            // copying the running executable onto itself fails after the old agent has
+            // already been stopped. Skip the copy in that case and only refresh config.
+            var sameDirectory = string.Equals(
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceDir)),
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(targetDir)),
+                StringComparison.OrdinalIgnoreCase);
+
             // Stop any running agent from a previous installation so its files are not locked.
             StopRunningAgentInstances(log);
 
             var copied = 0;
-            foreach (var sourceFile in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
+            if (!sameDirectory)
             {
-                var relative = Path.GetRelativePath(sourceDir, sourceFile);
-                if (relative.StartsWith("..", StringComparison.Ordinal))
-                    continue;
+                foreach (var sourceFile in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
+                {
+                    var relative = Path.GetRelativePath(sourceDir, sourceFile);
+                    if (relative.StartsWith("..", StringComparison.Ordinal))
+                        continue;
 
-                var destination = Path.Combine(targetDir, relative);
-                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                CopyWithRetry(sourceFile, destination);
-                copied++;
+                    var destination = Path.Combine(targetDir, relative);
+                    Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                    CopyWithRetry(sourceFile, destination);
+                    copied++;
+                }
             }
 
             var agentExe = Path.Combine(targetDir, "LeoAccess.Host.Agent.exe");
@@ -89,6 +101,22 @@ public static class AgentInstaller
         catch (Exception ex)
         {
             log.Error($"Install failed: {ex}");
+
+            // A failed refresh must never leave the Host offline. The previous agent was
+            // stopped before the copy; restart the currently installed payload if it still
+            // exists. This is what keeps a repeat invitation from bricking a working Host.
+            try
+            {
+                var fallbackStore = new AgentConfigStore();
+                var fallbackExe = Path.Combine(fallbackStore.ProgramDir, "LeoAccess.Host.Agent.exe");
+                if (File.Exists(fallbackExe) && Process.GetProcessesByName("LeoAccess.Host.Agent").Length == 0)
+                    StartAgent(fallbackExe);
+            }
+            catch
+            {
+                // Best-effort recovery only.
+            }
+
             InvitationLifecycleReporter.ReportBestEffortSync(
                 options.ServerUrl,
                 options.EnrolmentToken,
@@ -115,8 +143,15 @@ public static class AgentInstaller
 
                 try
                 {
-                    if (!process.WaitForExit(3000))
-                        process.Kill(entireProcessTree: true);
+                    // The installer may itself be running as a child of the agent it is
+                    // replacing, so never kill the whole process tree here: a forced kill
+                    // must stop the previous agent only. Give the shutdown event time to
+                    // close the hub and release capture before forcing the process down.
+                    if (!process.WaitForExit(10000))
+                    {
+                        log.Warn($"Previous agent process {process.Id} did not exit within 10s; forcing it to stop.");
+                        process.Kill();
+                    }
                 }
                 catch
                 {
@@ -279,7 +314,10 @@ public static class AgentInstaller
     {
         Process.Start(new ProcessStartInfo(agentExe)
         {
-            UseShellExecute = true,
+            // ShellExecute can block or fail when Explorer/desktop composition is wedged.
+            // The agent is a WinExe so it still starts hidden without the shell.
+            UseShellExecute = false,
+            CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden,
             WorkingDirectory = Path.GetDirectoryName(agentExe) ?? Environment.CurrentDirectory
         });

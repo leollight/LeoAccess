@@ -114,13 +114,24 @@ $manifest = @{
 } | ConvertTo-Json -Depth 4
 Set-Content -Path (Join-Path $OutDir "version-manifest.json") -Value $manifest -Encoding UTF8
 
-# Generate SHA-256 package manifest (host-package-manifest.json) for core Host executables AFTER signing
+# Hash every file the installer copies, not just the three main executables. The payload
+# contains hundreds of managed/native DLLs; hashing only the EXEs let an attacker replace a
+# dependency without failing the package integrity check.
+$manifestRelativePaths = New-Object System.Collections.Generic.List[string]
+foreach ($rel in $coreRelativePaths) { [void]$manifestRelativePaths.Add($rel) }
+if (Test-Path $PayloadDir) {
+    foreach ($file in Get-ChildItem -Path $PayloadDir -Recurse -File) {
+        $rel = "Payload/" + ($file.FullName.Substring($PayloadDir.Length).TrimStart('\', '/').Replace('\', '/'))
+        if (-not $manifestRelativePaths.Contains($rel)) { [void]$manifestRelativePaths.Add($rel) }
+    }
+}
+
 $pkgFiles = New-Object System.Collections.Generic.List[object]
 $allSignedValid = $true
-foreach ($rel in $coreRelativePaths) {
+foreach ($rel in $manifestRelativePaths) {
     $full = Join-Path $OutDir ($rel.Replace('/', '\'))
     if (-not (Test-Path $full)) {
-        throw "Expected Host executable '$full' missing during manifest generation."
+        throw "Expected Host package file '$full' missing during manifest generation."
     }
     $hash = (Get-FileHash -Path $full -Algorithm SHA256).Hash.ToLowerInvariant()
     $size = (Get-Item $full).Length
@@ -139,7 +150,9 @@ $pkgManifest = @{
     product = "LeoAccess.Host"
     version = $packageVersion
     runtime = $Runtime
-    requireAuthenticodeSignature = ($BuildMode -eq "Production") -or $allSignedValid
+    # Every manifest file must verify under the configured signature policy. Unsigned
+    # development/test builds keep this false; a fully signed Production payload sets it true.
+    requireAuthenticodeSignature = ($BuildMode -eq "Production") -and $allSignedValid
     expectedSignerSubject = if ([string]::IsNullOrWhiteSpace($signOutcome.expectedSignerSubject)) { $null } else { $signOutcome.expectedSignerSubject }
     expectedSignerThumbprint = if ([string]::IsNullOrWhiteSpace($signOutcome.expectedSignerThumbprint)) { $null } else { $signOutcome.expectedSignerThumbprint }
     requireTimestamp = ($BuildMode -eq "Production") -and $RequireTimestamp

@@ -577,7 +577,24 @@ public sealed class ControllerInstallationEngine
             var userDataDir = _executor.GetUserDataDirectory();
             if (Directory.Exists(userDataDir))
             {
-                try { Directory.Delete(userDataDir, recursive: true); } catch { }
+                // %LOCALAPPDATA%\LeoAccess is shared with the per-user Host Agent
+                // (agent-config.json, HostSecrets, logs). Delete only Controller-owned data.
+                try
+                {
+                    foreach (var file in Directory.EnumerateFiles(userDataDir, "controller-config*", SearchOption.TopDirectoryOnly))
+                    {
+                        try { File.Delete(file); } catch { }
+                    }
+                    foreach (var child in new[] { "Gallery", "WebView2" })
+                    {
+                        var path = Path.Combine(userDataDir, child);
+                        try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); } catch { }
+                    }
+                }
+                catch
+                {
+                    // Best-effort purge.
+                }
             }
         }
 

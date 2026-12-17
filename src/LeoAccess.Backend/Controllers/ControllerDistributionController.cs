@@ -224,8 +224,12 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
         ApplyPublicDownloadHeaders(Response);
 
         // Website downloads and the release manifest share this exact staged ZIP when available.
+        // Only use it for the default package location; a test/operator-configured
+        // ControllerPackage:Directory must build from that directory or a stale shared ZIP
+        // would silently shadow the freshly staged package.
         var sharedSetup = Path.Combine(_environment.ContentRootPath, "App_Data", "Releases", "ControllerSetup.zip");
-        if (System.IO.File.Exists(sharedSetup))
+        var usingDefaultControllerDir = string.IsNullOrWhiteSpace(_configuration["ControllerPackage:Directory"]);
+        if (usingDefaultControllerDir && System.IO.File.Exists(sharedSetup))
             return PhysicalFile(sharedSetup, "application/zip", "LeoAccess-Controller-Setup.zip", enableRangeProcessing: true);
 
         var controllerDir = ResolveControllerPackageDirectory();
@@ -455,6 +459,11 @@ Downloading the Controller never grants Host access automatically.
 
         var hostDir = ResolveHostPackageDirectory();
         var packageValid = ValidateStagedHostManifest(hostDir, out var manifest, out var packageError);
+        if (!packageValid && TryBuildAgentHostManifest(hostDir, out var agentManifest))
+        {
+            manifest = agentManifest;
+            packageValid = true;
+        }
         var version = WebUtility.HtmlEncode(manifest?.Version ?? _configuration["Branding:HostVersion"] ?? "1.1.0-universal");
         var sigBadge = manifest?.RequireAuthenticodeSignature == true
             ? "Authenticode Signature Verified"
@@ -462,9 +471,9 @@ Downloading the Controller never grants Host access automatically.
 
         var actionHtml = packageValid
             ? @"<form method=""post"" action=""/api/downloads/host/package"">
-                    <button type=""submit"" class=""btn"">Download Universal Leo Access Host for Windows</button>
+                    <button type=""submit"" class=""btn"">Download Leo Access Host Agent for Windows</button>
                 </form>
-                <p class=""meta"">Verify integrity via <code>GET /api/downloads/host/manifest</code>. One standard Host application handles all authorised invitations.</p>"
+                <p class=""meta"">Verify integrity via <code>GET /api/downloads/host/manifest</code>. The per-user Host Agent is the supported Host; open your invitation document/link to enrol it.</p>"
             : $@"<div class=""warn"">Standard Host setup package is not currently staged: {WebUtility.HtmlEncode(packageError)}</div>";
 
         var html = $@"<!DOCTYPE html>
@@ -491,7 +500,7 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
 <div class=""card"">
   <div class=""badge"">Universal Windows Host · v{version} · {WebUtility.HtmlEncode(sigBadge)}</div>
   <h1>Download Universal Host Application</h1>
-  <p class=""sub"">One standard Windows Host installer for all computers and invitations. Install once, then paste or open any authorised invitation link without downloading a different executable.</p>
+  <p class=""sub"">The per-user Windows Host Agent for all computers and invitations. Install once, then open any authorised invitation document/link to enrol it without downloading a different executable.</p>
   <div class=""box"">
     <h2>How It Works</h2>
     <ul>
@@ -515,9 +524,11 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
     {
         ApplyPublicDownloadHeaders(Response);
         var hostDir = ResolveHostPackageDirectory();
-        if (!ValidateStagedHostManifest(hostDir, out var manifest, out var error) || manifest is null)
-            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = string.IsNullOrWhiteSpace(error) ? "Standard Host manifest is unavailable." : error });
-        return Ok(manifest);
+        if (ValidateStagedHostManifest(hostDir, out var manifest, out var error) && manifest is not null)
+            return Ok(manifest);
+        if (TryBuildAgentHostManifest(hostDir, out var agentManifest))
+            return Ok(agentManifest);
+        return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = string.IsNullOrWhiteSpace(error) ? "Standard Host manifest is unavailable." : error });
     }
 
     [HttpGet("api/downloads/host/package")]
@@ -528,6 +539,13 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
     {
         ApplyPublicDownloadHeaders(Response);
         var hostDir = ResolveHostPackageDirectory();
+
+        // Per-user Host Agent is the canonical Host. Prefer its single-file ZIP when staged;
+        // the legacy universal Setup remains the fallback for compatibility.
+        var agentZip = Path.Combine(hostDir, "LeoAccess.Host.Agent.zip");
+        if (System.IO.File.Exists(agentZip) && TryBuildAgentHostManifest(hostDir, out _))
+            return PhysicalFile(agentZip, "application/zip", "LeoAccess-Host-Agent.zip", enableRangeProcessing: true);
+
         if (!ValidateStagedHostManifest(hostDir, out var manifest, out var error))
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error });
 
@@ -572,6 +590,56 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
         if (!string.IsNullOrWhiteSpace(configured))
             return Path.GetFullPath(configured.Trim());
         return Path.Combine(_environment.ContentRootPath, "App_Data", "HostInstaller");
+    }
+
+    private static bool TryBuildAgentHostManifest(string hostDir, out HostPackageManifestDto? manifest)
+    {
+        manifest = null;
+        try
+        {
+            var manifestPath = Path.Combine(hostDir, "host-agent-manifest.json");
+            var zipPath = Path.Combine(hostDir, "LeoAccess.Host.Agent.zip");
+            if (!System.IO.File.Exists(manifestPath) || !System.IO.File.Exists(zipPath))
+                return false;
+
+            using var document = JsonDocument.Parse(System.IO.File.ReadAllText(manifestPath));
+            var root = document.RootElement;
+            var version = root.TryGetProperty("version", out var versionEl) ? versionEl.GetString()?.Trim() : null;
+            var sha = root.TryGetProperty("sha256", out var shaEl) ? shaEl.GetString()?.Trim() : null;
+            var size = root.TryGetProperty("sizeBytes", out var sizeEl) && sizeEl.TryGetInt64(out var parsedSize) ? parsedSize : 0;
+            if (string.IsNullOrWhiteSpace(version) || string.IsNullOrWhiteSpace(sha) || sha.Length != 64 || size <= 0)
+                return false;
+
+            var actualSize = new FileInfo(zipPath).Length;
+            if (actualSize != size)
+                return false;
+
+            var generatedAt = root.TryGetProperty("generatedAtUtc", out var genEl)
+                && DateTimeOffset.TryParse(genEl.GetString(), out var parsedDate)
+                ? parsedDate
+                : DateTimeOffset.UtcNow;
+            var requireSignature = root.TryGetProperty("requireAuthenticodeSignature", out var reqEl) && reqEl.ValueKind == JsonValueKind.True;
+            var signerSubject = root.TryGetProperty("expectedSignerSubject", out var subjEl) ? subjEl.GetString() : null;
+            var signerThumbprint = root.TryGetProperty("expectedSignerThumbprint", out var thumbEl) ? thumbEl.GetString() : null;
+            var requireTimestamp = root.TryGetProperty("requireTimestamp", out var tsEl) && tsEl.ValueKind == JsonValueKind.True;
+
+            manifest = new HostPackageManifestDto(
+                Product: "LeoAccess.Host.Agent",
+                Version: version,
+                Runtime: "win-x64",
+                RequireAuthenticodeSignature: requireSignature,
+                GeneratedAtUtc: generatedAt,
+                Files: [new HostPackageManifestEntryDto("LeoAccess.Host.Agent.zip", sha.ToLowerInvariant(), size)],
+                ExpectedSignerSubject: string.IsNullOrWhiteSpace(signerSubject) ? null : signerSubject.Trim(),
+                ExpectedSignerThumbprint: string.IsNullOrWhiteSpace(signerThumbprint) ? null : signerThumbprint.Trim(),
+                RequireTimestamp: requireTimestamp,
+                IsDevelopmentUnsigned: !requireSignature);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private bool ValidateStagedHostManifest(string hostDir, out HostPackageManifestDto? manifest, out string errorMessage)

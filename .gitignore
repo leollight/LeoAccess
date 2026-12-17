@@ -9,6 +9,7 @@ artifacts/
 
 # Staged installers & release binaries (upload to GitHub Releases instead)
 src/RemoteDesktop.Backend/App_Data/
+src/LeoAccess.Backend/App_Data/
 *.exe
 *.zip
 *.msi

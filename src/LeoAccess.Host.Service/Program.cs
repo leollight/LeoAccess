@@ -150,7 +150,15 @@ builder.Services.AddSingleton(store);
 builder.Services.AddSingleton(deviceConfig);
 builder.Services.AddSingleton(new HostWorkerOptions
 {
-    RequireStrictAgentBinaryVerification = deviceConfig.RequireStrictAgentBinaryVerification
+    RequireStrictAgentBinaryVerification = deviceConfig.RequireStrictAgentBinaryVerification,
+    // The per-user interactive Agent is the single media/input owner. The machine service
+    // is retained only as a supervisor; it must not connect to signalling, answer WebRTC
+    // offers, or capture the Session-0 desktop. This removes the duplicate-answer/black-screen
+    // path until the legacy service architecture is retired outright.
+    EnableBackendLoop = false,
+    EnableWebRtcHostPipeline = false,
+    EnableConsoleAgentSupervision = true,
+    EnablePipeServerLoop = true
 });
 builder.Services.AddSingleton<IHostSessionSupervisor, WindowsSessionAgentSupervisor>();
 builder.Services.AddSingleton<IHostPipeClientVerifier, WindowsPipeClientVerifier>();

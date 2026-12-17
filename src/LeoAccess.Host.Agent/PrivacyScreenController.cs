@@ -101,6 +101,7 @@ public sealed class PrivacyScreenController : IDisposable
         }
         catch (TimeoutException)
         {
+            ScreenCapturePrivacy.IsPrivacyScreenActive = false;
             _lastError = "Host Privacy Screen did not initialise within the timeout.";
             return new PrivacyScreenResult(false, false, _lastError);
         }
@@ -115,16 +116,18 @@ public sealed class PrivacyScreenController : IDisposable
         if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
         {
             _active = false;
+            ScreenCapturePrivacy.IsPrivacyScreenActive = false;
             return;
         }
 
         try
         {
-            await dispatcher.InvokeAsync(DisableCore);
+            await dispatcher.InvokeAsync(DisableCore).Task.WaitAsync(TimeSpan.FromSeconds(3));
         }
         catch
         {
             _active = false;
+            ScreenCapturePrivacy.IsPrivacyScreenActive = false;
         }
     }
 
@@ -208,6 +211,7 @@ public sealed class PrivacyScreenController : IDisposable
 
             _windows.AddRange(created);
             _active = true;
+            ScreenCapturePrivacy.IsPrivacyScreenActive = true;
             _lastError = null;
             _log.Info($"Host Privacy Screen active across {created.Count} monitor(s).");
             return new PrivacyScreenResult(true, true, null);
@@ -225,6 +229,7 @@ public sealed class PrivacyScreenController : IDisposable
     {
         DestroyWindowsCore();
         _active = false;
+        ScreenCapturePrivacy.IsPrivacyScreenActive = false;
         _lastError = null;
     }
 
@@ -243,6 +248,7 @@ public sealed class PrivacyScreenController : IDisposable
 
         _windows.Clear();
         _active = false;
+        ScreenCapturePrivacy.IsPrivacyScreenActive = false;
     }
 
     private static void DestroyCreated(List<IntPtr> created)
@@ -264,6 +270,7 @@ public sealed class PrivacyScreenController : IDisposable
     private PrivacyScreenResult Fail(string error)
     {
         _active = false;
+        ScreenCapturePrivacy.IsPrivacyScreenActive = false;
         _lastError = error;
         _log.Warn(error);
         return new PrivacyScreenResult(false, false, error);

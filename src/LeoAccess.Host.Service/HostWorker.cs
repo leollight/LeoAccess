@@ -1155,6 +1155,70 @@ public sealed class HostWorker : BackgroundService
                 CancellationToken.None);
         });
 
+        _hubConnection.On<RepeatInvitationResolutionDto>("RepeatInvitationResolved", async resolution =>
+        {
+            _logger.LogInformation(
+                "Repeat invitation {RequestId} resolved for device {DeviceId}: approved={Approved}.",
+                resolution.RequestId,
+                resolution.DeviceId,
+                resolution.Approved);
+
+            var config = _configStore.LoadOrCreate();
+            var stagedPath = string.IsNullOrWhiteSpace(config.StagedIdentityFilePath)
+                ? _configStore.ResolveStagedIdentityKeyFilePath()
+                : config.StagedIdentityFilePath;
+
+            if (resolution.Approved && File.Exists(stagedPath))
+            {
+                var identityPath = string.IsNullOrWhiteSpace(config.IdentityFilePath)
+                    ? _configStore.ResolveIdentityKeyFilePath()
+                    : config.IdentityFilePath;
+                try
+                {
+                    var stagedBytes = await File.ReadAllBytesAsync(stagedPath);
+                    _configStore.WriteProtectedIdentityKeyFile(identityPath, stagedBytes);
+
+                    config.IdentityFilePath = identityPath;
+                    config.PublicKeyFingerprint = resolution.ApprovedKeyFingerprint
+                        ?? config.StagedKeyFingerprint
+                        ?? config.PublicKeyFingerprint;
+                    config.StagedIdentityFilePath = null;
+                    config.StagedKeyFingerprint = null;
+                    config.PendingEnrolmentToken = null;
+                    _configStore.Save(config);
+
+                    // The old key remains valid on the backend. Clear the token so the next
+                    // reconnect/restart authenticates with the newly promoted key.
+                    _accessToken = null;
+                    _tokenExpiresAt = DateTimeOffset.MinValue;
+                    _logger.LogInformation("Promoted approved repeat-invitation identity for device {DeviceId}.", resolution.DeviceId);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Could not promote approved repeat-invitation identity for device {DeviceId}.", resolution.DeviceId);
+                }
+            }
+            else
+            {
+                // Rejected/expired: discard the proposed key and keep the old identity.
+                try
+                {
+                    if (File.Exists(stagedPath))
+                        File.Delete(stagedPath);
+                }
+                catch
+                {
+                    // Best-effort cleanup.
+                }
+
+                config.StagedIdentityFilePath = null;
+                config.StagedKeyFingerprint = null;
+                _configStore.Save(config);
+            }
+
+            await Task.CompletedTask;
+        });
+
         _hubConnection.On<SessionTerminationDto>("DeviceRevoked", async termination =>
         {
             _logger.LogError("Received DeviceRevoked: {Reason}", termination.Reason);

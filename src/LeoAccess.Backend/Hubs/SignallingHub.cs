@@ -29,6 +29,12 @@ public sealed class SignallingHub : Hub
     // Command results are delivered asynchronously by the host; remember which caller is waiting.
     private static readonly ConcurrentDictionary<Guid, string> PendingDeviceCommandCallers = new();
 
+    // Only one Host connection may answer a session's offer. With the legacy Host service and
+    // the per-user Agent both connected to the same device group, both used to answer, producing
+    // SDP glare and a black Session-0 media stream. The first answer wins; other connections are
+    // rejected. The same connection may re-answer for ICE restart/recovery.
+    private static readonly ConcurrentDictionary<Guid, string> SessionAnswerOwners = new();
+
     // Per-connection caches: VerifyParticipantAsync performs ~5 database queries and SignalR processes
     // hub invocations serially per connection, so verifying each mouse move (up to 120/s) created a DB
     // query storm and multi-second input lag. Verification is done once at join/connect and cached here.
@@ -43,6 +49,12 @@ public sealed class SignallingHub : Hub
     /// Removes cached participant verifications so permission/session/device revocation takes effect on
     /// the next hub invocation (the cache exists purely to avoid per-move database queries).
     /// </summary>
+    public static void ClearSessionAnswerOwner(Guid sessionId)
+    {
+        if (sessionId != Guid.Empty)
+            SessionAnswerOwners.TryRemove(sessionId, out _);
+    }
+
     public static void InvalidateSessionVerifications(Guid? sessionId = null, Guid? hostDeviceId = null, Guid? actorUserId = null)
     {
         foreach (var entry in SessionVerifications)
@@ -423,6 +435,9 @@ public sealed class SignallingHub : Hub
             throw new HubException("Offer SDP is missing, malformed, or exceeds size limit.");
 
         await EnsureActiveMembershipAsync(offer.SessionId);
+        // A new offer starts a new answer cycle (initial negotiation, ICE restart/recovery).
+        // Duplicate answers to the same offer are still rejected in ForwardAnswer.
+        SessionAnswerOwners.TryRemove(offer.SessionId, out _);
         _log.LogInformation("Offer forwarded: session={SessionId} from={ConnectionId}", offer.SessionId, Context.ConnectionId);
         await Clients.OthersInGroup(SessionGroupName(offer.SessionId))
             .SendAsync("ReceiveOffer", offer);
@@ -434,6 +449,16 @@ public sealed class SignallingHub : Hub
             throw new HubException("Answer SDP is missing, malformed, or exceeds size limit.");
 
         await EnsureActiveMembershipAsync(answer.SessionId);
+
+        if (!SessionAnswerOwners.TryAdd(answer.SessionId, Context.ConnectionId)
+            && SessionAnswerOwners.TryGetValue(answer.SessionId, out var owner)
+            && !string.Equals(owner, Context.ConnectionId, StringComparison.Ordinal))
+        {
+            throw new HubException(
+                "Another Host connection already answered this session; only one Host media owner may answer.");
+        }
+
+        SessionAnswerOwners[answer.SessionId] = Context.ConnectionId;
         _log.LogInformation("Answer forwarded: session={SessionId} from={ConnectionId}", answer.SessionId, Context.ConnectionId);
         await Clients.OthersInGroup(SessionGroupName(answer.SessionId))
             .SendAsync("ReceiveAnswer", answer);

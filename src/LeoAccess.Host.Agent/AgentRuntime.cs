@@ -299,13 +299,38 @@ public sealed class AgentRuntime
             ?? throw new InvalidOperationException("Backend returned an empty enrolment response.");
 
         Directory.CreateDirectory(_store.SecretsDir);
-        await File.WriteAllBytesAsync(_store.IdentityPath, protectedPrivateKey, ct);
+
+        var existingIdentityPath = string.IsNullOrWhiteSpace(_config.IdentityFilePath)
+            ? _store.IdentityPath
+            : _config.IdentityFilePath;
+        var hasExistingIdentity = _config.DeviceId is Guid existingId
+            && existingId != Guid.Empty
+            && File.Exists(existingIdentityPath);
 
         _config.DeviceId = device.Id;
         _config.DeviceDisplayName = device.DisplayName;
-        _config.PublicKeyFingerprint = string.IsNullOrWhiteSpace(device.PublicKeyFingerprint) ? fingerprint : device.PublicKeyFingerprint;
-        _config.IdentityFilePath = _store.IdentityPath;
         _config.EnrolledAt = DateTimeOffset.UtcNow;
+
+        if (device.IsRepeatInvitationApproval)
+        {
+            // Keep the old key operational while the repeat request awaits approval. The
+            // backend activates the proposed key only on approval.
+            await File.WriteAllBytesAsync(_store.StagedIdentityPath, protectedPrivateKey, ct);
+            _config.StagedIdentityFilePath = _store.StagedIdentityPath;
+            _config.StagedKeyFingerprint = fingerprint;
+            _config.PendingEnrolmentToken = null;
+            if (!hasExistingIdentity)
+                _config.IdentityFilePath = existingIdentityPath;
+            _store.Save(_config);
+            _log.Info($"Repeat invitation pending approval. Staged new key {fingerprint[..12]}…; existing identity preserved.");
+            return;
+        }
+
+        await File.WriteAllBytesAsync(existingIdentityPath, protectedPrivateKey, ct);
+        _config.PublicKeyFingerprint = string.IsNullOrWhiteSpace(device.PublicKeyFingerprint) ? fingerprint : device.PublicKeyFingerprint;
+        _config.IdentityFilePath = existingIdentityPath;
+        _config.StagedIdentityFilePath = null;
+        _config.StagedKeyFingerprint = null;
         _config.PendingEnrolmentToken = null;
         _store.Save(_config);
 
@@ -743,16 +768,14 @@ public sealed class AgentRuntime
                 _log.Warn($"Failed to join signalling session channel {grant.SessionId}: {ex.Message}");
             }
 
+            // Start the live preview first with a fresh publisher. The previous session's
+            // capture is fully stopped and disposed before this one starts, so the
+            // Windows Graphics Capture duplicator cannot stay stuck across sessions.
+            await StartPreviewForSessionAsync(hub, grant.SessionId, grant.GrantedPermissions);
+
             if (_media is not null)
             {
                 try { await _media.AuthoriseAsync(grant).WaitAsync(TimeSpan.FromSeconds(5)); } catch (Exception ex) { _log.Warn($"Media authorise failed for {grant.SessionId}: {ex.Message}"); }
-            }
-            if (_preview is not null)
-            {
-                if ((grant.GrantedPermissions & DevicePermission.ViewScreen) != 0)
-                    _preview.Start(grant.SessionId);
-                else
-                    await _preview.StopAsync();
             }
             try { await ReportStatusAsync(DeviceStatus.InSession, powerState: "Awake").WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
         });
@@ -913,7 +936,9 @@ public sealed class AgentRuntime
                 catch { }
                 try
                 {
-                    if (preview is not null)
+                    // Only stop the publisher that belongs to the revoked session. A delayed
+                    // revocation for session A must not kill the preview of a newer session B.
+                    if (preview is not null && preview.SessionId == termination.SessionId)
                         await preview.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
                 }
                 catch { }
@@ -1025,6 +1050,46 @@ public sealed class AgentRuntime
 
     // ------------------------------------------------------------------ commands
 
+    private async Task StartPreviewForSessionAsync(
+        HubConnection hub,
+        Guid sessionId,
+        DevicePermission grantedPermissions)
+    {
+        var previous = _preview;
+        _preview = null;
+
+        if (previous is not null)
+        {
+            try
+            {
+                await previous.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Previous preview stop failed for {sessionId}: {ex.Message}");
+            }
+
+            try
+            {
+                await previous.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(1));
+            }
+            catch
+            {
+                // Best-effort disposal; a fresh publisher is created below.
+            }
+        }
+
+        if ((grantedPermissions & DevicePermission.ViewScreen) == 0)
+            return;
+
+        var preview = new SessionPreviewPublisher(
+            _log,
+            dto => hub.InvokeAsync("ForwardCapturedFrame", dto));
+        _preview = preview;
+        preview.Start(sessionId);
+        _log.Info($"Fresh preview publisher started for session {sessionId}.");
+    }
+
     private void LaunchApplication(LaunchApplicationRequestDto request)
     {
         try
@@ -1036,7 +1101,12 @@ public sealed class AgentRuntime
             var startInfo = new ProcessStartInfo
             {
                 FileName = executable,
-                UseShellExecute = true,
+                // Never route Host launches through the interactive shell. ShellExecute can
+                // block indefinitely when Explorer/desktop composition is wedged, which used
+                // to freeze the agent's hub command handler and break every later command.
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
                 WorkingDirectory = Path.IsPathRooted(executable)
                     ? Path.GetDirectoryName(executable) ?? Environment.CurrentDirectory
                     : Environment.CurrentDirectory
@@ -1046,7 +1116,7 @@ public sealed class AgentRuntime
                 startInfo.Arguments = request.Arguments;
 
             var process = Process.Start(startInfo);
-            _log.Info($"Launched '{executable}' (PID={process?.Id}).");
+            _log.Info($"Launched '{executable}' (PID={process?.Id}) args='{request.Arguments}'.");
         }
         catch (Exception ex)
         {
@@ -1303,10 +1373,17 @@ public sealed class AgentRuntime
             var store = new AgentConfigStore();
             var processPath = Environment.ProcessPath ?? Path.Combine(store.ProgramDir, "LeoAccess.Host.Agent.exe");
 
-            // Two delayed passes so a briefly locked exe is still removed.
+            // Delete only agent-owned files. %LOCALAPPDATA%\LeoAccess is shared with the
+            // Controller (controller-config.json, Gallery, WebView2), and
+            // ...\Programs\LeoAccess is shared with ...\Controller. Never remove either root.
             var command =
-                $"/c ping -n 3 127.0.0.1 >nul & rmdir /s /q \"{store.RootDir}\" & rmdir /s /q \"{store.ProgramDir}\" & del /f /q \"{processPath}\"" +
-                $" & ping -n 3 127.0.0.1 >nul & del /f /q \"{processPath}\" & rmdir /s /q \"{store.ProgramDir}\"";
+                $"/c ping -n 3 127.0.0.1 >nul & del /f /q \"{processPath}\"" +
+                $" & del /f /q \"{store.ProgramDir}\\agent-pin.txt\"" +
+                $" & rmdir /s /q \"{store.RootDir}\\HostSecrets\"" +
+                $" & del /f /q \"{store.RootDir}\\agent-config.json\"" +
+                $" & rmdir /s /q \"{store.RootDir}\\logs\"" +
+                $" & ping -n 3 127.0.0.1 >nul & del /f /q \"{processPath}\"" +
+                $" & rmdir /s /q \"{store.RootDir}\\HostSecrets\"";
             Process.Start(new ProcessStartInfo("cmd.exe", command)
             {
                 UseShellExecute = false,
@@ -1333,6 +1410,15 @@ public sealed class AgentRuntime
                 || string.IsNullOrWhiteSpace(config.IdentityFilePath)
                 || !File.Exists(config.IdentityFilePath))
             {
+                return;
+            }
+
+            // A per-user uninstall on a machine that also has the machine-wide service may
+            // share the same DeviceId after a repeat approval. Do not revoke the service's
+            // device just because the per-user agent was removed.
+            if (MachineHostConfigUsesDevice(deviceId))
+            {
+                log.Info($"Skipping device unregister for {deviceId}: the machine-wide Host service still owns this device.");
                 return;
             }
 
@@ -1378,6 +1464,34 @@ public sealed class AgentRuntime
         catch (Exception ex)
         {
             log.Warn($"Could not unregister the device before uninstall: {ex.Message}");
+        }
+    }
+
+    private static bool MachineHostConfigUsesDevice(Guid deviceId)
+    {
+        try
+        {
+            var path = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "LeoAccess",
+                "HostSecrets",
+                "device-config.json");
+            if (!File.Exists(path))
+                return false;
+
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            if (!document.RootElement.TryGetProperty("deviceId", out var idElement)
+                && !document.RootElement.TryGetProperty("DeviceId", out idElement))
+            {
+                return false;
+            }
+
+            return Guid.TryParse(idElement.GetString(), out var machineDeviceId)
+                && machineDeviceId == deviceId;
+        }
+        catch
+        {
+            return false;
         }
     }
 

@@ -20,10 +20,15 @@
 ## 3. Host & Controller Packaging and Upgrade
 1. [ ] Build self-contained packages (online NuGet restore required on clean machine):
    ```powershell
+   # Preferred: one bundle build stages the per-user Agent, machine supervisor package,
+   # Controller, backend, and verifies all manifests.
+   pwsh ./installer/Build-DistributionBundle.ps1 -Configuration Release -Runtime win-x64 -BuildMode Development
+   # Or individually (the per-user Agent ZIP is required by the invitation macro):
+   pwsh ./scripts/Build-HostAgentPayload.ps1
    pwsh ./installer/Build-HostPackage.ps1 -Configuration Release -Runtime win-x64 -SelfContained -StageToBackend
    pwsh ./installer/Build-ControllerPackage.ps1 -Configuration Release -Runtime win-x64 -SelfContained
    ```
-   Verify `version-manifest.json` reports `1.0.0-stage2e`.
+   Verify the Agent manifest reports 1.3.0 and the Controller/backend report 1.1.9.2.
 2. [ ] Verify non-UAC version flags:
    ```powershell
    .\LeoAccess.Host.Installer.exe --version

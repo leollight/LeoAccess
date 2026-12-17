@@ -618,7 +618,10 @@ public partial class MainWindow : Window
 
         _lastRenderedFrameUtc = nowUtc;
         _videoRenderer.SubmitFrame(frame);
-        UpdateControllerCursorFromCurrentPointer();
+        // Decoded frames arrive on the media decode thread. Cursor access is WPF UI
+        // state, so marshal it instead of letting a cross-thread exception kill the
+        // decode loop after the first few frames.
+        BeginUi(UpdateControllerCursorFromCurrentPointer);
     }
 
     internal void HandleDeepLinkTarget(string rawLink)

@@ -1,3 +1,22 @@
+# Release Notes - `1.1.9.4` (Host-Scoped Files, Unified Unlock, Camera Audio & UI Cleanup)
+
+**Release Version:** Controller/backend `1.1.9.4`, per-user Host Agent `1.3.4`
+**Overall Readiness Status:** **`DEVELOPMENT RELEASE - UNSIGNED`** *(Automated suites: Contracts 36/36, Security 70/70, Backend 146 passed / 4 skipped, Windows integration 203 passed / 3 external-Coturn skips. Live two-computer acceptance remains pending final execution.)*
+**Signing:** No code-signing certificate is available. This release is unsigned (`requireAuthenticodeSignature=false`); integrity is provided by SHA-256 manifests over every payload file. SmartScreen warnings are expected.
+
+## New in `1.1.9.4`
+- **Host-scoped local storage:** Gallery photos, camera videos and exported keylogs now live under `%USERPROFILE%\Leo Access Files\<account>\Hosts\<HostName>_<DeviceId8>\Gallery|Keylogs`, so two computers with the same display name can never share files. Existing `Pictures\LEO Access` captures are migrated once, and the old index rows are adopted.
+- **Files UI:** added gallery rename with extension preservation and collision handling; host-ID filtering for Gallery and Keylogs; keylog text export; consistent list row/hover/selected styling across all data grids.
+- **Single Remote Screen connection surface:** the Remote Screen now has a Host selector and dynamic Connect/Disconnect button. Duplicate Host Device controls (Connect, Wake, Approve, Reject, Run App, Keylog, Camera Photo/Video, Set Unlock PW, Remove Access and pre-connect mode/privacy pickers) were removed rather than hidden. Host Device detail keeps Rename, Delete, New Setup Code and merged Unlock.
+- **Merged Unlock:** Unlock now wakes a sleeping Host first and then sends the sealed credential; it is driven by `RemoteUnlock`, while legacy `WakeOnLan` grants remain accepted by the backend. The Wake-on-LAN toggle is removed from invitation and permission UIs but existing legacy bits are preserved when saving.
+- **Camera and audio controls:** compact camera toolbar; Host camera audio playback with a speaker mute control; separate Controller microphone send control (default OFF); floated/detached camera; camera media and microphone peers are torn down cleanly with the session.
+- **Connection truth and privacy:** only an explicit `HostLocked` phase is authoritative, eliminating false unlock banners during capture-provider transitions; Host lock state is probed from the real input desktop and heartbeated; Privacy Screen now shows an explicit lock overlay instead of a stale desktop image.
+- **Input latency:** high-frequency pointer motion now uses the SignalR send fast lane while clicks, keys and releases still await acknowledgement; the Controller coalesces movement to display refresh and bounds in-flight sends. Remote viewer and detached viewer toolbars are movable and clamped inside the viewport.
+- **Packaging:** Controller and Agent builds are version-stamped and SHA-256 manifested; both remain unsigned.
+- **Windows Graphics Capture:** the capture border remains a documented limitation because borderless capture requires the packaged `graphicsCaptureWithoutBorder` capability and user consent; the current unpackaged Agent does not set it.
+
+---
+
 # Release Notes — `1.1.9.2` (Host Media Ownership, Capture Fallback & Pipeline Hardening)
 
 **Release Version:** Controller/backend `1.1.9.2`, per-user Host Agent `1.3.2`  

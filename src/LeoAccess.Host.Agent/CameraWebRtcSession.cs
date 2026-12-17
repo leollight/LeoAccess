@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Net;
+using System.Threading.Channels;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using SIPSorcery.Net;
@@ -29,6 +31,8 @@ namespace LeoAccess.Host.Agent;
 /// </summary>
 public sealed class CameraWebRtcSession : IAsyncDisposable
 {
+    private sealed record EncodedAudioPacket(ushort RtpSequence, byte[] Payload);
+
     private readonly object _candidateSync = new();
     private readonly List<IceCandidateDto> _pendingCandidates = [];
     private bool _remoteDescriptionApplied;
@@ -46,6 +50,11 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
     private readonly DevicePermission _grantedPermissions;
     private readonly IAudioCaptureSource? _microphone;
     private readonly OpusAudioCodecAdapter? _audioCodec;
+    private readonly IAudioPlaybackSink? _remoteAudioSink;
+    private readonly OpusAudioCodecAdapter? _remoteAudioCodec;
+    private readonly Channel<EncodedAudioPacket>? _remoteAudioChannel;
+    private Task? _remoteAudioTask;
+    private long _remoteAudioFrames;
     private Task? _captureTask;
     private Task? _audioTask;
     private MediaCapture? _previewCapture;
@@ -72,7 +81,8 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         Action<string> logWarning,
         IAudioCaptureSource? microphone = null,
         DevicePermission grantedPermissions = DevicePermissionGroups.CameraAudio,
-        Action<string, string?>? onStatusChanged = null)
+        Action<string, string?>? onStatusChanged = null,
+        IAudioPlaybackSink? remoteAudioPlaybackSink = null)
     {
         _sessionId = sessionId;
         _icePolicy = icePolicy;
@@ -83,6 +93,19 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         _onStatusChanged = onStatusChanged;
         _grantedPermissions = DevicePermissionGroups.Normalize(grantedPermissions);
         _microphone = microphone;
+
+        if (DevicePermissionGroups.AllowsCameraAudio(_grantedPermissions) && remoteAudioPlaybackSink is { } playbackSink)
+        {
+            _remoteAudioSink = playbackSink;
+            _remoteAudioCodec = new OpusAudioCodecAdapter();
+            _remoteAudioChannel = Channel.CreateBounded<EncodedAudioPacket>(
+                new BoundedChannelOptions(16)
+                {
+                    FullMode = BoundedChannelFullMode.DropOldest,
+                    SingleReader = true,
+                    SingleWriter = false
+                });
+        }
 
         var config = WebRtcHostMediaSession.BuildRtcConfiguration(iceConfig, icePolicy);
         _peerConnection = new RTCPeerConnection(config);
@@ -98,6 +121,15 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
                 formats.Add(OpusAudioCodecAdapter.CanonicalOpusFormat);
             _peerConnection.addTrack(new MediaStreamTrack(formats, MediaStreamStatusEnum.SendOnly));
             _audioStatus = "Ready (Opus 48kHz)";
+        }
+
+        if (_remoteAudioCodec is not null)
+        {
+            var receiveFormats = _remoteAudioCodec.SupportedFormats.ToList();
+            if (receiveFormats.Count == 0)
+                receiveFormats.Add(OpusAudioCodecAdapter.CanonicalOpusFormat);
+            _peerConnection.addTrack(new MediaStreamTrack(receiveFormats, MediaStreamStatusEnum.RecvOnly));
+            _peerConnection.OnRtpPacketReceived += OnRemoteAudioPacket;
         }
 
         _peerConnection.onicecandidate += OnLocalIceCandidate;
@@ -151,6 +183,7 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         _logInfo("Camera answer sent.");
         StartCaptureLoop();
         StartAudioLoop();
+        StartRemoteAudioLoop();
     }
 
     public Task AddIceCandidateAsync(IceCandidateDto candidate)
@@ -582,6 +615,66 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
             return "No camera device was found on the Host PC.";
 
         return ex.Message;
+    }
+
+    private void StartRemoteAudioLoop()
+    {
+        if (_remoteAudioSink is null || _remoteAudioCodec is null || _remoteAudioChannel is null)
+            return;
+        _remoteAudioTask ??= Task.Run(() => RunRemoteAudioLoopAsync(_cts.Token), CancellationToken.None);
+    }
+
+    private void OnRemoteAudioPacket(IPEndPoint remoteEndPoint, SDPMediaTypesEnum mediaType, RTPPacket packet)
+    {
+        if (mediaType != SDPMediaTypesEnum.audio || _remoteAudioChannel is null
+            || packet.Payload is not { Length: > 0 } || Volatile.Read(ref _disposed) != 0)
+            return;
+        _remoteAudioChannel.Writer.TryWrite(new EncodedAudioPacket(packet.Header.SequenceNumber, packet.Payload));
+    }
+
+    private async Task RunRemoteAudioLoopAsync(CancellationToken ct)
+    {
+        if (_remoteAudioSink is null || _remoteAudioCodec is null || _remoteAudioChannel is null)
+            return;
+
+        var initialized = false;
+        try
+        {
+            if (_remoteAudioSink.IsSupported())
+            {
+                await _remoteAudioSink.InitializeAsync(AudioFormatSpec.SampleRate, AudioFormatSpec.Channels, ct);
+                initialized = true;
+            }
+        }
+        catch
+        {
+            initialized = false;
+        }
+
+        try
+        {
+            await foreach (var packet in _remoteAudioChannel.Reader.ReadAllAsync(ct))
+            {
+                if (!initialized || _remoteAudioSink is null)
+                    continue;
+                try
+                {
+                    var pcm = _remoteAudioCodec.DecodeOpus(packet.Payload);
+                    if (pcm.Length > 0)
+                    {
+                        _remoteAudioSink.SubmitPcm16(pcm);
+                        Interlocked.Increment(ref _remoteAudioFrames);
+                    }
+                }
+                catch
+                {
+                    // Ignore a malformed RTP audio packet and keep the stream alive.
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
     }
 
     private void OnLocalIceCandidate(RTCIceCandidate candidate)

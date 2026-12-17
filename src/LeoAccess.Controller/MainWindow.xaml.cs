@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using Microsoft.Web.WebView2.Core;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -156,7 +157,11 @@ public partial class MainWindow : Window
     private readonly HashSet<string> _recordedUpdateNotificationVersions = new(StringComparer.OrdinalIgnoreCase);
     private bool _refreshingGallery;
     private string? _galleryHostFilter;
+    private System.ComponentModel.ICollectionView? _remoteHostSelectorView;
+    private Guid? _galleryHostFilterId;
     private string? _keylogHostFilter;
+    private Guid? _keylogHostFilterId;
+    private readonly LocalKeylogService _localKeylogs = new();
     private DispatcherTimer? _globalErrorToastTimer;
     private DispatcherTimer? _profileStatusToastTimer;
     private string? _emailConfigSnapshot;
@@ -290,6 +295,7 @@ public partial class MainWindow : Window
             _shortcutMonitor?.Dispose();
             _remoteFloatingWindow?.Close();
             _remoteFullScreenWindow?.Close();
+            _activeCameraWindow?.Close();
             await StopRemoteControlAsync(sendReleaseAll: true, "LEO ACCESS window closing", releasePrivacy: true);
             if (_activeSessionId is Guid closingSessionId)
             {
@@ -381,6 +387,11 @@ public partial class MainWindow : Window
         HelpDiagnosticsOutputBox.Text = _adminVm.BuildRedactedDiagnosticsReport(currentVer);
 
         DevicesList.ItemsSource = _adminVm.FilteredDevices;
+        _remoteHostSelectorView = CollectionViewSource.GetDefaultView(_adminVm.AllDevices);
+        _remoteHostSelectorView.Filter = item => item is DeviceDto host
+            && host.IsApproved
+            && !host.IsRevoked;
+        RemoteScreenHostSelector.ItemsSource = _remoteHostSelectorView;
         OverviewOnlineDevicesList.ItemsSource = _adminVm.OnlineDevices;
         OverviewPendingList.ItemsSource = _adminVm.PendingApprovalDevices;
         InvitationsList.ItemsSource = _adminVm.SentInvitations;
@@ -471,8 +482,6 @@ public partial class MainWindow : Window
 
             var translated = ConnectionStatusTranslator.FromRecoveryProgress(progress, _activeHostDisplayName);
             UpdateFriendlyConnectionBanner(translated);
-            CancelReconnectButton.Visibility = progress.CanCancel ? Visibility.Visible : Visibility.Collapsed;
-            CancelReconnectButton.IsEnabled = progress.CanCancel;
             if (_activeSessionId is not null)
             {
                 IceRestartButton.IsEnabled = progress.CanRetryNow || progress.State == SessionRecoveryState.SessionActive;
@@ -502,7 +511,6 @@ public partial class MainWindow : Window
             _videoRenderer.ClearSession();
             _lastHostCursor = null;
             HideRemoteCursor();
-            CancelReconnectButton.Visibility = Visibility.Collapsed;
             UpdateSessionControlButtons(isConnected: false, DevicePermission.None);
             var isRevoked = reason.Contains("revoked", StringComparison.OrdinalIgnoreCase);
             UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(
@@ -753,7 +761,9 @@ public partial class MainWindow : Window
 
             case AdminNavSection.Gallery:
                 _galleryHostFilter = null;
+                _galleryHostFilterId = null;
                 _keylogHostFilter = null;
+                _keylogHostFilterId = null;
                 ResetGalleryAndKeylogSelections();
                 break;
 
@@ -1139,12 +1149,17 @@ public partial class MainWindow : Window
         if (galleryAccountChanged)
         {
             _galleryHostFilter = null;
+            _galleryHostFilterId = null;
+            _keylogHostFilter = null;
+            _keylogHostFilterId = null;
             GalleryItemsList.ItemsSource = null;
             _allKeylogRows = new List<LoginActivityRow>();
             KeylogGrid.ItemsSource = null;
             if (FilesView?.Visibility == Visibility.Visible && GallerySectionPanel?.Visibility == Visibility.Visible)
                 RefreshGallery();
         }
+
+        SyncRemoteScreenHostSelection();
 
         AuthShellGrid.Visibility = isSignedIn ? Visibility.Collapsed : Visibility.Visible;
         AuthenticatedShellGrid.Visibility = isSignedIn ? Visibility.Visible : Visibility.Collapsed;
@@ -1271,11 +1286,7 @@ public partial class MainWindow : Window
         HubBadgeBorder.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(liveStatus.BadgeBorderHex));
         HubBadgeText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(liveStatus.BadgeForegroundHex));
 
-        RenameDeviceButton.IsEnabled = canInvite;
-        ApproveDeviceButton.IsEnabled = canInvite;
-        RejectDeviceButton.IsEnabled = canInvite;
         IssueReEnrolButton.IsEnabled = isAdmin;
-        RevokeDeviceButton.IsEnabled = canInvite;
 
         AccountSecurityStatusText.Text = !isSignedIn
             ? "Not signed in. Enter your email address and password to continue."
@@ -4114,7 +4125,7 @@ public partial class MainWindow : Window
         {
         // The service is already partitioned by the signed-in AccountCode. The optional Host
         // filter makes the per-Host Gallery button open only that Host's captures.
-        var allItems = _galleryService.List(hostName: _galleryHostFilter);
+        var allItems = _galleryService.List(_galleryHostFilterId, _galleryHostFilter);
 
         var search = GallerySearchBox?.Text?.Trim();
         var items = allItems
@@ -4146,6 +4157,8 @@ public partial class MainWindow : Window
             GallerySelectionText.Text = "Select a gallery file to delete.";
         if (GalleryDeleteButton is not null)
             GalleryDeleteButton.IsEnabled = false;
+        if (GalleryRenameButton is not null)
+            GalleryRenameButton.IsEnabled = false;
     }
 
     private void GallerySearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshGallery();
@@ -4170,12 +4183,45 @@ public partial class MainWindow : Window
         {
             GallerySelectionText.Text = $"Selected: {item.FileName}  ·  Host: {item.HostName}";
             GalleryDeleteButton.IsEnabled = _sessionClient.IsSignedIn;
+            GalleryRenameButton.IsEnabled = _sessionClient.IsSignedIn;
         }
         else
         {
-            GallerySelectionText.Text = "Select a gallery file to delete.";
+            GallerySelectionText.Text = "Select a gallery file to rename or delete.";
             GalleryDeleteButton.IsEnabled = false;
+            GalleryRenameButton.IsEnabled = false;
         }
+    }
+
+    private void GalleryRenameButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_sessionClient.IsSignedIn)
+        {
+            GalleryStatusText.Text = "Sign in before renaming a gallery file.";
+            return;
+        }
+        if (GalleryItemsList.SelectedItem is not GalleryItem item)
+        {
+            GalleryStatusText.Text = "Select a gallery file to rename.";
+            return;
+        }
+
+        var prompt = new TextPromptDialog(
+            "Rename File",
+            "Enter a new name. The original file extension is preserved automatically.",
+            "File name",
+            defaultValue: Path.GetFileNameWithoutExtension(item.FileName))
+        {
+            Owner = this
+        };
+        if (prompt.ShowDialog() != true)
+            return;
+
+        var result = _galleryService.Rename(item.FilePath, prompt.Value);
+        GalleryStatusText.Text = result.Error ?? $"Renamed '{item.FileName}'.";
+        RefreshGallery();
+        GalleryRenameButton.IsEnabled = false;
+        GalleryDeleteButton.IsEnabled = false;
     }
 
     private void GalleryDeleteButton_Click(object sender, RoutedEventArgs e)
@@ -4233,6 +4279,7 @@ public partial class MainWindow : Window
         if (showKeylogs)
         {
             _keylogHostFilter = preferredHost?.DisplayName;
+            _keylogHostFilterId = preferredHost?.Id;
             if (KeylogsSearchBox is not null)
                 KeylogsSearchBox.Text = string.Empty;
             _ = LoadKeylogsAsync();
@@ -4240,6 +4287,7 @@ public partial class MainWindow : Window
         else
         {
             _galleryHostFilter = preferredHost?.DisplayName;
+            _galleryHostFilterId = preferredHost?.Id;
             if (GallerySearchBox is not null)
                 GallerySearchBox.Text = string.Empty;
             RefreshGallery();
@@ -4253,10 +4301,12 @@ public partial class MainWindow : Window
     private void ApplyKeylogFilter()
     {
         var term = KeylogsSearchBox?.Text?.Trim();
-        var scoped = _keylogHostFilter is null
-            ? _allKeylogRows
-            : _allKeylogRows.Where(row =>
-                string.Equals(row.Host, _keylogHostFilter, StringComparison.OrdinalIgnoreCase)).ToList();
+        var scoped = _keylogHostFilterId is Guid hostFilterId
+            ? _allKeylogRows.Where(row => row.HostDeviceId == hostFilterId).ToList()
+            : _keylogHostFilter is null
+                ? _allKeylogRows
+                : _allKeylogRows.Where(row =>
+                    string.Equals(row.Host, _keylogHostFilter, StringComparison.OrdinalIgnoreCase)).ToList();
         var rows = string.IsNullOrWhiteSpace(term)
             ? scoped
             : scoped.Where(row =>
@@ -4296,6 +4346,16 @@ public partial class MainWindow : Window
                 .Select(row => row!)
                 .OrderByDescending(row => row.At)
                 .ToList();
+            foreach (var group in _allKeylogRows.GroupBy(row => (row.HostDeviceId, row.Host)))
+            {
+                if (group.Key.HostDeviceId == Guid.Empty)
+                    continue;
+                _localKeylogs.WriteText(
+                    _galleryService.AccountCode,
+                    group.Key.HostDeviceId,
+                    group.Key.Host,
+                    group);
+            }
             ApplyKeylogFilter();
         }
         catch (Exception ex)
@@ -4383,6 +4443,15 @@ public partial class MainWindow : Window
             return;
         NavigateToSection(AdminNavSection.Gallery);
         ShowFilesSection(showKeylogs: true, preferredHost: host);
+        try
+        {
+            var (_, keylogs) = _galleryService.EnsureHostFolders(host.Id, host.DisplayName);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(keylogs) { UseShellExecute = true });
+        }
+        catch
+        {
+            // The in-app keylog list remains available if Explorer cannot open.
+        }
     }
     private async void SaveServerSettingsButton_Click(object sender, RoutedEventArgs e)
     {
@@ -4731,7 +4800,6 @@ public partial class MainWindow : Window
     {        if (DevicesList.SelectedItem is not DeviceDto selected)
         {
             SelectedDeviceDetailsText.Text = "Select a device to inspect identity, last-seen status, permissions, and lifecycle actions.";
-            RenameDeviceBox.Text = string.Empty;
             LoadHostPermissionEditor(null);
             HostFilesGalleryButton.IsEnabled = false;
             HostFilesKeylogsButton.IsEnabled = false;
@@ -4744,7 +4812,6 @@ public partial class MainWindow : Window
             ?? _adminVm.AllDevices.FirstOrDefault(x => x.Id == selected.Id)
             ?? selected;
 
-        RenameDeviceBox.Text = d.DisplayName;
         var grants = _adminVm.PermissionViews.Where(p => p.DeviceId == d.Id).ToList();
         var grantSummary = grants.Count == 0
             ? "No explicit per-user grants loaded"
@@ -4767,13 +4834,7 @@ public partial class MainWindow : Window
             $"Fingerprint       : {d.PublicKeyFingerprint}\n" +
             $"Grants            : {grantSummary}";
 
-        CameraSnapshotButton.IsEnabled = HasCapability(d, DevicePermission.CameraAccess);
-        CameraVideoButton.IsEnabled = HasCapability(d, DevicePermission.CameraAccess);
-        ViewKeylogButton.IsEnabled = HasCapability(d, DevicePermission.KeylogAccess);
-        SetUnlockCredentialButton.IsEnabled = HasCapability(d, DevicePermission.RemoteUnlock);
         UnlockHostButton.IsEnabled = HasCapability(d, DevicePermission.RemoteUnlock);
-        LaunchAppButton.IsEnabled = HasCapability(d, DevicePermission.ApplicationLaunch);
-        WakeHostButton.IsEnabled = HasCapability(d, DevicePermission.WakeOnLan);
         LoadHostPermissionEditor(d);
         HostFilesGalleryButton.IsEnabled = d.IsApproved && !d.IsRevoked;
         HostFilesKeylogsButton.IsEnabled = d.IsApproved && !d.IsRevoked
@@ -4839,27 +4900,9 @@ public partial class MainWindow : Window
 
     private void UpdateHostConnectionButton(DeviceDto? device)
     {
-        if (HostConnectionButton is null)
-            return;
-
-        var connected = device is not null
-            && _activeSessionId is not null
-            && _activeRemoteHost?.Id == device.Id;
-        HostConnectionButton.Content = _hostConnectionBusy
-            ? (connected ? "Disconnecting..." : "Connecting...")
-            : (connected ? "Disconnect" : "Connect");
-        HostConnectionButton.Style = (Style)FindResource(connected ? "DangerButtonStyle" : "SuccessButtonStyle");
-        HostConnectionButton.IsEnabled = device is not null && !_hostConnectionBusy;
-        if (WakeHostPanelButton is not null)
-        {
-            var canWake = device is not null
-                && !connected
-                && HasCapability(device, DevicePermission.WakeOnLan);
-            WakeHostPanelButton.IsEnabled = canWake && !_hostConnectionBusy;
-            WakeHostPanelButton.ToolTip = !canWake
-                ? "Select an offline/sleeping Host with Wake-on-LAN permission to send a magic packet."
-                : "Send Wake-on-LAN magic packets via local LAN and Backend relay.";
-        }
+        // The Host detail panel no longer carries a second Connect control; the
+        // Remote Screen host selector is the single connection surface.
+        _ = device;
         UpdateTestComputerButtonsUi();
     }
 
@@ -5031,105 +5074,9 @@ public partial class MainWindow : Window
             OpenPermissionsForDevice(device.Id);
     }
 
-    private async void DeviceActionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (DeviceActionCombo.SelectedItem is not ComboBoxItem item || item.Content is not string action)
-            return;
 
-        DeviceActionCombo.SelectedIndex = -1;
-        if (DevicesList.SelectedItem is not DeviceDto device)
-        {
-            SetActivityStatus("Select a computer first.");
-            return;
-        }
 
-        try
-        {
-            switch (action)
-            {
-                case "Rename":
-                    var prompt = new TextPromptDialog(
-                        "Rename Host",
-                        "Choose a clear name for this Windows computer.",
-                        "Computer name",
-                        defaultValue: device.DisplayName)
-                    {
-                        Owner = this
-                    };
-                    if (prompt.ShowDialog() != true)
-                        return;
-                    await _adminVm.RenameDeviceAsync(device.Id, prompt.Value);
-                    await _adminVm.RefreshAllAsync();
-                    break;
-                case "Delete Host":
-                    if (!_confirmationService.Confirm(
-                            "Delete Host",
-                            $"Delete {device.DisplayName}?\n\nThis permanently removes the host from LEO ACCESS and ends any active connection. The host computer and its files will not be deleted. This action cannot be undone.",
-                            isDestructive: true))
-                        return;
-                    await _adminVm.DeleteDeviceAsync(device.Id);
-                    SetActivityStatus($"Host '{device.DisplayName}' permanently deleted.");
-                    break;
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            SetActivityStatus($"{action} cancelled.");
-        }
-        catch (Exception ex)
-        {
-            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
-        }
-    }
 
-    private async void RenameDeviceButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (DevicesList.SelectedItem is not DeviceDto d)
-            return;
-
-        try
-        {
-            await _adminVm.RenameDeviceAsync(d.Id, RenameDeviceBox.Text);
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
-        }
-    }
-
-    private async void ApproveDeviceButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (DevicesList.SelectedItem is not DeviceDto d)
-            return;
-
-        try
-        {
-            await _adminVm.ApproveDeviceAsync(d.Id);
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
-        }
-    }
-
-    private async void RejectDeviceButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (DevicesList.SelectedItem is not DeviceDto d)
-            return;
-
-        try
-        {
-            await _adminVm.RejectDeviceAsync(d.Id);
-        }
-        catch (OperationCanceledException)
-        {
-            ActivityStatusText.Text = "Device rejection cancelled.";
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
-        }
-    }
 
     private async void IssueReEnrolButton_Click(object sender, RoutedEventArgs e)
     {
@@ -5149,43 +5096,16 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void WakeRemoteHostButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_activeRemoteHost is not { } host)
-            return;
-        if (!host.ConsentedPermissions.HasFlag(DevicePermission.WakeOnLan))
-        {
-            ActivityStatusText.Text = "Wake-on-LAN is not granted for this Host.";
-            return;
-        }
-
-        try
-        {
-            WakeRemoteHostButton.IsEnabled = false;
-            var result = await _adminVm.WakeDeviceAndWaitAsync(host.Id);
-            ActivityStatusText.Text = result.IsOnline
-                ? $"Wake successful for {host.DisplayName}: {result.Message}"
-                : $"Wake packets sent ({result.Sent}), but the Host is still offline. {result.Message}";
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
-        }
-        finally
-        {
-            WakeRemoteHostButton.IsEnabled = true;
-        }
-    }
 
     private async void UnlockRemoteHostButton_Click(object sender, RoutedEventArgs e)
     {
         if (_activeRemoteHost is not { } host)
             return;
-        if (!IsDeviceLive(host))
-        {
-            ActivityStatusText.Text = "The Host must be online to unlock its Windows session.";
-            return;
-        }
+        await UnlockOrWakeHostAsync(host, UnlockRemoteHostButton);
+    }
+
+    private async Task UnlockOrWakeHostAsync(DeviceDto host, Button button)
+    {
         if (!host.ConsentedPermissions.HasFlag(DevicePermission.RemoteUnlock))
         {
             ActivityStatusText.Text = "Remote unlock is not granted for this Host.";
@@ -5194,15 +5114,27 @@ public partial class MainWindow : Window
 
         try
         {
-            UnlockRemoteHostButton.IsEnabled = false;
+            button.IsEnabled = false;
+            if (!IsDeviceLive(host))
+            {
+                ActivityStatusText.Text = $"Waking {host.DisplayName}...";
+                var wake = await _adminVm.WakeDeviceAndWaitAsync(host.Id);
+                if (!wake.IsOnline)
+                {
+                    ActivityStatusText.Text = $"Wake packets sent ({wake.Sent}), but {host.DisplayName} is still offline. {wake.Message}";
+                    return;
+                }
+                ActivityStatusText.Text = $"{host.DisplayName} is awake. Unlocking Windows...";
+            }
+
             var result = await _adminVm.UnlockHostAsync(host.Id);
             ActivityStatusText.Text = result.Success
-                ? $"Host confirmed: {result.Message}"
-                : $"Unlock failed on the Host: {result.Message}";
+                ? $"Unlock confirmed on {host.DisplayName}: {result.Message}"
+                : $"Unlock failed on {host.DisplayName}: {result.Message}";
         }
         catch (OperationCanceledException)
         {
-            ActivityStatusText.Text = "Remote unlock cancelled.";
+            ActivityStatusText.Text = "Unlock cancelled.";
         }
         catch (Exception ex)
         {
@@ -5210,258 +5142,100 @@ public partial class MainWindow : Window
         }
         finally
         {
-            UnlockRemoteHostButton.IsEnabled = true;
+            button.IsEnabled = true;
         }
     }
 
-    private async void WakeHostButton_Click(object sender, RoutedEventArgs e)
+    private void RemoteScreenHostSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (DevicesList.SelectedItem is not DeviceDto d)
-            return;
-
-        if (!HasCapability(d, DevicePermission.WakeOnLan))
+        if (_activeSessionId is null && RemoteScreenHostSelector.SelectedItem is DeviceDto selected)
         {
-            ActivityStatusText.Text = "WakeOnLan is not granted for this Host. Update the invitation or permissions.";
+            _activeRemoteHost = selected;
+            ConnectionHostIpText.Text = $"Host IP: {selected.ObservedPublicIp ?? selected.ReportedPrivateIp ?? "-"}";
+            UpdateRemoteScreenConnectButton();
+        }
+    }
+
+    private async void RemoteScreenConnectButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeSessionId is not null)
+        {
+            await DisconnectActiveSessionAsync();
+            UpdateRemoteScreenConnectButton();
             return;
         }
 
+        if (RemoteScreenHostSelector.SelectedItem is not DeviceDto selected)
+        {
+            ActivityStatusText.Text = "Select a Host first.";
+            return;
+        }
+
+        RemoteScreenConnectButton.IsEnabled = false;
         try
         {
-            var result = await _adminVm.WakeDeviceAndWaitAsync(d.Id);
-            ActivityStatusText.Text = result.IsOnline
-                ? $"Wake successful for {d.DisplayName}: {result.Message}"
-                : $"Wake request sent to {d.DisplayName} ({result.Sent} packet(s)), but the Host is still offline. {result.Message}";
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
-        }
-    }
-
-    private void ViewKeylogButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (DevicesList.SelectedItem is not DeviceDto d)
-            return;
-
-        if (!HasCapability(d, DevicePermission.KeylogAccess))
-        {
-            ActivityStatusText.Text = "KeylogAccess is not granted for this Host. Update the invitation or permissions.";
-            return;
-        }
-
-        new KeylogWindow(_adminVm, d.Id, d.DisplayName) { Owner = this }.ShowDialog();
-    }
-
-    private void CameraSnapshotButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (DevicesList.SelectedItem is not DeviceDto d)
-            return;
-
-        if (!HasCapability(d, DevicePermission.CameraAccess))
-        {
-            ActivityStatusText.Text = "CameraAccess is not granted for this Host. Update the invitation or permissions.";
-            return;
-        }
-
-        new CameraWindow(_adminVm, d) { Owner = this }.ShowDialog();
-    }
-
-    private async void CameraVideoButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (DevicesList.SelectedItem is not DeviceDto d)
-            return;
-
-        if (!IsDeviceLive(d))
-        {
-            ActivityStatusText.Text = "The Host must be Online to record a camera clip.";
-            return;
-        }
-
-        if (!HasCapability(d, DevicePermission.CameraAccess))
-        {
-            ActivityStatusText.Text = "CameraAccess is not granted for this Host. Update the invitation or permissions.";
-            return;
-        }
-
-        var prompt = new TextPromptDialog(
-            "Record Camera Clip",
-            "Records silently on the Host using the default camera. The clip is uploaded to the control plane and opened locally when ready.",
-            "Duration (seconds, 3-60)",
-            defaultValue: "10",
-            minimum: 3,
-            maximum: 60)
-        {
-            Owner = this
-        };
-        if (prompt.ShowDialog() != true)
-            return;
-
-        var seconds = int.Parse(prompt.Value);
-        try
-        {
-            CameraVideoButton.IsEnabled = false;
-            await _adminVm.RecordCameraClipAsync(d.Id, seconds);
-            var bytes = await _adminVm.GetLatestCameraVideoAsync(d.Id);
-            var accountScope = string.IsNullOrWhiteSpace(_sessionClient.SignedInAccountId)
-                ? "signed-out"
-                : _sessionClient.SignedInAccountId;
-            var path = Path.Combine(Path.GetTempPath(), $"leoaccess-camera-{accountScope}-{d.Id:N}.mp4");
-            await File.WriteAllBytesAsync(path, bytes);
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
-            ActivityStatusText.Text = $"Camera clip ({seconds}s) saved to {path}.";
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            RemoteScreenConnectButton.Content = "Connecting...";
+            await StartRemoteSessionAsync(selected);
         }
         finally
         {
-            CameraVideoButton.IsEnabled = true;
+            UpdateRemoteScreenConnectButton();
         }
     }
 
-    private async void SetUnlockCredentialButton_Click(object sender, RoutedEventArgs e)
+    private void SyncRemoteScreenHostSelection(DeviceDto? preferred = null)
     {
-        if (DevicesList.SelectedItem is not DeviceDto d)
+        if (RemoteScreenHostSelector is null)
             return;
 
-        if (!IsDeviceLive(d))
+        var targetId = preferred?.Id
+            ?? _activeRemoteHost?.Id
+            ?? (RemoteScreenHostSelector.SelectedItem as DeviceDto)?.Id;
+        if (targetId is not Guid id)
+            return;
+
+        var current = _adminVm.AllDevices.FirstOrDefault(d =>
+            d.Id == id && d.IsApproved && !d.IsRevoked);
+        if (current is null)
         {
-            ActivityStatusText.Text = "The Host must be Online to store an unlock credential.";
+            if (_activeSessionId is null)
+                RemoteScreenHostSelector.SelectedItem = null;
             return;
         }
 
-        if (!HasCapability(d, DevicePermission.RemoteUnlock))
-        {
-            ActivityStatusText.Text = "RemoteUnlock is not granted for this Host. Update the invitation or permissions.";
-            return;
-        }
-
-        var dialog = new UnlockCredentialDialog { Owner = this };
-        try
-        {
-            if (dialog.ShowDialog() != true)
-                return;
-
-            SetUnlockCredentialButton.IsEnabled = false;
-            await _adminVm.SetUnlockCredentialAsync(d.Id, dialog.Credential);
-            ActivityStatusText.Text = "Unlock credential sealed on the Host.";
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
-        }
-        finally
-        {
-            dialog.ClearSensitiveInput();
-            SetUnlockCredentialButton.IsEnabled = true;
-        }
+        if (!ReferenceEquals(RemoteScreenHostSelector.SelectedItem, current))
+            RemoteScreenHostSelector.SelectedItem = current;
     }
+
+    private void UpdateRemoteScreenConnectButton()
+    {
+        if (RemoteScreenConnectButton is null)
+            return;
+        var connected = _activeSessionId is not null;
+        RemoteScreenConnectButton.Content = connected ? "Disconnect" : "Connect";
+        RemoteScreenConnectButton.Style = (Style)FindResource(connected ? "DangerButtonStyle" : "SuccessButtonStyle");
+        RemoteScreenConnectButton.IsEnabled = connected || RemoteScreenHostSelector.SelectedItem is DeviceDto;
+        RemoteScreenHostSelector.IsEnabled = !connected && !_hostConnectionBusy;
+    }
+
+
+
+
+
+
 
     private async void UnlockHostButton_Click(object sender, RoutedEventArgs e)
     {
         if (DevicesList.SelectedItem is not DeviceDto d)
             return;
-
-        if (!IsDeviceLive(d))
-        {
-            ActivityStatusText.Text = "The Host must be Online to unlock its Windows session.";
-            return;
-        }
-
-        if (!HasCapability(d, DevicePermission.RemoteUnlock))
-        {
-            ActivityStatusText.Text = "RemoteUnlock is not granted for this Host. Update the invitation or permissions.";
-            return;
-        }
-
-        if (!string.Equals(d.ActivityState, "Locked", StringComparison.OrdinalIgnoreCase))
-        {
-            var proceed = MessageBox.Show(
-                this,
-                $"The Host currently reports '{d.ActivityDisplay}' rather than Locked. Unlocking types the stored credential into whatever control has focus.\n\nSend the unlock command anyway?",
-                "Leo Access \u2014 Remote Unlock",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning) == MessageBoxResult.Yes;
-            if (!proceed)
-                return;
-        }
-
-        try
-        {
-            UnlockHostButton.IsEnabled = false;
-            var result = await _adminVm.UnlockHostAsync(d.Id);
-            ActivityStatusText.Text = result.Success
-                ? $"Host confirmed: {result.Message}"
-                : $"Unlock failed on the Host: {result.Message}";
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
-        }
-        finally
-        {
-            UnlockHostButton.IsEnabled = true;
-        }
+        await UnlockOrWakeHostAsync(d, UnlockHostButton);
     }
 
-    private async void LaunchAppButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (DevicesList.SelectedItem is not DeviceDto d)
-            return;
 
-        if (!IsDeviceLive(d))
-        {
-            ActivityStatusText.Text = "The Host must be Online to launch an application.";
-            return;
-        }
-
-        if (!HasCapability(d, DevicePermission.ApplicationLaunch))
-        {
-            ActivityStatusText.Text = "ApplicationLaunch is not granted for this Host. Update the invitation or permissions.";
-            return;
-        }
-
-        var dialog = new LaunchAppDialog { Owner = this };
-        if (dialog.ShowDialog() != true)
-            return;
-
-        try
-        {
-            LaunchAppButton.IsEnabled = false;
-            await _adminVm.LaunchApplicationOnHostAsync(d.Id, dialog.Executable, dialog.Arguments);
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
-        }
-        finally
-        {
-            LaunchAppButton.IsEnabled = true;
-        }
-    }
 
     private static bool IsDeviceLive(DeviceDto device) =>
         device.Status is DeviceStatus.Online or DeviceStatus.InSession;
 
-    private async void RevokeDeviceButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (DevicesList.SelectedItem is not DeviceDto d)
-            return;
-
-        try
-        {
-            await _adminVm.RevokeDeviceAsync(d.Id);
-        }
-        catch (OperationCanceledException)
-        {
-            ActivityStatusText.Text = "Device revocation cancelled.";
-        }
-        catch (Exception ex)
-        {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
-        }
-    }
 
     private void InviteBundleCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -5484,7 +5258,6 @@ public partial class MainWindow : Window
         InvitePermCameraAudioCheck.IsChecked = DevicePermissionGroups.AllowsCameraAudio(perms);
         InvitePermKeylogCheck.IsChecked = perms.HasFlag(DevicePermission.KeylogAccess);
         InvitePermUnlockCheck.IsChecked = perms.HasFlag(DevicePermission.RemoteUnlock);
-        InvitePermWakeCheck.IsChecked = perms.HasFlag(DevicePermission.WakeOnLan);
         ApplyInvitePermissionCeiling(_invitePermissionCeiling);
     }
 
@@ -5499,8 +5272,7 @@ public partial class MainWindow : Window
             (InvitePermClipboardCheck, DevicePermission.ClipboardAccess),
             (InvitePermFileTransferCheck, DevicePermission.FileTransfer),
             (InvitePermKeylogCheck, DevicePermission.KeylogAccess),
-            (InvitePermUnlockCheck, DevicePermission.RemoteUnlock),
-            (InvitePermWakeCheck, DevicePermission.WakeOnLan)
+            (InvitePermUnlockCheck, DevicePermission.RemoteUnlock)
         };
 
         foreach (var (box, permission) in checkboxes)
@@ -5659,7 +5431,6 @@ public partial class MainWindow : Window
         if (InvitePermCameraAudioCheck.IsChecked == true) perms |= DevicePermissionGroups.CameraAudio;
         if (InvitePermKeylogCheck.IsChecked == true) perms |= DevicePermission.KeylogAccess;
         if (InvitePermUnlockCheck.IsChecked == true) perms |= DevicePermission.RemoteUnlock;
-        if (InvitePermWakeCheck.IsChecked == true) perms |= DevicePermission.WakeOnLan;
         perms = DevicePermissionGroups.Normalize(perms & _invitePermissionCeiling);
         if (perms == DevicePermission.None)
         {
@@ -5756,7 +5527,6 @@ public partial class MainWindow : Window
         if (InvitePermCameraAudioCheck.IsChecked == true) perms |= DevicePermissionGroups.CameraAudio;
         if (InvitePermKeylogCheck.IsChecked == true) perms |= DevicePermission.KeylogAccess;
         if (InvitePermUnlockCheck.IsChecked == true) perms |= DevicePermission.RemoteUnlock;
-        if (InvitePermWakeCheck.IsChecked == true) perms |= DevicePermission.WakeOnLan;
         perms = DevicePermissionGroups.Normalize(perms & _invitePermissionCeiling);
         if (perms == DevicePermission.None)
             perms = _invitePermissionCeiling.HasFlag(DevicePermission.ViewScreen)
@@ -6805,6 +6575,7 @@ public partial class MainWindow : Window
         {
             _activeHostDisplayName = selected.DisplayName;
             _activeRemoteHost = selected;
+            SyncRemoteScreenHostSelection(selected);
             ConnectionHostIpText.Text = $"Host IP: {selected.ObservedPublicIp ?? selected.ReportedPrivateIp ?? "-"}";
             ToggleCameraButton.Content = "Camera";
             _loopbackSession = IsLoopbackHost(selected);
@@ -7024,7 +6795,12 @@ public partial class MainWindow : Window
         if (WindowState == WindowState.Minimized)
         {
             if (_activeCameraWindow is not null)
+            {
+                _activeCameraWindow.SetFloating(true);
                 _activeCameraWindow.Topmost = true;
+                if (_activeCameraWindow.Owner is not null)
+                    _activeCameraWindow.Owner = null;
+            }
             if (_activeSessionId is null || _remoteFullScreenWindow is not null)
                 return;
             if (_remoteFloatingWindow is null || !_remoteFloatingWindow.IsVisible)
@@ -7047,8 +6823,26 @@ public partial class MainWindow : Window
             _remoteFloatingWindow.Close();
             _remoteFloatingWindow = null;
             if (_activeCameraWindow is not null)
+            {
+                _activeCameraWindow.SetFloating(false);
                 _activeCameraWindow.Topmost = false;
+            }
         }
+    }
+
+    private void ViewportToolbar_DragDelta(object sender, System.Windows.Controls.Primitives.DragDeltaEventArgs e)
+    {
+        if (ViewportToolbarTransform is null)
+            return;
+        ViewportToolbarTransform.X += e.HorizontalChange;
+        ViewportToolbarTransform.Y += e.VerticalChange;
+
+        // Keep the toolbar inside the viewport so it can never be dragged out of reach.
+        // It is right-aligned, so X=0 is the right edge and valid movement is negative.
+        var minX = -Math.Max(0, ViewportBorder.ActualWidth - ViewportToolbar.ActualWidth - 16);
+        var maxY = Math.Max(0, ViewportBorder.ActualHeight - ViewportToolbar.ActualHeight - 16);
+        ViewportToolbarTransform.X = Math.Clamp(ViewportToolbarTransform.X, minX, 0);
+        ViewportToolbarTransform.Y = Math.Clamp(ViewportToolbarTransform.Y, 0, maxY);
     }
 
     private void ViewportMinimizeButton_Click(object sender, RoutedEventArgs e)
@@ -7239,8 +7033,6 @@ public partial class MainWindow : Window
         try
         {
             IceRestartButton.IsEnabled = false;
-            CancelReconnectButton.Visibility = Visibility.Visible;
-            CancelReconnectButton.IsEnabled = true;
             UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.Reconnecting, _activeHostDisplayName));
             ActivityStatusText.Text = "Reconnecting cleanly...";
             var recovered = await _sessionClient.RetryReconnectNowAsync();
@@ -7259,12 +7051,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private void CancelReconnectButton_Click(object sender, RoutedEventArgs e)
-    {
-        _sessionClient.CancelReconnect();
-        CancelReconnectButton.Visibility = Visibility.Collapsed;
-        ActivityStatusText.Text = "Automatic reconnection cancelled.";
-    }
 
     private void ToggleHudButton_Click(object sender, RoutedEventArgs e)
     {
@@ -7535,6 +7321,7 @@ public partial class MainWindow : Window
                 return;
 
             var camera = new CameraWindow(_adminVm, host, enableLiveAudio: true) { Owner = this };
+            camera.SetMainWindow(this);
             _activeCameraWindow = camera;
             camera.Closed += (_, _) =>
             {
@@ -7788,13 +7575,9 @@ public partial class MainWindow : Window
         {
             ToggleCameraButton.Content = "Camera";
         }
-        WakeRemoteHostButton.IsEnabled = _activeRemoteHost is { } wakeHost
-            && wakeHost.ConsentedPermissions.HasFlag(DevicePermission.WakeOnLan)
-            && (wakeHost.HostState == HostState.Hibernating || wakeHost.Status == DeviceStatus.Sleeping);
         UnlockRemoteHostButton.IsEnabled = _activeRemoteHost is { } unlockHost
-            && IsDeviceLive(unlockHost)
-            && unlockHost.IsInteractiveSessionLocked
             && unlockHost.ConsentedPermissions.HasFlag(DevicePermission.RemoteUnlock);
+        UpdateRemoteScreenConnectButton();
 
         ControlModeComboBox.IsEnabled = canChangeMode;
         ExclusiveControlModeItem.IsEnabled = canChangeMode;
@@ -7991,39 +7774,7 @@ public partial class MainWindow : Window
         UpdateSessionControlButtons(isConnected: false, _sessionClient.ActiveSessionPermissions);
     }
 
-    private void PreConnectControlModeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_suppressControlModeUi || sender is not ComboBox combo)
-            return;
 
-        var selected = (combo.SelectedItem as ComboBoxItem)?.Tag as string == "Exclusive"
-            ? ControlMode.Exclusive
-            : ControlMode.Shared;
-
-        SavePreferredControlMode(selected);
-        if (_activeSessionId is null)
-        {
-            _controlMode = selected;
-            SetControlModeSelection(selected);
-        }
-        else if (selected != _controlMode)
-        {
-            _ = SwitchControlModeAsync(selected);
-        }
-    }
-
-    private async void PreConnectPrivacyCheckBox_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_suppressControlModeUi || sender is not CheckBox check)
-            return;
-
-        var requested = check.IsChecked == true;
-        SavePreferredPrivacyScreen(requested);
-        if (_activeSessionId is not null)
-        {
-            await ApplyPrivacyAsync(requested);
-        }
-    }
 
     private async void PrivacyScreenToggle_Changed(object sender, RoutedEventArgs e)
     {
@@ -8082,6 +7833,7 @@ public partial class MainWindow : Window
 
             _privacyScreenEnabled = ack.PrivacyScreenActive;
             SetPrivacySelection(_privacyScreenEnabled);
+            SavePreferredPrivacyScreen(_privacyScreenEnabled);
             if (_privacyScreenEnabled || _remoteControlActive)
                 StartInputHeartbeat();
             else
@@ -8390,6 +8142,7 @@ public partial class MainWindow : Window
 
     private void SetPrivacySelection(bool selected)
     {
+        UpdatePrivacyOverlay(selected);
         if (PrivacyScreenToggle.IsChecked == selected)
             return;
 
@@ -8402,6 +8155,13 @@ public partial class MainWindow : Window
         {
             _suppressControlModeUi = false;
         }
+    }
+
+    private void UpdatePrivacyOverlay(bool active)
+    {
+        if (PrivacyScreenOverlay is null)
+            return;
+        PrivacyScreenOverlay.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void SavePreferredControlMode(ControlMode mode)
@@ -8438,19 +8198,8 @@ public partial class MainWindow : Window
 
     private void SyncPreConnectionControlPreferencesUi()
     {
-        _suppressControlModeUi = true;
-        try
-        {
-            var modeIndex = _preferredControlMode == ControlMode.Exclusive ? 1 : 0;
-            if (DevicesControlModeComboBox is not null && DevicesControlModeComboBox.SelectedIndex != modeIndex)
-                DevicesControlModeComboBox.SelectedIndex = modeIndex;
-            if (DevicesPrivacyScreenCheckBox is not null && DevicesPrivacyScreenCheckBox.IsChecked != _preferredPrivacyScreenEnabled)
-                DevicesPrivacyScreenCheckBox.IsChecked = _preferredPrivacyScreenEnabled;
-        }
-        finally
-        {
-            _suppressControlModeUi = false;
-        }
+        // Preferred control mode and Privacy Screen are chosen on the Remote Screen
+        // toolbar now, so there are no separate pre-connect controls to synchronise.
     }
 
     private void StartInputHeartbeat()

@@ -104,31 +104,29 @@ public sealed class Stage3PreConnectControlAndPrivacyTests
             {
                 await win.SignInProgrammaticallyAsync(backend.BaseUrl, adminEmail, adminPass);
 
-                // 1. Pre-connection preferences are selectable on Host Devices before connecting (removed duplicate Overview controls)
-                win.DevicesControlModeComboBox.SelectedIndex = 1; // Exclusive
-                win.DevicesPrivacyScreenCheckBox.IsChecked = true;
+                // 1. The duplicate pre-connect Host Device controls are gone; the
+                // Remote Screen toolbar is the single connection/preference surface.
+                var winType = typeof(MainWindow);
+                Assert.Null(winType.GetField("DevicesControlModeComboBox",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic));
+                Assert.Null(winType.GetField("DevicesPrivacyScreenCheckBox",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic));
 
-                Assert.Equal(1, win.DevicesControlModeComboBox.SelectedIndex);
-                Assert.True(win.DevicesPrivacyScreenCheckBox.IsChecked);
+                // Selecting a mode on the Remote Screen toolbar while disconnected
+                // updates the persisted preferred mode.
+                win.ControlModeComboBox.SelectedIndex = 1; // Exclusive
+                Assert.Equal(1, win.ControlModeComboBox.SelectedIndex);
+                Assert.Equal(ControlMode.Exclusive, cfgStore.Load().LastControlMode);
 
-                var persisted = cfgStore.Load();
-                Assert.Equal(ControlMode.Exclusive, persisted.LastControlMode);
-                Assert.True(persisted.LastPrivacyScreenEnabled);
-
-                // Even with Privacy preference enabled, live session PrivacyScreenToggle is NOT shown active while disconnected
+                // Privacy Screen is only enabled once a Host session confirms support.
                 Assert.False(win.PrivacyScreenToggle.IsChecked);
                 Assert.False(win.PrivacyScreenToggle.IsEnabled);
 
-                // Switching back to Shared via Devices view updates config without mutating Privacy preference
-                win.DevicesControlModeComboBox.SelectedIndex = 0; // Shared
-                Assert.Equal(0, win.DevicesControlModeComboBox.SelectedIndex);
-                Assert.True(win.DevicesPrivacyScreenCheckBox.IsChecked);
+                // Switching back to Shared updates the persisted preference.
+                win.ControlModeComboBox.SelectedIndex = 0; // Shared
+                Assert.Equal(0, win.ControlModeComboBox.SelectedIndex);
                 Assert.Equal(ControlMode.Shared, cfgStore.Load().LastControlMode);
-
-                // Disable Privacy Screen preference cleanly
-                win.DevicesPrivacyScreenCheckBox.IsChecked = false;
-                Assert.False(win.DevicesPrivacyScreenCheckBox.IsChecked);
-                Assert.False(cfgStore.Load().LastPrivacyScreenEnabled);
+                Assert.False(win.PrivacyScreenToggle.IsChecked);
             }
             finally
             {

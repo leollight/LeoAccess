@@ -212,7 +212,11 @@ public sealed class LeoAccessWpfRedesignTests
                     win.NavigateToSection(AdminNavSection.Devices);
                     Assert.Equal(Visibility.Visible, win.DevicesView.Visibility);
                     Assert.NotNull(win.FindName("PendingApprovalsSection"));
-                    Assert.NotNull(win.FindName("HostConnectionButton"));
+                    // The Host detail panel no longer duplicates Connect; the Remote Screen
+                    // host selector is the single connection surface.
+                    Assert.Null(win.FindName("HostConnectionButton"));
+                    Assert.NotNull(win.FindName("RemoteScreenHostSelector"));
+                    Assert.NotNull(win.FindName("RemoteScreenConnectButton"));
                     Assert.Null(win.FindName("OpenScreenViewPanelButton"));
                     Assert.Null(win.FindName("DisconnectHostPanelButton"));
                     Assert.Null(win.FindName("DeviceConnectButton"));

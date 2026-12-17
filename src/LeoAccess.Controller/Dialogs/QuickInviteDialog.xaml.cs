@@ -35,7 +35,6 @@ public partial class QuickInviteDialog : Window
             if (QuickPermCameraAudio.IsChecked == true) perms |= DevicePermissionGroups.CameraAudio;
             if (QuickPermKeylog.IsChecked == true) perms |= DevicePermission.KeylogAccess;
             if (QuickPermUnlock.IsChecked == true) perms |= DevicePermission.RemoteUnlock;
-            if (QuickPermWake.IsChecked == true) perms |= DevicePermission.WakeOnLan;
             perms = DevicePermissionGroups.Normalize(perms);
             if (perms == DevicePermission.None)
                 perms = DevicePermission.ViewScreen;

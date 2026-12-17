@@ -752,14 +752,14 @@ public sealed class SignallingHub : Hub
         if (state is null || state.SessionId == Guid.Empty || !Enum.IsDefined(state.Mode))
             throw new HubException("Remote control state payload is invalid.");
 
-        if (state.PrivacyScreenEnabled && !state.ControlActive)
-            throw new HubException("Privacy Screen requires an active remote-control session.");
-
         var verification = await EnsureActiveMembershipAsync(state.SessionId);
         if (!string.Equals(verification.ParticipantRole, "ControllerUser", StringComparison.Ordinal))
             throw new HubException("Only the authenticated User may report remote control state.");
 
-        if (state.ControlActive &&
+        // Privacy Screen hides the Host display without requiring pointer control, but it
+        // still needs the input authority permission so the Host can install the overlay and
+        // keep the merged Unlock/input path coherent.
+        if ((state.ControlActive || state.PrivacyScreenEnabled) &&
             (!verification.EffectivePermissions.HasFlag(DevicePermission.ControlMouse)
              && !verification.EffectivePermissions.HasFlag(DevicePermission.ControlKeyboard)))
         {
@@ -768,7 +768,9 @@ public sealed class SignallingHub : Hub
                 verification,
                 state.SessionId,
                 $"Denied activation of remote keyboard/mouse control for {verification.ActorIdentity}: permissions={verification.EffectivePermissions}.");
-            throw new HubException("Remote control activation denied: ControlMouse/ControlKeyboard permission not granted.");
+            throw new HubException(state.ControlActive
+                ? "Remote control activation denied: ControlMouse/ControlKeyboard permission not granted."
+                : "Privacy Screen denied: ControlMouse/ControlKeyboard permission not granted.");
         }
 
         await RecordAuditedSecurityEventAsync(

@@ -143,7 +143,9 @@ public sealed class DevicesController : ControllerBase
                     d.OwnerUserId == callerId,
                     hasExplicitGrantRecord: grant is not null,
                     hostConsentedCeiling: d.ConsentedPermissions);
-            if (caller is not null)
+            // The administrator's per-device view is the Host-consented ceiling. Their
+            // user-level Controller selection must not blank out administration access.
+            if (caller is not null && !isAdmin)
                 effective = DevicePermissionGroups.Normalize(
                     effective & UserPermissionPolicy.Effective(caller.PermissionCeiling, caller.PermissionSelection));
             var enrolmentToken = d.EnrolledViaTokenId is Guid tokenId
@@ -2207,7 +2209,10 @@ public sealed class DevicesController : ControllerBase
         var device = await _db.Devices.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
         if (device is null)
             return NotFound(new { error = "Device not found." });
-        if (!await CallerHasDeviceCapabilityAsync(device, DevicePermission.WakeOnLan, cancellationToken))
+        // The merged Unlock action may wake a sleeping Host. RemoteUnlock is now the
+        // authoritative user-facing capability; WakeOnLan remains accepted for legacy hosts.
+        if (!await CallerHasDeviceCapabilityAsync(device, DevicePermission.WakeOnLan, cancellationToken)
+            && !await CallerHasDeviceCapabilityAsync(device, DevicePermission.RemoteUnlock, cancellationToken))
             return Forbid();
 
         var mac = ParseMacAddress(device.MacAddress);

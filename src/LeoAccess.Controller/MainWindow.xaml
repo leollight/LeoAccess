@@ -649,7 +649,7 @@
                                         <Button x:Name="OverviewDeleteInviteButton" Content="Delete" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="OverviewDeleteInviteButton_Click"/>
                                         <Button x:Name="OverviewManageInvitationsButton" Content="Manage Invitations" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Click="OverviewManageInvitationsButton_Click"/>
                                     </StackPanel>
-                                    <TextBlock Text="Recent Invitations" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Connections" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                 </DockPanel>
                                 <controls:CenteredDataGrid x:Name="OverviewInvitationsList" Height="155" Style="{StaticResource AppDataGridStyle}" SelectionChanged="OverviewInvitationsList_SelectionChanged">
                                     <DataGrid.Columns>
@@ -677,6 +677,8 @@
                     <Border x:Name="ConnectionStatusPillBorder" Grid.Row="0" Style="{StaticResource CardStyle}" Padding="14,10" Margin="0,0,0,8">
                         <DockPanel>
                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                                <ComboBox x:Name="RemoteScreenHostSelector" Width="170" Height="40" Margin="0,0,6,0" VerticalContentAlignment="Center" DisplayMemberPath="DisplayName" SelectionChanged="RemoteScreenHostSelector_SelectionChanged" ToolTip="Select a Host for the Remote Screen"/>
+                                <Button x:Name="RemoteScreenConnectButton" Content="Connect" Width="96" Height="40" Style="{StaticResource SuccessButtonStyle}" Margin="0,0,6,0" Click="RemoteScreenConnectButton_Click"/>
                                 <ComboBox x:Name="ControlModeComboBox" Width="128" MinWidth="112" Height="40" Margin="6,0,0,0" VerticalContentAlignment="Center"
                                           ToolTip="Shared Control lets the person at the Host keep using their mouse and keyboard. Exclusive Control gives this Controller priority."
                                           SelectionChanged="ControlModeComboBox_SelectionChanged">
@@ -688,11 +690,9 @@
                                           ToolTip="Hides the Host monitor while the Controller keeps seeing the live desktop."/>
                                 <Button x:Name="ToggleAudioButton" Content="Audio: Off" Width="90" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleAudioButton_Click"/>
                                 <Button x:Name="ToggleCameraButton" Content="Camera" Width="90" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleCameraButton_Click"/>
-                                <Button x:Name="WakeRemoteHostButton" Content="Wake" Width="80" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="WakeRemoteHostButton_Click"/>
                                 <Button x:Name="UnlockRemoteHostButton" Content="Unlock" Width="90" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="UnlockRemoteHostButton_Click"/>
                                 <Button x:Name="ToggleHudButton" Content="Diagnostics: Off" Width="120" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="ToggleHudButton_Click"/>
                                 <Button x:Name="IceRestartButton" Content="Retry Now" Width="100" Height="40" Visibility="Collapsed" IsEnabled="False" Click="IceRestartButton_Click"/>
-                                <Button x:Name="CancelReconnectButton" Content="Cancel Reconnect" Width="130" Height="40" Visibility="Collapsed" Click="CancelReconnectButton_Click"/>
                                 <Button x:Name="DisconnectSessionButton" Content="Disconnect" Style="{StaticResource DangerButtonStyle}" Height="40" Margin="8,0,0,0" Padding="16,0,16,0" IsEnabled="False" Click="DisconnectSessionButton_Click"/>
                             </StackPanel>
                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
@@ -723,7 +723,20 @@
                             LostKeyboardFocus="ViewportBorder_LostKeyboardFocus">
                         <Grid>
                             <Image x:Name="RemoteVideoImage" Stretch="Uniform" UseLayoutRounding="True" SnapsToDevicePixels="True" RenderOptions.BitmapScalingMode="HighQuality" SizeChanged="RemoteVideoImage_SizeChanged"/>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Panel.ZIndex="20">
+                            <Border x:Name="PrivacyScreenOverlay" Visibility="Collapsed" IsHitTestVisible="False" Panel.ZIndex="15"
+                                    Background="#F20B1220" CornerRadius="10">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE72E;" FontFamily="Segoe MDL2 Assets" FontSize="42" HorizontalAlignment="Center" Foreground="#9FC0E2"/>
+                                    <TextBlock Text="Privacy Screen Active" Foreground="White" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,10,0,0"/>
+                                    <TextBlock Text="The Host display is hidden. Remote input remains active." Foreground="#9FC0E2" FontSize="12" HorizontalAlignment="Center" Margin="0,6,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <StackPanel x:Name="ViewportToolbar" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Panel.ZIndex="20"
+                                        Background="#B00F172A">
+                                <StackPanel.RenderTransform>
+                                    <TranslateTransform x:Name="ViewportToolbarTransform"/>
+                                </StackPanel.RenderTransform>
+                                <Thumb Width="20" Height="26" Background="#426080" Cursor="SizeAll" ToolTip="Drag toolbar" DragDelta="ViewportToolbar_DragDelta"/>
                                 <Button x:Name="ViewportMinimizeButton" Width="30" Height="26" Padding="0" ToolTip="Minimise remote viewer" Style="{StaticResource SecondaryButtonStyle}" Click="ViewportMinimizeButton_Click" Margin="0,0,4,0">
                                     <Path Data="M 3,12 H 21" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2" Width="18" Height="16" Stretch="Uniform"/>
                                 </Button>
@@ -821,9 +834,11 @@
                         </Border>
                         <Border Grid.Row="2" Style="{StaticResource CardStyle}" Margin="0,8,0,0" Padding="10,8">
                             <DockPanel>
-                                <Button x:Name="GalleryDeleteButton" DockPanel.Dock="Right" Content="Delete File" MinWidth="120" Height="34"
+                                <Button x:Name="GalleryDeleteButton" DockPanel.Dock="Right" Content="Delete File" MinWidth="110" Height="34"
                                         Style="{StaticResource DangerButtonStyle}" IsEnabled="False" Click="GalleryDeleteButton_Click"/>
-                                <TextBlock x:Name="GallerySelectionText" Text="Select a gallery file to delete." FontSize="11.5"
+                                <Button x:Name="GalleryRenameButton" DockPanel.Dock="Right" Content="Rename File" MinWidth="110" Height="34" Margin="0,0,6,0"
+                                        Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Click="GalleryRenameButton_Click"/>
+                                <TextBlock x:Name="GallerySelectionText" Text="Select a gallery file to rename or delete." FontSize="11.5"
                                            Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                            TextWrapping="NoWrap" Margin="0,0,12,0"/>
                             </DockPanel>
@@ -932,26 +947,9 @@
                                         <TextBlock Text="Computer Details" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
                                     </DockPanel>
                                     <WrapPanel Margin="0,8,0,8">
-                                        <Button x:Name="HostConnectionButton" Content="Connect" MinWidth="130" Style="{StaticResource SuccessButtonStyle}" Margin="0,0,6,6" Click="HostConnectionButton_Click"/>
                                         <Button x:Name="RenameHostPanelButton" Content="Rename" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="RenameHostPanelButton_Click"/>
-                                        <Button x:Name="WakeHostPanelButton" Content="Wake PC" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="WakeHostButton_Click" ToolTip="Send Wake-on-LAN magic packets (local LAN + Backend relay)"/>
                                         <Button x:Name="DeleteHostPanelButton" Content="Delete Host" Style="{StaticResource DangerButtonStyle}" Margin="0,0,6,6" Click="DeleteHostPanelButton_Click"/>
                                     </WrapPanel>
-                                    <WrapPanel Margin="0,0,0,8" VerticalAlignment="Center">
-                                        <ComboBox x:Name="DevicesControlModeComboBox" Width="136" Height="32" Margin="0,0,10,4" VerticalContentAlignment="Center"
-                                                  ToolTip="Preferred control mode when connecting to this Host."
-                                                  SelectionChanged="PreConnectControlModeComboBox_SelectionChanged">
-                                            <ComboBoxItem Content="Shared Control" Tag="Shared"/>
-                                            <ComboBoxItem Content="Exclusive Control" Tag="Exclusive"/>
-                                        </ComboBox>
-                                        <CheckBox x:Name="DevicesPrivacyScreenCheckBox" Style="{StaticResource ToggleSwitchStyle}" Content="Privacy Screen" Height="32" Margin="0,0,0,4" VerticalAlignment="Center"
-                                                  Checked="PreConnectPrivacyCheckBox_Changed" Unchecked="PreConnectPrivacyCheckBox_Changed"
-                                                  ToolTip="Preferred Privacy Screen setting applied once the Host connects and confirms support."/>
-                                    </WrapPanel>
-                                    <ComboBox x:Name="DeviceActionCombo" Width="190" Height="32" Visibility="Collapsed" SelectionChanged="DeviceActionCombo_SelectionChanged">
-                                        <ComboBoxItem Content="Rename"/>
-                                        <ComboBoxItem Content="Delete Host"/>
-                                    </ComboBox>
                                     <TextBlock x:Name="SelectedDeviceDetailsText" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"
                                                Text="Select a computer to inspect its details, status, and actions."/>
 
@@ -970,24 +968,9 @@
                                         </StackPanel>
                                     </Border>
 
-                                    <TextBlock Text="Rename Computer" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Visibility="Collapsed"/>
-                                    <DockPanel Margin="0,4,0,10" Visibility="Collapsed">
-                                        <Button x:Name="RenameDeviceButton" DockPanel.Dock="Right" Content="Rename" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="RenameDeviceButton_Click"/>
-                                        <TextBox x:Name="RenameDeviceBox"/>
-                                    </DockPanel>
-
                                     <WrapPanel Margin="0,2,0,0">
-                                        <Button x:Name="ApproveDeviceButton" Content="Approve" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="ApproveDeviceButton_Click"/>
-                                        <Button x:Name="RejectDeviceButton" Content="Reject" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="RejectDeviceButton_Click"/>
                                         <Button x:Name="IssueReEnrolButton" Content="New Setup Code" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="IssueReEnrolButton_Click"/>
-                                        <Button x:Name="WakeHostButton" Content="Wake PC" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="WakeHostButton_Click"/>
-                                        <Button x:Name="LaunchAppButton" Content="Run App..." Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="LaunchAppButton_Click"/>
-                                        <Button x:Name="ViewKeylogButton" Content="Keylog..." Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="ViewKeylogButton_Click"/>
-                                        <Button x:Name="CameraSnapshotButton" Content="Camera Photo..." Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="CameraSnapshotButton_Click"/>
-                                        <Button x:Name="CameraVideoButton" Content="Camera Video..." Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="CameraVideoButton_Click"/>
-                                        <Button x:Name="UnlockHostButton" Content="Unlock PC" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="UnlockHostButton_Click"/>
-                                        <Button x:Name="SetUnlockCredentialButton" Content="Set Unlock PW..." Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="SetUnlockCredentialButton_Click"/>
-                                        <Button x:Name="RevokeDeviceButton" Content="Remove Access" Style="{StaticResource DangerButtonStyle}" Margin="0,0,6,6" Click="RevokeDeviceButton_Click"/>
+                                        <Button x:Name="UnlockHostButton" Content="Unlock" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="UnlockHostButton_Click"/>
                                     </WrapPanel>
                                 </StackPanel>
                             </Border>
@@ -1055,7 +1038,6 @@
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermCameraAudioCheck" Content="Camera &amp; Audio" IsChecked="True" Margin="0,0,12,4"/>
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermKeylogCheck" Content="Keylogger" IsChecked="True" Margin="0,0,12,4" ToolTip="Capture typed text with the focused window"/>
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermUnlockCheck" Content="Remote Unlock" IsChecked="True" Margin="0,0,12,4" ToolTip="Inject the DPAPI-sealed credential into the lock screen"/>
-                                        <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermWakeCheck" Content="Wake-on-LAN" IsChecked="True" Margin="0,0,12,4" ToolTip="Magic-packet wake from sleep"/>
                                     </WrapPanel>
 
                                     <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
@@ -1195,7 +1177,7 @@
                                         <Button x:Name="SentRevokeInviteButton" Content="Revoke" Style="{StaticResource DangerButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="SentRevokeInviteButton_Click"/>
                                         <Button x:Name="SentDeleteInviteButton" Content="Delete" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Click="SentDeleteInviteButton_Click"/>
                                     </StackPanel>
-                                    <TextBlock Text="Sent Invitations" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Connections" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                 </DockPanel>
                                 <controls:CenteredDataGrid x:Name="InvitationsList" Height="190" Style="{StaticResource AppDataGridStyle}" SelectionChanged="SentInvitationsList_SelectionChanged">
                                     <DataGrid.Columns>

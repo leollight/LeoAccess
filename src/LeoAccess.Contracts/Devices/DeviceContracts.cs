@@ -98,15 +98,22 @@ public sealed record DeviceDto(
             : LeoAccess.Contracts.Authentication.AccountIdentity.DisplayEmail(OwnerEmail);
 
     [JsonIgnore]
-    public string PermissionsDisplay => EffectivePermissions == DevicePermissionBundles.FullStealth
-        || EffectivePermissions == DevicePermissionBundles.All
-        ? "Full Access"
-        : EffectivePermissions == DevicePermissionBundles.StandardControl
-            ? "Standard Control"
-            : EffectivePermissions == DevicePermission.ViewScreen
-                || EffectivePermissions == DevicePermission.None
-                ? "View Only"
-                : "Standard Control";
+    public string PermissionsDisplay => FormatPermissions(EffectivePermissions);
+
+    private static string FormatPermissions(DevicePermission permissions)
+    {
+        // Wake-on-LAN is now an implicit part of the merged Unlock action and has no
+        // user-facing toggle. Ignore the legacy bit when classifying a Host.
+        var visible = permissions & ~DevicePermission.WakeOnLan;
+        if (visible == (DevicePermissionBundles.FullStealth & ~DevicePermission.WakeOnLan)
+            || visible == (DevicePermissionBundles.All & ~DevicePermission.WakeOnLan))
+            return "Full Access";
+        if (visible == DevicePermissionBundles.StandardControl)
+            return "Standard Control";
+        if (visible == DevicePermission.ViewScreen || visible == DevicePermission.None)
+            return "View Only";
+        return "Standard Control";
+    }
 
     [JsonIgnore]
     public string HostStateDisplay => HostState switch

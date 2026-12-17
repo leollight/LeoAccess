@@ -168,9 +168,11 @@ public sealed class HostRecoveryAndQuietModeTests
 
         Assert.True(ConnectionStatusTranslator.IsHostLockedNegotiationState(
             State("HostLocked", "Host Windows desktop is locked.")));
-        Assert.True(ConnectionStatusTranslator.IsHostLockedNegotiationState(
+        // A capture-provider transition can mention a locked/secure desktop while the Windows
+        // session is actually unlocked. Only the explicit HostLocked phase is authoritative.
+        Assert.False(ConnectionStatusTranslator.IsHostLockedNegotiationState(
             State("CaptureError", "Interactive desktop is locked or on secure desktop.")));
-        Assert.True(ConnectionStatusTranslator.IsHostLockedNegotiationState(
+        Assert.False(ConnectionStatusTranslator.IsHostLockedNegotiationState(
             State("CaptureError", "DXGI DuplicateOutput denied/lost on locked desktop (0x887A0026).")));
 
         Assert.False(ConnectionStatusTranslator.IsHostLockedNegotiationState(

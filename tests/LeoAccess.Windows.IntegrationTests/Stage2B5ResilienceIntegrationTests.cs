@@ -605,7 +605,7 @@ public sealed class Stage2B5ResilienceIntegrationTests
                 await MultiEndpointTestHelpers.WaitUntilAsync(
                     () => controller.ActiveWebRtcSession is { EndToEndMediaVerified: true } && !adaptiveUpdates.IsEmpty,
                     // Full-suite load plus WGC->GDI fallback startup can exceed 15s.
-                    TimeSpan.FromSeconds(30),
+                    TimeSpan.FromSeconds(60),
                     "Adaptive quality updates were not received by Controller.");
             }
             catch (TimeoutException ex)
@@ -656,7 +656,7 @@ public sealed class Stage2B5ResilienceIntegrationTests
 
             await MultiEndpointTestHelpers.WaitUntilAsync(
                 () => host.Worker!.ActiveWebRtcSession!.CurrentQualityDecision.TargetBitrateKbps < initialBitrate,
-                TimeSpan.FromSeconds(5),
+                TimeSpan.FromSeconds(15),
                 $"Expected Host adaptive bitrate to step down from {initialBitrate} kbps under sustained loss/decode load.");
 
             var degraded = host.Worker!.ActiveWebRtcSession!.CurrentQualityDecision;

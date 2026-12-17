@@ -23,9 +23,9 @@
 
         <DockPanel Grid.Row="0" Margin="0,0,0,12">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                <Button x:Name="ExpandButton" Content="Expand" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="ExpandButton_Click"/>
-                <Button x:Name="ReduceButton" Content="Reduce" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="ReduceButton_Click"/>
-                <Button Content="Close" Style="{StaticResource SecondaryButtonStyle}" Click="CloseButton_Click"/>
+                <Button x:Name="ExpandButton" Content="&#xE740;" FontFamily="Segoe MDL2 Assets" FontSize="14" Width="34" Height="30" Padding="0" ToolTip="Expand camera" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="ExpandButton_Click"/>
+                <Button x:Name="ReduceButton" Content="&#xE73F;" FontFamily="Segoe MDL2 Assets" FontSize="14" Width="34" Height="30" Padding="0" ToolTip="Reduce camera" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="ReduceButton_Click"/>
+                <Button Content="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="14" Width="34" Height="30" Padding="0" ToolTip="Close camera" Style="{StaticResource SecondaryButtonStyle}" Click="CloseButton_Click"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal">
                 <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-emblem.png"
@@ -44,14 +44,14 @@
         <DockPanel Grid.Row="1" Margin="0,0,0,10">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <Ellipse x:Name="CameraActivityDot" Width="8" Height="8" Fill="#64748B" Margin="0,0,5,0"/>
-                <TextBlock x:Name="CameraActivityText" AutomationProperties.AutomationId="CameraActivityText" Text="Camera: connecting" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,14,0" VerticalAlignment="Center"/>
-                <Ellipse x:Name="MicrophoneActivityDot" Width="8" Height="8" Fill="#64748B" Margin="0,0,5,0"/>
-                <TextBlock x:Name="MicrophoneActivityText" AutomationProperties.AutomationId="MicrophoneActivityText" Text="Microphone: connecting" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
+                <TextBlock x:Name="CameraActivityText" AutomationProperties.AutomationId="CameraActivityText" Text="Camera: connecting" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                <Button x:Name="SpeakerButton" Content="&#xE767;" FontFamily="Segoe MDL2 Assets" FontSize="15" Width="36" Height="30" Padding="0" ToolTip="Mute Host camera audio" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="SpeakerButton_Click"/>
+                <Button x:Name="MicrophoneButton" Content="&#xE720; OFF" FontFamily="Segoe MDL2 Assets" FontSize="12" MinWidth="78" Height="30" Padding="6,0" ToolTip="Send your microphone to the Host" Style="{StaticResource SecondaryButtonStyle}" Click="MicrophoneButton_Click"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal">
-                <Button x:Name="PhotoModeButton" Content="PHOTO" AutomationProperties.Name="Photo mode" Style="{StaticResource PrimaryButtonStyle}" Padding="22,8" Margin="0,0,8,0" Click="PhotoModeButton_Click"/>
-                <Button x:Name="VideoModeButton" Content="VIDEO" AutomationProperties.Name="Video mode" Style="{StaticResource SecondaryButtonStyle}" Padding="22,8" Margin="0,0,8,0" Click="VideoModeButton_Click"/>
-                <Button x:Name="GalleryModeButton" Content="GALLERY" AutomationProperties.Name="Gallery" Style="{StaticResource SecondaryButtonStyle}" Padding="22,8" Click="GalleryModeButton_Click"/>
+                <Button x:Name="PhotoModeButton" Content="&#xE722;" FontFamily="Segoe MDL2 Assets" FontSize="16" Width="38" Height="30" Padding="0" ToolTip="Photo mode" AutomationProperties.Name="Photo mode" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,0" Click="PhotoModeButton_Click"/>
+                <Button x:Name="VideoModeButton" Content="&#xE714;" FontFamily="Segoe MDL2 Assets" FontSize="16" Width="38" Height="30" Padding="0" ToolTip="Video recording mode" AutomationProperties.Name="Video mode" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="VideoModeButton_Click"/>
+                <Button x:Name="GalleryModeButton" Content="&#xE8B7;" FontFamily="Segoe MDL2 Assets" FontSize="16" Width="38" Height="30" Padding="0" ToolTip="Open the Host gallery" AutomationProperties.Name="Gallery" Style="{StaticResource SecondaryButtonStyle}" Click="GalleryModeButton_Click"/>
             </StackPanel>
         </DockPanel>
 

@@ -120,6 +120,42 @@ public sealed class HostControlPolicyTests
     }
 
     [Fact]
+    public void Gallery_IsolatesHostsByIdentity_AndRenamePreservesExtension()
+    {
+        var service = new LeoAccess.Controller.Services.LocalGalleryService("HOSTID01");
+        var hostA = Guid.NewGuid();
+        var hostB = Guid.NewGuid();
+        const string sharedName = "SAME-NAME";
+
+        var itemA = service.SavePhoto(hostA, sharedName, [0xFF, 0xD8, 0xFF, 0xD9]);
+        var itemB = service.SavePhoto(hostB, sharedName, [0xFF, 0xD8, 0xFF, 0xD9]);
+        try
+        {
+            Assert.Equal(hostA, itemA.HostId);
+            Assert.Equal(hostB, itemB.HostId);
+            Assert.NotEqual(itemA.FilePath, itemB.FilePath);
+            Assert.Single(service.List(hostA, sharedName));
+            Assert.Single(service.List(hostB, sharedName));
+
+            var renamed = service.Rename(itemA.FilePath, "renamed capture");
+            Assert.True(renamed.Success, renamed.Error);
+            var renamedItem = Assert.Single(service.List(hostA, sharedName));
+            Assert.Equal("renamed capture.jpg", renamedItem.FileName);
+            Assert.True(File.Exists(renamedItem.FilePath));
+            Assert.Single(service.List(hostB, sharedName));
+        }
+        finally
+        {
+            foreach (var hostId in new[] { hostA, hostB })
+            {
+                var folder = service.FolderForHost(hostId, sharedName);
+                var hostFolder = Directory.GetParent(folder)!.FullName;
+                try { Directory.Delete(hostFolder, recursive: true); } catch { }
+            }
+        }
+    }
+
+    [Fact]
     public void LoginActivityRow_ParsesStructuredLoginAndIgnoresLegacyText()
     {
         var id = Guid.NewGuid();

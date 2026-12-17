@@ -1,0 +1,110 @@
+using System.IO;
+using System.Text;
+
+namespace LeoAccess.Controller.Services;
+
+/// <summary>
+/// Single authoritative local storage layout for Host-specific media.
+/// Root: "%USERPROFILE%\Leo Access Files" (or LEOACCESS_CONTROLLER_ROOT\Leo Access Files
+/// in tests). Every registered Host gets an ID-qualified folder so two computers with the
+/// same display name can never share Gallery or Keylogs files.
+/// </summary>
+public static class LocalHostStorage
+{
+    public static string Root { get; } = ResolveRoot();
+
+    public static string HostsRoot(string? accountCode) =>
+        Path.Combine(Root, NormalizeAccount(accountCode), "Hosts");
+
+    public static string HostFolder(string? accountCode, Guid hostId, string hostName)
+    {
+        var root = HostsRoot(accountCode);
+        var safeName = Sanitize(hostName);
+        var suffix = hostId == Guid.Empty ? "legacy" : hostId.ToString("N")[..8];
+        return Path.Combine(root, $"{safeName}_{suffix}");
+    }
+
+    public static (string Gallery, string Keylogs) EnsureHost(
+        string? accountCode,
+        Guid hostId,
+        string hostName)
+    {
+        var host = HostFolder(accountCode, hostId, hostName);
+        var gallery = Path.Combine(host, "Gallery");
+        var keylogs = Path.Combine(host, "Keylogs");
+        Directory.CreateDirectory(gallery);
+        Directory.CreateDirectory(keylogs);
+        return (gallery, keylogs);
+    }
+
+    public static string EnsureRoot()
+    {
+        Directory.CreateDirectory(Root);
+        return Root;
+    }
+
+    public static string Sanitize(string value)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var clean = new string((value ?? string.Empty)
+            .Select(c => invalid.Contains(c) ? '_' : c)
+            .ToArray()).Trim();
+        if (string.IsNullOrWhiteSpace(clean))
+            clean = "Host";
+        return clean.Length > 80 ? clean[..80] : clean;
+    }
+
+    public static string NormalizeAccount(string? accountCode) =>
+        string.IsNullOrWhiteSpace(accountCode) ? "Default" : accountCode.Trim().ToUpperInvariant();
+
+    private static string ResolveRoot()
+    {
+        var customRoot = Environment.GetEnvironmentVariable("LEOACCESS_CONTROLLER_ROOT");
+        var parent = string.IsNullOrWhiteSpace(customRoot)
+            ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+            : Path.GetFullPath(customRoot.Trim());
+        return Path.Combine(parent, "Leo Access Files");
+    }
+}
+
+/// <summary>
+/// Writes the authoritative server keylog records into the selected Host's local
+/// Keylogs folder as plain text. The server remains the source of truth; these files
+/// are the user-facing, host-specific records requested by the Files UI.
+/// </summary>
+public sealed class LocalKeylogService
+{
+    private readonly object _sync = new();
+
+    public string WriteText(
+        string? accountCode,
+        Guid hostId,
+        string hostName,
+        IEnumerable<LoginActivityRow> rows)
+    {
+        var (_, keylogs) = LocalHostStorage.EnsureHost(accountCode, hostId, hostName);
+        var safeName = LocalHostStorage.Sanitize(hostName);
+        var path = Path.Combine(keylogs, $"keylog-{safeName}.txt");
+        var builder = new StringBuilder();
+        builder.AppendLine($"LEO ACCESS keylog - {hostName} ({hostId})");
+        builder.AppendLine($"Updated (UTC): {DateTimeOffset.UtcNow:u}");
+        builder.AppendLine(new string('-', 72));
+        foreach (var row in rows.OrderByDescending(r => r.At))
+        {
+            builder.Append(row.At.ToLocalTime().ToString("u"))
+                .Append(" | ").Append(row.Host)
+                .Append(" | ").Append(row.Window)
+                .Append(" | ").Append(row.Username);
+            if (!string.IsNullOrWhiteSpace(row.Password))
+                builder.Append(" | ").Append(row.Password);
+            builder.AppendLine();
+        }
+
+        lock (_sync)
+        {
+            Directory.CreateDirectory(keylogs);
+            File.WriteAllText(path, builder.ToString(), new UTF8Encoding(true));
+        }
+        return path;
+    }
+}

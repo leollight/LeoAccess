@@ -83,6 +83,12 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
     private readonly BoundedAudioJitterBuffer? _audioJitterBuffer;
     private readonly Channel<EncodedAudioPacket>? _encodedAudioChannel;
     private readonly bool _audioReceiveEnabled;
+    private readonly bool _audioSendEnabled;
+    private readonly IAudioCaptureSource? _microphoneSource;
+    private readonly OpusAudioCodecAdapter? _audioSendCodec;
+    private CancellationTokenSource? _microphoneCts;
+    private Task? _microphoneTask;
+    private int _microphoneEnabled;
     private int _audioPlaybackEnabled = 1;
     private Task? _audioTask;
     private long _audioFramesReceived;
@@ -142,7 +148,9 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
         Action<DecodedBgr24Frame> onDecodedFrame,
         Action<ControllerMediaDiagnosticsSnapshot>? onDiagnosticsUpdated = null,
         IAudioPlaybackSink? audioPlaybackSink = null,
-        bool enableAudioReceive = false)
+        bool enableAudioReceive = false,
+        IAudioCaptureSource? microphoneSource = null,
+        bool enableAudioSend = false)
     {
         if (sessionId == Guid.Empty)
             throw new ArgumentException("SessionId cannot be empty.", nameof(sessionId));
@@ -164,6 +172,10 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
         _onDiagnosticsUpdated = onDiagnosticsUpdated;
         _audioPlaybackSink = audioPlaybackSink;
         _audioReceiveEnabled = enableAudioReceive;
+        _audioSendEnabled = enableAudioSend && microphoneSource is not null;
+        _microphoneSource = _audioSendEnabled ? microphoneSource : null;
+        if (_audioSendEnabled)
+            _audioSendCodec = new OpusAudioCodecAdapter();
 
         _encodedPacketChannel = Channel.CreateBounded<EncodedVideoPacket>(
             new BoundedChannelOptions(2)
@@ -201,6 +213,14 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
             _peerConnection.addTrack(new MediaStreamTrack(audioFormats, MediaStreamStatusEnum.RecvOnly));
         }
 
+        if (_audioSendEnabled && _audioSendCodec is not null)
+        {
+            var sendFormats = _audioSendCodec.SupportedFormats.ToList();
+            if (sendFormats.Count == 0)
+                sendFormats.Add(OpusAudioCodecAdapter.CanonicalOpusFormat);
+            _peerConnection.addTrack(new MediaStreamTrack(sendFormats, MediaStreamStatusEnum.SendOnly));
+        }
+
         _peerConnection.onicecandidate += OnLocalIceCandidate;
         _peerConnection.oniceconnectionstatechange += OnIceConnectionStateChanged;
         _peerConnection.onconnectionstatechange += OnConnectionStateChanged;
@@ -231,6 +251,59 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
         {
             Volatile.Write(ref _audioStatus, enabled ? "Active (Opus)" : "Muted");
             EmitDiagnostics();
+        }
+    }
+
+    /// <summary>Starts or stops sending the Controller microphone to the Host camera peer.</summary>
+    public async Task SetMicrophoneCaptureEnabledAsync(bool enabled)
+    {
+        if (!_audioSendEnabled || _microphoneSource is null || _audioSendCodec is null)
+            throw new InvalidOperationException("Microphone sending is not enabled for this camera session.");
+
+        if (enabled)
+        {
+            if (Interlocked.Exchange(ref _microphoneEnabled, 1) == 1)
+                return;
+            _microphoneCts?.Dispose();
+            _microphoneCts = CancellationTokenSource.CreateLinkedTokenSource(_sessionCts.Token);
+            var token = _microphoneCts.Token;
+            _microphoneTask = Task.Run(() => RunMicrophoneLoopAsync(token), CancellationToken.None);
+            await Task.CompletedTask.ConfigureAwait(false);
+            return;
+        }
+
+        Interlocked.Exchange(ref _microphoneEnabled, 0);
+        try { _microphoneCts?.Cancel(); } catch { }
+        if (_microphoneTask is not null)
+            await Task.WhenAny(_microphoneTask, Task.Delay(750)).ConfigureAwait(false);
+    }
+
+    private async Task RunMicrophoneLoopAsync(CancellationToken ct)
+    {
+        if (_microphoneSource is null || _audioSendCodec is null)
+            return;
+
+        try
+        {
+            await _microphoneSource.StartAsync(
+                (frame, token) =>
+                {
+                    if (Volatile.Read(ref _microphoneEnabled) == 0 || token.IsCancellationRequested)
+                        return Task.CompletedTask;
+                    var encoded = _audioSendCodec.EncodePcm16(frame.Pcm16Samples);
+                    if (encoded.Length > 0 && _peerConnection.connectionState == RTCPeerConnectionState.connected)
+                        _peerConnection.SendAudio(AudioFormatSpec.RtpDurationUnitsPerFrame, encoded);
+                    return Task.CompletedTask;
+                },
+                onDiagnostics: null,
+                ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch
+        {
+            // A disappearing microphone must not tear down camera video.
         }
     }
     public RTCPeerConnectionState ConnectionState => _peerConnection.connectionState;
@@ -857,6 +930,10 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
             try { await _audioPlaybackSink.DisposeAsync().ConfigureAwait(false); } catch { }
         }
         _audioCodec?.Dispose();
+        _audioSendCodec?.Dispose();
+        try { _microphoneCts?.Cancel(); } catch { }
+        if (_microphoneSource is not null)
+            try { await _microphoneSource.DisposeAsync().ConfigureAwait(false); } catch { }
         _peerConnection.Dispose();
         _decoder.Dispose();
         _sessionCts.Dispose();

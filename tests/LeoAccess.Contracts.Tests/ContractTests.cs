@@ -95,6 +95,27 @@ public sealed class ContractTests
     }
 
     [Fact]
+    public void DevicePermissionsDisplay_IgnoresLegacyWakeOnLanBit()
+    {
+        var device = new DeviceDto(
+            Guid.NewGuid(),
+            "LAB-PC-02",
+            "Windows 11",
+            "1.1.2",
+            "fingerprint",
+            DeviceStatus.Online,
+            IsApproved: true,
+            IsRevoked: false,
+            UnattendedAccessEnabled: false,
+            RegisteredAt: DateTimeOffset.UnixEpoch,
+            LastOnlineAt: null,
+            Capabilities: new DeviceCapabilitiesDto(1, true, true, "h264", true, true),
+            EffectivePermissions: DevicePermissionBundles.FullStealth & ~DevicePermission.WakeOnLan);
+
+        Assert.Equal("Full Access", device.PermissionsDisplay);
+    }
+
+    [Fact]
     public void AgentIpcEnvelope_RoundTripsWithJsonSerialization()
     {
         var grant = new SessionGrantPayload(Guid.NewGuid(), Guid.NewGuid(), DevicePermission.ViewScreen | DevicePermission.ControlMouse, RelayOnlyEnforced: true);

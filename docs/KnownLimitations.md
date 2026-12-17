@@ -1,4 +1,12 @@
-# Known Limitations & Environment Prerequisites (`1.1.0-universal`)
+# Known Limitations & Environment Prerequisites (`1.1.9.4`)
+
+1. **Windows Graphics Capture yellow border (`BEST-EFFORT`):** Windows draws a system capture border. The unpackaged Host cannot declare the `graphicsCaptureWithoutBorder` package capability or obtain borderless consent, so the border remains until the Agent is packaged/MSIX-signed. The SDK 19041 projection exposes no `IsBorderRequired` property to set.
+2. **TURN relay latency (`ENVIRONMENTAL`):** When direct WebRTC connectivity fails, media and input traverse the public Coturn relay; pointer/video latency is materially higher than on a direct LAN route. The new pointer fast lane reduces controller-side queueing but cannot remove relay transit time.
+3. **Unsigned release (`BLOCKED - NO CERTIFICATE`):** Controller, Agent and installer binaries remain development-unsigned and use SHA-256 manifests only.
+4. **Live two-computer acceptance (`PENDING`):** Automated suites pass. Camera audio/microphone, Privacy Screen input, merged Unlock, floating camera and gallery migration were exercised against the production Host, but the Host powered off after its 1.3.4 update, so the final screen-video pass and WGC border check remain pending power-on.
+
+## Older Environment Prerequisites
+
 
 1. **Web Dashboard Static Asset Rebuild (`REQUIRES NODE.JS`):**
    - All React/TypeScript sources under `web\LeoAccess.WebDashboard\src\` have been updated for `1.1.0-universal` (universal Host architecture, Controller download links, People & Accounts columns, Host credits, removal of Host Identity Designer). Because `node`/`npm` is not installed on this local build machine, running `npm ci && npm run build` inside `web\LeoAccess.WebDashboard` on a Node.js-enabled workstation/CI runner is required to refresh the compiled SPA bundle in `src\LeoAccess.Backend\wwwroot\assets\`.

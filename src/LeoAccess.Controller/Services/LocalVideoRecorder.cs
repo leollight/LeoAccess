@@ -16,14 +16,16 @@ public sealed class LocalVideoRecorder
     private sealed record CapturedFrame(string Path, DateTimeOffset Timestamp);
 
     private readonly string _hostName;
+    private readonly Guid _hostId;
     private readonly string _tempDir;
     private readonly List<CapturedFrame> _frames = new();
     private readonly DateTimeOffset _startedAt = DateTimeOffset.Now;
     private bool _finished;
 
-    public LocalVideoRecorder(string hostName)
+    public LocalVideoRecorder(string hostName, Guid hostId = default)
     {
         _hostName = hostName;
+        _hostId = hostId;
         _tempDir = Path.Combine(Path.GetTempPath(), "leoaccess-camera-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_tempDir);
     }
@@ -115,7 +117,7 @@ public sealed class LocalVideoRecorder
                 }
             }
 
-            var outputPath = gallery.CreateVideoPath(_hostName);
+            var outputPath = gallery.CreateVideoPath(_hostId, _hostName);
             var outputFolder = await StorageFolder.GetFolderFromPathAsync(Path.GetDirectoryName(outputPath)!);
             var outputFile = await outputFolder.CreateFileAsync(
                 Path.GetFileName(outputPath),
@@ -126,7 +128,7 @@ public sealed class LocalVideoRecorder
             if (durationSeconds <= 0)
                 durationSeconds = 1.0 / 30.0;
 
-            return gallery.AddVideo(_hostName, outputPath, _startedAt, durationSeconds, hasAudio);
+            return gallery.AddVideo(_hostId, _hostName, outputPath, _startedAt, durationSeconds, hasAudio);
         }
         finally
         {

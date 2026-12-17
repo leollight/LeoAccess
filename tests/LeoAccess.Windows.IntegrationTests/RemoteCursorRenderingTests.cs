@@ -151,9 +151,11 @@ public sealed class RemoteCursorRenderingTests
                 var bundleLabels = bundle.Items.Cast<System.Windows.Controls.ComboBoxItem>().Select(item => item.Content?.ToString()).ToList();
                 Assert.Equal(["Full Access", "Standard Control", "View Only"], bundleLabels);
 
-                var hostConnect = (System.Windows.Controls.Button)GetField(window, "HostConnectionButton")!;
-                Assert.Equal("Connect", hostConnect.Content);
-                Assert.Same(window.FindResource("SuccessButtonStyle"), hostConnect.Style);
+                Assert.Null(window.FindName("HostConnectionButton"));
+                var remoteConnect = (System.Windows.Controls.Button)GetField(window, "RemoteScreenConnectButton")!;
+                Assert.NotNull(remoteConnect);
+                Assert.Equal("Disconnect", remoteConnect.Content);
+                Assert.Same(window.FindResource("DangerButtonStyle"), remoteConnect.Style);
             }
             finally
             {

@@ -10,6 +10,7 @@ public sealed class GalleryItem
     public string FileName => Path.GetFileName(FilePath);
     public string MediaType { get; init; } = "Photo";
     public string HostName { get; init; } = string.Empty;
+    public Guid HostId { get; init; }
     public string AccountCode { get; init; } = string.Empty;
     public DateTimeOffset CapturedAt { get; init; }
     public double? DurationSeconds { get; init; }
@@ -26,8 +27,9 @@ public sealed class GalleryItem
 public sealed record GalleryDeleteResult(bool Success, bool FileExisted, string? Error);
 
 /// <summary>
-/// Persistent local media store. Files live under the user's Pictures folder (never under the
-/// install or temp directories); metadata is kept under LocalAppData so it survives updates.
+/// Persistent local media store. Files live under the user's "Leo Access Files" folder
+/// (never under the install or temp directories), partitioned by account and Host identity;
+/// metadata is kept under LocalAppData so it survives updates.
 /// </summary>
 public sealed class LocalGalleryService
 {
@@ -44,14 +46,12 @@ public sealed class LocalGalleryService
         if (!string.IsNullOrWhiteSpace(customRoot))
         {
             var normalizedRoot = Path.GetFullPath(customRoot.Trim());
-            _root = Path.Combine(normalizedRoot, "Pictures");
+            _root = Path.Combine(normalizedRoot, "Leo Access Files");
             _indexPath = Path.Combine(normalizedRoot, "Gallery", "index.json");
         }
         else
         {
-            _root = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
-                "LEO Access");
+            _root = LocalHostStorage.Root;
             _indexPath = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "LeoAccess",
@@ -78,35 +78,47 @@ public sealed class LocalGalleryService
 
         _accountCode = normalized;
         _isAdministrator = isAdministrator;
+        MigrateLegacyPicturesGallery();
         return true;
     }
 
     public string AccountCode => _accountCode;
 
     /// <summary>The signed-in account's gallery root; unscoped when no account is selected.</summary>
-    public string Root => string.IsNullOrWhiteSpace(_accountCode)
-        ? _root
-        : Path.Combine(_root, _accountCode);
+    public string Root => LocalHostStorage.HostsRoot(_accountCode);
 
-    public string FolderForHost(string hostName)
+    public string FolderForHost(string hostName) => FolderForHost(Guid.Empty, hostName);
+
+    public string FolderForHost(Guid hostId, string hostName)
     {
         EnsureAccountScope();
-        var safe = Sanitize(hostName);
-        return Path.Combine(Root, safe);
+        var (gallery, _) = LocalHostStorage.EnsureHost(_accountCode, hostId, hostName);
+        return gallery;
     }
 
-    public string OpenFolder(string? hostName)
+    public (string Gallery, string Keylogs) EnsureHostFolders(Guid hostId, string hostName)
     {
         EnsureAccountScope();
-        var folder = string.IsNullOrWhiteSpace(hostName) ? Root : FolderForHost(hostName);
+        return LocalHostStorage.EnsureHost(_accountCode, hostId, hostName);
+    }
+
+    public string OpenFolder(string? hostName, Guid hostId = default)
+    {
+        EnsureAccountScope();
+        var folder = string.IsNullOrWhiteSpace(hostName)
+            ? Root
+            : Directory.GetParent(FolderForHost(hostId, hostName))!.FullName;
         Directory.CreateDirectory(folder);
         return folder;
     }
 
-    public GalleryItem SavePhoto(string hostName, byte[] jpegBytes)
+    public GalleryItem SavePhoto(string hostName, byte[] jpegBytes) =>
+        SavePhoto(Guid.Empty, hostName, jpegBytes);
+
+    public GalleryItem SavePhoto(Guid hostId, string hostName, byte[] jpegBytes)
     {
         EnsureAccountScope();
-        var folder = FolderForHost(hostName);
+        var folder = FolderForHost(hostId, hostName);
         Directory.CreateDirectory(folder);
         var now = DateTimeOffset.Now;
         var path = Path.Combine(folder, $"{now:yyyyMMdd_HHmmss}_{Sanitize(hostName)}_photo.jpg");
@@ -115,6 +127,7 @@ public sealed class LocalGalleryService
         {
             FilePath = path,
             HostName = hostName,
+            HostId = hostId,
             AccountCode = _accountCode,
             MediaType = "Photo",
             CapturedAt = now
@@ -123,21 +136,27 @@ public sealed class LocalGalleryService
         return ToItem(record);
     }
 
-    public string CreateVideoPath(string hostName)
+    public string CreateVideoPath(string hostName) => CreateVideoPath(Guid.Empty, hostName);
+
+    public string CreateVideoPath(Guid hostId, string hostName)
     {
         EnsureAccountScope();
-        var folder = FolderForHost(hostName);
+        var folder = FolderForHost(hostId, hostName);
         Directory.CreateDirectory(folder);
         return Path.Combine(folder, $"{DateTimeOffset.Now:yyyyMMdd_HHmmss}_{Sanitize(hostName)}_video.mp4");
     }
 
-    public GalleryItem AddVideo(string hostName, string path, DateTimeOffset capturedAt, double durationSeconds, bool hasAudio = false)
+    public GalleryItem AddVideo(string hostName, string path, DateTimeOffset capturedAt, double durationSeconds, bool hasAudio = false) =>
+        AddVideo(Guid.Empty, hostName, path, capturedAt, durationSeconds, hasAudio);
+
+    public GalleryItem AddVideo(Guid hostId, string hostName, string path, DateTimeOffset capturedAt, double durationSeconds, bool hasAudio = false)
     {
         EnsureAccountScope();
         var record = new GalleryRecord
         {
             FilePath = path,
             HostName = hostName,
+            HostId = hostId,
             AccountCode = _accountCode,
             MediaType = "Video",
             CapturedAt = capturedAt,
@@ -148,7 +167,10 @@ public sealed class LocalGalleryService
         return ToItem(record);
     }
 
-    public IReadOnlyList<GalleryItem> List(string? hostName = null, string? search = null)
+    public IReadOnlyList<GalleryItem> List(string? hostName = null, string? search = null) =>
+        List(null, hostName, search);
+
+    public IReadOnlyList<GalleryItem> List(Guid? hostId, string? hostName = null, string? search = null)
     {
         if (string.IsNullOrWhiteSpace(_accountCode))
             return Array.Empty<GalleryItem>();
@@ -156,7 +178,14 @@ public sealed class LocalGalleryService
         lock (_sync)
         {
             var query = _records.Where(MatchesAccountScope);
-            if (!string.IsNullOrWhiteSpace(hostName))
+            if (hostId is Guid requestedHost && requestedHost != Guid.Empty)
+            {
+                query = query.Where(r => r.HostId == requestedHost
+                    || (r.HostId == Guid.Empty
+                        && !string.IsNullOrWhiteSpace(hostName)
+                        && string.Equals(r.HostName, hostName, StringComparison.OrdinalIgnoreCase)));
+            }
+            else if (!string.IsNullOrWhiteSpace(hostName))
                 query = query.Where(r => string.Equals(r.HostName, hostName, StringComparison.OrdinalIgnoreCase));
             if (!string.IsNullOrWhiteSpace(search))
                 query = query.Where(r => r.FilePath.Contains(search, StringComparison.OrdinalIgnoreCase)
@@ -248,6 +277,173 @@ public sealed class LocalGalleryService
         }
     }
 
+    /// <summary>
+    /// Renames a gallery file in place while preserving its extension, updating the local
+    /// index and avoiding duplicate names. The physical move and index update are performed
+    /// under one lock; a failed move leaves the original record untouched.
+    /// </summary>
+    public GalleryDeleteResult Rename(string filePath, string? requestedName)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+            return new GalleryDeleteResult(false, false, "No file was selected.");
+        if (string.IsNullOrWhiteSpace(requestedName))
+            return new GalleryDeleteResult(false, File.Exists(filePath), "Enter a new file name.");
+
+        lock (_sync)
+        {
+            var fullPath = Path.GetFullPath(filePath);
+            var record = _records.FirstOrDefault(r =>
+                string.Equals(Path.GetFullPath(r.FilePath), fullPath, StringComparison.OrdinalIgnoreCase));
+            if (record is not null && !MatchesAccountScope(record))
+                return new GalleryDeleteResult(false, File.Exists(fullPath), "The selected file belongs to another account.");
+            if (!File.Exists(fullPath))
+                return new GalleryDeleteResult(false, false, "The selected file no longer exists on disk.");
+
+            var extension = Path.GetExtension(fullPath);
+            var requested = Path.GetFileNameWithoutExtension(requestedName.Trim());
+            if (string.IsNullOrWhiteSpace(requested))
+                return new GalleryDeleteResult(false, true, "Enter a valid file name.");
+            var invalid = Path.GetInvalidFileNameChars();
+            if (requested.Any(invalid.Contains))
+                return new GalleryDeleteResult(false, true, "The file name contains invalid characters.");
+
+            var targetName = requested + extension;
+            var targetPath = Path.Combine(Path.GetDirectoryName(fullPath)!, targetName);
+            var counter = 2;
+            while (File.Exists(targetPath) || _records.Any(r =>
+                       !ReferenceEquals(r, record) &&
+                       string.Equals(Path.GetFullPath(r.FilePath), Path.GetFullPath(targetPath), StringComparison.OrdinalIgnoreCase)))
+            {
+                targetName = $"{requested} ({counter++}){extension}";
+                targetPath = Path.Combine(Path.GetDirectoryName(fullPath)!, targetName);
+            }
+
+            try
+            {
+                File.Move(fullPath, targetPath);
+            }
+            catch (Exception ex)
+            {
+                return new GalleryDeleteResult(false, true, $"The file could not be renamed: {ex.Message}");
+            }
+
+            if (record is not null)
+            {
+                record.FilePath = targetPath;
+                SaveIndex();
+            }
+            WriteDeletionLog(targetPath, record?.HostName, "Renamed", $"from {Path.GetFileName(fullPath)}");
+            return new GalleryDeleteResult(true, true, null);
+        }
+    }
+
+    /// <summary>
+    /// Moves captures from the pre-1.1.9.4 layout (<c>Pictures\LEO Access\&lt;account&gt;\&lt;host&gt;</c>)
+    /// into the identity-qualified <c>Leo Access Files</c> tree. The move is best-effort: a locked
+    /// file stays in place and remains visible through the old index row.
+    /// </summary>
+    private void MigrateLegacyPicturesGallery()
+    {
+        if (string.IsNullOrWhiteSpace(_accountCode))
+            return;
+
+        Directory.CreateDirectory(Root);
+        var marker = Path.Combine(Root, ".legacy-pictures-migrated");
+        if (File.Exists(marker))
+            return;
+
+        string pictures;
+        try
+        {
+            pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+        }
+        catch
+        {
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(pictures))
+            return;
+
+        var oldRoot = Path.Combine(pictures, "LEO Access", _accountCode);
+        if (!Directory.Exists(oldRoot))
+        {
+            try { File.WriteAllText(marker, DateTimeOffset.UtcNow.ToString("O")); } catch { }
+            return;
+        }
+
+        foreach (var hostDirectory in Directory.EnumerateDirectories(oldRoot))
+        {
+            var hostName = Path.GetFileName(hostDirectory);
+            if (string.IsNullOrWhiteSpace(hostName))
+                continue;
+            var targetGallery = FolderForHost(Guid.Empty, hostName);
+            Directory.CreateDirectory(targetGallery);
+
+            foreach (var source in Directory.EnumerateFiles(hostDirectory, "*", SearchOption.AllDirectories))
+            {
+                if (!IsGalleryFile(source))
+                    continue;
+                var target = UniqueMigrationTarget(targetGallery, Path.GetFileName(source));
+                var sourceFull = Path.GetFullPath(source);
+                try
+                {
+                    File.Move(source, target);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                var record = _records.FirstOrDefault(r =>
+                    string.Equals(Path.GetFullPath(r.FilePath), sourceFull, StringComparison.OrdinalIgnoreCase));
+                if (record is not null)
+                {
+                    record.FilePath = target;
+                    record.AccountCode = _accountCode;
+                    continue;
+                }
+
+                var info = new FileInfo(target);
+                _records.Add(new GalleryRecord
+                {
+                    FilePath = target,
+                    HostName = hostName,
+                    AccountCode = _accountCode,
+                    MediaType = IsVideoFile(target) ? "Video" : "Photo",
+                    CapturedAt = info.CreationTime
+                });
+            }
+        }
+
+        SaveIndex();
+        try { File.WriteAllText(marker, DateTimeOffset.UtcNow.ToString("O")); } catch { }
+    }
+
+    private static string UniqueMigrationTarget(string folder, string fileName)
+    {
+        var target = Path.Combine(folder, fileName);
+        if (!File.Exists(target))
+            return target;
+        var stem = Path.GetFileNameWithoutExtension(fileName);
+        var extension = Path.GetExtension(fileName);
+        var counter = 2;
+        do
+        {
+            target = Path.Combine(folder, $"{stem} ({counter++}){extension}");
+        }
+        while (File.Exists(target));
+        return target;
+    }
+
+    private static bool IsVideoFile(string path) =>
+        path.EndsWith(".avi", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsGalleryFile(string path) =>
+        path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
+        || IsVideoFile(path);
+
     private void AddRecord(GalleryRecord record)
     {
         lock (_sync)
@@ -284,13 +480,22 @@ public sealed class LocalGalleryService
             var relative = Path.GetRelativePath(_root, file);
             var segments = relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             var inferredAccount = string.Empty;
-            var inferredHost = segments.Length >= 2
-                ? segments[^2]
-                : "Unknown Host";
+            var inferredHost = segments.Length >= 2 ? segments[^2] : "Unknown Host";
             if (segments.Length >= 3 && IsAccountCodeSegment(segments[0]))
-            {
                 inferredAccount = NormalizeAccountCode(segments[0]);
-                inferredHost = segments[^2];
+
+            // New layout: <account>/Hosts/<Name>_<id8>/Gallery/<file>.
+            // Strip the ID suffix for display; the index keeps the canonical HostId once
+            // the Host has been refreshed by the Controller.
+            var gallerySegment = Array.FindLastIndex(segments, x =>
+                string.Equals(x, "Gallery", StringComparison.OrdinalIgnoreCase));
+            if (gallerySegment > 0)
+            {
+                inferredHost = segments[gallerySegment - 1];
+                var suffix = inferredHost.LastIndexOf('_');
+                if (suffix > 0 && inferredHost.Length - suffix - 1 == 8
+                    && inferredHost[(suffix + 1)..].All(char.IsAsciiHexDigit))
+                    inferredHost = inferredHost[..suffix];
             }
 
             var existing = _records.FirstOrDefault(r =>
@@ -388,6 +593,7 @@ public sealed class LocalGalleryService
             FilePath = record.FilePath,
             MediaType = record.MediaType,
             HostName = record.HostName,
+            HostId = record.HostId,
             AccountCode = record.AccountCode,
             CapturedAt = record.CapturedAt,
             DurationSeconds = record.DurationSeconds,
@@ -407,6 +613,7 @@ public sealed class LocalGalleryService
     {
         public string FilePath { get; set; } = string.Empty;
         public string HostName { get; set; } = string.Empty;
+        public Guid HostId { get; set; }
         public string AccountCode { get; set; } = string.Empty;
         public string MediaType { get; set; } = "Photo";
         public DateTimeOffset CapturedAt { get; set; }

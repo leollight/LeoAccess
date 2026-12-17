@@ -69,7 +69,8 @@ public sealed record InvitationViewItem(
     DateTimeOffset? InstallationActivityAt = null,
     string LinkType = "Other",
     InvitationLinkKind LinkKind = InvitationLinkKind.Document,
-    string? LinkName = null)
+    string? LinkName = null,
+    DateTimeOffset CreatedAt = default)
 {
     public string DocumentNameDisplay =>
         HasDocument && !string.IsNullOrWhiteSpace(DocumentFileName)
@@ -2640,7 +2641,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         // Sent/Recent Invitations only include computers that have started installation or
         // returned enrolment/connection information. Merely-created links live in the Links table.
         var allInvitations = mapped
-            .OrderByDescending(i => i.InstallationActivityAt ?? i.ExpiresAt)
+            .OrderByDescending(i => i.CreatedAt == default ? i.ExpiresAt : i.CreatedAt)
             .ThenByDescending(i => i.Id)
             .ToList();
         var responded = allInvitations.Where(i => i.HasResponded).ToList();
@@ -2661,7 +2662,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
         var now = DateTimeOffset.UtcNow;
         var allLinks = mapped
-            .OrderByDescending(i => i.ExpiresAt)
+            .OrderByDescending(i => i.CreatedAt == default ? i.ExpiresAt : i.CreatedAt)
             .ThenByDescending(i => i.Id)
             .ToList();
         var links = InvitationLinkFilter switch
@@ -2841,7 +2842,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             activity,
             InvitationLinkKinds.DisplayName(summary.LinkKind),
             summary.LinkKind,
-            summary.LinkName);
+            summary.LinkName,
+            summary.CreatedAt);
     }
 
     private InvitationViewItem MapInvitationToken(EnrolmentTokenDto token)

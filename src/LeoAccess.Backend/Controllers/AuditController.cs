@@ -241,6 +241,7 @@ public sealed class AuditController : ControllerBase
         var usersById = users.ToDictionary(u => u.Id);
         var devicesById = devices.ToDictionary(d => d.Id);
         var grantLookup = permissions.ToDictionary(p => (p.UserId, p.DeviceId));
+        var callerRole = isAdmin ? AppRoles.Administrator : AppRoles.User;
         var sessionDtos = sessions.Select(s =>
         {
             usersById.TryGetValue(s.ControllerUserId, out var u);
@@ -288,12 +289,24 @@ public sealed class AuditController : ControllerBase
                     && enrolmentTokensById.TryGetValue(tokenId, out var found)
                     ? found
                     : null;
+                var grant = grantLookup.TryGetValue((callerId, d.Id), out var callerGrant)
+                    ? callerGrant
+                    : null;
+                var effective = isAdmin
+                    ? d.ConsentedPermissions
+                    : _sessionAuth.ResolveEffectivePermissions(
+                        callerRole,
+                        grant?.Permissions ?? DevicePermission.None,
+                        d.OwnerUserId == callerId,
+                        hasExplicitGrantRecord: grant is not null,
+                        hostConsentedCeiling: d.ConsentedPermissions);
                 return EntityMappers.ToDto(
                     d,
                     includeNetworkAddresses: isAdmin,
                     presence: _tracker.GetDevicePresence(d.Id),
                     includePublicIpOnly: !isAdmin,
                     hasActiveConnection: _tracker.HasActiveDeviceConnection(d.Id),
+                    effectivePermissions: effective,
                     enrolmentLinkName: token?.LinkName
                         ?? (token?.DocumentFileName is { Length: > 0 } documentName
                             ? System.IO.Path.GetFileNameWithoutExtension(documentName)

@@ -21,6 +21,7 @@ public sealed class RecordingAudioPlaybackSink : IAudioPlaybackSink
     private int _channels = 1;
     private long _dataBytes;
     private bool _playbackInitialized;
+    private bool _playbackMuted;
     private bool _recording;
     private bool _disposed;
 
@@ -49,7 +50,7 @@ public sealed class RecordingAudioPlaybackSink : IAudioPlaybackSink
 
     public void SubmitPcm16(ReadOnlySpan<short> pcm16Samples)
     {
-        if (_playbackInitialized && _playback is not null)
+        if (_playbackInitialized && _playback is not null && !_playbackMuted)
         {
             try { _playback.SubmitPcm16(pcm16Samples); } catch { }
         }
@@ -84,6 +85,9 @@ public sealed class RecordingAudioPlaybackSink : IAudioPlaybackSink
             Status: _recording ? "Recording" : "Ready",
             LastError: null);
     }
+
+    /// <summary>Mutes local speaker output while keeping decode/recording intact.</summary>
+    public void SetPlaybackMuted(bool muted) => _playbackMuted = muted;
 
     public void StartRecording()
     {

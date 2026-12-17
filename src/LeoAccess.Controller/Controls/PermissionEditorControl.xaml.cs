@@ -26,6 +26,7 @@ public partial class PermissionEditorControl : UserControl
 {
     private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(5) };
     private DevicePermission _ceiling = DevicePermission.None;
+    private DevicePermission _preservedLegacyPermissions = DevicePermission.None;
     private bool _canEdit;
     private bool _showUnattended;
     private bool _syncing;
@@ -50,6 +51,7 @@ public partial class PermissionEditorControl : UserControl
     {
         HasTarget = false;
         _canEdit = false;
+        _preservedLegacyPermissions = DevicePermission.None;
         TargetTitleText.Text = "Select a target";
         TargetDetailText.Text = detail;
         EditorPanel.IsEnabled = false;
@@ -72,6 +74,10 @@ public partial class PermissionEditorControl : UserControl
         _canEdit = canEdit;
         _showUnattended = showUnattended;
         _ceiling = DevicePermissionGroups.Normalize(ceiling);
+        // Wake-on-LAN no longer has a toggle (it is implicit in the merged Unlock action),
+        // but an existing legacy grant must survive an unrelated permission save.
+        _preservedLegacyPermissions = DevicePermissionGroups.Normalize(permissions)
+            & DevicePermission.WakeOnLan;
         TargetTitleText.Text = title;
         TargetDetailText.Text = detail;
         EditorPanel.IsEnabled = canEdit;
@@ -112,8 +118,7 @@ public partial class PermissionEditorControl : UserControl
         | DevicePermission.FileTransfer
         | DevicePermissionGroups.CameraAudio
         | DevicePermission.KeylogAccess
-        | DevicePermission.RemoteUnlock
-        | DevicePermission.WakeOnLan;
+        | DevicePermission.RemoteUnlock;
 
     private static readonly (string Name, DevicePermission Permission)[] CapabilityMap =
     [
@@ -123,8 +128,7 @@ public partial class PermissionEditorControl : UserControl
         (nameof(PermClipboardAccessCheck), DevicePermission.ClipboardAccess),
         (nameof(PermFileTransferCheck), DevicePermission.FileTransfer),
         (nameof(PermKeylogAccessCheck), DevicePermission.KeylogAccess),
-        (nameof(PermRemoteUnlockCheck), DevicePermission.RemoteUnlock),
-        (nameof(PermWakeOnLanCheck), DevicePermission.WakeOnLan)
+        (nameof(PermRemoteUnlockCheck), DevicePermission.RemoteUnlock)
     ];
 
     private CheckBox Box(string name) => (CheckBox)FindName(name);
@@ -217,7 +221,7 @@ public partial class PermissionEditorControl : UserControl
     {
         if (!HasTarget || !_canEdit)
             return;
-        var permissions = ReadPermissionCheckboxes() & _ceiling;
+        var permissions = (ReadPermissionCheckboxes() & _ceiling) | _preservedLegacyPermissions;
         var unattended = _showUnattended;
         SaveRequested?.Invoke(this, new PermissionSaveRequestedEventArgs(permissions, unattended));
     }

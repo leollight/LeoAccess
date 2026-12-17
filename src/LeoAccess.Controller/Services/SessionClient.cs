@@ -2446,7 +2446,18 @@ public sealed class SessionClient : IAsyncDisposable
         {
             EnsureAuthenticated();
             await EnsureControlHubConnectedAsync(ct);
-            await _hubConnection!.InvokeAsync("ForwardRemoteInput", input, ct);
+            // Pointer motion is sent fire-and-forget: the Host coalesces to its own event
+            // queue and never needs a Controller round-trip. Clicks, keys and releases still
+            // use InvokeAsync so permission/sequence rejections surface to the Controller.
+            if (input.Kind is RemoteInputEventKind.MouseMoveAbsolute
+                or RemoteInputEventKind.MouseMoveRelative)
+            {
+                await _hubConnection!.SendAsync("ForwardRemoteInput", input, ct);
+            }
+            else
+            {
+                await _hubConnection!.InvokeAsync("ForwardRemoteInput", input, ct);
+            }
         }
         finally
         {
@@ -3646,8 +3657,8 @@ public sealed class SessionClient : IAsyncDisposable
             return;
         }
 
-        // Host 1.1.6 reports a locked desktop as "CaptureError" with a locked-desktop
-        // detail; treat that exactly like HostLocked so the Controller waits truthfully.
+        // Only an explicit HostLocked phase is authoritative. CaptureError details can
+        // mention a locked/secure desktop during provider transitions on an unlocked Host.
         if (ConnectionStatusTranslator.IsHostLockedNegotiationState(state))
         {
             EmitRecoveryProgress(new SessionRecoveryProgressDto(

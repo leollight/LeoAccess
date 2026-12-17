@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
+using LeoAccess.Media.Windows;
 
 namespace LeoAccess.Host.Agent;
 
@@ -36,6 +37,17 @@ public sealed class ActivityMonitor : IDisposable
 
     public bool IsSessionLocked { get; private set; }
 
+    /// <summary>
+    /// Reads the actual input desktop. Only Winlogon/Screen-saver is a genuine Windows lock;
+    /// an unavailable/secure capture desktop during a provider transition is not lock state.
+    /// </summary>
+    public static bool IsSessionLockedNow()
+    {
+        var desktop = Win32MonitorEnumerator.GetInputDesktopName();
+        return string.Equals(desktop, "Winlogon", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(desktop, "Screen-saver", StringComparison.OrdinalIgnoreCase);
+    }
+
     public event Action<AgentActivityState>? StateChanged;
 
     public ActivityMonitor()
@@ -48,7 +60,7 @@ public sealed class ActivityMonitor : IDisposable
     {
         get
         {
-            if (IsSessionLocked)
+            if (IsSessionLocked || IsSessionLockedNow())
                 return AgentActivityState.Locked;
 
             try

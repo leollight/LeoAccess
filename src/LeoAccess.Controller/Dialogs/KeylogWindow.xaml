@@ -47,18 +47,10 @@
 
         <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="0">
             <controls:CenteredDataGrid x:Name="KeylogGrid"
-                      AutoGenerateColumns="False"
-                      IsReadOnly="True"
-                      CanUserAddRows="False"
-                      HeadersVisibility="Column"
-                      GridLinesVisibility="Horizontal"
-                      BorderThickness="0"
-                      Background="Transparent"
-                      RowBackground="Transparent"
-                      AlternatingRowBackground="#0A1769FF"
+                      Style="{StaticResource AppDataGridStyle}"
                       EnableRowVirtualization="True"
-                      EnableColumnVirtualization="True" HorizontalScrollBarVisibility="Disabled"
-                      SelectionMode="Extended" SelectionUnit="FullRow" SelectionChanged="KeylogGrid_SelectionChanged">
+                      EnableColumnVirtualization="True"
+                      SelectionMode="Extended" SelectionChanged="KeylogGrid_SelectionChanged">
                 <DataGrid.Columns>
                     <controls:CenteredTextColumn Header="Host" Binding="{Binding Host}" Width="160"/>
                     <controls:CenteredTextColumn Header="Date" Binding="{Binding Date}" Width="110"/>

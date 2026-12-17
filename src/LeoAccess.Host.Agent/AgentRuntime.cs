@@ -1126,7 +1126,7 @@ public sealed class AgentRuntime
 
     // ------------------------------------------------------------------ presence & activity
 
-    private async Task ReportStatusAsync(DeviceStatus status, string powerState)
+    private async Task ReportStatusAsync(DeviceStatus status, string powerState, bool? isSessionLocked = null)
     {
         if (_accessToken is null || _config.DeviceId is not Guid deviceId)
             return;
@@ -1139,7 +1139,7 @@ public sealed class AgentRuntime
                     status,
                     ReportedPrivateIp: null,
                     PowerState: powerState,
-                    IsSessionLocked: null,
+                    IsSessionLocked: isSessionLocked ?? ActivityMonitor.IsSessionLockedNow(),
                     MacAddress: GetPrimaryMacAddress(),
                     AppVersion: GetAgentVersion()))
             };
@@ -1165,6 +1165,10 @@ public sealed class AgentRuntime
                 // Always heartbeat (not just on state change) so long Idle/Locked periods
                 // keep the device LastSeen fresh for the presence state machine.
                 await ReportActivityAsync(monitor.CurrentState, ct);
+                await ReportStatusAsync(
+                    _activeSessionId is not null ? DeviceStatus.InSession : DeviceStatus.Online,
+                    "Awake",
+                    monitor.CurrentState == AgentActivityState.Locked);
             }
             catch (OperationCanceledException)
             {
@@ -1574,7 +1578,10 @@ public sealed class AgentRuntime
                     ? new WasapiMicrophoneCaptureSource()
                     : null,
                 grantedPermissions: _activeSessionPermissions,
-                onStatusChanged: (state, detail) => _ = ReportCameraStatusSafeAsync(hub, command.SessionId, state, detail));
+                onStatusChanged: (state, detail) => _ = ReportCameraStatusSafeAsync(hub, command.SessionId, state, detail),
+                remoteAudioPlaybackSink: _activeSessionPermissions.HasFlag(DevicePermission.AudioAccess)
+                    ? new WasapiAudioPlaybackSink()
+                    : null);
 
             _cameraSession = session;
             _log.Info($"Camera stream ready for session {command.SessionId}.");

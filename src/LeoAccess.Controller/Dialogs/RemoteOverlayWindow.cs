@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -140,7 +141,7 @@ public sealed class RemoteOverlayWindow : Window
 
         _closeButton = new Button
         {
-            Content = fullScreen ? "Exit Full Screen" : "Close Viewer",
+            Content = "Exit Full Screen",
             Padding = new Thickness(12, 5, 12, 5),
             Opacity = 0.9
         };
@@ -174,8 +175,26 @@ public sealed class RemoteOverlayWindow : Window
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(12)
+            Margin = new Thickness(12),
+            Background = new SolidColorBrush(Color.FromArgb(0xB0, 0x0F, 0x17, 0x2A)),
+            RenderTransform = new TranslateTransform()
         };
+        var dragHandle = new Thumb
+        {
+            Width = 22,
+            Height = 26,
+            Background = new SolidColorBrush(Color.FromRgb(0x42, 0x60, 0x80)),
+            ToolTip = "Drag toolbar"
+        };
+        dragHandle.DragDelta += (_, e) =>
+        {
+            if (actions.RenderTransform is TranslateTransform t)
+            {
+                t.X += e.HorizontalChange;
+                t.Y += e.VerticalChange;
+            }
+        };
+        actions.Children.Add(dragHandle);
         actions.Children.Add(_modeButton);
         actions.Children.Add(_disconnectButton);
         actions.Children.Add(_closeButton);

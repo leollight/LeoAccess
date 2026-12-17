@@ -38,11 +38,10 @@ public static class ConnectionStatusTranslator
         if (state is null || string.IsNullOrWhiteSpace(state.Phase))
             return false;
 
-        if (string.Equals(state.Phase, "HostLocked", StringComparison.OrdinalIgnoreCase))
-            return true;
-
-        return string.Equals(state.Phase, "CaptureError", StringComparison.OrdinalIgnoreCase)
-            && IsLockedDesktopDetail(state.Detail);
+        // Only an explicit HostLocked phase is authoritative. CaptureError details such as
+        // "Interactive desktop is locked or switched to secure desktop" are also produced
+        // during capture-provider transitions and must not display a false unlock banner.
+        return string.Equals(state.Phase, "HostLocked", StringComparison.OrdinalIgnoreCase);
     }
 
     public static bool IsLockedDesktopDetail(string? detail) =>

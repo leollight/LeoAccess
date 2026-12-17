@@ -20,6 +20,10 @@ namespace LeoAccess.Controller.Dialogs;
 
 public partial class CameraWindow : Window
 {
+    private bool _cameraAudioMuted;
+    private bool _remoteMicEnabled;
+    private Window? _mainWindow;
+
     private readonly ControllerAdminViewModel _adminVm;
     private readonly SessionClient _sessionClient;
     private readonly DeviceDto _device;
@@ -59,6 +63,10 @@ public partial class CameraWindow : Window
         _sessionClient = adminVm.Client;
         _device = device;
         _playLiveAudio = enableLiveAudio;
+        SpeakerButton.IsEnabled = CanUseCameraAudio;
+        MicrophoneButton.IsEnabled = CanUseCameraAudio;
+        SpeakerButton.Content = "\uE767";
+        MicrophoneButton.Content = "\uE720 OFF";
         _gallery = new LocalGalleryService(
             _sessionClient.SignedInAccountId,
             string.Equals(_sessionClient.SignedInRole, AppRoles.Administrator, StringComparison.OrdinalIgnoreCase));
@@ -199,8 +207,6 @@ public partial class CameraWindow : Window
             PlaceholderText.Visibility = Visibility.Visible;
             CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
             CameraActivityText.Text = "Camera: permission denied";
-            MicrophoneActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
-            MicrophoneActivityText.Text = "Microphone: unavailable";
             return false;
         }
 
@@ -246,7 +252,9 @@ public partial class CameraWindow : Window
                 reportStateAsync: (_, _) => Task.CompletedTask,
                 onDecodedFrame: HandleLiveCameraFrame,
                 audioPlaybackSink: _audioSink,
-                enableAudioReceive: CanUseCameraAudio);
+                enableAudioReceive: CanUseCameraAudio,
+                microphoneSource: CanUseCameraAudio ? new WasapiMicrophoneCaptureSource() : null,
+                enableAudioSend: CanUseCameraAudio);
 
             await _sessionClient.StartCameraStreamAsync(sessionId, ct);
             await _livePeer.StartAndSendOfferAsync(ct);
@@ -372,8 +380,6 @@ public partial class CameraWindow : Window
         {
             CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
             CameraActivityText.Text = "Camera: recording";
-            MicrophoneActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
-            MicrophoneActivityText.Text = _audioSink is not null ? "Microphone: recording" : "Microphone: no live audio";
             return;
         }
 
@@ -384,8 +390,6 @@ public partial class CameraWindow : Window
             {
                 CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
                 CameraActivityText.Text = "Camera: permission denied";
-                MicrophoneActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
-                MicrophoneActivityText.Text = "Microphone: unavailable";
                 return;
             }
 
@@ -393,15 +397,11 @@ public partial class CameraWindow : Window
             {
                 CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
                 CameraActivityText.Text = "Camera: unavailable";
-                MicrophoneActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
-                MicrophoneActivityText.Text = "Microphone: unavailable";
                 return;
             }
 
             CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
             CameraActivityText.Text = _usingLiveTrack ? "Camera: closing" : "Camera: snapshot mode";
-            MicrophoneActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
-            MicrophoneActivityText.Text = "Microphone: snapshot mode";
             return;
         }
 
@@ -412,24 +412,8 @@ public partial class CameraWindow : Window
             : Color.FromRgb(0xF5, 0x9E, 0x0B));
         CameraActivityText.Text = cameraLive ? "Camera: live" : "Camera: connecting";
 
-        var audioLive = diagnostics.AudioFramesPlayed > 0;
-        var audioUnavailable = !audioLive
-            && cameraLive
-            && _cameraFirstFrameAt is DateTime first
-            && DateTime.UtcNow - first > TimeSpan.FromSeconds(5);
-        MicrophoneActivityDot.Fill = new SolidColorBrush(audioLive
-            ? Color.FromRgb(0x0E, 0x9F, 0x76)
-            : audioUnavailable
-                ? Color.FromRgb(0xDC, 0x26, 0x26)
-                : Color.FromRgb(0x64, 0x74, 0x8B));
-        MicrophoneActivityText.Text = audioLive
-            ? "Microphone: live"
-            : audioUnavailable
-                ? "Microphone: unavailable (camera is live)"
-                : diagnostics.AudioStatus.Contains("Unavailable", StringComparison.OrdinalIgnoreCase)
-                    ? "Microphone: unavailable (camera is live)"
-                    : "Microphone: connecting";
     }
+
 
     private void OnCameraStatusReceived(CameraStreamStatusDto status)
     {
@@ -474,8 +458,6 @@ public partial class CameraWindow : Window
             await StopLiveCameraTrackAsync();
             CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
             CameraActivityText.Text = "Camera: revoked";
-            MicrophoneActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
-            MicrophoneActivityText.Text = "Microphone: revoked";
         });
     }
 
@@ -609,8 +591,8 @@ public partial class CameraWindow : Window
     private void UpdateCaptureButtonVisual()
     {
         CaptureButton.Style = (Style)FindResource("SecondaryButtonStyle");
-        CaptureButton.Width = 78;
-        CaptureButton.Height = 78;
+        CaptureButton.Width = 24;
+        CaptureButton.Height = 24;
         CaptureButton.ToolTip = _videoMode
             ? (_recording ? "Stop and save the recording" : "Start recording")
             : "Capture a photo";
@@ -619,8 +601,8 @@ public partial class CameraWindow : Window
         {
             CaptureButton.Content = new Viewbox
             {
-                Width = 34,
-                Height = 34,
+                Width = 12,
+                Height = 12,
                 Child = new Rectangle
                 {
                     Width = 22,
@@ -653,7 +635,7 @@ public partial class CameraWindow : Window
             path.Data = group;
         }
 
-        CaptureButton.Content = new Viewbox { Width = 40, Height = 40, Child = path };
+        CaptureButton.Content = new Viewbox { Width = 13, Height = 13, Child = path };
     }
 
     private async void PhotoModeButton_Click(object sender, RoutedEventArgs e)
@@ -673,7 +655,7 @@ public partial class CameraWindow : Window
     private void GalleryModeButton_Click(object sender, RoutedEventArgs e)
     {
         SyncGalleryAccount();
-        var folder = _gallery.OpenFolder(_device.DisplayName);
+        var folder = _gallery.OpenFolder(_device.DisplayName, _device.Id);
         Directory.CreateDirectory(folder);
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder) { UseShellExecute = true });
         StatusText.Text = $"Opened the local gallery folder for {_device.DisplayName}.";
@@ -725,7 +707,7 @@ public partial class CameraWindow : Window
             }
 
             SyncGalleryAccount();
-            var item = _gallery.SavePhoto(_device.DisplayName, jpeg);
+            var item = _gallery.SavePhoto(_device.Id, _device.DisplayName, jpeg);
             ControllerSounds.Play(ControllerSound.PhotoShutter);
             _statusHoldUntil = DateTimeOffset.UtcNow.AddSeconds(6);
             StatusText.Text = $"Photo saved locally to {item.FilePath}";
@@ -750,7 +732,7 @@ public partial class CameraWindow : Window
 
         try
         {
-            _recorder = new LocalVideoRecorder(_device.DisplayName);
+            _recorder = new LocalVideoRecorder(_device.DisplayName, _device.Id);
             _recorder.AddFrame(firstJpeg, DateTimeOffset.Now);
             _audioSink?.StartRecording();
             _recording = true;
@@ -859,6 +841,62 @@ public partial class CameraWindow : Window
         }
     }
 
+    private void SpeakerButton_Click(object sender, RoutedEventArgs e)
+    {
+        _cameraAudioMuted = !_cameraAudioMuted;
+        _audioSink?.SetPlaybackMuted(_cameraAudioMuted);
+        SpeakerButton.Content = _cameraAudioMuted ? "\uE74F" : "\uE767";
+        SpeakerButton.ToolTip = _cameraAudioMuted
+            ? "Unmute Host camera audio"
+            : "Mute Host camera audio";
+        StatusText.Text = _cameraAudioMuted ? "Camera audio muted." : "Camera audio restored.";
+    }
+
+    private async void MicrophoneButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_livePeer is null || !CanUseCameraAudio)
+        {
+            StatusText.Text = "Camera & Audio permission is required for the remote microphone.";
+            return;
+        }
+
+        MicrophoneButton.IsEnabled = false;
+        try
+        {
+            _remoteMicEnabled = !_remoteMicEnabled;
+            await _livePeer.SetMicrophoneCaptureEnabledAsync(_remoteMicEnabled);
+            MicrophoneButton.Content = _remoteMicEnabled ? "\uE720 ON" : "\uE720 OFF";
+            MicrophoneButton.ToolTip = _remoteMicEnabled
+                ? "Stop sending your microphone to the Host"
+                : "Send your microphone to the Host";
+            StatusText.Text = _remoteMicEnabled
+                ? "Your microphone is live on the Host."
+                : "Your microphone is muted.";
+        }
+        catch (Exception ex)
+        {
+            _remoteMicEnabled = false;
+            MicrophoneButton.Content = "\uE720 OFF";
+            StatusText.Text = $"Microphone unavailable: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
+        }
+        finally
+        {
+            MicrophoneButton.IsEnabled = CanUseCameraAudio;
+        }
+    }
+
+    public void SetMainWindow(Window? mainWindow) => _mainWindow = mainWindow;
+
+    public void SetFloating(bool floating)
+    {
+        if (_isClosing)
+            return;
+        Topmost = floating;
+        ShowInTaskbar = true;
+        if (floating && Owner is not null)
+            Owner = null;
+    }
+
     private void ExpandButton_Click(object sender, RoutedEventArgs e)
     {
         WindowState = WindowState.Maximized;
@@ -871,6 +909,12 @@ public partial class CameraWindow : Window
         WindowStyle = WindowStyle.SingleBorderWindow;
         Width = 1080;
         Height = 760;
+        if (_mainWindow is not null)
+        {
+            _mainWindow.WindowState = WindowState.Normal;
+            _mainWindow.Activate();
+        }
+        Activate();
     }
 
     private void ShowImage(byte[] bytes)

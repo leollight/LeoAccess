@@ -185,6 +185,10 @@ public sealed class WindowsGraphicsCaptureProvider : IScreenCapture
 
         cancellationToken.ThrowIfCancellationRequested();
         state.Session = state.FramePool.CreateCaptureSession(state.Item);
+        // The Windows 11 yellow capture border is hidden only where the packaged
+        // graphicsCaptureWithoutBorder capability and user consent exist. On the current
+        // unpackaged Agent the SDK 19041 projection has no IsBorderRequired property, so
+        // setting it here is a no-op. Border removal remains an environment limitation.
         if (options.IncludeCursor)
         {
             // The single-cursor design depends on the Host cursor being part of the captured

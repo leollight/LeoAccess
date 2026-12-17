@@ -303,7 +303,12 @@ start "" "%~dp0ControllerSetup\LeoAccess.Controller.Installer.exe"
     Write-Host "DistributionSHA256=$zipSha"
 }
 finally {
-    if (Test-Path $ArtifactsRoot) {
-        Remove-Item $ArtifactsRoot -Recurse -Force -ErrorAction SilentlyContinue
+    # Remove only intermediate build directories. The distribution ZIP, the primary Host
+    # setup, and brand assets also live under artifacts and must survive for delivery.
+    foreach ($dirName in @("Stage2G15Bundle", "ControllerSetup", "HostInstaller", "Controller", "BackendDeployment", "host-agent")) {
+        $dir = Join-Path $ArtifactsRoot $dirName
+        if (Test-Path $dir) {
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
 }

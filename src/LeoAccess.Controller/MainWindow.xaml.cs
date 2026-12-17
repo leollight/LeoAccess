@@ -271,7 +271,9 @@ public partial class MainWindow : Window
             ReleaseViewportMouseCapture();
             _autoInputPointerInside = false;
             _autoInputBlocked = false;
-            _ = StopRemoteControlAsync(sendReleaseAll: true, "LEO ACCESS window lost focus", silent: true);
+            // Exclusive Control is an explicit lock; losing focus must not silently downgrade it.
+            if (_controlMode != ControlMode.Exclusive)
+                _ = StopRemoteControlAsync(sendReleaseAll: true, "LEO ACCESS window lost focus", silent: true);
         };
         Closing += async (_, _) =>
         {
@@ -7297,10 +7299,12 @@ public partial class MainWindow : Window
         {
             Interlocked.Increment(ref _controlStateEpoch);
             CancelControlPolicyWait();
-            _ = StopRemoteControlAsync(
-                sendReleaseAll: true,
-                "Pointer left the remote video",
-                silent: true);
+            // Leave Exclusive Control active until the user releases it (toggle/Alt+X).
+            if (_controlMode != ControlMode.Exclusive)
+                _ = StopRemoteControlAsync(
+                    sendReleaseAll: true,
+                    "Pointer left the remote video",
+                    silent: true);
         }
     }
 
@@ -8611,10 +8615,11 @@ public partial class MainWindow : Window
 
         ReleaseViewportMouseCapture();
         _autoInputBlocked = false;
-        _ = StopRemoteControlAsync(
-            sendReleaseAll: true,
-            "Remote surface lost keyboard focus",
-            silent: true);
+        if (_controlMode != ControlMode.Exclusive)
+            _ = StopRemoteControlAsync(
+                sendReleaseAll: true,
+                "Remote surface lost keyboard focus",
+                silent: true);
     }
 
     private void ViewportBorder_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)

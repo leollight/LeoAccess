@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -252,7 +252,10 @@ public partial class CameraWindow : Window
             await _livePeer.StartAndSendOfferAsync(ct);
 
             var framesBefore = Volatile.Read(ref _liveFrameCount);
-            for (var i = 0; i < 40 && Volatile.Read(ref _liveFrameCount) == framesBefore && !ct.IsCancellationRequested && !_isClosing; i++)
+            // TURN relay ICE regularly needs 15-20 seconds on mobile/CGNAT networks. The old
+            // 10-second budget aborted the camera peer just before it connected and fell back
+            // to snapshots.
+            for (var i = 0; i < 120 && Volatile.Read(ref _liveFrameCount) == framesBefore && !ct.IsCancellationRequested && !_isClosing; i++)
             {
                 if (_hostTerminalError is not null)
                     break;
@@ -265,9 +268,9 @@ public partial class CameraWindow : Window
                     break;
                 }
 
-                StatusText.Text = i < 10
+                StatusText.Text = i < 20
                     ? "Connecting camera (ICE/TURN)…"
-                    : i < 24
+                    : i < 70
                         ? "Camera connected; waiting for video…"
                         : "Waiting for the Host camera to start…";
                 try
@@ -291,7 +294,7 @@ public partial class CameraWindow : Window
                 return true;
             }
 
-            var reason = _hostTerminalError ?? "Live camera connection timed out (10 s).";
+            var reason = _hostTerminalError ?? "Live camera connection timed out (30 s).";
             StatusText.Text = $"{reason} Trying snapshot fallback…";
             CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
             CameraActivityText.Text = _hostTerminalError is not null ? "Camera: unavailable" : "Camera: timed out";

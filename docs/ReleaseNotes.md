@@ -1,6 +1,6 @@
 # Release Notes — `1.1.9.2` (Host Media Ownership, Capture Fallback & Pipeline Hardening)
 
-**Release Version:** Controller/backend `1.1.9.2`, per-user Host Agent `1.3.0`  
+**Release Version:** Controller/backend `1.1.9.2`, per-user Host Agent `1.3.2`  
 **Overall Readiness Status:** **`DEVELOPMENT RELEASE — UNSIGNED`** *(Automated suites: Contracts 35/35, Security 70/70, Backend 146/150 (4 skips), Windows integration 201/205 (3 external/Coturn skips) with one order-dependent VP8-decode flake that passes in isolation. Live two-computer acceptance remains blocked because the reference Host `DESKTOP-619J3PN` is offline.)*
 **Signing:** No code-signing certificate is available. This release is unsigned (`requireAuthenticodeSignature=false`); integrity is provided by SHA-256 manifests over every payload file. SmartScreen warnings are expected.
 

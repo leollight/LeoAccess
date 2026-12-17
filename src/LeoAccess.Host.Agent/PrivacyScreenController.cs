@@ -41,6 +41,8 @@ public sealed class PrivacyScreenController : IDisposable
     private const uint WM_DISPLAYCHANGE = 0x007E;
     private const uint WM_SETCURSOR = 0x0020;
     private const uint WM_ERASEBKGND = 0x0014;
+    private const uint WM_NCHITTEST = 0x0084;
+    private const int HTTRANSPARENT = -1;
     private const int BLACK_BRUSH = 4;
 
     private readonly AgentLogger _log;
@@ -307,6 +309,12 @@ public sealed class PrivacyScreenController : IDisposable
     {
         switch (message)
         {
+            // The overlay is opaque but must never intercept input. WS_EX_TRANSPARENT alone
+            // does not remove it from hit-testing, so clicks landed on the black window and
+            // never reached the application underneath while Privacy Screen was active.
+            case WM_NCHITTEST:
+                return new IntPtr(HTTRANSPARENT);
+
             case WM_DISPLAYCHANGE:
                 if (_active && _dispatcher is not null)
                     _dispatcher.BeginInvoke(new Action(() =>

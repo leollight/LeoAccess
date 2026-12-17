@@ -41,7 +41,9 @@ public sealed record HostPhysicalPointerSample(
 [SupportedOSPlatform("windows")]
 public sealed class HostInputMonitor : IDisposable
 {
-    public static readonly TimeSpan DefaultExclusiveLeaseDuration = TimeSpan.FromSeconds(12);
+    // The Controller renews every 4 seconds. Keep a generous margin so a busy UI thread,
+    // a relay hiccup, or a single dropped heartbeat cannot silently drop Exclusive Control.
+    public static readonly TimeSpan DefaultExclusiveLeaseDuration = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan WatchdogPollInterval = TimeSpan.FromMilliseconds(200);
 
     private const int WH_KEYBOARD_LL = 13;

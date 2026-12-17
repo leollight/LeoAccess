@@ -588,8 +588,16 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
     {
         if (Volatile.Read(ref _disposed) != 0 || _cts.IsCancellationRequested)
             return;
-        var line = !string.IsNullOrWhiteSpace(candidate.candidate) ? candidate.candidate : candidate.ToString();
-        if (!TurnRelayConfiguration.IsCandidateAllowed(line, _icePolicy))
+        // SIPSorcery can surface candidate.candidate without the "candidate:" prefix (and
+        // emits an empty end-of-candidates event). The screen path normalises this; the
+        // camera path did not, so the backend rejected every camera relay/srflx candidate as
+        // malformed and camera ICE could never complete. Normalise and skip empty events.
+        var line = WebRtcIceDiagnostics.NormaliseCandidateLine(
+            !string.IsNullOrWhiteSpace(candidate.candidate) ? candidate.candidate : candidate.ToString());
+        var candidatePrefixLength = "candidate:".Length;
+        if (line.Length <= candidatePrefixLength
+            || !line.Contains(" typ ", StringComparison.OrdinalIgnoreCase)
+            || !TurnRelayConfiguration.IsCandidateAllowed(line, _icePolicy))
             return;
         _ = Task.Run(async () =>
         {

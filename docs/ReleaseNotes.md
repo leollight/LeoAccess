@@ -16,6 +16,7 @@
 - **Active-session indicator:** a blinking red header dot appears whenever any remote session is active and clears when all sessions disconnect.
 - **Protected Files:** Files > File Protection supports a per-Host, per-account PIN (4-12 digits). Files are encrypted at rest with AES-256-GCM and a random 256-bit master key; the key is wrapped with PBKDF2-SHA256 and DPAPI CurrentUser auto-unlock. New gallery photos/videos and keylog exports are encrypted transparently, existing gallery/keylog files can be protected from the dialog, and protect/unlock/lock/read events are written to a local JSONL audit log. The app opens protected gallery files transparently for the authenticated Windows user; another Windows profile needs the PIN.
 - **Visual consistency:** success buttons use a blue-style green gradient, and the header emblem/padding are reduced to return vertical space to content.
+- **Deployment/update truth:** the production Controller update feed (`latest.json`, `latest-safe.json`), Controller update ZIP and staged Controller package were corrected to `1.1.9.5`; the installed Controller was verified as `1.1.9.5`. The per-user Host Agent `1.3.6` remains the only Host capture owner. The previous feed still advertised `1.1.9.3`/staged `1.1.9.4`, which is why a `1.1.9.4` installation could not receive these changes.
 
 ---
 

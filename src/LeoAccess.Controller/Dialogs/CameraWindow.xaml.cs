@@ -58,6 +58,8 @@ public partial class CameraWindow : Window
 
     public Task CloseCleanupTask => _closeCleanupTcs.Task;
 
+    public event Action<DeviceDto>? GalleryRequested;
+
     public CameraWindow(
         ControllerAdminViewModel adminVm,
         DeviceDto device,
@@ -671,6 +673,13 @@ public partial class CameraWindow : Window
     private void GalleryModeButton_Click(object sender, RoutedEventArgs e)
     {
         SyncGalleryAccount();
+        if (GalleryRequested is not null)
+        {
+            GalleryRequested.Invoke(_device);
+            StatusText.Text = $"Opened the LEO ACCESS Gallery for {_device.DisplayName}.";
+            return;
+        }
+
         var folder = _gallery.OpenFolder(_device.DisplayName, _device.Id);
         Directory.CreateDirectory(folder);
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder) { UseShellExecute = true });

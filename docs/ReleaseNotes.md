@@ -1,7 +1,7 @@
 # Release Notes - `1.1.9.5` (Remote Control UX, Microphone Return Path & Protected Files)
 
 **Release Version:** Controller/backend `1.1.9.5`, per-user Host Agent `1.3.6`
-**Overall Readiness Status:** **`DEVELOPMENT RELEASE - UNSIGNED`** *(Contracts 36/36, Security 70/70, Backend 146 passed / 4 skipped, Windows integration 206 passed / 3 external skips in the full desktop suite (209 total). Live two-computer acceptance remains partially pending; see the acceptance checklist in the final report.)*
+**Overall Readiness Status:** **`DEVELOPMENT RELEASE - UNSIGNED`** *(Contracts 36/36, Security 70/70, Backend 146 passed / 4 skipped, Windows integration 208 passed / 3 external skips in the full desktop suite (211 total). Live two-computer acceptance remains partially pending; see the acceptance checklist in the final report.)*
 **Signing:** No code-signing certificate is available. This release is unsigned; integrity is provided by SHA-256 manifests over every payload file. SmartScreen warnings are expected.
 
 ## New in `1.1.9.5`

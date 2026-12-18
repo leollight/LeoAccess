@@ -289,7 +289,9 @@ public sealed class RemoteOverlayWindow : Window
             }
 
             var actualKey = ResolveActualKey(e);
-            if (actualKey == Key.P && Keyboard.Modifiers == ModifierKeys.Alt)
+            var isAltP = (e.Key == Key.System && e.SystemKey == Key.P)
+                || (actualKey == Key.P && Keyboard.Modifiers == ModifierKeys.Alt);
+            if (isAltP)
             {
                 e.Handled = true;
                 PrivacyToggleRequested?.Invoke();

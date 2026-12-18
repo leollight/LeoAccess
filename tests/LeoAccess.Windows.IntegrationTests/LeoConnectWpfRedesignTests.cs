@@ -621,6 +621,73 @@ public sealed class LeoAccessWpfRedesignTests
         }
     }
 
+    [Fact]
+    [Trait("Category", "LeoAccess")]
+    public async Task EmailDesigner_LoadsTemplateOnce_AndRemainsStableWithoutReloadLoop()
+    {
+        const string adminEmail = "designer-stability@example.com";
+        const string adminPass = "DesignerStable#2026!";
+        await using var backend = new IsolatedKestrelBackend(relayOnly: false, turnConfigured: false);
+        await backend.StartAsync();
+
+        using (var http = new HttpClient { BaseAddress = new Uri(backend.BaseUrl) })
+        {
+            var setupRes = await http.PostAsJsonAsync(
+                "/api/auth/setup",
+                new AdminSetupRequestDto(adminEmail, "Designer Admin", adminPass),
+                WebJson);
+            setupRes.EnsureSuccessStatusCode();
+        }
+
+        var cfgStore = MultiEndpointTestHelpers.CreateIsolatedControllerConfigStore(out var cfgDir);
+        try
+        {
+            await RunOnStaAsync(async () =>
+            {
+                var client = new SessionClient(cfgStore);
+                var win = new MainWindow(client, cfgStore, new NoopClipboard(), new AlwaysConfirm(), new StubStepUp());
+                win.ShowActivated = false;
+                win.Left = -32000;
+                win.Show();
+                try
+                {
+                    await win.SignInProgrammaticallyAsync(backend.BaseUrl, adminEmail, adminPass, expectedRole: AppRoles.Administrator);
+                    win.NavigateToSection(AdminNavSection.EmailNotifications);
+
+                    await MultiEndpointTestHelpers.WaitUntilAsync(
+                        () => win.EmailDesignerDesignLoadCount >= 1,
+                        TimeSpan.FromSeconds(25),
+                        "The visual email designer never loaded a template.");
+
+                    await MultiEndpointTestHelpers.WaitUntilAsync(
+                        () => win.EmailDesignerLoadingOverlay.Visibility == Visibility.Collapsed,
+                        TimeSpan.FromSeconds(10),
+                        "The email designer loading overlay never cleared.");
+
+                    var loadsAfterFirstRender = win.EmailDesignerDesignLoadCount;
+                    var overlayAfterFirstRender = win.EmailDesignerLoadingOverlay.Visibility;
+                    await Task.Delay(1600);
+
+                    // The old implementation posted "ready" after every loadDesign, and the
+                    // C# ready handler called loadDesign again forever. A stable designer must
+                    // not keep loading the same template while the user is editing.
+                    Assert.Equal(loadsAfterFirstRender, win.EmailDesignerDesignLoadCount);
+                    Assert.Equal(overlayAfterFirstRender, win.EmailDesignerLoadingOverlay.Visibility);
+                    Assert.Equal(Visibility.Collapsed, win.EmailDesignerLoadingOverlay.Visibility);
+                    Assert.NotNull(win.EmailTemplatesList.SelectedItem);
+                }
+                finally
+                {
+                    win.Close();
+                }
+            });
+        }
+        finally
+        {
+            try { Directory.Delete(cfgDir, recursive: true); } catch { }
+        }
+    }
+
     private static Task RunOnStaAsync(Func<Task> body)
     {
         var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

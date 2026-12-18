@@ -117,6 +117,56 @@ public sealed class RemoteCursorRenderingTests
     }
 
     [Fact]
+    public async Task RemoteScreenToolkit_IsEmbeddedInPageLayout_NotOverlaidOnTheVideo()
+    {
+        await RunOnStaAsync(() =>
+        {
+            var temp = Path.Combine(Path.GetTempPath(), $"leoaccess-toolbar-{Guid.NewGuid():N}.json");
+            var store = new ControllerConfigStore(temp);
+            var client = new SessionClient(store);
+            var window = new MainWindow(client, store, new NoopClipboard(), new AlwaysConfirm(), new StubStepUp())
+            {
+                Width = 1280,
+                Height = 860,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = 40,
+                Top = 40
+            };
+            try
+            {
+                window.Show();
+                var toolbar = (System.Windows.Controls.StackPanel)GetField(window, "ViewportToolbar")!;
+                var viewport = (System.Windows.Controls.Border)GetField(window, "ViewportBorder")!;
+                Assert.False(IsVisualDescendantOf(toolbar, viewport),
+                    "The in-app viewer toolkit must be part of the page layout, not an overlay inside the remote video viewport.");
+                Assert.NotNull(window.FindName("PreviewMetaText"));
+                var mainMic = (System.Windows.Controls.Button)GetField(window, "ToggleMicrophoneButton")!;
+                Assert.Equal(Visibility.Visible, mainMic.Visibility);
+                Assert.False(string.IsNullOrWhiteSpace(mainMic.Content?.ToString()));
+                Assert.Contains("Mic", mainMic.Content!.ToString());
+            }
+            finally
+            {
+                window.Close();
+                try { File.Delete(temp); } catch { }
+                try { File.Delete(temp + ".key.dat"); } catch { }
+            }
+
+            return Task.CompletedTask;
+        });
+    }
+
+    private static bool IsVisualDescendantOf(DependencyObject child, DependencyObject ancestor)
+    {
+        for (var current = child; current is not null; current = System.Windows.Media.VisualTreeHelper.GetParent(current))
+        {
+            if (ReferenceEquals(current, ancestor))
+                return true;
+        }
+        return false;
+    }
+
+    [Fact]
     public async Task RemoteScreenHeading_ShowsModeAndPrivacyWithoutLoopbackSuffix_AndKeepsDisconnectVisible()
     {
         await RunOnStaAsync(() =>

@@ -131,6 +131,11 @@ public partial class MainWindow : Window
     private bool _emailDesignerReady;
     private Task? _emailDesignerInitTask;
     private readonly TaskCompletionSource<bool> _emailDesignerReadySignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private string? _emailDesignerLoadedTemplateKey;
+    private bool _emailDesignerLoadingTemplate;
+    private int _emailDesignerDesignLoadCount;
+
+    internal int EmailDesignerDesignLoadCount => _emailDesignerDesignLoadCount;
     private DispatcherTimer? _resendCountdownTimer;
     private DateTimeOffset _resendAvailableAtUtc = DateTimeOffset.MinValue;
     private string? _registrationTrackingToken;
@@ -431,8 +436,20 @@ public partial class MainWindow : Window
         {
             if (_activeRemoteHost is not null && dev.Id == _activeRemoteHost.Id)
             {
-                _activeRemoteHost = dev;
-                ConnectionHostIpText.Text = $"Host IP: {HostAddressForDisplay(dev.ObservedPublicIp, dev.ReportedPrivateIp, dev)}";
+                var previous = _activeRemoteHost;
+                _activeRemoteHost = dev with
+                {
+                    EffectivePermissions = dev.EffectivePermissions == DevicePermission.None
+                        ? previous.EffectivePermissions
+                        : dev.EffectivePermissions,
+                    ObservedPublicIp = string.IsNullOrWhiteSpace(dev.ObservedPublicIp)
+                        ? previous.ObservedPublicIp
+                        : dev.ObservedPublicIp,
+                    ReportedPrivateIp = string.IsNullOrWhiteSpace(dev.ReportedPrivateIp)
+                        ? previous.ReportedPrivateIp
+                        : dev.ReportedPrivateIp
+                };
+                ConnectionHostIpText.Text = $"Host IP: {HostAddressForDisplay(_activeRemoteHost.ObservedPublicIp, _activeRemoteHost.ReportedPrivateIp, _activeRemoteHost)}";
                 UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
             }
         });
@@ -542,7 +559,9 @@ public partial class MainWindow : Window
                 return;
             if (_sessionClient.ActiveSessionId is not Guid activeId || diag.SessionId != activeId || diag.SessionId != _activeSessionId)
                 return;
-            PreviewMetaText.Text = $"Host Capture ({diag.ProviderName}) | Monitor {diag.MonitorIndex} | {diag.Width}x{diag.Height} | Frames={diag.CapturedFrames} | FPS={diag.ActualFps} | {diag.Status} {(string.IsNullOrWhiteSpace(diag.LastError) ? string.Empty : $"— {diag.LastError}")}";
+            PreviewMetaText.Text = string.IsNullOrWhiteSpace(diag.LastError)
+                ? $"Connected | {diag.Width}x{diag.Height} live desktop"
+                : "Connected | screen capture issue (open Diagnostics for details)";
         });
 
         _sessionClient.CapturedFrameReceived += frame => BeginUi(() =>
@@ -3253,7 +3272,7 @@ public partial class MainWindow : Window
                 _emailDesignerReadySignal.TrySetResult(true);
                 EmailDesignerLoadingOverlay.Visibility = Visibility.Collapsed;
                 if (_selectedEmailTemplate is not null)
-                    await LoadEmailDesignerTemplateAsync(_selectedEmailTemplate);
+                    await LoadEmailDesignerTemplateAsync(_selectedEmailTemplate, force: true);
             };
 
             EmailDesignerWebView.CoreWebView2.Navigate("https://leoaccess.local/index.html");
@@ -3333,127 +3352,95 @@ public partial class MainWindow : Window
 
 
 
-    private async Task LoadEmailDesignerTemplateAsync(EmailTemplateDto template)
-
+    private async Task LoadEmailDesignerTemplateAsync(EmailTemplateDto template, bool force = false)
     {
-
-        await EnsureEmailDesignerAsync();
-
-        if (!_emailDesignerReady)
-
+        if (!force
+            && string.Equals(_emailDesignerLoadedTemplateKey, template.Key, StringComparison.Ordinal)
+            && _selectedEmailTemplate is not null)
         {
-
-            try
-
-            {
-
-                await Task.WhenAny(_emailDesignerReadySignal.Task, Task.Delay(TimeSpan.FromSeconds(15)));
-
-            }
-
-            catch { }
-
+            return;
         }
 
-        if (!_emailDesignerReady)
-
+        if (_emailDesignerLoadingTemplate)
             return;
 
-
-
-        var html = template.HtmlBody;
-
-        var css = string.Empty;
-
-        var styleMatch = Regex.Match(html, @"<style[^>]*>(?<css>.*?)</style>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-        if (styleMatch.Success)
-
-        {
-
-            css = styleMatch.Groups["css"].Value;
-
-            html = html.Replace(styleMatch.Value, string.Empty, StringComparison.OrdinalIgnoreCase);
-
-        }
-
-        var bodyMatch = Regex.Match(html, @"<body[^>]*>(?<body>.*?)</body>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-        if (bodyMatch.Success)
-
-            html = bodyMatch.Groups["body"].Value;
-
-
-
-        object? projectData = null;
-
-        if (!string.IsNullOrWhiteSpace(template.DesignJson))
-
-        {
-
-            try
-
-            {
-
-                using var designDoc = JsonDocument.Parse(template.DesignJson);
-
-                projectData = designDoc.RootElement.Clone();
-
-            }
-
-            catch
-
-            {
-
-                projectData = null;
-
-            }
-
-        }
-
-
-
-        var variables = template.Variables
-
-            .GroupBy(v => v.Name, StringComparer.OrdinalIgnoreCase)
-
-            .ToDictionary(g => g.Key, g => g.First().SampleValue, StringComparer.OrdinalIgnoreCase);
-
-        var payload = JsonSerializer.Serialize(new
-
-        {
-
-            html,
-
-            css,
-
-            projectData,
-
-            variables
-
-        });
-
-        EmailDesignerLoadingOverlay.Visibility = Visibility.Visible;
+        _emailDesignerLoadingTemplate = true;
         try
         {
-            await EmailDesignerWebView.ExecuteScriptAsync($"loadDesign({payload});");
-        }
-        catch (Exception ex)
-        {
-            EmailDesignerLoadingOverlay.Child = new TextBlock
+            await EnsureEmailDesignerAsync();
+            if (!_emailDesignerReady)
             {
-                Text = $"The selected template could not be loaded in the designer.\n\n{ex.Message}",
-                Margin = new Thickness(20),
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = (Brush)FindResource("DangerBrush")
-            };
+                try
+                {
+                    await Task.WhenAny(_emailDesignerReadySignal.Task, Task.Delay(TimeSpan.FromSeconds(15)));
+                }
+                catch { }
+            }
+
+            if (!_emailDesignerReady)
+                return;
+
+            var html = template.HtmlBody;
+            var css = string.Empty;
+            var styleMatch = Regex.Match(html, @"<style[^>]*>(?<css>.*?)</style>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+            if (styleMatch.Success)
+            {
+                css = styleMatch.Groups["css"].Value;
+                html = html.Replace(styleMatch.Value, string.Empty, StringComparison.OrdinalIgnoreCase);
+            }
+
+            var bodyMatch = Regex.Match(html, @"<body[^>]*>(?<body>.*?)</body>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+            if (bodyMatch.Success)
+                html = bodyMatch.Groups["body"].Value;
+
+            object? projectData = null;
+            if (!string.IsNullOrWhiteSpace(template.DesignJson))
+            {
+                try
+                {
+                    using var designDoc = JsonDocument.Parse(template.DesignJson);
+                    projectData = designDoc.RootElement.Clone();
+                }
+                catch
+                {
+                    projectData = null;
+                }
+            }
+
+            var variables = template.Variables
+                .GroupBy(v => v.Name, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().SampleValue, StringComparer.OrdinalIgnoreCase);
+            var payload = JsonSerializer.Serialize(new { html, css, projectData, variables });
+
+            // Mark the key before executing script: loadDesign posts a fresh "ready"
+            // message from the iframe, and without this guard that message recursively
+            // loaded the same design again, causing the continuous designer flicker.
+            _emailDesignerLoadedTemplateKey = template.Key;
+            _emailDesignerDesignLoadCount++;
             EmailDesignerLoadingOverlay.Visibility = Visibility.Visible;
-            ShowTemporaryGlobalError("The selected email template could not be loaded. Try Restore Default or select another template.");
+            try
+            {
+                await EmailDesignerWebView.ExecuteScriptAsync($"loadDesign({payload});");
+            }
+            catch (Exception ex)
+            {
+                _emailDesignerLoadedTemplateKey = null;
+                EmailDesignerLoadingOverlay.Child = new TextBlock
+                {
+                    Text = $"The selected template could not be loaded in the designer.\n\n{ex.Message}",
+                    Margin = new Thickness(20),
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = (Brush)FindResource("DangerBrush")
+                };
+                EmailDesignerLoadingOverlay.Visibility = Visibility.Visible;
+                ShowTemporaryGlobalError("The selected email template could not be loaded. Try Restore Default or select another template.");
+            }
         }
-
+        finally
+        {
+            _emailDesignerLoadingTemplate = false;
+        }
     }
-
-
 
     private async Task<(string HtmlBody, string DesignJson)> GetEmailDesignerPayloadAsync()
 
@@ -3506,8 +3493,10 @@ public partial class MainWindow : Window
     {
 
         if (_selectedEmailTemplate is not null)
-
-            await LoadEmailDesignerTemplateAsync(_selectedEmailTemplate);
+        {
+            _emailDesignerLoadedTemplateKey = null;
+            await LoadEmailDesignerTemplateAsync(_selectedEmailTemplate, force: true);
+        }
 
     }
 
@@ -3941,7 +3930,9 @@ public partial class MainWindow : Window
 
             _selectedEmailTemplateKey = saved.Key;
 
+            _emailDesignerLoadedTemplateKey = null;
             await ReloadEmailTemplatesAsync(key);
+            await LoadEmailDesignerTemplateAsync(saved, force: true);
 
             EmailTemplateSaveStatusText.Text = "Template saved successfully.";
 
@@ -4007,7 +3998,9 @@ public partial class MainWindow : Window
 
             _selectedEmailTemplateKey = restored.Key;
 
+            _emailDesignerLoadedTemplateKey = null;
             await ReloadEmailTemplatesAsync(key);
+            await LoadEmailDesignerTemplateAsync(restored, force: true);
 
             EmailTemplateSaveStatusText.Text = "Default template restored.";
 
@@ -7464,6 +7457,11 @@ public partial class MainWindow : Window
 
             var camera = new CameraWindow(_adminVm, host, enableLiveAudio: true, _galleryService) { Owner = this };
             camera.SetMainWindow(this);
+            camera.GalleryRequested += galleryHost =>
+            {
+                NavigateToSection(AdminNavSection.Gallery);
+                ShowFilesSection(showKeylogs: false, preferredHost: galleryHost);
+            };
             _activeCameraWindow = camera;
             camera.Closed += (_, _) =>
             {
@@ -7835,11 +7833,21 @@ public partial class MainWindow : Window
             if (_pendingControlPolicy is not null
                 && policy.SessionId == _pendingPolicySession
                 && policy.ControlActive == _pendingPolicyActive
-                && policy.Mode == _pendingPolicyMode)
+                && policy.Mode == _pendingPolicyMode
+                && policy.PrivacyScreenActive == _pendingPolicyPrivacy)
             {
                 matched = _pendingControlPolicy;
                 _pendingControlPolicy = null;
             }
+        }
+
+        if (policy.SessionId == _activeSessionId)
+        {
+            // The Host acknowledgement is authoritative for Privacy Screen state. Even if
+            // a duplicate/stale acknowledgement did not satisfy the pending request, keep the
+            // visible switch aligned with what the Host actually reports.
+            _privacyScreenEnabled = policy.PrivacyScreenActive;
+            SetPrivacySelection(_privacyScreenEnabled);
         }
 
         if (matched is not null)
@@ -7952,11 +7960,16 @@ public partial class MainWindow : Window
         {
             var activeControl = _remoteControlActive;
             var mode = activeControl ? _controlMode : ControlMode.Shared;
+            var previousPrivacy = _privacyScreenEnabled;
+            // Optimistically reflect the requested state so the visible switch tracks the
+            // action immediately; a negative Host acknowledgement below reverts it.
+            _privacyScreenEnabled = requested;
+            SetPrivacySelection(requested);
             var ack = await SendAndAwaitControlPolicyAsync(sid, controlActive: activeControl, mode, requested, TimeSpan.FromSeconds(6));
             if (ack is null || (activeControl && (!ack.ControlActive || (mode == ControlMode.Exclusive && !ack.ExclusiveEnforced))))
             {
-                _privacyScreenEnabled = false;
-                SetPrivacySelection(false);
+                _privacyScreenEnabled = previousPrivacy;
+                SetPrivacySelection(previousPrivacy);
                 UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
                 SetActivityStatus(ack?.Error is { Length: > 0 } error
                     ? $"Privacy Screen failed: {AuditSecretRedactor.Sanitize(error)}"
@@ -7966,8 +7979,8 @@ public partial class MainWindow : Window
 
             if (requested && !ack.PrivacyScreenActive)
             {
-                _privacyScreenEnabled = false;
-                SetPrivacySelection(false);
+                _privacyScreenEnabled = previousPrivacy;
+                SetPrivacySelection(previousPrivacy);
                 UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
                 SetActivityStatus(ack.Error is { Length: > 0 } privacyError
                     ? $"Privacy Screen unsupported: {AuditSecretRedactor.Sanitize(privacyError)}"
@@ -8793,7 +8806,9 @@ public partial class MainWindow : Window
             return;
 
         var actualKey = ResolveActualKey(e);
-        if (actualKey == Key.P && Keyboard.Modifiers == ModifierKeys.Alt && _activeSessionId is not null)
+        var isAltP = (e.Key == Key.System && e.SystemKey == Key.P)
+            || (actualKey == Key.P && Keyboard.Modifiers == ModifierKeys.Alt);
+        if (isAltP && _activeSessionId is not null)
         {
             e.Handled = true;
             await ApplyPrivacyAsync(!_privacyScreenEnabled);

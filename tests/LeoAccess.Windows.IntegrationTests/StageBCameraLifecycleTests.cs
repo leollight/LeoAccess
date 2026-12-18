@@ -212,6 +212,17 @@ public sealed class StageBCameraLifecycleTests
             var camWindow = new CameraWindow(vm, device, enableLiveAudio: false);
             try
             {
+                var micButton = (System.Windows.Controls.Button)camWindow.FindName("MicrophoneButton")!;
+                Assert.Equal(Visibility.Visible, micButton.Visibility);
+                Assert.False(string.IsNullOrWhiteSpace(micButton.Content?.ToString()));
+                var setMicVisual = typeof(CameraWindow).GetMethod(
+                    "SetMicrophoneVisual", BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new InvalidOperationException("SetMicrophoneVisual not found.");
+                setMicVisual.Invoke(camWindow, [true]);
+                Assert.Same(camWindow.FindResource("DangerButtonStyle"), micButton.Style);
+                setMicVisual.Invoke(camWindow, [false]);
+                Assert.Same(camWindow.FindResource("SecondaryButtonStyle"), micButton.Style);
+
                 var enter = typeof(CameraWindow).GetMethod(
                     "EnterFloatingPreview", BindingFlags.Instance | BindingFlags.NonPublic)
                     ?? throw new InvalidOperationException("EnterFloatingPreview not found.");

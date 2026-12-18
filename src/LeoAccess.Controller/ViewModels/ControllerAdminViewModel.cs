@@ -2382,8 +2382,30 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         lock (_collectionSync)
         {
             var idx = _allDevices.FindIndex(d => d.Id == device.Id);
-            if (idx >= 0) _allDevices[idx] = device;
-            else _allDevices.Insert(0, device);
+            if (idx >= 0)
+            {
+                // SignalR DeviceUpdated carries the Host status but intentionally omits
+                // recipient-specific effective permissions and network addresses. Preserve
+                // those rich fields from the overview/list DTO instead of blanking the UI.
+                var previous = _allDevices[idx];
+                device = device with
+                {
+                    EffectivePermissions = device.EffectivePermissions == DevicePermission.None
+                        ? previous.EffectivePermissions
+                        : device.EffectivePermissions,
+                    ObservedPublicIp = string.IsNullOrWhiteSpace(device.ObservedPublicIp)
+                        ? previous.ObservedPublicIp
+                        : device.ObservedPublicIp,
+                    ReportedPrivateIp = string.IsNullOrWhiteSpace(device.ReportedPrivateIp)
+                        ? previous.ReportedPrivateIp
+                        : device.ReportedPrivateIp
+                };
+                _allDevices[idx] = device;
+            }
+            else
+            {
+                _allDevices.Insert(0, device);
+            }
             AllDevices.Clear();
             foreach (var d in _allDevices.OrderBy(d => d.DisplayName, StringComparer.OrdinalIgnoreCase))
                 AllDevices.Add(d);

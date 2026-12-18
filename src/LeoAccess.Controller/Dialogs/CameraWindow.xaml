@@ -40,8 +40,8 @@
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <Ellipse x:Name="CameraActivityDot" Width="8" Height="8" Fill="#64748B" Margin="0,0,5,0"/>
                 <TextBlock x:Name="CameraActivityText" AutomationProperties.AutomationId="CameraActivityText" Text="Camera: connecting" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,10,0" VerticalAlignment="Center"/>
-                <Button x:Name="SpeakerButton" Content="🔊" FontFamily="Segoe UI Emoji" FontSize="16" Width="38" Height="32" Padding="0" ToolTip="Mute Host camera audio" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="SpeakerButton_Click"/>
-                <Button x:Name="MicrophoneButton" Content="🎙️" FontFamily="Segoe UI Emoji" FontSize="16" Width="38" Height="32" Padding="0" ToolTip="Send your microphone to the Host" Style="{StaticResource SecondaryButtonStyle}" Click="MicrophoneButton_Click"/>
+                <Button x:Name="SpeakerButton" Content="🔊" FontFamily="Segoe UI Emoji" FontSize="16" Width="38" Height="32" Padding="0" ToolTip="Mute Host camera audio" AutomationProperties.AutomationId="CameraSpeakerButton" AutomationProperties.Name="Speaker" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="SpeakerButton_Click"/>
+                <Button x:Name="MicrophoneButton" Content="🎙️" FontFamily="Segoe UI Emoji" FontSize="16" Width="38" Height="32" Padding="0" ToolTip="Send your microphone to the Host" AutomationProperties.AutomationId="CameraMicrophoneButton" AutomationProperties.Name="Microphone" Style="{StaticResource SecondaryButtonStyle}" Click="MicrophoneButton_Click"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal">
                 <Button x:Name="PhotoModeButton" Content="📷 Photo" FontFamily="Segoe UI Emoji" FontSize="13" Height="32" Padding="12,0" ToolTip="Photo mode" AutomationProperties.Name="Photo mode" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,0" Click="PhotoModeButton_Click"/>

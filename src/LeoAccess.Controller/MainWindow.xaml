@@ -692,7 +692,14 @@
                                 <Button x:Name="ToggleAudioButton" Content="Audio: Off" Width="90" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleAudioButton_Click"/>
                                 <Button x:Name="ToggleMicrophoneButton" Content="Mic 🎙️" Width="104" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleMicrophoneButton_Click" ToolTip="Send your microphone to the Host" AutomationProperties.AutomationId="RemoteMicrophoneButton" AutomationProperties.Name="Microphone"/>
                                 <Button x:Name="ToggleCameraButton" Content="Camera" Width="90" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleCameraButton_Click"/>
-                                <Button x:Name="UnlockRemoteHostButton" Content="Unlock" Width="90" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="UnlockRemoteHostButton_Click"/>
+                                <Button x:Name="UnlockRemoteHostButton" Content="Unlock" Width="90" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="UnlockRemoteHostButton_Click"
+                                        ToolTip="Unlock the Host's Windows lock screen. Right-click to update the stored Windows password/PIN.">
+                                    <Button.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="Update stored Windows password/PIN..." Click="SetUnlockCredentialMenuItem_Click"/>
+                                        </ContextMenu>
+                                    </Button.ContextMenu>
+                                </Button>
                                 <Button x:Name="ToggleHudButton" Content="Diagnostics: Off" Width="120" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="ToggleHudButton_Click"/>
                                 <Button x:Name="IceRestartButton" Content="Retry Now" Width="100" Height="40" Visibility="Collapsed" IsEnabled="False" Click="IceRestartButton_Click"/>
                                 <Button x:Name="RemoteScreenConnectButton" Content="Connect" Width="110" Height="40" Style="{StaticResource SuccessButtonStyle}" Margin="6,0,0,0" Click="RemoteScreenConnectButton_Click"/>
@@ -737,6 +744,16 @@
                             LostKeyboardFocus="ViewportBorder_LostKeyboardFocus">
                         <Grid>
                             <Image x:Name="RemoteVideoImage" Stretch="Uniform" UseLayoutRounding="True" SnapsToDevicePixels="True" RenderOptions.BitmapScalingMode="HighQuality" SizeChanged="RemoteVideoImage_SizeChanged"/>
+                            <!-- Transparent state marker; never intercepts remote input. -->
+                            <Border x:Name="PrivacyModeWatermark" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                    Margin="12" Padding="11,6" CornerRadius="7" IsHitTestVisible="False"
+                                    Background="#B30B1220" BorderBrush="#66A9B8CC" BorderThickness="1">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="8" Height="8" Fill="#7FA7D8" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="PRIVACY MODE" Foreground="#F4F7FB" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Host display hidden" Foreground="#B7C5D8" FontSize="10.5" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
                             <!-- Advanced Technical HUD (hidden by default for beginner friendliness) -->
                             <Border x:Name="DiagnosticsHudPanel" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" Padding="12,10" CornerRadius="8"
                                     Background="#D90F172A" BorderBrush="#426080" BorderThickness="1" IsHitTestVisible="False">

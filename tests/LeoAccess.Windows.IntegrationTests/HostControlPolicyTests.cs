@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using LeoAccess.Host.Agent;
 using LeoAccess.Media;
 using Xunit;
@@ -188,6 +189,17 @@ public sealed class HostControlPolicyTests
             Assert.True(enabled.Active);
             Assert.True(controller.IsActive);
 
+            // The overlay must be layered+transparent so clicks pass through to Host
+            // applications owned by other threads/processes while Privacy Screen is on.
+            var hwnd = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "LeoAccessPrivacyOverlay", null);
+            Assert.NotEqual(IntPtr.Zero, hwnd);
+            var exStyle = GetWindowLongPtr(hwnd, -20).ToInt64();
+            Assert.NotEqual(0, exStyle & 0x00080000); // WS_EX_LAYERED
+            Assert.NotEqual(0, exStyle & 0x00000020); // WS_EX_TRANSPARENT
+            Assert.True(GetLayeredWindowAttributes(hwnd, out _, out var alpha, out var flags));
+            Assert.Equal(2u, flags & 2u); // LWA_ALPHA
+            Assert.Equal(246, alpha);
+
             await controller.DisableAsync();
             Assert.False(controller.IsActive);
             Assert.False(controller.LastError is { Length: > 0 });
@@ -219,6 +231,15 @@ public sealed class HostControlPolicyTests
             "Alt+NotAKey", out _, out var invalidError));
         Assert.False(string.IsNullOrWhiteSpace(invalidError));
     }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string? title);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint colorKey, out byte alpha, out uint flags);
 
     [Fact]
     public void FileProtection_AesGcmPinDpapi_IsolatesHostsAndAudits()

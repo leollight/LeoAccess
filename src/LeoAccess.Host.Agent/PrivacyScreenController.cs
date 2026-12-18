@@ -31,6 +31,7 @@ public sealed class PrivacyScreenController : IDisposable
     private const uint WS_EX_TOPMOST = 0x00000008;
     private const uint WS_EX_TRANSPARENT = 0x00000020;
     private const uint WS_EX_TOOLWINDOW = 0x00000080;
+    private const uint WS_EX_LAYERED = 0x00080000;
     private const uint WS_EX_NOACTIVATE = 0x08000000;
     private const int SW_SHOWNOACTIVATE = 4;
     private const int HWND_TOPMOST = -1;
@@ -38,12 +39,26 @@ public sealed class PrivacyScreenController : IDisposable
     private const uint SWP_SHOWWINDOW = 0x0040;
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOMOVE = 0x0002;
+    private const uint WM_PAINT = 0x000F;
     private const uint WM_DISPLAYCHANGE = 0x007E;
     private const uint WM_SETCURSOR = 0x0020;
     private const uint WM_ERASEBKGND = 0x0014;
     private const uint WM_NCHITTEST = 0x0084;
+    private const uint LWA_ALPHA = 0x00000002;
     private const int HTTRANSPARENT = -1;
     private const int BLACK_BRUSH = 4;
+    private const int TRANSPARENT_BK_MODE = 1;
+    private const uint DT_CENTER = 0x00000001;
+    private const uint DT_VCENTER = 0x00000004;
+    private const uint DT_SINGLELINE = 0x00000020;
+    private const uint DT_NOPREFIX = 0x00000800;
+    private const byte OverlayAlpha = 246;
+    // COLORREF is 0x00BBGGRR. A near-black navy keeps the physical display
+    // unreadable while still looking deliberate rather than like a dead panel.
+    private const uint OverlayBackgroundColor = 0x0020120B;
+    private const uint OverlayTitleColor = 0x00F4F7FB;
+    private const uint OverlayBodyColor = 0x00B7C5D8;
+    private const uint OverlayBrandColor = 0x007FA7D8;
 
     private readonly AgentLogger _log;
     private readonly ManualResetEventSlim _ready = new(false);
@@ -56,6 +71,10 @@ public sealed class PrivacyScreenController : IDisposable
     private volatile bool _active;
     private int _disposed;
     private string? _lastError;
+    private IntPtr _backgroundBrush;
+    private IntPtr _titleFont;
+    private IntPtr _bodyFont;
+    private IntPtr _brandFont;
 
     public PrivacyScreenController(AgentLogger log)
     {
@@ -161,6 +180,8 @@ public sealed class PrivacyScreenController : IDisposable
             if (!EnsureWindowClass())
                 return Fail("Host Privacy Screen could not register its overlay window class.");
 
+            EnsureFontsAndBrush();
+
             var monitors = Win32MonitorEnumerator.EnumerateMonitors();
             if (monitors.Count == 0)
                 return Fail("No active monitor was detected for Host Privacy Screen.");
@@ -169,7 +190,7 @@ public sealed class PrivacyScreenController : IDisposable
             foreach (var rect in ComputeOverlayRects(monitors))
             {
                 var hwnd = CreateWindowEx(
-                    WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+                    WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED,
                     "LeoAccessPrivacyOverlay",
                     string.Empty,
                     WS_POPUP,
@@ -189,6 +210,16 @@ public sealed class PrivacyScreenController : IDisposable
                 }
 
                 created.Add(hwnd);
+                // WS_EX_LAYERED + WS_EX_TRANSPARENT is the combination that removes a
+                // top-level window from system-wide hit testing. Without LAYERED, the
+                // overlay still received every remote click and the Host applications
+                // underneath never saw the input while Privacy Screen was active.
+                if (!SetLayeredWindowAttributes(hwnd, 0, OverlayAlpha, LWA_ALPHA))
+                {
+                    DestroyCreated(created);
+                    return Fail($"Host Privacy Screen could not enable click-through input (Win32 {Marshal.GetLastWin32Error()}).");
+                }
+
                 if (!SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
                     || !GetWindowDisplayAffinity(hwnd, out var affinity)
                     || affinity != WDA_EXCLUDEFROMCAPTURE)
@@ -310,10 +341,21 @@ public sealed class PrivacyScreenController : IDisposable
         switch (message)
         {
             // The overlay is opaque but must never intercept input. WS_EX_TRANSPARENT alone
-            // does not remove it from hit-testing, so clicks landed on the black window and
-            // never reached the application underneath while Privacy Screen was active.
+            // does not remove it from system-wide hit-testing; WS_EX_LAYERED is what makes the
+            // transparent style click-through for applications owned by other threads/processes.
             case WM_NCHITTEST:
                 return new IntPtr(HTTRANSPARENT);
+
+            case WM_ERASEBKGND:
+                return new IntPtr(1);
+
+            case WM_PAINT:
+                PaintOverlay(hwnd);
+                return IntPtr.Zero;
+
+            case WM_SETCURSOR:
+                SetCursor(IntPtr.Zero);
+                return new IntPtr(1);
 
             case WM_DISPLAYCHANGE:
                 if (_active && _dispatcher is not null)
@@ -326,6 +368,85 @@ public sealed class PrivacyScreenController : IDisposable
         }
 
         return DefWindowProc(hwnd, message, wParam, lParam);
+    }
+
+    private void PaintOverlay(IntPtr hwnd)
+    {
+        var hdc = BeginPaint(hwnd, out var paint);
+        try
+        {
+            if (!GetClientRect(hwnd, out var bounds))
+                return;
+
+            EnsureFontsAndBrush();
+            FillRect(hdc, ref bounds, _backgroundBrush);
+            SetBkMode(hdc, TRANSPARENT_BK_MODE);
+
+            var width = Math.Max(1, bounds.Right - bounds.Left);
+            var height = Math.Max(1, bounds.Bottom - bounds.Top);
+            var titleHeight = Math.Max(56, height / 10);
+
+            var brandRect = new RECT
+            {
+                Left = 0,
+                Right = width,
+                Top = Math.Max(18, height / 12),
+                Bottom = Math.Max(18, height / 12) + Math.Max(24, height / 32)
+            };
+            SelectObject(hdc, _brandFont);
+            SetTextColor(hdc, OverlayBrandColor);
+            DrawText(hdc, "LEO ACCESS", -1, ref brandRect,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+            var titleRect = new RECT
+            {
+                Left = 0,
+                Right = width,
+                Top = height / 2 - titleHeight / 2,
+                Bottom = height / 2 + titleHeight / 2
+            };
+            SelectObject(hdc, _titleFont);
+            SetTextColor(hdc, OverlayTitleColor);
+            DrawText(hdc, "PRIVACY MODE", -1, ref titleRect,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+            var bodyTop = titleRect.Bottom + Math.Max(10, height / 60);
+            var bodyHeight = Math.Max(26, height / 30);
+            SelectObject(hdc, _bodyFont);
+            SetTextColor(hdc, OverlayBodyColor);
+            var line1 = new RECT { Left = 0, Right = width, Top = bodyTop, Bottom = bodyTop + bodyHeight };
+            DrawText(hdc, "This computer is being viewed and controlled remotely.", -1, ref line1,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            var line2 = new RECT
+            {
+                Left = 0,
+                Right = width,
+                Top = line1.Bottom + 4,
+                Bottom = line1.Bottom + 4 + bodyHeight
+            };
+            DrawText(hdc, "The local display is hidden; remote input remains active.", -1, ref line2,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        }
+        finally
+        {
+            EndPaint(hwnd, ref paint);
+        }
+    }
+
+    private void EnsureFontsAndBrush()
+    {
+        var dpi = GetDpiForSystem();
+        if (_backgroundBrush == IntPtr.Zero)
+            _backgroundBrush = CreateSolidBrush(OverlayBackgroundColor);
+        if (_titleFont == IntPtr.Zero)
+            _titleFont = CreateFont(-MulDiv(58, (int)dpi, 96), 0, 0, 0, 600, 0, 0, 0,
+                (uint)CharSet.Unicode, 0, 0, 5, 0, "Segoe UI Semibold");
+        if (_bodyFont == IntPtr.Zero)
+            _bodyFont = CreateFont(-MulDiv(20, (int)dpi, 96), 0, 0, 0, 400, 0, 0, 0,
+                (uint)CharSet.Unicode, 0, 0, 5, 0, "Segoe UI");
+        if (_brandFont == IntPtr.Zero)
+            _brandFont = CreateFont(-MulDiv(15, (int)dpi, 96), 0, 0, 0, 700, 0, 0, 0,
+                (uint)CharSet.Unicode, 0, 0, 5, 0, "Segoe UI");
     }
 
     public void Dispose()
@@ -370,6 +491,19 @@ public sealed class PrivacyScreenController : IDisposable
             }
         }
 
+        foreach (var handle in new[] { _backgroundBrush, _titleFont, _bodyFont, _brandFont })
+        {
+            if (handle != IntPtr.Zero)
+            {
+                try { DeleteObject(handle); } catch { }
+            }
+        }
+
+        _backgroundBrush = IntPtr.Zero;
+        _titleFont = IntPtr.Zero;
+        _bodyFont = IntPtr.Zero;
+        _brandFont = IntPtr.Zero;
+
         _ready.Dispose();
     }
 
@@ -390,6 +524,27 @@ public sealed class PrivacyScreenController : IDisposable
         public string? lpszMenuName;
         public string lpszClassName;
         public IntPtr hIconSm;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PAINTSTRUCT
+    {
+        public IntPtr hdc;
+        public bool fErase;
+        public RECT rcPaint;
+        public bool fRestore;
+        public bool fIncUpdate;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+        public byte[] rgbReserved;
     }
 
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
@@ -418,6 +573,62 @@ public sealed class PrivacyScreenController : IDisposable
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hwnd, int command);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint colorKey, byte alpha, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr BeginPaint(IntPtr hwnd, out PAINTSTRUCT paint);
+
+    [DllImport("user32.dll")]
+    private static extern bool EndPaint(IntPtr hwnd, ref PAINTSTRUCT paint);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
+
+    [DllImport("user32.dll")]
+    private static extern int FillRect(IntPtr hdc, ref RECT rect, IntPtr brush);
+
+    [DllImport("gdi32.dll")]
+    private static extern int SetBkMode(IntPtr hdc, int mode);
+
+    [DllImport("gdi32.dll")]
+    private static extern uint SetTextColor(IntPtr hdc, uint color);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr SelectObject(IntPtr hdc, IntPtr obj);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int DrawText(IntPtr hdc, string text, int length, ref RECT rect, uint format);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateSolidBrush(uint color);
+
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr CreateFont(
+        int height,
+        int width,
+        int escapement,
+        int orientation,
+        int weight,
+        uint italic,
+        uint underline,
+        uint strikeOut,
+        uint charSet,
+        uint outputPrecision,
+        uint clipPrecision,
+        uint quality,
+        uint pitchAndFamily,
+        string faceName);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr obj);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForSystem();
+
+    [DllImport("kernel32.dll")]
+    private static extern int MulDiv(int number, int numerator, int denominator);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int width, int height, uint flags);

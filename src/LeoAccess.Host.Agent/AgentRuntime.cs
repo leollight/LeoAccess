@@ -873,7 +873,9 @@ public sealed class AgentRuntime
         {
             _log.Info($"Remote unlock requested for device {request.DeviceId}.");
             var commandId = request.CommandId ?? Guid.NewGuid();
-            var result = _unlock?.Unlock() ?? (false, "Unlock manager is unavailable.");
+            var result = _unlock is null
+                ? (false, "Unlock manager is unavailable.")
+                : await _unlock.UnlockAsync();
             try
             {
                 await hub.InvokeAsync(

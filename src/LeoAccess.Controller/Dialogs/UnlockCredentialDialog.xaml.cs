@@ -20,11 +20,22 @@ public partial class UnlockCredentialDialog : Window
 
     public string Credential { get; private set; } = string.Empty;
 
+    public bool BlankPassword => BlankPasswordCheck.IsChecked == true;
+
     public void ClearSensitiveInput()
     {
         CredentialBox.Clear();
         _visibleBox.Clear();
+        BlankPasswordCheck.IsChecked = false;
         Credential = string.Empty;
+    }
+
+    private void BlankPasswordCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        var blank = BlankPassword;
+        CredentialBox.IsEnabled = !blank;
+        ShowCredentialCheck.IsEnabled = !blank;
+        ErrorText.Visibility = Visibility.Collapsed;
     }
 
     private void ShowCredentialCheck_Changed(object sender, RoutedEventArgs e)
@@ -46,10 +57,17 @@ public partial class UnlockCredentialDialog : Window
 
     private void ConfirmButton_Click(object sender, RoutedEventArgs e)
     {
+        if (BlankPassword)
+        {
+            Credential = string.Empty;
+            DialogResult = true;
+            return;
+        }
+
         var value = ShowCredentialCheck.IsChecked == true ? _visibleBox.Text : CredentialBox.Password;
         if (string.IsNullOrEmpty(value))
         {
-            ErrorText.Text = "Enter the Host's Windows password or PIN.";
+            ErrorText.Text = "Enter the Host's Windows password or PIN, or select the blank-password option.";
             ErrorText.Visibility = Visibility.Visible;
             return;
         }

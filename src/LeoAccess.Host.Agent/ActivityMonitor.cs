@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using LeoAccess.Media.Windows;
@@ -31,7 +32,14 @@ public sealed class ActivityMonitor : IDisposable
     [DllImport("kernel32.dll")]
     private static extern uint GetTickCount();
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+
     private bool _disposed;
+    private static volatile bool _lastSessionSwitchLocked;
 
     public TimeSpan IdleThreshold { get; set; } = TimeSpan.FromSeconds(90);
 
@@ -43,9 +51,46 @@ public sealed class ActivityMonitor : IDisposable
     /// </summary>
     public static bool IsSessionLockedNow()
     {
+        // SessionSwitch is authoritative and survives the case where a normal user
+        // process cannot open the Winlogon input desktop (OpenInputDesktop returns null
+        // on the secure desktop). Without this, remote unlock wrongly reported
+        // "Host is not locked" while the device heartbeat said ScreenLocked.
+        if (_lastSessionSwitchLocked)
+            return true;
+
         var desktop = Win32MonitorEnumerator.GetInputDesktopName();
-        return string.Equals(desktop, "Winlogon", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(desktop, "Screen-saver", StringComparison.OrdinalIgnoreCase);
+        if (string.Equals(desktop, "Winlogon", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(desktop, "Screen-saver", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Windows 10/11 show the lock screen as LockApp on the Default desktop.
+        // OpenInputDesktop therefore returns "Default" even though the workstation
+        // is locked, and remote unlock previously reported "Host is not locked".
+        try
+        {
+            var foreground = GetForegroundWindow();
+            if (foreground != IntPtr.Zero)
+            {
+                GetWindowThreadProcessId(foreground, out var processId);
+                if (processId != 0)
+                {
+                    var name = Process.GetProcessById((int)processId).ProcessName;
+                    if (name.Equals("LockApp", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("LogonUI", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Process lookup is diagnostic only; fall through to the desktop result.
+        }
+
+        return false;
     }
 
     public event Action<AgentActivityState>? StateChanged;
@@ -94,6 +139,7 @@ public sealed class ActivityMonitor : IDisposable
             case SessionSwitchReason.ConsoleDisconnect:
             case SessionSwitchReason.RemoteDisconnect:
                 IsSessionLocked = true;
+                _lastSessionSwitchLocked = true;
                 StateChanged?.Invoke(AgentActivityState.Locked);
                 break;
 
@@ -101,6 +147,7 @@ public sealed class ActivityMonitor : IDisposable
             case SessionSwitchReason.ConsoleConnect:
             case SessionSwitchReason.RemoteConnect:
                 IsSessionLocked = false;
+                _lastSessionSwitchLocked = false;
                 StateChanged?.Invoke(CurrentState);
                 break;
         }

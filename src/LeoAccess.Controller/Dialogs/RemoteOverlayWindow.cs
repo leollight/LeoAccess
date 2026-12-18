@@ -27,6 +27,7 @@ public sealed class RemoteOverlayWindow : Window
     private readonly bool _fullScreen;
     private readonly Button _closeButton;
     private readonly Button _modeButton;
+    private readonly Border _privacyBadge;
 
     private int _videoWidth = 1920;
     private int _videoHeight = 1080;
@@ -76,6 +77,7 @@ public sealed class RemoteOverlayWindow : Window
         _modeButton.ToolTip = privacyActive && mode == ControlMode.Exclusive
             ? "Exclusive Control with Host Privacy Screen"
             : "Switch between Shared and Exclusive Control";
+        _privacyBadge.Visibility = privacyActive ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public void FocusContent() => _image.Focus();
@@ -156,6 +158,27 @@ public sealed class RemoteOverlayWindow : Window
         };
         _modeButton.Click += (_, _) => ToggleModeRequested?.Invoke();
 
+        _privacyBadge = new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 14, 0, 0),
+            Padding = new Thickness(11, 6, 11, 6),
+            CornerRadius = new CornerRadius(7),
+            Background = new SolidColorBrush(Color.FromArgb(0xB3, 0x0B, 0x12, 0x20)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0xA9, 0xB8, 0xCC)),
+            BorderThickness = new Thickness(1),
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+            Child = new TextBlock
+            {
+                Text = "PRIVACY MODE  •  HOST DISPLAY HIDDEN",
+                Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xF4, 0xF7, 0xFB)),
+                FontSize = 10.5,
+                FontWeight = FontWeights.Bold
+            }
+        };
+
         var actions = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -192,6 +215,7 @@ public sealed class RemoteOverlayWindow : Window
 
         var grid = new Grid();
         grid.Children.Add(_image);
+        grid.Children.Add(_privacyBadge);
         grid.Children.Add(actions);
         Content = grid;
 

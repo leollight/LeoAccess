@@ -5195,9 +5195,19 @@ public partial class MainWindow : Window
             }
 
             var result = await _adminVm.UnlockHostAsync(host.Id);
-            ActivityStatusText.Text = result.Success
-                ? $"Unlock confirmed on {host.DisplayName}: {result.Message}"
-                : $"Unlock failed on {host.DisplayName}: {result.Message}";
+            if (!result.Success
+                && result.Message.Contains("No unlock credential", StringComparison.OrdinalIgnoreCase)
+                && await PromptAndStoreUnlockCredentialAsync(host))
+            {
+                ActivityStatusText.Text = $"Credential sealed on {host.DisplayName}. Unlocking Windows...";
+                result = await _adminVm.UnlockHostAsync(host.Id);
+            }
+
+            ActivityStatusText.Text = result.Message.Contains("Host is not locked", StringComparison.OrdinalIgnoreCase)
+                ? $"{host.DisplayName} is already unlocked."
+                : result.Success
+                    ? $"Unlock confirmed on {host.DisplayName}: {result.Message}"
+                    : $"Unlock failed on {host.DisplayName}: {result.Message}";
         }
         catch (OperationCanceledException)
         {
@@ -5211,6 +5221,48 @@ public partial class MainWindow : Window
         {
             button.IsEnabled = true;
         }
+    }
+
+    private async Task<bool> PromptAndStoreUnlockCredentialAsync(DeviceDto host)
+    {
+        var dialog = new UnlockCredentialDialog { Owner = this };
+        try
+        {
+            if (dialog.ShowDialog() != true)
+            {
+                ActivityStatusText.Text = "Unlock cancelled: no Windows credential is stored on the Host.";
+                return false;
+            }
+
+            await _adminVm.SetUnlockCredentialAsync(host.Id, dialog.Credential);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            ActivityStatusText.Text = "Unlock credential update cancelled.";
+            return false;
+        }
+        catch (Exception ex)
+        {
+            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            return false;
+        }
+        finally
+        {
+            dialog.ClearSensitiveInput();
+        }
+    }
+
+    private async void SetUnlockCredentialMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeRemoteHost is not { } host)
+        {
+            ActivityStatusText.Text = "Select and connect to a Host first.";
+            return;
+        }
+
+        if (await PromptAndStoreUnlockCredentialAsync(host))
+            ActivityStatusText.Text = $"Unlock credential sealed on {host.DisplayName}.";
     }
 
     private void RemoteScreenHostSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -7733,6 +7785,7 @@ public partial class MainWindow : Window
             ? "Applies real Host Privacy Screen (press Ctrl+Shift+Alt+Esc anytime to restore display)."
             : "Hides the Host display while you keep seeing and controlling the live desktop.";
         SetPrivacySelection(_privacyScreenEnabled);
+        PrivacyModeWatermark.Visibility = _privacyScreenEnabled ? Visibility.Visible : Visibility.Collapsed;
         UpdateHostConnectionButton(DevicesList?.SelectedItem as DeviceDto);
     }
 
@@ -8299,6 +8352,9 @@ public partial class MainWindow : Window
 
     private void SetPrivacySelection(bool selected)
     {
+        if (PrivacyModeWatermark is not null)
+            PrivacyModeWatermark.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+
         if (PrivacyScreenToggle.IsChecked == selected)
             return;
 

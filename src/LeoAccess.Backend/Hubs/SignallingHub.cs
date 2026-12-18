@@ -347,7 +347,8 @@ public sealed class SignallingHub : Hub
     /// <summary>Stores the Host's Windows password/PIN once (DPAPI-sealed on the host) for remote unlock.</summary>
     public async Task SetUnlockCredential(SetUnlockCredentialRequestDto request)
     {
-        if (request is null || request.DeviceId == Guid.Empty || string.IsNullOrWhiteSpace(request.Credential))
+        if (request is null || request.DeviceId == Guid.Empty || request.Credential is null
+            || request.Credential.Length > 256)
             throw new HubException("Invalid unlock credential request.");
         await AuthorizeDeviceCommandAsync(request.DeviceId, DevicePermission.RemoteUnlock);
         await EnsureStepUpAsync(request.StepUpToken);

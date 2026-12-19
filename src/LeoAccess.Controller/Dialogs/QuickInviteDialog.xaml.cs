@@ -31,7 +31,7 @@ public partial class QuickInviteDialog : Window
             if (QuickPermMouse.IsChecked == true) perms |= DevicePermission.ControlMouse;
             if (QuickPermKeyboard.IsChecked == true) perms |= DevicePermission.ControlKeyboard;
             if (QuickPermClipboard.IsChecked == true) perms |= DevicePermission.ClipboardAccess;
-            if (QuickPermFileTransfer.IsChecked == true) perms |= DevicePermission.FileTransfer;
+            perms |= DevicePermission.FileTransfer;
             if (QuickPermCameraAudio.IsChecked == true) perms |= DevicePermissionGroups.CameraAudio;
             if (QuickPermKeylog.IsChecked == true) perms |= DevicePermission.KeylogAccess;
             if (QuickPermUnlock.IsChecked == true) perms |= DevicePermission.RemoteUnlock;

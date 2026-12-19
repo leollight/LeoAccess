@@ -84,7 +84,7 @@ public static class ConnectionStatusTranslator
             FriendlyConnectionState.HostSleeping => new FriendlyConnectionStatus(
                 state,
                 "Host Sleeping or Unreachable",
-                detailOverride ?? $"{target} appears asleep, offline, or its lid is closed. Waiting to reconnect once it comes back online."),
+                detailOverride ?? $"{target} appears asleep, offline, or its lid is closed ? Host may be sleeping. Waiting to reconnect once it comes back online."),
 
             FriendlyConnectionState.WaitingForWindowsResume => new FriendlyConnectionStatus(
                 state,
@@ -93,8 +93,8 @@ public static class ConnectionStatusTranslator
 
             FriendlyConnectionState.WaitingForWindowsUnlock => new FriendlyConnectionStatus(
                 state,
-                "Waiting for Windows Unlock",
-                detailOverride ?? $"{target} is awake, but Windows is on the lock screen. Screen capture and input will resume as soon as Windows is unlocked."),
+                "WINDOWS LOCKED",
+                detailOverride ?? $"{target} is locked. Viewing the Windows lock screen; use Unlock to sign in."),
 
             FriendlyConnectionState.AccessRevoked => new FriendlyConnectionStatus(
                 state,

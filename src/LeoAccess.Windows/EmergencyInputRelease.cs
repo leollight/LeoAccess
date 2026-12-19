@@ -219,7 +219,8 @@ public static class ControlShortcutParser
         return token.Length > 0;
     }
 
-    public static bool IsStandaloneSupportedKey(int vk) => vk is 0x13 or (>= 0x70 and <= 0x87);
+    public static bool IsStandaloneSupportedKey(int vk) =>
+        vk is 0x1B or 0x13 or (>= 0x70 and <= 0x87);
 }
 
 /// <summary>

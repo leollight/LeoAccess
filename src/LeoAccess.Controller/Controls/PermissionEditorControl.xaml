@@ -41,7 +41,6 @@
             <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermControlMouseCheck" Content="Control mouse" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
             <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermControlKeyboardCheck" Content="Control keyboard" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
             <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermClipboardAccessCheck" Content="Clipboard" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
-            <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermFileTransferCheck" Content="File transfer" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
 
             <TextBlock Text="MEDIA &amp; CAPTURE" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource PrimaryBrush}" Margin="0,8,0,2"/>
             <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermCameraAudioCheck" Content="Camera &amp; Audio" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>

@@ -115,10 +115,27 @@ public static class InteractiveSessionLauncher
 
         var primaryToken = IntPtr.Zero;
         var environmentBlock = IntPtr.Zero;
+        var linkedToken = IntPtr.Zero;
 
         try
         {
-            if (!DuplicateTokenEx(userToken, MAXIMUM_ALLOWED, IntPtr.Zero, SecurityImpersonation, TokenPrimary, out primaryToken))
+            // WTSQueryUserToken returns the filtered token for an administrator. Use the
+            // linked elevated token when available so the interactive Agent can inject
+            // input into elevated windows (UIPI blocks a medium-integrity process).
+            var launchToken = userToken;
+            if (GetTokenInformation(
+                    userToken,
+                    TokenLinkedToken,
+                    out var linked,
+                    Marshal.SizeOf<TOKEN_LINKED_TOKEN>(),
+                    out _)
+                && linked.LinkedToken != IntPtr.Zero)
+            {
+                linkedToken = linked.LinkedToken;
+                launchToken = linkedToken;
+            }
+
+            if (!DuplicateTokenEx(launchToken, MAXIMUM_ALLOWED, IntPtr.Zero, SecurityImpersonation, TokenPrimary, out primaryToken))
             {
                 diagnosticMessage = $"DuplicateTokenEx failed (Win32={Marshal.GetLastWin32Error()}).";
                 return false;
@@ -167,9 +184,27 @@ public static class InteractiveSessionLauncher
                 DestroyEnvironmentBlock(environmentBlock);
             if (primaryToken != IntPtr.Zero)
                 CloseHandle(primaryToken);
+            if (linkedToken != IntPtr.Zero)
+                CloseHandle(linkedToken);
             CloseHandle(userToken);
         }
     }
+
+    private const int TokenLinkedToken = 19;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TOKEN_LINKED_TOKEN
+    {
+        public IntPtr LinkedToken;
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetTokenInformation(
+        IntPtr token,
+        int informationClass,
+        out TOKEN_LINKED_TOKEN information,
+        int informationLength,
+        out int returnLength);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct STARTUPINFO

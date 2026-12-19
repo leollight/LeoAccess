@@ -99,14 +99,15 @@ internal sealed class SessionPreviewPublisher : IAsyncDisposable
 
     private async Task RunCaptureAsync(Guid sessionId, ChannelWriter<CaptureFramePreviewDto> writer, CancellationToken ct)
     {
-        // GDI first: preview is only 2 fps and must survive display-driver states where the
-        // D3D capture paths initialise but never raise a frame. WGC/DXGI remain as fallbacks
-        // for desktops where GDI BitBlt is unavailable.
+        // DXGI Desktop Duplication allows one active duplication owner per output, so the
+        // realtime WebRTC pipeline must own it. The low-rate preview deliberately uses GDI
+        // (and the lock-screen providers while locked) to avoid starving the video track,
+        // which previously fell back to WGC and produced a black/no-frame stream.
         var captureManager = new CaptureManager(new IScreenCapture[]
         {
-            new GdiScreenCaptureProvider(),
-            new WindowsGraphicsCaptureProvider(),
-            new DxgiDesktopDuplicationProvider()
+            new LockScreenPrintCaptureProvider(),
+            new WinlogonFrameFileCaptureProvider(),
+            new GdiScreenCaptureProvider()
         });
 
         var desktopName = Win32MonitorEnumerator.GetInputDesktopName() ?? "unknown";

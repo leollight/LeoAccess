@@ -138,13 +138,32 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                 IAudioCaptureSource? audioSource = null;
                 if (_permissions.HasFlag(DevicePermission.AudioAccess))
                 {
-                    try
+                    // The main Audio control is the Host environment output. Prefer the
+                    // Host microphone so it works with the camera closed; fall back to
+                    // system playback loopback when the combined camera/audio grant is
+                    // missing or no capture endpoint exists.
+                    if (DevicePermissionGroups.AllowsCameraAudio(_permissions))
                     {
-                        audioSource = new WasapiLoopbackCaptureSource();
+                        try
+                        {
+                            audioSource = new WasapiMicrophoneCaptureSource();
+                        }
+                        catch (Exception ex)
+                        {
+                            _log.Warn($"Host microphone capture is unavailable: {ex.Message}");
+                        }
                     }
-                    catch (Exception ex)
+
+                    if (audioSource is null)
                     {
-                        _log.Warn($"System audio capture is unavailable: {ex.Message}");
+                        try
+                        {
+                            audioSource = new WasapiLoopbackCaptureSource();
+                        }
+                        catch (Exception ex)
+                        {
+                            _log.Warn($"System audio capture is unavailable: {ex.Message}");
+                        }
                     }
                 }
 

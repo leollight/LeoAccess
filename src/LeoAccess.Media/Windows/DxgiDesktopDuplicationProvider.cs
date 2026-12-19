@@ -41,7 +41,7 @@ public sealed class DxgiDesktopDuplicationProvider : IScreenCapture
 
     public string ProviderName => "DxgiDesktopDuplication";
 
-    public bool IsSupported() => OperatingSystem.IsWindows();
+    public bool IsSupported() => OperatingSystem.IsWindows() && !LockScreenCaptureState.IsLockDesktopActive;
 
     public IReadOnlyList<MonitorInfo> EnumerateMonitors() => Win32MonitorEnumerator.EnumerateMonitors();
 

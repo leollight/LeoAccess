@@ -141,22 +141,22 @@ public sealed class Stage2PageNavigationAndRefreshResetTests
                 Assert.NotNull(win.DevicesList.SelectedItem);
                 Assert.Contains("STAGE2-PC", win.SelectedDeviceDetailsText.Text);
 
-                // Pressing Refresh clears selection & returns list to neutral state without losing data, search filter, notifications, or update banner
+                // Refresh preserves the selected Host instead of clearing the list highlight.
                 win.RefreshAllButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 await Task.Delay(300);
-                Assert.Null(win.DevicesList.SelectedItem);
+                Assert.NotNull(win.DevicesList.SelectedItem);
                 Assert.Equal("STAGE2", win.DeviceSearchBox.Text);
-                Assert.DoesNotContain("STAGE2-PC", win.SelectedDeviceDetailsText.Text);
+                Assert.Contains("STAGE2-PC", win.SelectedDeviceDetailsText.Text);
                 Assert.True(win.DevicesList.Items.Count > 0);
                 Assert.Equal(Visibility.Visible, win.ApplicationUpdateBanner.Visibility);
                 Assert.Equal(initialNotifCount, win.AdminViewModel.Notifications.Count);
 
-                // Select again on Devices -> navigate away -> return -> selection must be cleared
+                // Selection survives navigation away and back.
                 win.DevicesList.SelectedIndex = 0;
                 Assert.NotNull(win.DevicesList.SelectedItem);
                 win.NavigateToSection(AdminNavSection.Overview);
                 win.NavigateToSection(AdminNavSection.Devices);
-                Assert.Null(win.DevicesList.SelectedItem);
+                Assert.NotNull(win.DevicesList.SelectedItem);
 
                 // Invitations selection clears on navigation away
                 win.NavigateToSection(AdminNavSection.Invitations);
@@ -169,7 +169,7 @@ public sealed class Stage2PageNavigationAndRefreshResetTests
 
                 win.NavigateToSection(AdminNavSection.Gallery);
                 win.NavigateToSection(AdminNavSection.Invitations);
-                Assert.Null(win.InvitationsList.SelectedItem);
+                Assert.NotNull(win.InvitationsList.SelectedItem);
 
                 // Overview selection clears on Refresh & navigation
                 win.NavigateToSection(AdminNavSection.Overview);
@@ -179,7 +179,7 @@ public sealed class Stage2PageNavigationAndRefreshResetTests
                     Assert.NotNull(win.OverviewInvitationsList.SelectedItem);
                     win.NavigateToSection(AdminNavSection.Settings);
                     win.NavigateToSection(AdminNavSection.Overview);
-                    Assert.Null(win.OverviewInvitationsList.SelectedItem);
+                    Assert.NotNull(win.OverviewInvitationsList.SelectedItem);
                 }
 
                 // Files Gallery search text & permanent notifications remain intact; update banner remains visible

@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Net.NetworkInformation;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -512,7 +513,9 @@ public sealed class HostWorker : BackgroundService
                             ActiveAuthorisedRelayOnly ? "relay" : "all",
                             _activeWebRtcSession?.ObservedCandidatePair?.LocalCandidateType,
                             false,
-                            "Host laptop is entering Windows Sleep/Suspend (lid closed or power policy).",
+                            HasSystemBattery()
+                                ? "Host laptop lid closed ? Host may be sleeping."
+                                : "Host entered Windows Sleep/Suspend (power policy).",
                             DateTimeOffset.UtcNow),
                         ct);
                 }
@@ -529,7 +532,9 @@ public sealed class HostWorker : BackgroundService
                     ct,
                     powerState: "Suspend",
                     isSessionLocked: _isInteractiveSessionLocked,
-                    reason: "Windows entered Sleep/Suspend mode.");
+                    reason: HasSystemBattery()
+                        ? "Host laptop lid closed ? Host may be sleeping."
+                        : "Windows entered Sleep/Suspend mode.");
             }
             catch
             {
@@ -2177,4 +2182,30 @@ public sealed class HostWorker : BackgroundService
 
         return Path.Combine(baseDir, "LeoAccess.Host.Agent.exe");
     }
+    private static bool HasSystemBattery()
+    {
+        try
+        {
+            return GetSystemPowerStatus(out var status) && (status.BatteryFlag & 0x80) == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SYSTEM_POWER_STATUS
+    {
+        public byte ACLineStatus;
+        public byte BatteryFlag;
+        public byte BatteryLifePercent;
+        public byte SystemStatusFlag;
+        public uint BatteryLifeTime;
+        public uint BatteryFullLifeTime;
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS status);
+
 }

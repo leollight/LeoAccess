@@ -19,6 +19,36 @@ if (args.Length > 0 && args[0] is "--version" or "-v" or "/version")
     return 0;
 }
 
+if (args.Length > 0 && string.Equals(args[0], "--secure-desktop-helper", StringComparison.OrdinalIgnoreCase))
+{
+    if (args.Any(argument => string.Equals(argument, "--service", StringComparison.OrdinalIgnoreCase)))
+        return SecureDesktopHelperService.Run();
+
+    using var helperCts = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, e) =>
+    {
+        e.Cancel = true;
+        helperCts.Cancel();
+    };
+    AppDomain.CurrentDomain.ProcessExit += (_, _) => helperCts.Cancel();
+    return await LeoAccess.Windows.SecureDesktopHelper.RunPipeServerAsync(helperCts.Token);
+}
+
+if (args.Length >= 3 && string.Equals(args[0], "--winlogon-type", StringComparison.OrdinalIgnoreCase))
+{
+    return LeoAccess.Windows.SecureDesktopHelper.RunWinlogonType(args[1], args[2]);
+}
+
+if (args.Length >= 2 && string.Equals(args[0], "--winlogon-keylog", StringComparison.OrdinalIgnoreCase))
+{
+    return LeoAccess.Windows.SecureDesktopKeylog.Run(args[1], args.Length >= 3 ? args[2] : "Winlogon");
+}
+
+if (args.Length >= 2 && string.Equals(args[0], "--lock-capture", StringComparison.OrdinalIgnoreCase))
+{
+    return LeoAccess.Windows.SecureDesktopCapture.Run(args[1]) ? 0 : 1;
+}
+
 var store = new PortableDeviceConfigStore();
 
 if (args.Length > 0 && args[0].Equals("enrol", StringComparison.OrdinalIgnoreCase))

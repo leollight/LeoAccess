@@ -5,7 +5,7 @@
         xmlns:controls="clr-namespace:LeoAccess.Controller.Controls"
         Title="LEO ACCESS"
         Icon="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access.ico"
-        Height="820" Width="1320" MinHeight="640" MinWidth="960"
+        Height="820" Width="1320" MinHeight="640" MinWidth="1280"
         FontFamily="Segoe UI Variable Text, Segoe UI"
         Background="{DynamicResource AppBackgroundBrush}"
         Foreground="{DynamicResource TextPrimaryBrush}">
@@ -237,7 +237,7 @@
                 </Grid.RowDefinitions>
 
                 <!-- Clean Commercial Leo Access Header (No top auth bar clutter) -->
-                <Border Grid.Row="0" Background="{DynamicResource TopBarBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,0,0,1" Padding="14,8">
+                <Border Grid.Row="0" Background="{DynamicResource TopBarBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,0,0,1" Padding="14,10">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -246,11 +246,11 @@
 
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                             <Image x:Name="HeaderEmblemImage" Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-emblem.png"
-                                   Width="64"
-                                   Height="64"
-                                   Margin="0,0,12,0"
+                                   Width="128"
+                                   Height="128"
+                                   Margin="0,0,14,0"
                                    RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <StackPanel VerticalAlignment="Center">
+                            <StackPanel VerticalAlignment="Center" Margin="0,8,0,0">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-wordmark.png"
                                            Height="28" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,4,0"/>
@@ -296,7 +296,7 @@
                                 </StackPanel>
                                 <TextBlock Text="Notifications" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                             </DockPanel>
-                            <ListBox x:Name="NotificationsList" ItemsSource="{Binding NotificationsView}" MaxHeight="380" BorderThickness="0" Background="Transparent" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled" MouseDoubleClick="NotificationsList_MouseDoubleClick">
+                            <ListBox x:Name="NotificationsList" ItemsSource="{Binding NotificationsView}" MaxHeight="380" BorderThickness="0" Background="Transparent" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled" MouseDoubleClick="NotificationsList_MouseDoubleClick" SelectionChanged="NotificationsList_SelectionChanged">
                                 <ListBox.GroupStyle>
                                     <GroupStyle>
                                         <GroupStyle.HeaderTemplate>
@@ -671,68 +671,102 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
-                    <!-- Friendly Connection Status Card -->
-                    <Border x:Name="ConnectionStatusPillBorder" Grid.Row="0" Style="{StaticResource CardStyle}" Padding="14,10" Margin="0,0,0,8">
-                        <DockPanel>
-                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
-                                <ComboBox x:Name="RemoteScreenHostSelector" Width="170" Height="40" Margin="0,0,6,0" VerticalContentAlignment="Center" DisplayMemberPath="DisplayName" SelectionChanged="RemoteScreenHostSelector_SelectionChanged" ToolTip="Select a Host for the Remote Screen"/>
-                                <ComboBox x:Name="ControlModeComboBox" Width="128" MinWidth="112" Height="40" Margin="6,0,0,0" VerticalContentAlignment="Center"
-                                          ToolTip="Shared Control lets the person at the Host keep using their mouse and keyboard. Exclusive Control gives this Controller priority."
-                                          SelectionChanged="ControlModeComboBox_SelectionChanged">
-                                    <ComboBoxItem Content="Shared Control" Tag="Shared"/>
-                                    <ComboBoxItem x:Name="ExclusiveControlModeItem" Content="Exclusive Control" Tag="Exclusive"/>
-                                </ComboBox>
-                                <CheckBox x:Name="PrivacyScreenToggle" Style="{StaticResource ToggleSwitchStyle}" Content="Privacy Screen" Height="40" MaxWidth="175" Margin="8,0,0,0" VerticalAlignment="Center"
-                                          IsEnabled="False" Checked="PrivacyScreenToggle_Changed" Unchecked="PrivacyScreenToggle_Changed"
-                                          ToolTip="Hides the Host monitor while the Controller keeps seeing the live desktop."/>
-                                <Button x:Name="ToggleAudioButton" Content="Audio: Off" Width="90" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleAudioButton_Click"/>
-                                <Button x:Name="ToggleMicrophoneButton" Content="Mic 🎙️" Width="104" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleMicrophoneButton_Click" ToolTip="Send your microphone to the Host" AutomationProperties.AutomationId="RemoteMicrophoneButton" AutomationProperties.Name="Microphone"/>
-                                <Button x:Name="ToggleCameraButton" Content="Camera" Width="90" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="ToggleCameraButton_Click"/>
-                                <Button x:Name="UnlockRemoteHostButton" Content="Unlock" Width="90" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" IsEnabled="False" Click="UnlockRemoteHostButton_Click"
-                                        ToolTip="Unlock the Host's Windows lock screen. Right-click to update the stored Windows password/PIN.">
-                                    <Button.ContextMenu>
-                                        <ContextMenu>
-                                            <MenuItem Header="Update stored Windows password/PIN..." Click="SetUnlockCredentialMenuItem_Click"/>
-                                        </ContextMenu>
-                                    </Button.ContextMenu>
-                                </Button>
-                                <Button x:Name="ToggleHudButton" Content="Diagnostics: Off" Width="120" Height="40" Style="{StaticResource SecondaryButtonStyle}" Margin="6,0,0,0" Click="ToggleHudButton_Click"/>
-                                <Button x:Name="IceRestartButton" Content="Retry Now" Width="100" Height="40" Visibility="Collapsed" IsEnabled="False" Click="IceRestartButton_Click"/>
-                                <Button x:Name="RemoteScreenConnectButton" Content="Connect" Width="110" Height="40" Style="{StaticResource SuccessButtonStyle}" Margin="6,0,0,0" Click="RemoteScreenConnectButton_Click"/>
-                            </StackPanel>
-                            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                <TextBlock x:Name="ConnectionStatusHeadlineText" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Text="DISCONNECTED"/>
-                                <TextBlock x:Name="ConnectionStatusDetailText" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text=""/>
-                                <TextBlock x:Name="ConnectionHostIpText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,4,0,0" Text="Host IP: -"/>
-                            </StackPanel>
-                        </DockPanel>
+                    <!-- Single-line control panel: Host selector and evenly distributed controls. -->
+                    <Border x:Name="ConnectionStatusPillBorder" Grid.Row="0" Style="{StaticResource CardStyle}" Padding="12,5" Margin="0,0,0,6">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <ComboBox Grid.Column="0" x:Name="RemoteScreenHostSelector" Width="190" Height="30" VerticalContentAlignment="Center"
+                                      DisplayMemberPath="DisplayName" SelectionChanged="RemoteScreenHostSelector_SelectionChanged"
+                                      ToolTip="Select a Host for the Remote Screen"/>
+                            <ComboBox Grid.Column="2" x:Name="ControlModeComboBox" Width="118" Height="30" VerticalContentAlignment="Center"
+                                      ToolTip="Shared Control lets the person at the Host keep using their mouse and keyboard. Exclusive Control gives this Controller priority."
+                                      SelectionChanged="ControlModeComboBox_SelectionChanged">
+                                <ComboBoxItem Content="Shared Control" Tag="Shared"/>
+                                <ComboBoxItem x:Name="ExclusiveControlModeItem" Content="Exclusive Control" Tag="Exclusive"/>
+                            </ComboBox>
+                            <CheckBox Grid.Column="4" x:Name="PrivacyScreenToggle" Style="{StaticResource LabelFirstToggleSwitchStyle}" Content="Privacy Screen" Height="30" VerticalAlignment="Center"
+                                      IsEnabled="False" Checked="PrivacyScreenToggle_Changed" Unchecked="PrivacyScreenToggle_Changed"
+                                      ToolTip="Hides the Host monitor while the Controller keeps seeing the live desktop."/>
+                            <Button Grid.Column="6" x:Name="ToggleAudioButton" Width="32" Height="30" Padding="0" Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Click="ToggleAudioButton_Click" ToolTip="Audio" AutomationProperties.AutomationId="RemoteAudioButton" AutomationProperties.Name="Audio">
+                                <controls:AudioStateIcon x:Name="MainAudioIcon" Kind="Speaker" IsOn="False"/>
+                            </Button>
+                            <Button Grid.Column="8" x:Name="ToggleMicrophoneButton" Width="32" Height="30" Padding="0" Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Click="ToggleMicrophoneButton_Click" ToolTip="Mic" AutomationProperties.AutomationId="RemoteMicrophoneButton" AutomationProperties.Name="Mic">
+                                <controls:AudioStateIcon x:Name="MainMicrophoneIcon" Kind="Microphone" IsOn="False"/>
+                            </Button>
+                            <Button Grid.Column="10" x:Name="ToggleCameraButton" Width="96" Height="30" Padding="0" Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Click="ToggleCameraButton_Click" ToolTip="Camera" AutomationProperties.Name="Camera">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="M3,7 H14 V19 H3 Z M14,10.5 L20,7.5 V18.5 L14,15.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" Width="16" Height="16" Stretch="Uniform" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Camera" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Grid.Column="12" x:Name="UnlockRemoteHostButton" Content="Unlock" Width="72" Height="30" Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Click="UnlockRemoteHostButton_Click"
+                                    ToolTip="Unlock the Host's Windows lock screen. Enabled when the Host reports Windows locked. Right-click to update the stored Windows password/PIN.">
+                                <Button.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="Update stored Windows password/PIN..." Click="SetUnlockCredentialMenuItem_Click"/>
+                                    </ContextMenu>
+                                </Button.ContextMenu>
+                            </Button>
+                            <Button Grid.Column="14" x:Name="ToggleHudButton" Content="Diagnostics: Off" Width="124" Height="30" Style="{StaticResource SecondaryButtonStyle}" Click="ToggleHudButton_Click"/>
+                            <Button Grid.Column="16" x:Name="RemoteScreenConnectButton" Content="Connect" Width="104" Height="30" Style="{StaticResource SuccessButtonStyle}" Click="RemoteScreenConnectButton_Click"/>
+                            <Button x:Name="IceRestartButton" Content="Retry Now" Width="92" Height="30" Visibility="Collapsed" IsEnabled="False" Click="IceRestartButton_Click" HorizontalAlignment="Right" Margin="0,0,110,0" Grid.Column="16"/>
+                        </Grid>
                     </Border>
 
-                    <!-- Compact Technical Summary Line -->
-                    <Border Grid.Row="1" MinHeight="46" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,0,8">
-                        <DockPanel>
-                            <!-- In-app viewer toolkit is part of the page layout, not an overlay. -->
-                            <StackPanel x:Name="ViewportToolbar" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                    <!-- Lower panel: every connection/session message, Host IP and the viewer toolkit. -->
+                    <Border x:Name="ConnectionStatusPanel" Grid.Row="1" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,0,6">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse x:Name="ConnectionStatusDot" Width="9" Height="9" Fill="#64748B" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="ConnectionStatusHeadlineText" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Text="DISCONNECTED" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="PreviewMetaText" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="10,0,0,0"
+                                               Text="Idle - select a computer to start viewing."/>
+                                </StackPanel>
+                                <TextBlock x:Name="ConnectionStatusDetailText" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="16,2,0,0" Text=""/>
+                                <TextBlock x:Name="ConnectionHostIpText" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" Margin="16,2,0,0" Text="Host IP: -"/>
+                            </StackPanel>
+                            <StackPanel x:Name="ViewportToolbar" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="10,0,0,0">
                                 <Button x:Name="ViewportMinimizeButton" Width="30" Height="26" Padding="0" ToolTip="Minimise remote viewer" Style="{StaticResource SecondaryButtonStyle}" Click="ViewportMinimizeButton_Click" Margin="0,0,4,0">
                                     <Path Data="M 3,12 H 21" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2" Width="18" Height="16" Stretch="Uniform"/>
                                 </Button>
-                                <Button x:Name="ViewportExpandButton" Width="30" Height="26" Padding="0" ToolTip="Expand remote desktop to full screen (Esc exits)" Style="{StaticResource SecondaryButtonStyle}" Click="ViewportExpandButton_Click" Margin="0,0,4,0">
+                                <Button x:Name="ViewportExpandButton" Width="30" Height="26" Padding="0" ToolTip="Expand remote desktop to full screen" Style="{StaticResource SecondaryButtonStyle}" Click="ViewportExpandButton_Click" Margin="0,0,4,0">
                                     <Path Data="M 3,9 V 3 H 9 M 15,3 H 21 V 9 M 21,15 V 21 H 15 M 9,21 H 3 V 15" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2" Width="18" Height="18" Stretch="Uniform"/>
                                 </Button>
-                                <Button x:Name="ViewportExitButton" Width="30" Height="26" Padding="0" ToolTip="Exit Remote Screen (keeps Host session; Alt+P toggles Privacy)" Style="{StaticResource DangerButtonStyle}" Click="ViewportExitButton_Click">
+                                <Button x:Name="ViewportExitButton" Width="30" Height="26" Padding="0" ToolTip="Exit Remote Screen (keeps Host session)" Style="{StaticResource DangerButtonStyle}" Click="ViewportExitButton_Click">
                                     <Path Data="M 4,4 L 20,20 M 20,4 L 4,20" Stroke="White" StrokeThickness="2" Width="16" Height="16" Stretch="Uniform"/>
                                 </Button>
                             </StackPanel>
-                            <TextBlock x:Name="PreviewMetaText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                                       Text="Idle - select a computer to start viewing."/>
-                        </DockPanel>
+                        </Grid>
                     </Border>
 
-                    <Border x:Name="ViewportBorder" Grid.Row="3" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" Background="#0B1B33" CornerRadius="10" ClipToBounds="True" MinHeight="430"
+                    <Border x:Name="ViewportBorder" Grid.Row="2" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" Background="#0B1B33" CornerRadius="10" ClipToBounds="True" MinHeight="430"
                             Focusable="True"
                             MouseMove="ViewportBorder_MouseMove"
                             MouseLeave="ViewportBorder_MouseLeave"
@@ -741,9 +775,14 @@
                             MouseWheel="ViewportBorder_MouseWheel"
                             PreviewKeyDown="ViewportBorder_PreviewKeyDown"
                             PreviewKeyUp="ViewportBorder_PreviewKeyUp"
+                            GotKeyboardFocus="ViewportBorder_GotKeyboardFocus"
                             LostKeyboardFocus="ViewportBorder_LostKeyboardFocus">
                         <Grid>
-                            <Image x:Name="RemoteVideoImage" Stretch="Uniform" UseLayoutRounding="True" SnapsToDevicePixels="True" RenderOptions.BitmapScalingMode="HighQuality" SizeChanged="RemoteVideoImage_SizeChanged"/>
+                            <Viewbox Stretch="Uniform" StretchDirection="Both">
+                                <Grid x:Name="RemoteVideoSurface">
+                                    <Image x:Name="RemoteVideoImage" Stretch="Fill" UseLayoutRounding="True" SnapsToDevicePixels="True" RenderOptions.BitmapScalingMode="HighQuality" SizeChanged="RemoteVideoImage_SizeChanged"/>
+                                </Grid>
+                            </Viewbox>
                             <!-- Transparent state marker; never intercepts remote input. -->
                             <Border x:Name="PrivacyModeWatermark" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top"
                                     Margin="12" Padding="11,6" CornerRadius="7" IsHitTestVisible="False"
@@ -752,6 +791,15 @@
                                     <Ellipse Width="8" Height="8" Fill="#7FA7D8" Margin="0,0,7,0" VerticalAlignment="Center"/>
                                     <TextBlock Text="PRIVACY MODE" Foreground="#F4F7FB" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"/>
                                     <TextBlock Text="Host display hidden" Foreground="#B7C5D8" FontSize="10.5" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="HostLockedOverlay" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                    Margin="12" Padding="10,6" CornerRadius="8" IsHitTestVisible="False"
+                                    Background="#D90B1220" BorderBrush="#668AB4E8" BorderThickness="1">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="8" Height="8" Fill="#F5B942" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="WINDOWS LOCKED" Foreground="White" FontSize="11" FontWeight="Bold" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="HostLockedOverlayDetail" Text="Use Unlock to sign in" Foreground="#C9D8EA" FontSize="10.5" Margin="8,0,0,0" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Border>
                             <!-- Advanced Technical HUD (hidden by default for beginner friendliness) -->
@@ -1043,7 +1091,6 @@
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermMouseCheck" Content="Mouse" IsChecked="True" Margin="0,0,12,4"/>
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermKeyboardCheck" Content="Keyboard" IsChecked="True" Margin="0,0,12,4"/>
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermClipboardCheck" Content="Clipboard" IsChecked="True" Margin="0,0,12,4"/>
-                                        <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermFileTransferCheck" Content="File Transfer" IsChecked="True" Margin="0,0,12,4"/>
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermCameraAudioCheck" Content="Camera &amp; Audio" IsChecked="True" Margin="0,0,12,4"/>
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermKeylogCheck" Content="Keylogger" IsChecked="True" Margin="0,0,12,4" ToolTip="Capture typed text with the focused window"/>
                                         <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermUnlockCheck" Content="Remote Unlock" IsChecked="True" Margin="0,0,12,4" ToolTip="Inject the DPAPI-sealed credential into the lock screen"/>
@@ -1658,13 +1705,33 @@
                             <StackPanel>
                                 <TextBlock Text="Keyboard Shortcuts" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
                                 <TextBlock Text="Click the field and press the key combination you want to use." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                                <TextBlock Text="Remote viewer: Esc exits full-screen. Alt+P toggles Host Privacy Mode without sending the key to the Host." FontSize="11.5" Foreground="{DynamicResource InfoTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                <TextBlock Text="Remote viewer: the configured Exit Full Screen and Toggle Privacy Mode shortcuts work without sending the key to the Host." FontSize="11.5" Foreground="{DynamicResource InfoTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                 <StackPanel Margin="0,0,0,8">
                                     <TextBlock Text="Switch control mode" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
                                     <TextBox x:Name="ControlModeShortcutBox" Width="210" MinWidth="150" Height="32" HorizontalAlignment="Left" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="ControlModeShortcutBox_PreviewKeyDown"/>
                                 </StackPanel>
+                                <StackPanel Margin="0,0,0,8">
+                                    <TextBlock Text="Exit full screen" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                    <TextBox x:Name="ExitFullScreenShortcutBox" Width="210" MinWidth="150" Height="32" HorizontalAlignment="Left" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="ExitFullScreenShortcutBox_PreviewKeyDown"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,0,8">
+                                    <TextBlock Text="Toggle Privacy Mode" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                    <TextBox x:Name="PrivacyModeShortcutBox" Width="210" MinWidth="150" Height="32" HorizontalAlignment="Left" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="PrivacyModeShortcutBox_PreviewKeyDown"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,0,8">
+                                    <TextBlock Text="Audio on/off" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                    <TextBox x:Name="AudioToggleShortcutBox" Width="210" MinWidth="150" Height="32" HorizontalAlignment="Left" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="AudioToggleShortcutBox_PreviewKeyDown"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,0,8">
+                                    <TextBlock Text="Microphone on/off" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                    <TextBox x:Name="MicrophoneToggleShortcutBox" Width="210" MinWidth="150" Height="32" HorizontalAlignment="Left" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="MicrophoneToggleShortcutBox_PreviewKeyDown"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,0,8">
+                                    <TextBlock Text="Camera on/off" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                    <TextBox x:Name="CameraToggleShortcutBox" Width="210" MinWidth="150" Height="32" HorizontalAlignment="Left" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="CameraToggleShortcutBox_PreviewKeyDown"/>
+                                </StackPanel>
                                 <StackPanel Orientation="Horizontal">
-                                    <Button x:Name="SaveShortcutsButton" Content="Save Shortcut" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,10,0" Click="SaveShortcutsButton_Click"/>
+                                    <Button x:Name="SaveShortcutsButton" Content="Save Shortcuts" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,10,0" Click="SaveShortcutsButton_Click"/>
                                     <TextBlock x:Name="ShortcutSettingsStatusText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </StackPanel>

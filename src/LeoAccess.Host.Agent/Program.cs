@@ -1,5 +1,8 @@
+using System.Diagnostics;
+using System.IO;
 using System.Threading;
 using LeoAccess.Host.Agent;
+using LeoAccess.Windows;
 
 namespace LeoAccess.Host.Agent;
 
@@ -8,6 +11,47 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length >= 1 && string.Equals(args[0], "--secure-desktop-helper", StringComparison.OrdinalIgnoreCase))
+        {
+            if (args.Any(argument => string.Equals(argument, "--service", StringComparison.OrdinalIgnoreCase)))
+                return SecureDesktopHelperService.Run();
+
+            using var helperCts = new CancellationTokenSource();
+            Console.CancelKeyPress += (_, e) =>
+            {
+                e.Cancel = true;
+                helperCts.Cancel();
+            };
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => helperCts.Cancel();
+            return SecureDesktopHelper.RunPipeServerAsync(helperCts.Token).GetAwaiter().GetResult();
+        }
+
+        if (args.Length >= 3 && string.Equals(args[0], "--winlogon-type", StringComparison.OrdinalIgnoreCase))
+        {
+            return SecureDesktopHelper.RunWinlogonType(args[1], args[2]);
+        }
+
+        if (args.Length >= 2 && string.Equals(args[0], "--winlogon-keylog", StringComparison.OrdinalIgnoreCase))
+        {
+            return SecureDesktopKeylog.Run(args[1], args.Length >= 3 ? args[2] : "Winlogon");
+        }
+
+        if (args.Length >= 1 && string.Equals(args[0], "--watchdog", StringComparison.OrdinalIgnoreCase))
+        {
+            return RunWatchdog();
+        }
+
+        if (args.Length >= 2 && string.Equals(args[0], "--lock-capture", StringComparison.OrdinalIgnoreCase))
+        {
+            return SecureDesktopCapture.Run(args[1]) ? 0 : 1;
+        }
+
+        if (args.Length >= 4 && string.Equals(args[0], "--unlock-helper", StringComparison.OrdinalIgnoreCase))
+        {
+            var ok = UnlockManager.RunWinlogonHelper(args[1], args[2] == "1", args[3]);
+            return ok ? 0 : 1;
+        }
+
         var options = AgentOptions.Parse(args);
         var log = new AgentLogger();
 
@@ -69,6 +113,58 @@ internal static class Program
                     // Already released.
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// Silent per-user watchdog entry point (scheduled every minute). It only starts the
+    /// real Agent when the single-instance mutex is free; otherwise it exits in milliseconds.
+    /// </summary>
+    private static int RunWatchdog()
+    {
+        using var mutex = new Mutex(initiallyOwned: false, name: BuildInstanceMutexName());
+        var ownsMutex = false;
+        try
+        {
+            ownsMutex = mutex.WaitOne(0);
+        }
+        catch (AbandonedMutexException)
+        {
+            ownsMutex = true;
+        }
+
+        if (!ownsMutex)
+            return 0;
+
+        try
+        {
+            mutex.ReleaseMutex();
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exe))
+                return 1;
+
+            if (AgentInstaller.TryRunElevatedInteractiveTask(out var taskStarted) && taskStarted)
+                return 0;
+
+            Process.Start(new ProcessStartInfo(exe)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                WorkingDirectory = Path.GetDirectoryName(exe) ?? Environment.CurrentDirectory
+            });
+            return 0;
+        }
+        catch
+        {
+            return 1;
         }
     }
 

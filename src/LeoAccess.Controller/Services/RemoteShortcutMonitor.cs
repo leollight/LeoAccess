@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using LeoAccess.Windows;
@@ -65,6 +66,9 @@ public sealed class RemoteShortcutMonitor : IDisposable
     private volatile bool _physCtrlRight;
     private volatile bool _physShiftLeft;
     private volatile bool _physShiftRight;
+    private volatile bool _physWinLeft;
+    private volatile bool _physWinRight;
+    private volatile bool _captureRemoteKeys;
 
     public RemoteShortcutMonitor(string modeShortcut, string? emergencySignalChannelName = null)
     {
@@ -82,6 +86,12 @@ public sealed class RemoteShortcutMonitor : IDisposable
     /// </summary>
     public event Action<string>? EmergencyReleaseRequested;
 
+    /// <summary>
+    /// Fired for physical Windows-key combinations (and Alt+Tab / Alt+F4) while remote keyboard
+    /// capture is armed. The event is raised on the hook thread and the key is suppressed locally.
+    /// </summary>
+    public event Action<int, bool>? RemoteKeyCaptured;
+
     public bool IsRunning => _thread is { IsAlive: true } && _hook != IntPtr.Zero;
 
     public bool IsExclusiveModeActive => _exclusiveModeActive;
@@ -90,7 +100,29 @@ public sealed class RemoteShortcutMonitor : IDisposable
         _registeredAltXHotKey || _registeredFallbackHotKey || _registeredCustomHotKey;
 
     internal bool HasTrackedModifiers =>
-        _physAltLeft || _physAltRight || _physCtrlLeft || _physCtrlRight || _physShiftLeft || _physShiftRight;
+        _physAltLeft || _physAltRight || _physCtrlLeft || _physCtrlRight
+        || _physShiftLeft || _physShiftRight || _physWinLeft || _physWinRight;
+
+    public void SetCaptureRemoteKeys(bool capture)
+    {
+        _captureRemoteKeys = capture;
+        if (capture)
+            Start();
+        TraceCapture($"capture={capture} hook={_hook} running={IsRunning} thread={_thread?.IsAlive} enabled={_enabled}");
+    }
+
+    private static void TraceCapture(string message)
+    {
+        try
+        {
+            File.AppendAllText(
+                Path.Combine(Path.GetTempPath(), "leo-remote-capture.log"),
+                $"{DateTimeOffset.Now:O} {message}{Environment.NewLine}");
+        }
+        catch
+        {
+        }
+    }
 
     public string CurrentShortcut => _modeShortcutText;
 
@@ -337,6 +369,8 @@ public sealed class RemoteShortcutMonitor : IDisposable
         try
         {
             var data = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+            if (data.vkCode is 0x5B or 0x5C or 0x45 or 0x4C)
+                TraceCapture($"RAW vk=0x{data.vkCode:X2} flags=0x{data.flags:X} capture={_captureRemoteKeys} fg={IsForegroundLeoAccess()} enabled={_enabled}");
             if ((data.flags & LLKHF_INJECTED) != 0)
                 return CallNextHookEx(_hook, nCode, wParam, lParam);
 
@@ -363,6 +397,17 @@ public sealed class RemoteShortcutMonitor : IDisposable
         // Always update physical modifier tracking FIRST — even before checking foreground/enabled
         // and even when downstream hooks swallow modifier keydowns!
         UpdateTrackedModifier(vk, isKeyDown);
+
+        var win = _physWinLeft || _physWinRight || IsDown(0x5B) || IsDown(0x5C);
+        var altNow = _physAltLeft || _physAltRight || IsDown(ControlShortcutParser.VkMenu);
+        if (_captureRemoteKeys && (vk is 0x5B or 0x5C or 0x4C || win || altNow))
+            TraceCapture($"key vk=0x{vk:X2} down={isKeyDown} win={win} alt={altNow} foreground={isForegroundOverride ?? IsForegroundLeoAccess()} hook={_hook}");
+        if (_captureRemoteKeys && (isForegroundOverride ?? IsForegroundLeoAccess())
+            && (win || vk is 0x5B or 0x5C || (altNow && vk is 0x09 or 0x73)))
+        {
+            try { RemoteKeyCaptured?.Invoke(vk, isKeyDown); } catch { }
+            return true;
+        }
 
         if (!isKeyDown)
             return false;
@@ -473,6 +518,12 @@ public sealed class RemoteShortcutMonitor : IDisposable
                 _physShiftLeft = isKeyDown;
                 if (!isKeyDown) _physShiftRight = false;
                 break;
+            case 0x5B:
+                _physWinLeft = isKeyDown;
+                break;
+            case 0x5C:
+                _physWinRight = isKeyDown;
+                break;
         }
     }
 
@@ -484,6 +535,8 @@ public sealed class RemoteShortcutMonitor : IDisposable
         _physCtrlRight = false;
         _physShiftLeft = false;
         _physShiftRight = false;
+        _physWinLeft = false;
+        _physWinRight = false;
     }
 
     private static string NormalizeShortcut(string? shortcut) =>

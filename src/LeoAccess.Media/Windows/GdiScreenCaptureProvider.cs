@@ -64,7 +64,7 @@ public sealed class GdiScreenCaptureProvider : IScreenCapture
 
     public bool SupportsDisplayAffinityExclusion => false;
 
-    public bool IsSupported() => OperatingSystem.IsWindows();
+    public bool IsSupported() => OperatingSystem.IsWindows() && !LockScreenCaptureState.IsLockDesktopActive;
 
     public IReadOnlyList<MonitorInfo> EnumerateMonitors() => Win32MonitorEnumerator.EnumerateMonitors();
 

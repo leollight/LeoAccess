@@ -10,6 +10,7 @@ using LeoAccess.Controller.Rendering;
 using LeoAccess.Controller.Services;
 using LeoAccess.Media;
 using LeoAccess.Media.Input;
+using LeoAccess.Windows;
 
 namespace LeoAccess.Controller.Dialogs;
 
@@ -38,6 +39,11 @@ public sealed class RemoteOverlayWindow : Window
     private bool _releasingCapture;
     private ControlMode _controlMode = ControlMode.Shared;
     private bool _privacyActive;
+    private string _exitFullScreenShortcut = "Esc";
+    private string _privacyModeShortcut = "Alt+P";
+    private string _audioToggleShortcut = "Ctrl+Alt+A";
+    private string _microphoneToggleShortcut = "Ctrl+Alt+V";
+    private string _cameraToggleShortcut = "Ctrl+Alt+C";
 
     public event Action<Point, Size>? PointerMoved;
     public event Action<bool>? PointerInsideVideoChanged;
@@ -46,6 +52,9 @@ public sealed class RemoteOverlayWindow : Window
     public event Action<Key, bool>? KeyChanged;
     public event Action? ToggleModeRequested;
     public event Action? PrivacyToggleRequested;
+    public event Action? AudioToggleRequested;
+    public event Action? MicrophoneToggleRequested;
+    public event Action? CameraToggleRequested;
     public event Action? InputReleaseRequested;
     public event Action<Point>? ToolbarOffsetChanged;
 
@@ -81,6 +90,30 @@ public sealed class RemoteOverlayWindow : Window
     }
 
     public void FocusContent() => _image.Focus();
+
+    public void SetShortcuts(
+        string exitFullScreenShortcut,
+        string privacyModeShortcut,
+        string audioToggleShortcut = "Ctrl+Alt+A",
+        string microphoneToggleShortcut = "Ctrl+Alt+V",
+        string cameraToggleShortcut = "Ctrl+Alt+C")
+    {
+        _exitFullScreenShortcut = string.IsNullOrWhiteSpace(exitFullScreenShortcut)
+            ? "Esc"
+            : exitFullScreenShortcut.Trim();
+        _privacyModeShortcut = string.IsNullOrWhiteSpace(privacyModeShortcut)
+            ? "Alt+P"
+            : privacyModeShortcut.Trim();
+        _audioToggleShortcut = string.IsNullOrWhiteSpace(audioToggleShortcut)
+            ? "Ctrl+Alt+A"
+            : audioToggleShortcut.Trim();
+        _microphoneToggleShortcut = string.IsNullOrWhiteSpace(microphoneToggleShortcut)
+            ? "Ctrl+Alt+V"
+            : microphoneToggleShortcut.Trim();
+        _cameraToggleShortcut = string.IsNullOrWhiteSpace(cameraToggleShortcut)
+            ? "Ctrl+Alt+C"
+            : cameraToggleShortcut.Trim();
+    }
 
     private void UpdateControllerCursor()
     {
@@ -305,20 +338,38 @@ public sealed class RemoteOverlayWindow : Window
         };
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key == Key.Escape && fullScreen && Keyboard.Modifiers == ModifierKeys.None)
+            if (fullScreen && MatchesShortcut(e, _exitFullScreenShortcut))
             {
                 e.Handled = true;
                 Close();
                 return;
             }
 
-            var actualKey = ResolveActualKey(e);
-            var isAltP = (e.Key == Key.System && e.SystemKey == Key.P)
-                || (actualKey == Key.P && Keyboard.Modifiers == ModifierKeys.Alt);
-            if (isAltP)
+            if (MatchesShortcut(e, _privacyModeShortcut))
             {
                 e.Handled = true;
                 PrivacyToggleRequested?.Invoke();
+                return;
+            }
+
+            if (MatchesShortcut(e, _audioToggleShortcut))
+            {
+                e.Handled = true;
+                AudioToggleRequested?.Invoke();
+                return;
+            }
+
+            if (MatchesShortcut(e, _microphoneToggleShortcut))
+            {
+                e.Handled = true;
+                MicrophoneToggleRequested?.Invoke();
+                return;
+            }
+
+            if (MatchesShortcut(e, _cameraToggleShortcut))
+            {
+                e.Handled = true;
+                CameraToggleRequested?.Invoke();
                 return;
             }
 
@@ -352,6 +403,19 @@ public sealed class RemoteOverlayWindow : Window
         };
 
         CaptureExclusion.Exclude(this);
+    }
+
+    private static bool MatchesShortcut(KeyEventArgs e, string shortcut)
+    {
+        var actualKey = ResolveActualKey(e);
+        var virtualKey = KeyInterop.VirtualKeyFromKey(actualKey);
+        var modifiers = Keyboard.Modifiers;
+        return ControlShortcutParser.Matches(
+            shortcut,
+            virtualKey,
+            modifiers.HasFlag(ModifierKeys.Alt),
+            modifiers.HasFlag(ModifierKeys.Control),
+            modifiers.HasFlag(ModifierKeys.Shift));
     }
 
     private static Key ResolveActualKey(KeyEventArgs e) =>

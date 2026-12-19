@@ -96,6 +96,11 @@ public sealed class SessionClient : IAsyncDisposable
     private CancellationTokenSource? _webRtcSignalWorkerCts;
     private CancellationTokenSource? _activeSessionRecoveryCts;
     private WebRtcControllerMediaSession? _activeWebRtcSession;
+    private RecordingAudioPlaybackSink? _activeRecordingAudioSink;
+    private bool _lastControlActive;
+    private ControlMode _lastControlMode = ControlMode.Shared;
+    private bool _lastPrivacyScreen;
+    private string? _lastEmergencyShortcut;
     private int _connectedReported;
     private int _connectedReportInFlight;
     private long _lastConnectedReportTicks;
@@ -182,6 +187,7 @@ public sealed class SessionClient : IAsyncDisposable
     public event Action<UserNotificationDto>? NotificationCreated;
     public event Action<HubConnectionState>? HubStateChanged;
     public event Action<bool>? RemoteMicrophoneStateChanged;
+    public event Action<bool>? RemoteAudioStateChanged;
     public event Action<CaptureFramePreviewDto>? CapturedFrameReceived;
     public event Action<CaptureDiagnosticsDto>? CaptureDiagnosticsReceived;
     public event Action<HostCursorPositionDto>? HostCursorReceived;
@@ -257,6 +263,9 @@ public sealed class SessionClient : IAsyncDisposable
     public HubConnectionState HubState => _hubConnection?.State ?? HubConnectionState.Disconnected;
     public string? AccessToken => _auth?.AccessToken;
     internal WebRtcControllerMediaSession? ActiveWebRtcSession => Volatile.Read(ref _activeWebRtcSession);
+
+    /// <summary>Shared main-session audio sink used by the Camera recorder. It is owned by the main session.</summary>
+    public RecordingAudioPlaybackSink? ActiveRecordingAudioSink => Volatile.Read(ref _activeRecordingAudioSink);
 
     public static bool EvaluateEndpointTlsWarning(Uri uri) =>
         !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) && !uri.IsLoopback;
@@ -934,7 +943,7 @@ public sealed class SessionClient : IAsyncDisposable
                 "UnlockHost",
                 new UnlockHostRequestDto(deviceId, ValidStepUpToken, commandId),
                 ct);
-            return await completion.Task.WaitAsync(TimeSpan.FromSeconds(15), ct);
+            return await completion.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
         }
         finally
         {
@@ -2483,8 +2492,15 @@ public sealed class SessionClient : IAsyncDisposable
     {
         EnsureAuthenticated();
         await EnsureControlHubConnectedAsync(ct);
+        var audioChanged = _remoteAudioEnabled != audioEnabled;
         _remoteAudioEnabled = audioEnabled;
         ActiveWebRtcSession?.SetAudioPlaybackEnabled(audioEnabled);
+        _lastControlActive = controlActive;
+        _lastControlMode = mode;
+        _lastPrivacyScreen = privacyScreenEnabled;
+        _lastEmergencyShortcut = emergencyShortcut;
+        if (audioChanged)
+            RemoteAudioStateChanged?.Invoke(audioEnabled);
         await _hubConnection!.InvokeAsync(
             "ReportRemoteControlState",
             new RemoteControlStateDto(
@@ -2497,6 +2513,28 @@ public sealed class SessionClient : IAsyncDisposable
                 privacyScreenEnabled,
                 emergencyShortcut),
             ct);
+    }
+
+    /// <summary>Changes only the Host audio playback state, preserving the last control policy.</summary>
+    public async Task SetRemoteAudioPlaybackAsync(bool enabled, CancellationToken ct = default)
+    {
+        if (_activeSessionId is not Guid sessionId)
+            return;
+
+        var audioChanged = _remoteAudioEnabled != enabled;
+        _remoteAudioEnabled = enabled;
+        ActiveWebRtcSession?.SetAudioPlaybackEnabled(enabled);
+        if (audioChanged)
+            RemoteAudioStateChanged?.Invoke(enabled);
+
+        await ReportRemoteControlStateAsync(
+            sessionId,
+            _lastControlActive,
+            enabled,
+            _lastControlMode,
+            _lastPrivacyScreen,
+            ct,
+            _lastEmergencyShortcut);
     }
 
     public Task SetRemoteAudioEnabledAsync(
@@ -2806,7 +2844,8 @@ public sealed class SessionClient : IAsyncDisposable
             _activeSessionIcePolicy = icePolicy;
 
         var enableAudio = _activeSessionPermissions.HasFlag(DevicePermission.AudioAccess);
-        var audioSink = enableAudio ? _audioPlaybackSinkFactory?.Invoke() : null;
+        var rawAudioSink = enableAudio ? _audioPlaybackSinkFactory?.Invoke() : null;
+        var audioSink = rawAudioSink is null ? null : new RecordingAudioPlaybackSink(rawAudioSink);
         var microphoneSource = enableAudio && OperatingSystem.IsWindows()
             ? _microphoneSourceFactory?.Invoke() ?? new LeoAccess.Media.Windows.WasapiMicrophoneCaptureSource()
             : null;
@@ -2841,6 +2880,7 @@ public sealed class SessionClient : IAsyncDisposable
             }
 
             Volatile.Write(ref _activeWebRtcSession, session);
+            Volatile.Write(ref _activeRecordingAudioSink, audioSink);
             EnsureWebRtcSignalWorkerStarted();
         }
         finally
@@ -3108,6 +3148,7 @@ public sealed class SessionClient : IAsyncDisposable
         try
         {
             sessionToDispose = Interlocked.Exchange(ref _activeWebRtcSession, null);
+            Volatile.Write(ref _activeRecordingAudioSink, null);
         }
         finally
         {
@@ -3593,8 +3634,8 @@ public sealed class SessionClient : IAsyncDisposable
                     _recoveryBackoff.MaxAttempts,
                     null,
                     _recoveryDeadlineUtc,
-                    "Waiting for Windows Unlock",
-                    $"{dev.DisplayName} is online, but Windows is locked. Screen capture and input will resume once unlocked.",
+                    "WINDOWS LOCKED",
+                    $"{dev.DisplayName} is locked. Viewing the Windows lock screen; use Unlock to sign in.",
                     CanCancel: true,
                     CanRetryNow: true,
                     RequiresNewConnection: false));
@@ -3727,8 +3768,8 @@ public sealed class SessionClient : IAsyncDisposable
                 _recoveryBackoff.MaxAttempts,
                 null,
                 _recoveryDeadlineUtc,
-                Headline: "Waiting for Windows Unlock",
-                Detail: state.Detail ?? "Windows is locked on the Host computer. Screen capture and input will resume when unlocked.",
+                Headline: "WINDOWS LOCKED",
+                Detail: state.Detail ?? "Viewing the Windows lock screen on the Host; use Unlock to sign in.",
                 CanCancel: false,
                 CanRetryNow: false,
                 RequiresNewConnection: false));

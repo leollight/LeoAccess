@@ -295,6 +295,7 @@ public sealed class WindowsHostSystemExecutor : IHostSystemExecutor
 public sealed class HostInstallationEngine : IHostInstallerActions
 {
     public const string ServiceName = "LeoAccessHostService";
+    public const string SecureDesktopServiceName = "LeoAccessSecureDesktop";
     public const string ServiceDisplayName = "LeoAccess Unattended Host Service";
     public const string ServiceDescription = "Maintains authenticated device identity, adaptive WebRTC/TURN control signalling, and interactive agent supervision for Leo Access.";
     public const string ServiceExecutableName = "LeoAccess.Host.Service.exe";
@@ -480,7 +481,7 @@ public sealed class HostInstallationEngine : IHostInstallerActions
             new XElement(ns + "Task",
                 new XAttribute("version", "1.2"),
                 new XElement(ns + "RegistrationInfo",
-                    new XElement(ns + "Description", "Launches LeoAccess Interactive Desktop Agent inside the logged-in user's desktop session at least privilege.")),
+                    new XElement(ns + "Description", "Launches the LeoAccess Interactive Desktop Agent inside the logged-in user's desktop session with the highest available privileges so remote input reaches elevated windows.")),
                 new XElement(ns + "Triggers",
                     new XElement(ns + "LogonTrigger",
                         new XElement(ns + "Enabled", "true"))),
@@ -488,7 +489,7 @@ public sealed class HostInstallationEngine : IHostInstallerActions
                     new XElement(ns + "Principal",
                         new XAttribute("id", "Author"),
                         new XElement(ns + "GroupId", InteractiveUsersGroupSid),
-                        new XElement(ns + "RunLevel", "LeastPrivilege"))),
+                        new XElement(ns + "RunLevel", "HighestAvailable"))),
                 new XElement(ns + "Settings",
                     new XElement(ns + "MultipleInstancesPolicy", "IgnoreNew"),
                     new XElement(ns + "DisallowStartIfOnBatteries", "false"),
@@ -566,9 +567,9 @@ public sealed class HostInstallationEngine : IHostInstallerActions
         }
 
         var runLevel = ElementByLocalName(principal, "RunLevel")?.Value?.Trim();
-        if (!string.IsNullOrWhiteSpace(runLevel) && !string.Equals(runLevel, "LeastPrivilege", StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrWhiteSpace(runLevel) && !string.Equals(runLevel, "HighestAvailable", StringComparison.OrdinalIgnoreCase))
         {
-            failureReason = $"Scheduled task RunLevel must be LeastPrivilege, observed '{runLevel}'.";
+            failureReason = $"Scheduled task RunLevel must be HighestAvailable, observed '{runLevel}'.";
             return false;
         }
 
@@ -1589,6 +1590,7 @@ public sealed class HostInstallationEngine : IHostInstallerActions
                 }
 
                 await _executor.StopServiceIfRunningAsync(ServiceName, log, ct);
+                await _executor.StopServiceIfRunningAsync(SecureDesktopServiceName, log, ct);
                 _executor.TerminateRunningProcesses("LeoAccess.Host.Agent", log);
                 _executor.TerminateRunningProcesses("LeoAccess.Host.Agent", log);
                 _executor.TerminateRunningProcesses("LeoAccess.Host.Service", log);
@@ -1709,6 +1711,7 @@ public sealed class HostInstallationEngine : IHostInstallerActions
 
             await _executor.EnsureFirewallRulesAsync(installDir, log, ct);
             await _executor.StartAndVerifyServiceAsync(ServiceName, log, ct);
+            await EnsureSecureDesktopHelperServiceAsync(installedServiceExe, log, ct);
 
             if (serviceAccount == DefaultServiceAccount && _executor.IsRunningAsLocalSystem())
             {
@@ -1786,6 +1789,7 @@ public sealed class HostInstallationEngine : IHostInstallerActions
         {
             log.Info("Stopping LeoAccess Host Service and Interactive Agent...");
             await _executor.StopServiceIfRunningAsync(ServiceName, log, ct);
+                await _executor.StopServiceIfRunningAsync(SecureDesktopServiceName, log, ct);
             _executor.TerminateRunningProcesses("LeoAccess.Host.Agent", log);
             _executor.TerminateRunningProcesses("LeoAccess.Host.Agent", log);
             _executor.TerminateRunningProcesses("LeoAccess.Host.Service", log);
@@ -1795,6 +1799,8 @@ public sealed class HostInstallationEngine : IHostInstallerActions
 
             if (_executor.ServiceExists(ServiceName))
             {
+                await _executor.StopServiceIfRunningAsync(SecureDesktopServiceName, log, ct);
+                await _executor.RunProcessAsync("sc.exe", $"delete {SecureDesktopServiceName}", Environment.SystemDirectory, log, ct);
                 var delResult = await _executor.RunProcessAsync("sc.exe", $"delete {ServiceName}", Environment.SystemDirectory, log, ct);
                 if (delResult.ExitCode != 0)
                     log.Warn($"sc.exe delete returned exit code {delResult.ExitCode}.");
@@ -1909,6 +1915,7 @@ public sealed class HostInstallationEngine : IHostInstallerActions
             return 5;
         }
         await _executor.StopServiceIfRunningAsync(ServiceName, log, ct);
+                await _executor.StopServiceIfRunningAsync(SecureDesktopServiceName, log, ct);
         log.Info($"Windows service '{ServiceName}' stopped cleanly.");
         return 0;
     }
@@ -1926,6 +1933,7 @@ public sealed class HostInstallationEngine : IHostInstallerActions
             return 5;
         }
         await _executor.StopServiceIfRunningAsync(ServiceName, log, ct);
+                await _executor.StopServiceIfRunningAsync(SecureDesktopServiceName, log, ct);
         await _executor.StartAndVerifyServiceAsync(ServiceName, log, ct);
         return 0;
     }
@@ -1984,6 +1992,68 @@ public sealed class HostInstallationEngine : IHostInstallerActions
         }
 
         return GetDefaultInstallDirectory();
+    }
+
+    private async Task EnsureSecureDesktopHelperServiceAsync(
+        string serviceExePath,
+        IInstallLogger log,
+        CancellationToken ct)
+    {
+        try
+        {
+            // The secure-desktop helper is a SYSTEM service: a delegated non-elevated
+            // upgrade leaves the existing helper untouched and must not issue sc.exe calls.
+            if (!_executor.IsElevatedAdministrator())
+            {
+                log.Info("Secure desktop helper service requires elevation; leaving it unchanged.");
+                return;
+            }
+
+            var binPath = $"\"{serviceExePath}\" --secure-desktop-helper --service";
+            var create = await _executor.RunProcessAsync(
+                "sc.exe",
+                $"create {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem DisplayName= \"LeoAccess Secure Desktop Helper\"",
+                Environment.SystemDirectory,
+                log,
+                ct);
+            if (create.ExitCode != 0)
+            {
+                log.Info($"Secure desktop helper service already present or create returned {create.ExitCode}; updating configuration.");
+            }
+
+            await _executor.RunProcessAsync(
+                "sc.exe",
+                $"config {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem",
+                Environment.SystemDirectory,
+                log,
+                ct);
+            await _executor.RunProcessAsync(
+                "sc.exe",
+                $"description {SecureDesktopServiceName} \"SYSTEM helper used to unlock the Windows secure desktop (Winlogon) for remote unlock.\"",
+                Environment.SystemDirectory,
+                log,
+                ct);
+            await _executor.RunProcessAsync(
+                "sc.exe",
+                $"failure {SecureDesktopServiceName} reset= 86400 actions= restart/5000",
+                Environment.SystemDirectory,
+                log,
+                ct);
+            var start = await _executor.RunProcessAsync(
+                "sc.exe",
+                $"start {SecureDesktopServiceName}",
+                Environment.SystemDirectory,
+                log,
+                ct);
+            if (start.ExitCode != 0)
+                log.Warn($"Secure desktop helper service start returned exit code {start.ExitCode}.");
+            else
+                log.Info("Secure desktop helper service is running (SYSTEM secure unlock).");
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Secure desktop helper service installation failed: {ex.Message}");
+        }
     }
 
     private async Task CreateAndConfigureServiceAsync(

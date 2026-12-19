@@ -571,6 +571,8 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
         }
     }
 
+    private string? _lastCaptureSignature;
+
     private async Task RunCaptureProducerLoopAsync(CancellationToken ct)
     {
         var effectiveOptions = _captureOptions with
@@ -599,6 +601,12 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
                     // Surface capture-provider failures to the Controller and the control-plane log;
                     // a silently stalled capture previously looked like "connected but black screen".
                     var status = diag.Status ?? string.Empty;
+                    var signature = $"{diag.ProviderName}|{diag.Width}x{diag.Height}|{status}";
+                    if (!string.Equals(signature, _lastCaptureSignature, StringComparison.Ordinal))
+                    {
+                        _lastCaptureSignature = signature;
+                        _logInfo?.Invoke($"Capture provider for session {_sessionId}: {diag.ProviderName} {diag.Width}x{diag.Height} ({status}).");
+                    }
                     if (string.Equals(status, _lastCaptureStatus, StringComparison.Ordinal))
                         return;
                     _lastCaptureStatus = status;

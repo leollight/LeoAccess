@@ -27,6 +27,15 @@ public partial class CameraWindow : Window
 
     public bool IsFloatingPreview => _floatingPreview;
 
+    /// <summary>Minimises the camera into its live floating window without ending the peer.</summary>
+    public void MinimizeToFloating()
+    {
+        if (_isClosing)
+            return;
+        if (!_floatingPreview)
+            EnterFloatingPreview();
+    }
+
     private readonly ControllerAdminViewModel _adminVm;
     private readonly SessionClient _sessionClient;
     private readonly DeviceDto _device;
@@ -75,7 +84,7 @@ public partial class CameraWindow : Window
         _playLiveAudio = enableLiveAudio;
         SpeakerButton.IsEnabled = CanUseCameraAudio;
         MicrophoneButton.IsEnabled = CanUseCameraAudio;
-        SpeakerButton.Content = "🔊";
+        UpdateAudioVisual(_sessionClient.RemoteAudioEnabled);
         SetMicrophoneVisual(_sessionClient.RemoteMicrophoneEnabled);
         if (gallery is null)
         {
@@ -88,7 +97,7 @@ public partial class CameraWindow : Window
         {
             _gallery = gallery;
         }
-        DeviceNameText.Text = $"{device.DisplayName} · {device.ActivityDisplay} · {device.Status}";
+        DeviceNameText.Text = device.DisplayName;
         _liveTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
         {
             Interval = TimeSpan.FromSeconds(1)
@@ -113,6 +122,7 @@ public partial class CameraWindow : Window
         _sessionClient.CameraStatusReceived += OnCameraStatusReceived;
         _sessionClient.CameraRevoked += OnCameraRevoked;
         _sessionClient.RemoteMicrophoneStateChanged += OnRemoteMicrophoneStateChanged;
+        _sessionClient.RemoteAudioStateChanged += OnRemoteAudioStateChanged;
         Loaded += async (_, _) =>
         {
             SetMode(photo: true);
@@ -131,6 +141,7 @@ public partial class CameraWindow : Window
             _sessionClient.CameraStatusReceived -= OnCameraStatusReceived;
             _sessionClient.CameraRevoked -= OnCameraRevoked;
             _sessionClient.RemoteMicrophoneStateChanged -= OnRemoteMicrophoneStateChanged;
+            _sessionClient.RemoteAudioStateChanged -= OnRemoteAudioStateChanged;
             try
             {
                 await _lifecycleLock.WaitAsync();
@@ -261,7 +272,8 @@ public partial class CameraWindow : Window
             var policy = string.Equals(ice.IceTransportPolicy, "relay", StringComparison.OrdinalIgnoreCase)
                 ? IceTransportPolicy.RelayOnly
                 : IceTransportPolicy.All;
-            _audioSink = new RecordingAudioPlaybackSink(CanUseCameraAudio ? new WasapiAudioPlaybackSink() : null);
+            // Audio is owned by the main session so it keeps working with the camera closed.
+            _audioSink = _sessionClient.ActiveRecordingAudioSink;
             _livePeer = new WebRtcControllerMediaSession(
                 sessionId,
                 ice,
@@ -271,8 +283,8 @@ public partial class CameraWindow : Window
                 reportControllerAckAsync: (_, _) => Task.CompletedTask,
                 reportStateAsync: (_, _) => Task.CompletedTask,
                 onDecodedFrame: HandleLiveCameraFrame,
-                audioPlaybackSink: _audioSink,
-                enableAudioReceive: CanUseCameraAudio);
+                audioPlaybackSink: null,
+                enableAudioReceive: false);
 
             await _sessionClient.StartCameraStreamAsync(sessionId, ct);
             await _livePeer.StartAndSendOfferAsync(ct);
@@ -601,6 +613,8 @@ public partial class CameraWindow : Window
         PhotoModeButton.Style = (Style)FindResource(photo ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
         VideoModeButton.Style = (Style)FindResource(photo ? "SecondaryButtonStyle" : "PrimaryButtonStyle");
         GalleryModeButton.Style = (Style)FindResource("SecondaryButtonStyle");
+        FloatingPhotoButton.Style = (Style)FindResource(photo ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
+        FloatingVideoButton.Style = (Style)FindResource(photo ? "SecondaryButtonStyle" : "PrimaryButtonStyle");
         CaptureButton.Visibility = Visibility.Visible;
         UpdateCaptureButtonVisual();
         TimerText.Visibility = _recording ? Visibility.Visible : Visibility.Collapsed;
@@ -884,15 +898,45 @@ public partial class CameraWindow : Window
         }
     }
 
-    private void SpeakerButton_Click(object sender, RoutedEventArgs e)
+    private async void SpeakerButton_Click(object sender, RoutedEventArgs e)
     {
-        _cameraAudioMuted = !_cameraAudioMuted;
-        _audioSink?.SetPlaybackMuted(_cameraAudioMuted);
-        SpeakerButton.Content = _cameraAudioMuted ? "🔇" : "🔊";
-        SpeakerButton.ToolTip = _cameraAudioMuted
-            ? "Unmute Host camera audio"
-            : "Mute Host camera audio";
-        StatusText.Text = _cameraAudioMuted ? "Camera audio muted." : "Camera audio restored.";
+        SpeakerButton.IsEnabled = false;
+        FloatingSpeakerButton.IsEnabled = false;
+        try
+        {
+            var next = !_sessionClient.RemoteAudioEnabled;
+            await _sessionClient.SetRemoteAudioPlaybackAsync(next);
+            UpdateAudioVisual(_sessionClient.RemoteAudioEnabled);
+            StatusText.Text = next ? "Host environment audio is live." : "Host audio muted.";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Audio unavailable: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
+        }
+        finally
+        {
+            SpeakerButton.IsEnabled = CanUseCameraAudio;
+            FloatingSpeakerButton.IsEnabled = CanUseCameraAudio;
+        }
+    }
+
+    private void OnRemoteAudioStateChanged(bool enabled)
+    {
+        if (_isClosing)
+            return;
+        Dispatcher.BeginInvoke(() => UpdateAudioVisual(enabled));
+    }
+
+    private void UpdateAudioVisual(bool enabled)
+    {
+        _cameraAudioMuted = !enabled;
+        CameraSpeakerIcon.IsOn = enabled;
+        FloatingSpeakerIcon.IsOn = enabled;
+        SpeakerButton.ToolTip = enabled ? "Audio (on)" : "Audio (off)";
+        FloatingSpeakerButton.ToolTip = SpeakerButton.ToolTip;
+        var style = enabled ? "PrimaryButtonStyle" : "SecondaryButtonStyle";
+        SpeakerButton.Style = (Style)FindResource(style);
+        FloatingSpeakerButton.Style = (Style)FindResource(style);
     }
 
     private async void MicrophoneButton_Click(object sender, RoutedEventArgs e)
@@ -936,11 +980,13 @@ public partial class CameraWindow : Window
     private void SetMicrophoneVisual(bool enabled)
     {
         _remoteMicEnabled = enabled;
-        MicrophoneButton.Content = "🎙️";
-        MicrophoneButton.ToolTip = enabled
-            ? "Stop sending your microphone to the Host"
-            : "Send your microphone to the Host";
-        MicrophoneButton.Style = (Style)FindResource(enabled ? "DangerButtonStyle" : "SecondaryButtonStyle");
+        CameraMicrophoneIcon.IsOn = enabled;
+        FloatingMicrophoneIcon.IsOn = enabled;
+        MicrophoneButton.ToolTip = enabled ? "Mic (on)" : "Mic (off)";
+        FloatingMicrophoneButton.ToolTip = MicrophoneButton.ToolTip;
+        var style = enabled ? "DangerButtonStyle" : "SecondaryButtonStyle";
+        MicrophoneButton.Style = (Style)FindResource(style);
+        FloatingMicrophoneButton.Style = (Style)FindResource(style);
     }
 
     public void SetMainWindow(Window? mainWindow) => _mainWindow = mainWindow;
@@ -979,8 +1025,11 @@ public partial class CameraWindow : Window
         HeaderPanel.Visibility = Visibility.Collapsed;
         CameraToolbarPanel.Visibility = Visibility.Collapsed;
         StatusText.Visibility = Visibility.Collapsed;
-        Width = 360;
-        Height = 280;
+        FloatingToolbarPanel.Visibility = Visibility.Visible;
+        MinWidth = 300;
+        MinHeight = 220;
+        Width = 380;
+        Height = 300;
         var area = SystemParameters.WorkArea;
         Left = Math.Max(area.Left + 16, area.Right - Width - 24);
         Top = Math.Max(area.Top + 16, area.Bottom - Height - 24);
@@ -996,12 +1045,15 @@ public partial class CameraWindow : Window
         Topmost = false;
         WindowStyle = WindowStyle.SingleBorderWindow;
         ResizeMode = ResizeMode.CanResize;
+        MinWidth = 720;
+        MinHeight = 520;
         Width = 1080;
         Height = 760;
         WindowState = WindowState.Normal;
         HeaderPanel.Visibility = Visibility.Visible;
         CameraToolbarPanel.Visibility = Visibility.Visible;
         StatusText.Visibility = Visibility.Visible;
+        FloatingToolbarPanel.Visibility = Visibility.Collapsed;
         if (_mainWindow is not null)
         {
             Owner = _mainWindow;

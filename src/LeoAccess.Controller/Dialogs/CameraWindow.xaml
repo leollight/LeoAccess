@@ -1,6 +1,7 @@
 <Window x:Class="LeoAccess.Controller.Dialogs.CameraWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:LeoAccess.Controller.Controls"
         Title="LEO ACCESS — Camera"
         Width="1080" Height="760"
         WindowStartupLocation="CenterOwner"
@@ -24,7 +25,7 @@
         <DockPanel x:Name="HeaderPanel" Grid.Row="0" Margin="0,0,0,12">
             <StackPanel Orientation="Horizontal">
                 <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-emblem.png"
-                       Width="44" Height="44" Margin="0,0,12,0"
+                       Width="88" Height="88" Margin="0,0,14,0"
                        RenderOptions.BitmapScalingMode="HighQuality"/>
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock FontSize="20" FontWeight="Black" FontFamily="Segoe UI Variable Display, Segoe UI">
@@ -40,8 +41,12 @@
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <Ellipse x:Name="CameraActivityDot" Width="8" Height="8" Fill="#64748B" Margin="0,0,5,0"/>
                 <TextBlock x:Name="CameraActivityText" AutomationProperties.AutomationId="CameraActivityText" Text="Camera: connecting" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,10,0" VerticalAlignment="Center"/>
-                <Button x:Name="SpeakerButton" Content="🔊" FontFamily="Segoe UI Emoji" FontSize="16" Width="38" Height="32" Padding="0" ToolTip="Mute Host camera audio" AutomationProperties.AutomationId="CameraSpeakerButton" AutomationProperties.Name="Speaker" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="SpeakerButton_Click"/>
-                <Button x:Name="MicrophoneButton" Content="🎙️" FontFamily="Segoe UI Emoji" FontSize="16" Width="38" Height="32" Padding="0" ToolTip="Send your microphone to the Host" AutomationProperties.AutomationId="CameraMicrophoneButton" AutomationProperties.Name="Microphone" Style="{StaticResource SecondaryButtonStyle}" Click="MicrophoneButton_Click"/>
+                <Button x:Name="SpeakerButton" Width="38" Height="32" Padding="0" ToolTip="Mute Host camera audio" AutomationProperties.AutomationId="CameraSpeakerButton" AutomationProperties.Name="Speaker" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="SpeakerButton_Click">
+                    <controls:AudioStateIcon x:Name="CameraSpeakerIcon" Kind="Speaker" IsOn="False"/>
+                </Button>
+                <Button x:Name="MicrophoneButton" Width="38" Height="32" Padding="0" ToolTip="Send your microphone to the Host" AutomationProperties.AutomationId="CameraMicrophoneButton" AutomationProperties.Name="Microphone" Style="{StaticResource SecondaryButtonStyle}" Click="MicrophoneButton_Click">
+                    <controls:AudioStateIcon x:Name="CameraMicrophoneIcon" Kind="Microphone" IsOn="False"/>
+                </Button>
             </StackPanel>
             <StackPanel Orientation="Horizontal">
                 <Button x:Name="PhotoModeButton" Content="📷 Photo" FontFamily="Segoe UI Emoji" FontSize="13" Height="32" Padding="12,0" ToolTip="Photo mode" AutomationProperties.Name="Photo mode" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,0" Click="PhotoModeButton_Click"/>
@@ -52,6 +57,30 @@
 
         <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="10" Background="#0B1B33">
             <Grid>
+                <StackPanel x:Name="FloatingToolbarPanel" Visibility="Collapsed" Orientation="Horizontal"
+                            HorizontalAlignment="Center" VerticalAlignment="Top" Margin="8"
+                            Background="#D90B1220" Panel.ZIndex="6">
+                    <Button x:Name="FloatingPhotoButton" Content="📷" FontFamily="Segoe UI Emoji" FontSize="15"
+                            Width="36" Height="30" Padding="0" Margin="2" ToolTip="Photo mode"
+                            AutomationProperties.Name="Photo mode" Style="{StaticResource SecondaryButtonStyle}"
+                            Click="PhotoModeButton_Click"/>
+                    <Button x:Name="FloatingVideoButton" Content="🎥" FontFamily="Segoe UI Emoji" FontSize="15"
+                            Width="36" Height="30" Padding="0" Margin="2" ToolTip="Video recording mode"
+                            AutomationProperties.Name="Video mode" Style="{StaticResource SecondaryButtonStyle}"
+                            Click="VideoModeButton_Click"/>
+                    <Button x:Name="FloatingGalleryButton" Content="🖼" FontFamily="Segoe UI Emoji" FontSize="15"
+                            Width="36" Height="30" Padding="0" Margin="2" ToolTip="Open the Host gallery"
+                            AutomationProperties.Name="Gallery" Style="{StaticResource SecondaryButtonStyle}"
+                            Click="GalleryModeButton_Click"/>
+                    <Button x:Name="FloatingSpeakerButton" Width="36" Height="30" Padding="0" Margin="2" ToolTip="Audio" AutomationProperties.AutomationId="FloatingCameraSpeakerButton" AutomationProperties.Name="Audio" Style="{StaticResource SecondaryButtonStyle}" Click="SpeakerButton_Click">
+                        <controls:AudioStateIcon x:Name="FloatingSpeakerIcon" Kind="Speaker" IsOn="False"/>
+                    </Button>
+                    <Button x:Name="FloatingMicrophoneButton" Width="36" Height="30" Padding="0" Margin="2" ToolTip="Mic" AutomationProperties.AutomationId="FloatingCameraMicrophoneButton" AutomationProperties.Name="Mic" Style="{StaticResource SecondaryButtonStyle}" Click="MicrophoneButton_Click">
+                        <controls:AudioStateIcon x:Name="FloatingMicrophoneIcon" Kind="Microphone" IsOn="False"/>
+                    </Button>
+                    <Button Content="✕" Width="36" Height="30" Padding="0" Margin="2" ToolTip="Close camera"
+                            Style="{StaticResource DangerButtonStyle}" Click="CloseButton_Click"/>
+                </StackPanel>
                 <TextBlock x:Name="PlaceholderText"
                            Text="Connecting to the Host camera…"
                            Foreground="#9FC0E2" FontSize="13" TextAlignment="Center"

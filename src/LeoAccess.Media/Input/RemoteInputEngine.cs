@@ -491,6 +491,11 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
             case RemoteInputEventKind.KeyDown:
                 if (input.VirtualKeyCode != 0)
                 {
+                    // Keep the modifier state authoritative even when a Controller-side
+                    // modifier key event was swallowed (Win key, focus transition). The
+                    // separate modifier KeyUp still releases it; ReleaseAll is the fallback.
+                    if (!IsModifierVirtualKey(input.VirtualKeyCode))
+                        EnsureModifiersDown(input.Modifiers);
                     var ext = input.IsExtendedKey || IsExtendedVirtualKey(input.VirtualKeyCode);
                     _executor.SendKeyboard(input.VirtualKeyCode, input.ScanCode, isKeyUp: false, ext);
                     _heldKeys.Add((input.VirtualKeyCode, input.ScanCode, ext));
@@ -713,6 +718,28 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
         {
             // Normal teardown.
         }
+    }
+
+    private static bool IsModifierVirtualKey(ushort vk) =>
+        vk is 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0xA4 or 0xA5 or 0x5B or 0x5C;
+
+    private void EnsureModifiersDown(RemoteInputModifiers modifiers)
+    {
+        if (modifiers == RemoteInputModifiers.None)
+            return;
+        if (modifiers.HasFlag(RemoteInputModifiers.Shift)) EnsureHeldModifier(0xA0);
+        if (modifiers.HasFlag(RemoteInputModifiers.Control)) EnsureHeldModifier(0xA2);
+        if (modifiers.HasFlag(RemoteInputModifiers.Alt)) EnsureHeldModifier(0xA4);
+        if (modifiers.HasFlag(RemoteInputModifiers.Meta)) EnsureHeldModifier(0x5B);
+    }
+
+    private void EnsureHeldModifier(ushort vk)
+    {
+        if (_heldKeys.Any(k => k.VirtualKeyCode == vk))
+            return;
+        var ext = IsExtendedVirtualKey(vk);
+        _executor.SendKeyboard(vk, 0, isKeyUp: false, ext);
+        _heldKeys.Add((vk, 0, ext));
     }
 
     private static bool IsExtendedVirtualKey(ushort vk) =>

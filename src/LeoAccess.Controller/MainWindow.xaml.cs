@@ -50,12 +50,23 @@ public partial class MainWindow : Window
 
     private Guid? _activeSessionId;
     private Guid? _selectedUserId;
+    private int _selectedUserIndex = -1;
     private Guid? _selectedDeviceId;
+    private int _selectedDeviceIndex = -1;
+    private string? _selectedInvitationKey;
+    private int _selectedInvitationIndex = -1;
+    private string? _selectedInvitationLinkKey;
+    private int _selectedInvitationLinkIndex = -1;
+    private string? _selectedNotificationKey;
+    private int _selectedNotificationIndex = -1;
+    private string? _selectedOverviewInvitationKey;
+    private int _selectedOverviewInvitationIndex = -1;
     private Guid? _hostEditorDeviceId;
     private Guid? _accountEditorUserId;
     private DeviceDto? _activeRemoteHost;
     private bool _hasRenderedWebRtcFrame;
     private bool _hostLockedDuringConnect;
+    private bool _hostConfirmedLocked;
     private string? _hostLockedDetail;
     private DateTime _lastWebRtcFrameUtc = DateTime.MinValue;
     private DateTime _lastRenderedFrameUtc = DateTime.MinValue;
@@ -92,6 +103,12 @@ public partial class MainWindow : Window
     private ControlMode _pendingPolicyMode;
     private bool _pendingPolicyPrivacy;
     private bool _pendingPolicyActive;
+    private string _exitFullScreenShortcut = "Esc";
+    private string _privacyModeShortcut = "Alt+P";
+    private string _audioToggleShortcut = "Ctrl+Alt+A";
+    private string _microphoneToggleShortcut = "Ctrl+Alt+V";
+    private string _cameraToggleShortcut = "Ctrl+Alt+C";
+    private bool _securityPromptNoticeActive;
     private DispatcherTimer? _inputHeartbeatTimer;
     private RemoteShortcutMonitor? _shortcutMonitor;
     private int _controlHeartbeatFailures;
@@ -228,6 +245,8 @@ public partial class MainWindow : Window
         _shortcutMonitor = new RemoteShortcutMonitor(initialConfig.ControlModeShortcut);
         _shortcutMonitor.ToggleModeRequested += () => BeginUi(() => _ = ToggleControlModeAsync(fromShortcut: true));
         _shortcutMonitor.EmergencyReleaseRequested += HandleEmergencyReleaseOffUi;
+        _shortcutMonitor.RemoteKeyCaptured += (vk, down) =>
+            BeginUi(() => _ = SendOverlayKeyAsync(KeyInterop.KeyFromVirtualKey(vk), down));
         _adminVm = new ControllerAdminViewModel(_sessionClient, _clipboardService, _confirmationService, _stepUpPrompt, BeginUi);
         _adminVm.HostBecameAvailable += name =>
         {
@@ -259,6 +278,14 @@ public partial class MainWindow : Window
                 return;
             _remoteVideoWidth = bitmap.PixelWidth;
             _remoteVideoHeight = bitmap.PixelHeight;
+            // Lock the rendered surface to the first frame's aspect ratio. WebRTC can
+            // change the encoded resolution mid-session; without this the Uniform image
+            // visibly zooms in and out whenever the stream resolution changes.
+            if (double.IsNaN(RemoteVideoSurface.Width) || RemoteVideoSurface.Width <= 0)
+            {
+                RemoteVideoSurface.Width = bitmap.PixelWidth;
+                RemoteVideoSurface.Height = bitmap.PixelHeight;
+            }
             RepositionHostCursor();
         });
 
@@ -379,6 +406,21 @@ public partial class MainWindow : Window
         UpdateFeedUrlBox.Text = cfg.UpdateManifestUrl;
         if (ControlModeShortcutBox is not null)
             ControlModeShortcutBox.Text = cfg.ControlModeShortcut;
+        _exitFullScreenShortcut = cfg.ExitFullScreenShortcut;
+        _privacyModeShortcut = cfg.PrivacyModeShortcut;
+        _audioToggleShortcut = cfg.AudioToggleShortcut;
+        _microphoneToggleShortcut = cfg.MicrophoneToggleShortcut;
+        _cameraToggleShortcut = cfg.CameraToggleShortcut;
+        if (ExitFullScreenShortcutBox is not null)
+            ExitFullScreenShortcutBox.Text = _exitFullScreenShortcut;
+        if (PrivacyModeShortcutBox is not null)
+            PrivacyModeShortcutBox.Text = _privacyModeShortcut;
+        if (AudioToggleShortcutBox is not null)
+            AudioToggleShortcutBox.Text = _audioToggleShortcut;
+        if (MicrophoneToggleShortcutBox is not null)
+            MicrophoneToggleShortcutBox.Text = _microphoneToggleShortcut;
+        if (CameraToggleShortcutBox is not null)
+            CameraToggleShortcutBox.Text = _cameraToggleShortcut;
 
 
 
@@ -450,19 +492,24 @@ public partial class MainWindow : Window
                         : dev.ReportedPrivateIp
                 };
                 ConnectionHostIpText.Text = $"Host IP: {HostAddressForDisplay(_activeRemoteHost.ObservedPublicIp, _activeRemoteHost.ReportedPrivateIp, _activeRemoteHost)}";
+                SetHostLockedUi(dev.IsInteractiveSessionLocked);
                 UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
             }
         });
         _sessionClient.SessionInvalidated += msg => BeginUi(() => _ = HandleSessionInvalidatedAsync(msg));
         _sessionClient.WebRtcFrameDecoded += OnWebRtcFrameDecoded;
         _sessionClient.RemoteMicrophoneStateChanged += enabled => BeginUi(() => UpdateMicrophoneButton(enabled));
+        _sessionClient.RemoteAudioStateChanged += enabled => BeginUi(() =>
+        {
+            _remoteAudioEnabled = enabled;
+            UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
+        });
         _sessionClient.CameraRevoked += (sessionId, reason) => BeginUi(() =>
         {
             if (_activeSessionId == sessionId || _activeSessionId is null)
             {
                 _activeCameraWindow?.Close();
                 _activeCameraWindow = null;
-                ToggleCameraButton.Content = "Camera";
                 ActivityStatusText.Text = $"Camera access revoked: {reason}";
             }
         });
@@ -475,11 +522,13 @@ public partial class MainWindow : Window
             {
                 _hostLockedDuringConnect = true;
                 _hostLockedDetail = state.Detail;
+                SetHostLockedUi(true, state.Detail);
             }
             else if (string.Equals(state.Phase, "HostUnlocked", StringComparison.OrdinalIgnoreCase))
             {
                 _hostLockedDuringConnect = false;
                 _hostLockedDetail = null;
+                SetHostLockedUi(false);
             }
 
             var lostMedia = DateTime.UtcNow - _lastWebRtcFrameUtc > TimeSpan.FromSeconds(2);
@@ -493,7 +542,11 @@ public partial class MainWindow : Window
             }
         });
         _sessionClient.HostCursorReceived += cursor => BeginUi(() => ApplyHostCursor(cursor));
-        _sessionClient.CaptureDiagnosticsReceived += diag => BeginUi(() => _lastCaptureDiag = diag);
+        _sessionClient.CaptureDiagnosticsReceived += diag => BeginUi(() =>
+        {
+            _lastCaptureDiag = diag;
+            UpdateSecurityPromptNotice(diag);
+        });
         _sessionClient.ControlPolicyStateReceived += policy => BeginUi(() => OnControlPolicyStateReceived(policy));
         _sessionClient.RemoteInputDiagnosticsReceived += diag => BeginUi(() => _lastInputDiag = diag);
 
@@ -540,6 +593,8 @@ public partial class MainWindow : Window
             _lastInputDiag = null;
             _lastCaptureDiag = null;
             _videoRenderer.ClearSession();
+            RemoteVideoSurface.Width = double.NaN;
+            RemoteVideoSurface.Height = double.NaN;
             _lastHostCursor = null;
             HideRemoteCursor();
             UpdateSessionControlButtons(isConnected: false, DevicePermission.None);
@@ -736,7 +791,6 @@ public partial class MainWindow : Window
         if (section == AdminNavSection.Gallery)
         {
             RefreshGallery();
-            ResetGalleryAndKeylogSelections();
         }
         LeoAccessView.Visibility = section == AdminNavSection.LeoAccess ? Visibility.Visible : Visibility.Collapsed;
         FilesView.Visibility = section == AdminNavSection.Gallery ? Visibility.Visible : Visibility.Collapsed;
@@ -800,13 +854,11 @@ public partial class MainWindow : Window
                 _galleryHostFilterId = null;
                 _keylogHostFilter = null;
                 _keylogHostFilterId = null;
-                ResetGalleryAndKeylogSelections();
+                RefreshGallery();
                 break;
 
             case AdminNavSection.Devices:
-                _selectedDeviceId = null;
-                DevicesList?.UnselectAll();
-                PendingDevicesQueueList?.UnselectAll();
+                RestoreDeviceSelection();
                 RefreshSelectedDeviceDetails();
                 break;
 
@@ -1341,6 +1393,31 @@ public partial class MainWindow : Window
         RestoreSelections();
     }
 
+    private static void RestoreSelectorSelection<T>(
+        System.Windows.Controls.Primitives.Selector selector,
+        IEnumerable<T> items,
+        Func<T, string> keySelector,
+        string? key,
+        int fallbackIndex = -1)
+    {
+        if (selector is null || key is null)
+            return;
+
+        var list = items?.ToList() ?? [];
+        var match = list.FirstOrDefault(item =>
+            string.Equals(keySelector(item), key, StringComparison.OrdinalIgnoreCase));
+        if (match is not null)
+        {
+            selector.SelectedItem = match;
+            return;
+        }
+
+        if (list.Count > 0 && fallbackIndex >= 0)
+            selector.SelectedIndex = Math.Clamp(fallbackIndex, 0, list.Count - 1);
+        else if (list.Count == 0)
+            selector.SelectedItem = null;
+    }
+
     private void RestoreSelections()
     {
         if (_selectedUserId is Guid userId)
@@ -1350,9 +1427,21 @@ public partial class MainWindow : Window
             {
                 var user = _adminVm.FilteredUsers.FirstOrDefault(u => u.Id == userId);
                 if (user is not null)
+                {
                     UsersList.SelectedItem = user;
+                    _selectedUserIndex = UsersList.SelectedIndex;
+                }
             }
         }
+
+        RestoreSelectorSelection(InvitationsList, _adminVm.SentInvitations,
+            item => item.Id.ToString("N"), _selectedInvitationKey, _selectedInvitationIndex);
+        RestoreSelectorSelection(InvitationLinksGrid, _adminVm.InvitationLinks,
+            item => item.Id.ToString("N"), _selectedInvitationLinkKey, _selectedInvitationLinkIndex);
+        RestoreSelectorSelection(NotificationsList, _adminVm.NotificationsView.Cast<UserNotificationDto>().ToList(),
+            item => item.Id.ToString("N"), _selectedNotificationKey, _selectedNotificationIndex);
+        RestoreSelectorSelection(OverviewInvitationsList, _adminVm.OverviewRecentInvitations,
+            item => item.Id.ToString("N"), _selectedOverviewInvitationKey, _selectedOverviewInvitationIndex);
 
         if (_selectedDeviceId is Guid deviceId)
         {
@@ -2408,7 +2497,25 @@ public partial class MainWindow : Window
         HeaderThemeToggleButton.ToolTip = dark ? "Switch to light mode" : "Switch to dark mode";
     }
 
-    private void ControlModeShortcutBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    private void ControlModeShortcutBox_PreviewKeyDown(object sender, KeyEventArgs e) =>
+        RecordShortcut(ControlModeShortcutBox, e);
+
+    private void ExitFullScreenShortcutBox_PreviewKeyDown(object sender, KeyEventArgs e) =>
+        RecordShortcut(ExitFullScreenShortcutBox, e);
+
+    private void PrivacyModeShortcutBox_PreviewKeyDown(object sender, KeyEventArgs e) =>
+        RecordShortcut(PrivacyModeShortcutBox, e);
+
+    private void AudioToggleShortcutBox_PreviewKeyDown(object sender, KeyEventArgs e) =>
+        RecordShortcut(AudioToggleShortcutBox, e);
+
+    private void MicrophoneToggleShortcutBox_PreviewKeyDown(object sender, KeyEventArgs e) =>
+        RecordShortcut(MicrophoneToggleShortcutBox, e);
+
+    private void CameraToggleShortcutBox_PreviewKeyDown(object sender, KeyEventArgs e) =>
+        RecordShortcut(CameraToggleShortcutBox, e);
+
+    private void RecordShortcut(TextBox box, KeyEventArgs e)
     {
         e.Handled = true;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
@@ -2436,35 +2543,88 @@ public partial class MainWindow : Window
             return;
         }
 
-        ControlModeShortcutBox.Text = recorded;
+        box.Text = recorded;
         ShortcutSettingsStatusText.Foreground = (Brush)FindResource("SuccessBrush");
-        ShortcutSettingsStatusText.Text = $"Recorded {recorded}. Select Save Shortcut to apply it.";
+        ShortcutSettingsStatusText.Text = $"Recorded {recorded}. Select Save Shortcuts to apply it.";
     }
 
     private void SaveShortcutsButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!RemoteShortcutMonitor.TryValidateShortcut(ControlModeShortcutBox.Text, out var modeShortcut, out var modeError))
+        var inputs = new (string Label, TextBox Box)[]
+        {
+            ("Switch control mode", ControlModeShortcutBox),
+            ("Exit full screen", ExitFullScreenShortcutBox),
+            ("Toggle Privacy Mode", PrivacyModeShortcutBox),
+            ("Audio on/off", AudioToggleShortcutBox),
+            ("Microphone on/off", MicrophoneToggleShortcutBox),
+            ("Camera on/off", CameraToggleShortcutBox)
+        };
+
+        var values = new string[inputs.Length];
+        for (var i = 0; i < inputs.Length; i++)
+        {
+            if (!RemoteShortcutMonitor.TryValidateShortcut(inputs[i].Box.Text, out values[i], out var error))
+            {
+                ShortcutSettingsStatusText.Foreground = (Brush)FindResource("DangerBrush");
+                ShortcutSettingsStatusText.Text = $"{inputs[i].Label}: {error}";
+                return;
+            }
+        }
+
+        if (values.Distinct(StringComparer.OrdinalIgnoreCase).Count() != values.Length)
         {
             ShortcutSettingsStatusText.Foreground = (Brush)FindResource("DangerBrush");
-            ShortcutSettingsStatusText.Text = modeError;
+            ShortcutSettingsStatusText.Text = "Each shortcut must be different. Choose another combination.";
             return;
         }
 
         try
         {
             var config = _configStore.Load();
-            config.ControlModeShortcut = modeShortcut;
+            config.ControlModeShortcut = values[0];
+            config.ExitFullScreenShortcut = values[1];
+            config.PrivacyModeShortcut = values[2];
+            config.AudioToggleShortcut = values[3];
+            config.MicrophoneToggleShortcut = values[4];
+            config.CameraToggleShortcut = values[5];
             _configStore.Save(config);
-            _shortcutMonitor?.UpdateShortcut(modeShortcut);
-            ControlModeShortcutBox.Text = modeShortcut;
+
+            _exitFullScreenShortcut = values[1];
+            _privacyModeShortcut = values[2];
+            _audioToggleShortcut = values[3];
+            _microphoneToggleShortcut = values[4];
+            _cameraToggleShortcut = values[5];
+            _shortcutMonitor?.UpdateShortcut(values[0]);
+            ApplyOverlayShortcuts();
+            ControlModeShortcutBox.Text = values[0];
+            ExitFullScreenShortcutBox.Text = values[1];
+            PrivacyModeShortcutBox.Text = values[2];
+            AudioToggleShortcutBox.Text = values[3];
+            MicrophoneToggleShortcutBox.Text = values[4];
+            CameraToggleShortcutBox.Text = values[5];
             ShortcutSettingsStatusText.Foreground = (Brush)FindResource("SuccessBrush");
-            ShortcutSettingsStatusText.Text = $"Saved. {modeShortcut} switches Shared/Exclusive Control.";
+            ShortcutSettingsStatusText.Text =
+                $"Saved. Control: {values[0]}; Exit: {values[1]}; Privacy: {values[2]}; Audio: {values[3]}; Mic: {values[4]}; Camera: {values[5]}.";
         }
         catch (Exception ex)
         {
             ShortcutSettingsStatusText.Foreground = (Brush)FindResource("DangerBrush");
-            ShortcutSettingsStatusText.Text = $"Could not save the shortcut: {AuditSecretRedactor.Sanitize(ex.Message)}";
+            ShortcutSettingsStatusText.Text = $"Could not save the shortcuts: {AuditSecretRedactor.Sanitize(ex.Message)}";
         }
+    }
+
+    private void ApplyOverlayShortcuts()
+    {
+        var args = new[]
+        {
+            _exitFullScreenShortcut,
+            _privacyModeShortcut,
+            _audioToggleShortcut,
+            _microphoneToggleShortcut,
+            _cameraToggleShortcut
+        };
+        _remoteFullScreenWindow?.SetShortcuts(args[0], args[1], args[2], args[3], args[4]);
+        _remoteFloatingWindow?.SetShortcuts(args[0], args[1], args[2], args[3], args[4]);
     }
 
     private void LaunchSetupWizardButton_Click(object sender, RoutedEventArgs e) => OpenFirstRunWizardIfNeeded();
@@ -4127,10 +4287,12 @@ public partial class MainWindow : Window
         GoBackOr(AdminNavSection.Settings);
     }
 
-    private void RefreshGallery()
+    private void RefreshGallery(string? preferredGalleryPath = null, int? preferredGalleryIndex = null)
     {
         if (GalleryItemsList is null || _refreshingGallery)
             return;
+        var previousPath = (GalleryItemsList.SelectedItem as GalleryItem)?.FilePath;
+        var previousIndex = GalleryItemsList.SelectedIndex;
         _refreshingGallery = true;
         try
         {
@@ -4146,6 +4308,19 @@ public partial class MainWindow : Window
                 || i.DisplayDate.Contains(search, StringComparison.OrdinalIgnoreCase))
             .ToList();
         GalleryItemsList.ItemsSource = items;
+        var targetPath = preferredGalleryPath ?? previousPath;
+        var restored = string.IsNullOrWhiteSpace(targetPath)
+            ? null
+            : items.FirstOrDefault(item => string.Equals(item.FilePath, targetPath, StringComparison.OrdinalIgnoreCase));
+        if (restored is not null)
+        {
+            GalleryItemsList.SelectedItem = restored;
+        }
+        else if (preferredGalleryIndex is int fallbackIndex && items.Count > 0)
+        {
+            GalleryItemsList.SelectedIndex = Math.Clamp(fallbackIndex, 0, items.Count - 1);
+        }
+
         var protectionNote = string.Empty;
         if (_galleryHostFilter is not null)
         {
@@ -4175,13 +4350,6 @@ public partial class MainWindow : Window
     private void GalleryRefreshButton_Click(object sender, RoutedEventArgs e)
     {
         RefreshGallery();
-        GalleryItemsList?.UnselectAll();
-        if (GallerySelectionText is not null)
-            GallerySelectionText.Text = "Select a gallery file to delete.";
-        if (GalleryDeleteButton is not null)
-            GalleryDeleteButton.IsEnabled = false;
-        if (GalleryRenameButton is not null)
-            GalleryRenameButton.IsEnabled = false;
     }
 
     private void GallerySearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshGallery();
@@ -4284,10 +4452,10 @@ public partial class MainWindow : Window
         if (prompt.ShowDialog() != true)
             return;
 
+        var renameIndex = GalleryItemsList.SelectedIndex;
         var result = _galleryService.Rename(item.FilePath, prompt.Value);
         GalleryStatusText.Text = result.Error ?? $"Renamed '{item.FileName}'.";
-        RefreshGallery();
-        GalleryRenameButton.IsEnabled = false;
+        RefreshGallery(preferredGalleryIndex: renameIndex);
         GalleryDeleteButton.IsEnabled = false;
     }
 
@@ -4314,12 +4482,12 @@ public partial class MainWindow : Window
         if (!confirmed)
             return;
 
+        var deleteIndex = GalleryItemsList.SelectedIndex;
         var result = _galleryService.Delete(item.FilePath);
         if (result.Success)
         {
             GalleryStatusText.Text = result.Error ?? $"Deleted '{item.FileName}' permanently from storage.";
-            RefreshGallery();
-            GalleryDeleteButton.IsEnabled = false;
+            RefreshGallery(preferredGalleryIndex: deleteIndex);
         }
         else
         {
@@ -4837,7 +5005,10 @@ public partial class MainWindow : Window
     private void DevicesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (DevicesList.SelectedItem is DeviceDto selected)
+        {
             _selectedDeviceId = selected.Id;
+            _selectedDeviceIndex = DevicesList.SelectedIndex;
+        }
         // Keep the last selected id when a live refresh temporarily replaces the DataGrid items;
         // RestoreDeviceSelection re-selects it after the refreshed collection is applied.
         RefreshSelectedDeviceDetails();
@@ -4858,9 +5029,24 @@ public partial class MainWindow : Window
             .OfType<DeviceDto>()
             .FirstOrDefault(device => device.Id == id);
         if (restored is not null)
+        {
             DevicesList.SelectedItem = restored;
+        }
+        else if (DevicesList.Items.Count > 0)
+        {
+            DevicesList.SelectedIndex = Math.Clamp(_selectedDeviceIndex, 0, DevicesList.Items.Count - 1);
+            if (DevicesList.SelectedItem is DeviceDto fallback)
+            {
+                _selectedDeviceId = fallback.Id;
+                _selectedDeviceIndex = DevicesList.SelectedIndex;
+            }
+        }
         else
+        {
+            _selectedDeviceId = null;
+            _selectedDeviceIndex = -1;
             UpdateHostConnectionButton(null);
+        }
     }
 
     private void RefreshSelectedDeviceDetails()
@@ -5053,6 +5239,32 @@ public partial class MainWindow : Window
         {
             if (_loopbackSession)
                 EmergencyReleaseSignal.Trigger();
+
+            // Tear down every media surface tied to this session before the session ends.
+            var camera = _activeCameraWindow;
+            _activeCameraWindow = null;
+            if (camera is not null)
+            {
+                try { camera.Close(); } catch { }
+                if (camera.CloseCleanupTask is { } cleanup)
+                {
+                    try { await cleanup.WaitAsync(TimeSpan.FromSeconds(4)); } catch { }
+                }
+            }
+            try
+            {
+                if (_sessionClient.RemoteMicrophoneEnabled)
+                    await _sessionClient.SetRemoteMicrophoneEnabledAsync(false);
+            }
+            catch { }
+            _remoteAudioEnabled = false;
+            try { await _sessionClient.SetRemoteAudioEnabledAsync(sid, false, false); } catch { }
+
+            _remoteFullScreenWindow?.Close();
+            _remoteFullScreenWindow = null;
+            _remoteFloatingWindow?.Close();
+            _remoteFloatingWindow = null;
+
             await StopRemoteControlAsync(sendReleaseAll: true, "Session disconnecting", releasePrivacy: true);
             _shortcutMonitor?.SetEnabled(false);
             _loopbackSession = false;
@@ -5064,6 +5276,7 @@ public partial class MainWindow : Window
             _lastHostCursor = null;
             HideRemoteCursor();
             _privacyScreenEnabled = false;
+            SetHostLockedUi(false);
             _controlMode = _preferredControlMode;
             SetControlModeSelection(_controlMode);
             SetPrivacySelection(false);
@@ -5384,7 +5597,6 @@ public partial class MainWindow : Window
         InvitePermMouseCheck.IsChecked = perms.HasFlag(DevicePermission.ControlMouse);
         InvitePermKeyboardCheck.IsChecked = perms.HasFlag(DevicePermission.ControlKeyboard);
         InvitePermClipboardCheck.IsChecked = perms.HasFlag(DevicePermission.ClipboardAccess);
-        InvitePermFileTransferCheck.IsChecked = perms.HasFlag(DevicePermission.FileTransfer);
         InvitePermCameraAudioCheck.IsChecked = DevicePermissionGroups.AllowsCameraAudio(perms);
         InvitePermKeylogCheck.IsChecked = perms.HasFlag(DevicePermission.KeylogAccess);
         InvitePermUnlockCheck.IsChecked = perms.HasFlag(DevicePermission.RemoteUnlock);
@@ -5400,7 +5612,6 @@ public partial class MainWindow : Window
             (InvitePermMouseCheck, DevicePermission.ControlMouse),
             (InvitePermKeyboardCheck, DevicePermission.ControlKeyboard),
             (InvitePermClipboardCheck, DevicePermission.ClipboardAccess),
-            (InvitePermFileTransferCheck, DevicePermission.FileTransfer),
             (InvitePermKeylogCheck, DevicePermission.KeylogAccess),
             (InvitePermUnlockCheck, DevicePermission.RemoteUnlock)
         };
@@ -5557,7 +5768,7 @@ public partial class MainWindow : Window
         if (InvitePermMouseCheck.IsChecked == true) perms |= DevicePermission.ControlMouse;
         if (InvitePermKeyboardCheck.IsChecked == true) perms |= DevicePermission.ControlKeyboard;
         if (InvitePermClipboardCheck.IsChecked == true) perms |= DevicePermission.ClipboardAccess;
-        if (InvitePermFileTransferCheck.IsChecked == true) perms |= DevicePermission.FileTransfer;
+        perms |= DevicePermission.FileTransfer;
         if (InvitePermCameraAudioCheck.IsChecked == true) perms |= DevicePermissionGroups.CameraAudio;
         if (InvitePermKeylogCheck.IsChecked == true) perms |= DevicePermission.KeylogAccess;
         if (InvitePermUnlockCheck.IsChecked == true) perms |= DevicePermission.RemoteUnlock;
@@ -5653,7 +5864,7 @@ public partial class MainWindow : Window
         if (InvitePermMouseCheck.IsChecked == true) perms |= DevicePermission.ControlMouse;
         if (InvitePermKeyboardCheck.IsChecked == true) perms |= DevicePermission.ControlKeyboard;
         if (InvitePermClipboardCheck.IsChecked == true) perms |= DevicePermission.ClipboardAccess;
-        if (InvitePermFileTransferCheck.IsChecked == true) perms |= DevicePermission.FileTransfer;
+        perms |= DevicePermission.FileTransfer;
         if (InvitePermCameraAudioCheck.IsChecked == true) perms |= DevicePermissionGroups.CameraAudio;
         if (InvitePermKeylogCheck.IsChecked == true) perms |= DevicePermission.KeylogAccess;
         if (InvitePermUnlockCheck.IsChecked == true) perms |= DevicePermission.RemoteUnlock;
@@ -5909,6 +6120,8 @@ public partial class MainWindow : Window
         if (OverviewInvitationsList.SelectedItem is InvitationViewItem inv)
         {
             _selectedInvitationId = inv.Id;
+            _selectedOverviewInvitationKey = inv.Id.ToString("N");
+            _selectedOverviewInvitationIndex = OverviewInvitationsList.SelectedIndex;
             OverviewRevokeInviteButton.IsEnabled = !string.Equals(inv.Status, "Revoked", StringComparison.OrdinalIgnoreCase);
         }
     }
@@ -5918,6 +6131,8 @@ public partial class MainWindow : Window
         if (InvitationsList.SelectedItem is InvitationViewItem inv)
         {
             _selectedInvitationId = inv.Id;
+            _selectedInvitationKey = inv.Id.ToString("N");
+            _selectedInvitationIndex = InvitationsList.SelectedIndex;
             SentRevokeInviteButton.IsEnabled = !string.Equals(inv.Status, "Revoked", StringComparison.OrdinalIgnoreCase);
             await PopulateInvitationEditorAsync(inv);
         }
@@ -5926,7 +6141,11 @@ public partial class MainWindow : Window
     private async void InvitationLinksGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (InvitationLinksGrid.SelectedItem is InvitationViewItem link)
+        {
+            _selectedInvitationLinkKey = link.Id.ToString("N");
+            _selectedInvitationLinkIndex = InvitationLinksGrid.SelectedIndex;
             await PopulateInvitationEditorAsync(link);
+        }
     }
 
     private async Task PopulateInvitationEditorAsync(InvitationViewItem invitation)
@@ -6126,9 +6345,13 @@ public partial class MainWindow : Window
 
         try
         {
+            var deletedIndex = InvitationsList.SelectedIndex;
             await _adminVm.DeleteInvitationAsync(invitation.Id);
             if (_selectedInvitationId == invitation.Id)
                 ClearInvitationPreview();
+            _selectedInvitationKey = null;
+            _selectedInvitationIndex = deletedIndex;
+            RestoreSelections();
             SetActivityStatus($"Deleted the invitation record for '{invitation.ComputerDisplay}'.");
         }
         catch (Exception ex)
@@ -6153,9 +6376,13 @@ public partial class MainWindow : Window
 
         try
         {
+            var deletedIndex = InvitationLinksGrid.SelectedIndex;
             await _adminVm.DeleteInvitationLinkAsync(link.Id);
             if (_selectedInvitationId == link.Id)
                 ClearInvitationPreview();
+            _selectedInvitationLinkKey = null;
+            _selectedInvitationLinkIndex = deletedIndex;
+            RestoreSelections();
             SetActivityStatus($"Deleted invitation link '{link.LinkNameDisplay}'.");
         }
         catch (Exception ex)
@@ -6222,7 +6449,16 @@ public partial class MainWindow : Window
         if (UsersList.SelectedItem is not UserDto u)
         {
             if (UsersList.Items.Count > 0)
-                _selectedUserId = null;
+            {
+                if (_selectedUserId is not null && UsersList.Items.Count > 0)
+                {
+                    UsersList.SelectedIndex = Math.Clamp(_selectedUserIndex, 0, UsersList.Items.Count - 1);
+                }
+                else
+                {
+                    _selectedUserId = null;
+                }
+            }
             AccountDetailsPanel.Visibility = Visibility.Collapsed;
             AccountsEmptyText.Visibility = Visibility.Visible;
             _adminVm.SelectedAccountHosts.Clear();
@@ -6237,6 +6473,7 @@ public partial class MainWindow : Window
         AccountDetailsPanel.Visibility = Visibility.Visible;
         AccountsEmptyText.Visibility = Visibility.Collapsed;
         _selectedUserId = u.Id;
+        _selectedUserIndex = UsersList.SelectedIndex;
         UserActionStatusText.Text = string.Empty;
         _pendingFundingIdempotencyKey = null;
         FundAmountBox.Text = "1";
@@ -6707,7 +6944,6 @@ public partial class MainWindow : Window
             _activeRemoteHost = selected;
             SyncRemoteScreenHostSelection(selected);
             ConnectionHostIpText.Text = $"Host IP: {HostAddressForDisplay(selected.ObservedPublicIp, selected.ReportedPrivateIp, selected)}";
-            ToggleCameraButton.Content = "Camera";
             _loopbackSession = IsLoopbackHost(selected);
             _loopbackAudioPlaybackMuted = false;
             _hasRenderedWebRtcFrame = false;
@@ -6756,6 +6992,7 @@ public partial class MainWindow : Window
             SetPrivacySelection(false);
             _shortcutMonitor?.SetExclusiveMode(false);
             _shortcutMonitor?.SetEnabled(true);
+            SetHostLockedUi(selected.IsInteractiveSessionLocked);
             _remoteAudioEnabled = !_loopbackSession
                 && _sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.AudioAccess);
             _lastInputDiag = null;
@@ -6804,7 +7041,7 @@ public partial class MainWindow : Window
                         ? "the Host computer"
                         : _activeHostDisplayName;
                     var failure = _hostLockedDuringConnect
-                        ? $"The Host computer's Windows desktop is locked. Unlock Windows on {hostLabel}, then select Connect again."
+                        ? $"The Host is locked. Waiting for the Windows lock-screen feed from {hostLabel}; use Unlock to sign in."
                         : "The Host did not confirm a live screen connection. Connect was not completed.";
                     ActivityStatusText.Text = failure;
                     UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(
@@ -6905,6 +7142,36 @@ public partial class MainWindow : Window
         ActiveSessionIndicator.BeginAnimation(UIElement.OpacityProperty, blink);
     }
 
+    private void UpdateSecurityPromptNotice(CaptureDiagnosticsDto diag)
+    {
+        var detail = diag.LastError ?? diag.Status ?? string.Empty;
+        var securePrompt = _activeSessionId is not null
+            && !_hostConfirmedLocked
+            && diag.IsSessionUnavailable
+            && (detail.Contains("secure desktop", StringComparison.OrdinalIgnoreCase)
+                || detail.Contains("security", StringComparison.OrdinalIgnoreCase)
+                || detail.Contains("UAC", StringComparison.OrdinalIgnoreCase));
+
+        if (securePrompt)
+        {
+            _securityPromptNoticeActive = true;
+            var amber = new SolidColorBrush(Color.FromRgb(0xB4, 0x53, 0x09));
+            ConnectionStatusDot.Fill = amber;
+            ConnectionStatusHeadlineText.Foreground = amber;
+            ConnectionStatusHeadlineText.Text = "WINDOWS SECURITY PROMPT";
+            ConnectionStatusDetailText.Text =
+                "A UAC or secure-desktop prompt is active on the Host. Remote input may be limited; Disconnect and Exit remain available.";
+            return;
+        }
+
+        if (_securityPromptNoticeActive)
+        {
+            _securityPromptNoticeActive = false;
+            UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(
+                FriendlyConnectionState.Connected, _activeHostDisplayName));
+        }
+    }
+
     private void UpdateFriendlyConnectionBanner(FriendlyConnectionStatus status)
     {
         var bannerKey = $"{status.Headline}|{status.Detail}|{_hasRenderedWebRtcFrame}";
@@ -6916,36 +7183,38 @@ public partial class MainWindow : Window
         ConnectionStatusDetailText.Text = status.Detail;
 
         var text = $"{status.Headline} {status.Detail}".ToLowerInvariant();
-        Color background;
-        Color border;
-        var foreground = Color.FromRgb(0xE8, 0xF1, 0xFA);
+        Color accent;
         if (_hasRenderedWebRtcFrame && text.Contains("connected") && !text.Contains("connecting") && !text.Contains("disconnected"))
         {
-            background = Color.FromRgb(0x0E, 0x4F, 0x8A);
-            border = Color.FromRgb(0x38, 0xBD, 0xF8);
+            accent = Color.FromRgb(0x0E, 0x7A, 0x5C);
         }
         else if (text.Contains("failed") || text.Contains("timed out") || text.Contains("ended") || text.Contains("revoked"))
         {
-            background = Color.FromRgb(0x4C, 0x1D, 0x1D);
-            border = Color.FromRgb(0xEF, 0x44, 0x44);
-            foreground = Color.FromRgb(0xFE, 0xF2, 0xF2);
+            accent = Color.FromRgb(0xB9, 0x1C, 0x1C);
+        }
+        else if (text.Contains("lock"))
+        {
+            accent = Color.FromRgb(0xB4, 0x53, 0x09);
         }
         else if (text.Contains("reconnect") || text.Contains("connecting") || text.Contains("waiting") || text.Contains("negotiat"))
         {
-            background = Color.FromRgb(0x4A, 0x35, 0x0B);
-            border = Color.FromRgb(0xF5, 0x9E, 0x0B);
-            foreground = Color.FromRgb(0xFF, 0xFB, 0xEB);
+            accent = Color.FromRgb(0xB4, 0x53, 0x09);
         }
         else
         {
-            background = Color.FromRgb(0x11, 0x2A, 0x4A);
-            border = Color.FromRgb(0x3E, 0x63, 0x8A);
+            accent = Color.FromRgb(0x42, 0x60, 0x80);
         }
 
-        ConnectionStatusPillBorder.Background = new SolidColorBrush(background);
-        ConnectionStatusPillBorder.BorderBrush = new SolidColorBrush(border);
-        ConnectionStatusHeadlineText.Foreground = new SolidColorBrush(foreground);
-        ConnectionStatusDetailText.Foreground = new SolidColorBrush(Color.FromRgb(0xC7, 0xDD, 0xF2));
+        // The one-line control panel keeps the normal card surface; only the lower
+        // status panel carries the state accent so its text stays high-contrast.
+        ConnectionStatusPillBorder.Background = (Brush)FindResource("CardBackgroundBrush");
+        ConnectionStatusPillBorder.BorderBrush = (Brush)FindResource("CardBorderBrush");
+        ConnectionStatusPanel.BorderBrush = new SolidColorBrush(accent);
+        ConnectionStatusDot.Fill = new SolidColorBrush(accent);
+        ConnectionStatusHeadlineText.Foreground = new SolidColorBrush(accent);
+        ConnectionStatusDetailText.Foreground = (Brush)FindResource("MutedTextBrush");
+        ConnectionHostIpText.Foreground = (Brush)FindResource("MutedTextBrush");
+        PreviewMetaText.Foreground = (Brush)FindResource("TextPrimaryBrush");
     }
 
     private void MainWindow_StateChanged(object? sender, EventArgs e)
@@ -6974,6 +7243,7 @@ public partial class MainWindow : Window
                         _remoteFloatingWindow = null;
                 };
                 floating.ToolbarOffsetChanged += offset => _overlayToolbarOffset = offset;
+                ApplyOverlayShortcuts();
             WireRemoteOverlayInput(floating);
                 floating.Show();
                 UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
@@ -7034,6 +7304,7 @@ public partial class MainWindow : Window
         };
         _remoteFullScreenWindow.Closed += (_, _) => _remoteFullScreenWindow = null;
         _remoteFullScreenWindow.ToolbarOffsetChanged += offset => _overlayToolbarOffset = offset;
+        ApplyOverlayShortcuts();
         WireRemoteOverlayInput(_remoteFullScreenWindow);
         _remoteFullScreenWindow.Show();
         _remoteFullScreenWindow.Activate();
@@ -7395,6 +7666,10 @@ public partial class MainWindow : Window
                 }
 
                 _remoteControlActive = true;
+                _shortcutMonitor?.SetCaptureRemoteKeys(
+                    _remoteFullScreenWindow is { IsVisible: true }
+                    || _remoteFloatingWindow is { IsVisible: true }
+                    || ViewportBorder.IsKeyboardFocusWithin);
                 UpdateSessionControlButtons(isConnected: true, perms);
                 UpdateControllerCursorFromCurrentPointer();
                 if (_lastHostCursor is { } immediateCursor)
@@ -7437,14 +7712,16 @@ public partial class MainWindow : Window
             return;
         // ON is only truthful while a session is actually live.
         var live = enabled && _activeSessionId is not null;
-        ToggleMicrophoneButton.Content = live ? "Mic ON 🎙️" : "Mic 🎙️";
         ToggleMicrophoneButton.Style = (Style)FindResource(live ? "DangerButtonStyle" : "SecondaryButtonStyle");
         ToggleMicrophoneButton.ToolTip = live
-            ? "Stop sending your microphone to the Host"
-            : "Send your microphone to the Host";
+            ? "Mic (ON - sending to Host)"
+            : "Mic (OFF - click to send)";
     }
 
-    private async void ToggleMicrophoneButton_Click(object sender, RoutedEventArgs e)
+    private async void ToggleMicrophoneButton_Click(object sender, RoutedEventArgs e) =>
+        await ToggleRemoteMicrophoneAsync();
+
+    private async Task ToggleRemoteMicrophoneAsync()
     {
         ToggleMicrophoneButton.IsEnabled = false;
         try
@@ -7467,7 +7744,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void ToggleCameraButton_Click(object sender, RoutedEventArgs e)
+    private async void ToggleCameraButton_Click(object sender, RoutedEventArgs e) =>
+        await ToggleRemoteCameraAsync();
+
+    private async Task ToggleRemoteCameraAsync()
     {
         if (_activeRemoteHost is not DeviceDto host)
         {
@@ -7511,6 +7791,7 @@ public partial class MainWindow : Window
             camera.SetMainWindow(this);
             camera.GalleryRequested += galleryHost =>
             {
+                camera.MinimizeToFloating();
                 NavigateToSection(AdminNavSection.Gallery);
                 ShowFilesSection(showKeylogs: false, preferredHost: galleryHost);
             };
@@ -7522,9 +7803,7 @@ public partial class MainWindow : Window
                     _activeCameraWindow = null;
                     _activeCameraCleanupTask = camera.CloseCleanupTask;
                 }
-                ToggleCameraButton.Content = "Camera";
             };
-            ToggleCameraButton.Content = "Camera";
             camera.Show();
         }
         finally
@@ -7631,7 +7910,10 @@ public partial class MainWindow : Window
         UpdateTestComputerButtonsUi();
     }
 
-    private async void ToggleAudioButton_Click(object sender, RoutedEventArgs e)
+    private async void ToggleAudioButton_Click(object sender, RoutedEventArgs e) =>
+        await ToggleRemoteAudioAsync();
+
+    private async Task ToggleRemoteAudioAsync()
     {
         if (_activeSessionId is not Guid sid)
             return;
@@ -7644,16 +7926,15 @@ public partial class MainWindow : Window
         }
 
         var next = !_remoteAudioEnabled;
-        _remoteAudioEnabled = next;
         _loopbackAudioPlaybackMuted = _loopbackSession && !next;
-        _sessionClient.ActiveWebRtcSession?.SetAudioPlaybackEnabled(next);
-        UpdateSessionControlButtons(isConnected: true, perms);
         try
         {
-            await _sessionClient.SetRemoteAudioEnabledAsync(sid, next, _remoteControlActive, _controlMode, _privacyScreenEnabled);
+            await _sessionClient.SetRemoteAudioPlaybackAsync(next);
+            _remoteAudioEnabled = _sessionClient.RemoteAudioEnabled;
+            UpdateSessionControlButtons(isConnected: true, perms);
             ActivityStatusText.Text = next
-                ? (_loopbackSession ? "Remote system audio enabled (loopback test — mute if feedback occurs)." : "Remote system audio enabled.")
-                : "Remote system audio muted.";
+                ? (_loopbackSession ? "Host environment audio enabled (loopback test - mute if feedback occurs)." : "Host environment audio enabled.")
+                : "Host audio muted.";
         }
         catch (Exception ex)
         {
@@ -7666,6 +7947,7 @@ public partial class MainWindow : Window
         var wasActive = _remoteControlActive;
         var wasExclusive = _controlMode == ControlMode.Exclusive;
         _remoteControlActive = false;
+        _shortcutMonitor?.SetCaptureRemoteKeys(false);
         if (_loopbackSession && (wasActive || wasExclusive))
             EmergencyReleaseSignal.Trigger();
         if (releasePrivacy)
@@ -7759,16 +8041,18 @@ public partial class MainWindow : Window
         _remoteFloatingWindow?.SetControlMode(_controlMode, _privacyScreenEnabled);
         _remoteFullScreenWindow?.SetControlMode(_controlMode, _privacyScreenEnabled);
         ToggleAudioButton.IsEnabled = canAudio;
-        ToggleAudioButton.Content = _remoteAudioEnabled && canAudio ? "Audio: On" : "Audio: Off";
+        MainAudioIcon.IsOn = canAudio && _remoteAudioEnabled;
+        ToggleAudioButton.ToolTip = _remoteAudioEnabled ? "Audio (on)" : "Audio (off)";
+        ToggleAudioButton.Style = (Style)FindResource(_remoteAudioEnabled ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
         ToggleMicrophoneButton.IsEnabled = canAudio;
         UpdateMicrophoneButton(_sessionClient.RemoteMicrophoneEnabled);
         var canCamera = frameReady && perms.HasFlag(DevicePermission.CameraAccess);
         ToggleCameraButton.IsEnabled = canCamera;
         if (!canCamera)
         {
-            ToggleCameraButton.Content = "Camera";
         }
-        UnlockRemoteHostButton.IsEnabled = _activeRemoteHost is { } unlockHost
+        UnlockRemoteHostButton.IsEnabled = _hostConfirmedLocked
+            && _activeRemoteHost is { } unlockHost
             && unlockHost.ConsentedPermissions.HasFlag(DevicePermission.RemoteUnlock);
         UpdateRemoteScreenConnectButton();
         UpdateActiveSessionIndicator();
@@ -8350,6 +8634,30 @@ public partial class MainWindow : Window
         }
     }
 
+    private void SetHostLockedUi(bool locked, string? detail = null)
+    {
+        if (HostLockedOverlay is null)
+            return;
+        _hostConfirmedLocked = locked;
+        HostLockedOverlay.Visibility = locked ? Visibility.Visible : Visibility.Collapsed;
+        UnlockRemoteHostButton.IsEnabled = locked
+            && _activeRemoteHost is { } unlockHost
+            && unlockHost.ConsentedPermissions.HasFlag(DevicePermission.RemoteUnlock);
+        if (locked)
+        {
+            HostLockedOverlayDetail.Text = "Use Unlock to sign in";
+            ConnectionStatusHeadlineText.Text = "WINDOWS LOCKED";
+            ConnectionStatusDetailText.Text = string.IsNullOrWhiteSpace(detail)
+                ? "Viewing the Windows lock screen. Use Unlock to sign in."
+                : detail;
+        }
+        else if (string.Equals(ConnectionStatusHeadlineText.Text, "WINDOWS LOCKED", StringComparison.OrdinalIgnoreCase))
+        {
+            ConnectionStatusHeadlineText.Text = _activeSessionId is not null ? "CONNECTED" : "DISCONNECTED";
+            ConnectionStatusDetailText.Text = string.Empty;
+        }
+    }
+
     private void SetPrivacySelection(bool selected)
     {
         if (PrivacyModeWatermark is not null)
@@ -8559,8 +8867,17 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void ViewportBorder_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (_activeSessionId is null)
+            return;
+        await EnsureAutoRemoteInputActiveAsync();
+        _shortcutMonitor?.SetCaptureRemoteKeys(true);
+    }
+
     private void ViewportBorder_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
+        _shortcutMonitor?.SetCaptureRemoteKeys(false);
         // Any keyboard focus that leaves the remote surface releases every held Host key/button.
         // Re-entering the video starts input again automatically. Focus hand-off to a detached
         // viewer is a move between remote surfaces, not a loss.
@@ -8861,19 +9178,38 @@ public partial class MainWindow : Window
         if (_injectedInput.IsInjectedKeyboard())
             return;
 
-        var actualKey = ResolveActualKey(e);
-        var isAltP = (e.Key == Key.System && e.SystemKey == Key.P)
-            || (actualKey == Key.P && Keyboard.Modifiers == ModifierKeys.Alt);
-        if (isAltP && _activeSessionId is not null)
+        if (MatchesShortcut(e, _privacyModeShortcut) && _activeSessionId is not null)
         {
             e.Handled = true;
             await ApplyPrivacyAsync(!_privacyScreenEnabled);
             return;
         }
 
+        if (MatchesShortcut(e, _audioToggleShortcut) && _activeSessionId is not null)
+        {
+            e.Handled = true;
+            await ToggleRemoteAudioAsync();
+            return;
+        }
+
+        if (MatchesShortcut(e, _microphoneToggleShortcut) && _activeSessionId is not null)
+        {
+            e.Handled = true;
+            await ToggleRemoteMicrophoneAsync();
+            return;
+        }
+
+        if (MatchesShortcut(e, _cameraToggleShortcut) && _activeSessionId is not null)
+        {
+            e.Handled = true;
+            await ToggleRemoteCameraAsync();
+            return;
+        }
+
         if (!_remoteControlActive || _activeSessionId is not Guid sid || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlKeyboard))
             return;
 
+        var actualKey = ResolveActualKey(e);
         var vk = (ushort)Math.Clamp(KeyInterop.VirtualKeyFromKey(actualKey), 0, 0xFE);
         if (vk == 0)
             return;
@@ -8910,6 +9246,19 @@ public partial class MainWindow : Window
             SentAtUtc: DateTimeOffset.UtcNow));
     }
 
+    private static bool MatchesShortcut(System.Windows.Input.KeyEventArgs e, string shortcut)
+    {
+        var actualKey = ResolveActualKey(e);
+        var virtualKey = KeyInterop.VirtualKeyFromKey(actualKey);
+        var modifiers = Keyboard.Modifiers;
+        return ControlShortcutParser.Matches(
+            shortcut,
+            virtualKey,
+            modifiers.HasFlag(ModifierKeys.Alt),
+            modifiers.HasFlag(ModifierKeys.Control),
+            modifiers.HasFlag(ModifierKeys.Shift));
+    }
+
     private static Key ResolveActualKey(System.Windows.Input.KeyEventArgs e) =>
         e.Key switch
         {
@@ -8943,12 +9292,36 @@ public partial class MainWindow : Window
         overlay.MouseButtonChanged += (point, size, button, down) => _ = SendOverlayMouseButtonAsync(point, size, button, down);
         overlay.WheelChanged += delta => _ = SendOverlayWheelAsync(delta);
         overlay.KeyChanged += (key, down) => _ = SendOverlayKeyAsync(key, down);
+
+        // The detached/full-screen viewer is a separate window. Arm the Win/Alt+Tab
+        // capture only while it is the active Leo Access surface, otherwise Win+L would
+        // lock the Controller PC instead of the Host.
+        overlay.Activated += async (_, _) =>
+        {
+            if (!isActiveOverride(overlay) || _activeSessionId is null)
+                return;
+            await EnsureAutoRemoteInputActiveAsync();
+            _shortcutMonitor?.SetCaptureRemoteKeys(true);
+        };
+        overlay.Deactivated += (_, _) =>
+        {
+            if (isActiveOverride(overlay))
+                _shortcutMonitor?.SetCaptureRemoteKeys(false);
+        };
+        overlay.Closed += (_, _) =>
+        {
+            if (isActiveOverride(overlay))
+                _shortcutMonitor?.SetCaptureRemoteKeys(false);
+        };
         overlay.ToggleModeRequested += () =>
         {
             _ = ToggleControlModeAsync(fromShortcut: true);
             overlay.FocusContent();
         };
         overlay.PrivacyToggleRequested += () => _ = ApplyPrivacyAsync(!_privacyScreenEnabled);
+        overlay.AudioToggleRequested += () => _ = ToggleRemoteAudioAsync();
+        overlay.MicrophoneToggleRequested += () => _ = ToggleRemoteMicrophoneAsync();
+        overlay.CameraToggleRequested += () => _ = ToggleRemoteCameraAsync();
         overlay.InputReleaseRequested += () =>
         {
             if (isActiveOverride(overlay))
@@ -9076,6 +9449,8 @@ public partial class MainWindow : Window
     {
         if (_injectedInput.IsInjectedKeyboard())
             return;
+        if (!_remoteControlActive && _activeSessionId is not null)
+            await EnsureAutoRemoteInputActiveAsync();
         if (!_remoteControlActive || _activeSessionId is not Guid sid
             || !_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlKeyboard))
             return;
@@ -9494,6 +9869,15 @@ public partial class MainWindow : Window
     {
         if (NotificationsList.SelectedItem is UserNotificationDto notification)
             await OpenNotificationDetailAsync(notification);
+    }
+
+    private void NotificationsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (NotificationsList.SelectedItem is UserNotificationDto notification)
+        {
+            _selectedNotificationKey = notification.Id.ToString("N");
+            _selectedNotificationIndex = NotificationsList.SelectedIndex;
+        }
     }
 
     internal async Task<string> TestEmailDesignerAsync()

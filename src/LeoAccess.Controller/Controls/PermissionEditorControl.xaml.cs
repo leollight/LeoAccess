@@ -76,8 +76,10 @@ public partial class PermissionEditorControl : UserControl
         _ceiling = DevicePermissionGroups.Normalize(ceiling);
         // Wake-on-LAN no longer has a toggle (it is implicit in the merged Unlock action),
         // but an existing legacy grant must survive an unrelated permission save.
+        // File Transfer no longer has a toggle; preserve an existing grant without
+        // silently enabling it for targets that never had it.
         _preservedLegacyPermissions = DevicePermissionGroups.Normalize(permissions)
-            & DevicePermission.WakeOnLan;
+            & (DevicePermission.WakeOnLan | DevicePermission.FileTransfer);
         TargetTitleText.Text = title;
         TargetDetailText.Text = detail;
         EditorPanel.IsEnabled = canEdit;
@@ -126,7 +128,6 @@ public partial class PermissionEditorControl : UserControl
         (nameof(PermControlMouseCheck), DevicePermission.ControlMouse),
         (nameof(PermControlKeyboardCheck), DevicePermission.ControlKeyboard),
         (nameof(PermClipboardAccessCheck), DevicePermission.ClipboardAccess),
-        (nameof(PermFileTransferCheck), DevicePermission.FileTransfer),
         (nameof(PermKeylogAccessCheck), DevicePermission.KeylogAccess),
         (nameof(PermRemoteUnlockCheck), DevicePermission.RemoteUnlock)
     ];

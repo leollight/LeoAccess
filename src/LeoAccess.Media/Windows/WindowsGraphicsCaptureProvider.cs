@@ -64,6 +64,9 @@ public sealed class WindowsGraphicsCaptureProvider : IScreenCapture
             if (_isWinRtWgcSupportedOverride is not null)
                 return _isWinRtWgcSupportedOverride();
 
+            if (LockScreenCaptureState.IsLockDesktopActive)
+                return false;
+
             if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
                 return false;
 

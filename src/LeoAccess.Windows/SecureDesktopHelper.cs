@@ -1,0 +1,416 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
+
+namespace LeoAccess.Windows;
+
+/// <summary>
+/// SYSTEM-only secure-desktop helper. The per-user Agent cannot type into
+/// winsta0\Winlogon, so it sends the sealed credential to this pipe and the SYSTEM
+/// service creates a short-lived helper process directly on the Winlogon desktop.
+/// </summary>
+public static class SecureDesktopHelper
+{
+    public const string PipeName = "LeoAccess.SecureDesktop";
+    private const int TokenSessionId = 12;
+    private const uint TokenAssignPrimary = 0x0001;
+    private const uint TokenDuplicate = 0x0002;
+    private const uint TokenQuery = 0x0008;
+    private const uint MaximumAllowed = 0x02000000;
+    private const int SecurityImpersonation = 2;
+    private const int TokenPrimary = 1;
+    private const uint CreateUnicodeEnvironment = 0x00000400;
+    private const uint NormalPriorityClass = 0x00000020;
+
+    public static async Task<int> RunPipeServerAsync(CancellationToken cancellationToken)
+    {
+        using var instanceMutex = new Mutex(initiallyOwned: true, name: @"Global\LeoAccess.SecureDesktopHelper", out var firstInstance);
+        if (!firstInstance)
+            return 0;
+
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            NamedPipeServerStream? pipe = null;
+            try
+            {
+                var security = new PipeSecurity();
+                security.AddAccessRule(new PipeAccessRule(
+                    new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+                    PipeAccessRights.ReadWrite,
+                    AccessControlType.Allow));
+                security.AddAccessRule(new PipeAccessRule(
+                    new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                    PipeAccessRights.FullControl,
+                    AccessControlType.Allow));
+                security.AddAccessRule(new PipeAccessRule(
+                    new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+                    PipeAccessRights.FullControl,
+                    AccessControlType.Allow));
+
+                pipe = NamedPipeServerStreamAcl.Create(
+                    PipeName,
+                    PipeDirection.InOut,
+                    4,
+                    PipeTransmissionMode.Byte,
+                    PipeOptions.Asynchronous,
+                    4096,
+                    4096,
+                    security);
+
+                await pipe.WaitForConnectionAsync(cancellationToken).ConfigureAwait(false);
+                using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
+                using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+                var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+                var response = await HandleCommandAsync(line, cancellationToken).ConfigureAwait(false);
+                await writer.WriteLineAsync(response).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"Secure desktop pipe error: {ex.Message}");
+                await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                try { pipe?.Dispose(); } catch { }
+            }
+        }
+
+        return 0;
+    }
+
+    private static string ResolveInputDesktopName()
+    {
+        var desktop = OpenInputDesktop(0, false, 0x0001);
+        if (desktop == IntPtr.Zero)
+            return "Default";
+
+        try
+        {
+            var buffer = new StringBuilder(256);
+            if (GetUserObjectInformation(desktop, 2, buffer, buffer.Capacity * sizeof(char), out _))
+            {
+                var name = buffer.ToString();
+                if (name.Equals("Winlogon", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("Screen-saver", StringComparison.OrdinalIgnoreCase))
+                    return "Winlogon";
+            }
+        }
+        finally
+        {
+            CloseDesktop(desktop);
+        }
+
+        return "Default";
+    }
+
+    private static bool IsSupportedDesktopName(string name) =>
+        name.Equals("Default", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("Winlogon", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("Screen-saver", StringComparison.OrdinalIgnoreCase);
+
+    private static (bool Ok, string Detail) StartWinlogonKeylogger(int sessionId, string desktopName)
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exe))
+                return (false, "service executable path unavailable");
+            var directory = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "LeoAccess");
+            Directory.CreateDirectory(directory);
+            var path = Path.Combine(directory, "secure-keylog.jsonl");
+            var command = $"\"{exe}\" --winlogon-keylog \"{path}\" {desktopName}";
+            if (TryCreateProcessOnDesktop(exe, command, sessionId, desktopName, out var detail))
+            {
+                Console.Error.WriteLine("Winlogon keylogger started.");
+                return (true, "OK");
+            }
+            Console.Error.WriteLine("Winlogon keylogger start failed: " + detail);
+            return (false, detail);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine("Winlogon keylogger start error: " + ex.Message);
+            return (false, ex.Message);
+        }
+    }
+
+    private static async Task<string> HandleCommandAsync(string? line, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(line))
+            return "ERR empty command";
+
+        var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts[0].Equals("CAPTURE", StringComparison.OrdinalIgnoreCase))
+        {
+            var captureSession = 0;
+            var capturePayloadIndex = 1;
+            var captureDesktop = ResolveInputDesktopName();
+            if (parts.Length >= 3 && int.TryParse(parts[1], out var parsedCaptureSession))
+            {
+                captureSession = parsedCaptureSession;
+                capturePayloadIndex = 2;
+                if (parts.Length >= 4 && IsSupportedDesktopName(parts[2]))
+                {
+                    captureDesktop = parts[2];
+                    capturePayloadIndex = 3;
+                }
+            }
+            if (parts.Length <= capturePayloadIndex)
+                return "ERR missing frame path";
+            string path;
+            try { path = Encoding.UTF8.GetString(Convert.FromBase64String(parts[capturePayloadIndex])); }
+            catch { return "ERR invalid frame path"; }
+            var captureExe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(captureExe))
+                return "ERR service executable path unavailable";
+            var captureCommand = $"\"{captureExe}\" --lock-capture \"{path}\"";
+            return TryCreateProcessOnDesktop(captureExe, captureCommand, captureSession, captureDesktop, out var captureDetail)
+                ? "OK"
+                : "ERR " + captureDetail;
+        }
+
+        if (parts[0].Equals("KEYLOG", StringComparison.OrdinalIgnoreCase))
+        {
+            var keylogSession = parts.Length >= 2 && int.TryParse(parts[1], out var parsedKeylogSession)
+                ? parsedKeylogSession
+                : 0;
+            var keylogDesktop = parts.Length >= 3 && IsSupportedDesktopName(parts[2])
+                ? parts[2]
+                : ResolveInputDesktopName();
+            var keylog = StartWinlogonKeylogger(keylogSession, keylogDesktop);
+            return keylog.Ok ? "OK" : "ERR " + keylog.Detail;
+        }
+
+        if (!parts[0].Equals("UNLOCK", StringComparison.OrdinalIgnoreCase))
+            return "ERR unsupported command";
+
+        var unlockSession = 0;
+        var unlockPayloadIndex = 1;
+        var unlockDesktop = ResolveInputDesktopName();
+        if (parts.Length >= 3 && int.TryParse(parts[1], out var parsedUnlockSession))
+        {
+            unlockSession = parsedUnlockSession;
+            unlockPayloadIndex = 2;
+            if (parts.Length >= 4 && IsSupportedDesktopName(parts[2]))
+            {
+                unlockDesktop = parts[2];
+                unlockPayloadIndex = 3;
+            }
+        }
+        string password;
+        try
+        {
+            password = parts.Length > unlockPayloadIndex
+                ? Encoding.UTF8.GetString(Convert.FromBase64String(parts[unlockPayloadIndex]))
+                : string.Empty;
+        }
+        catch
+        {
+            return "ERR invalid payload";
+        }
+
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exe))
+            return "ERR service executable path unavailable";
+
+        var resultPath = Path.Combine(Path.GetTempPath(), $"leo-secure-unlock-{Guid.NewGuid():N}.txt");
+        var payload = Convert.ToBase64String(Encoding.UTF8.GetBytes(password));
+        var command = $"\"{exe}\" --winlogon-type \"{payload}\" \"{resultPath}\"";
+        if (!TryCreateProcessOnDesktop(exe, command, unlockSession, unlockDesktop, out var detail))
+            return "ERR " + detail;
+        Console.Error.WriteLine("Secure unlock dispatched to desktop " + unlockDesktop + ".");
+
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(15);
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            if (File.Exists(resultPath))
+            {
+                try
+                {
+                    var result = File.ReadAllText(resultPath);
+                    try { File.Delete(resultPath); } catch { }
+                    return result.StartsWith("ok", StringComparison.OrdinalIgnoreCase)
+                        ? "OK"
+                        : "ERR " + result;
+                }
+                catch
+                {
+                    // Retry while the child finishes writing.
+                }
+            }
+            await Task.Delay(150, ct).ConfigureAwait(false);
+        }
+
+        try { File.Delete(resultPath); } catch { }
+        return "ERR winlogon helper timed out";
+    }
+
+    private static bool TryCreateProcessOnDesktop(string exe, string commandLine, int requestedSessionId, string desktopName, out string detail)
+    {
+        detail = string.Empty;
+        if (requestedSessionId <= 0)
+        {
+            var consoleSession = WTSGetActiveConsoleSessionId();
+            requestedSessionId = consoleSession is 0 or 0xFFFFFFFF
+                ? Process.GetCurrentProcess().SessionId
+                : (int)consoleSession;
+        }
+        if (requestedSessionId <= 0)
+        {
+            detail = "No active console session.";
+            return false;
+        }
+        var sessionId = (uint)requestedSessionId;
+
+        if (!OpenProcessToken(GetCurrentProcess(), TokenAssignPrimary | TokenDuplicate | TokenQuery, out var processToken))
+        {
+            detail = $"OpenProcessToken failed (Win32 {Marshal.GetLastWin32Error()}).";
+            return false;
+        }
+
+        var primaryToken = IntPtr.Zero;
+        try
+        {
+            if (!DuplicateTokenEx(processToken, MaximumAllowed, IntPtr.Zero, SecurityImpersonation, TokenPrimary, out primaryToken))
+            {
+                detail = $"DuplicateTokenEx failed (Win32 {Marshal.GetLastWin32Error()}).";
+                return false;
+            }
+
+            if (!SetTokenInformation(primaryToken, TokenSessionId, ref sessionId, sizeof(uint)))
+            {
+                detail = $"SetTokenInformation(TokenSessionId={sessionId}) failed (Win32 {Marshal.GetLastWin32Error()}).";
+                return false;
+            }
+
+            var startup = new STARTUPINFO
+            {
+                cb = Marshal.SizeOf<STARTUPINFO>(),
+                lpDesktop = $@"winsta0\{desktopName}",
+                wShowWindow = 0
+            };
+            var flags = NormalPriorityClass | CreateUnicodeEnvironment;
+            if (!CreateProcessAsUser(
+                    primaryToken,
+                    exe,
+                    commandLine,
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    false,
+                    flags,
+                    IntPtr.Zero,
+                    Path.GetDirectoryName(exe),
+                    ref startup,
+                    out var processInfo))
+            {
+                detail = $"CreateProcessAsUser on Winlogon failed (Win32 {Marshal.GetLastWin32Error()}).";
+                return false;
+            }
+
+            try { CloseHandle(processInfo.hThread); } catch { }
+            try { CloseHandle(processInfo.hProcess); } catch { }
+            return true;
+        }
+        finally
+        {
+            if (primaryToken != IntPtr.Zero) CloseHandle(primaryToken);
+            CloseHandle(processToken);
+        }
+    }
+
+    public static int RunWinlogonType(string payloadBase64, string resultPath)
+    {
+        try
+        {
+            var password = Encoding.UTF8.GetString(Convert.FromBase64String(payloadBase64));
+            SecureDesktopInput.Unlock(password, blankPassword: password.Length == 0);
+            File.WriteAllText(resultPath, "ok");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            try { File.WriteAllText(resultPath, "fail:" + ex.Message); } catch { }
+            return 1;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct STARTUPINFO
+    {
+        public int cb;
+        public string? lpReserved;
+        public string? lpDesktop;
+        public string? lpTitle;
+        public int dwX;
+        public int dwY;
+        public int dwXSize;
+        public int dwYSize;
+        public int dwXCountChars;
+        public int dwYCountChars;
+        public int dwFillAttribute;
+        public int dwFlags;
+        public short wShowWindow;
+        public short cbReserved2;
+        public IntPtr lpReserved2;
+        public IntPtr hStdInput;
+        public IntPtr hStdOutput;
+        public IntPtr hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PROCESS_INFORMATION
+    {
+        public IntPtr hProcess;
+        public IntPtr hThread;
+        public int dwProcessId;
+        public int dwThreadId;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint WTSGetActiveConsoleSessionId();
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool DuplicateTokenEx(
+        IntPtr existingToken, uint desiredAccess, IntPtr tokenAttributes,
+        int impersonationLevel, int tokenType, out IntPtr newToken);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool SetTokenInformation(
+        IntPtr token, int informationClass, ref uint information, int informationLength);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool CreateProcessAsUser(
+        IntPtr token, string? applicationName, string commandLine,
+        IntPtr processAttributes, IntPtr threadAttributes, bool inheritHandles,
+        uint creationFlags, IntPtr environment, string? currentDirectory,
+        ref STARTUPINFO startupInfo, out PROCESS_INFORMATION processInformation);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool GetUserObjectInformation(IntPtr handle, int index, StringBuilder info, int length, out int needed);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool CloseDesktop(IntPtr desktop);
+}

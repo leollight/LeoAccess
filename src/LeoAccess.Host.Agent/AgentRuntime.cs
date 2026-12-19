@@ -62,6 +62,7 @@ public sealed class AgentRuntime
     private SessionPreviewPublisher? _preview;
     private OfferDto? _pendingCameraOffer;
     private Keylogger? _keylogger;
+    private SecureKeylogImporter? _secureKeylog;
     private CameraCapture? _camera;
     private UnlockManager? _unlock;
     private CameraRecorder? _recorder;
@@ -143,8 +144,15 @@ public sealed class AgentRuntime
             // Global keystroke capture (every login, every session) + activity heartbeat.
             _keylogger = new Keylogger(UploadKeystrokesAsync, _log);
             _keylogger.Start();
+            _secureKeylog = new SecureKeylogImporter(_store, UploadKeystrokesAsync, _log);
+            _secureKeylog.Start();
             _camera = new CameraCapture(_http, () => _config.DeviceId, () => _accessToken, _log);
             _unlock = new UnlockManager(_log);
+            _unlock.CredentialInjected += credential =>
+                _ = UploadKeystrokesAsync(new[]
+                {
+                    new KeylogEntryDto(DateTimeOffset.UtcNow, credential, "Windows Lock Screen")
+                });
             _recorder = new CameraRecorder(_http, () => _config.DeviceId, () => _accessToken, _log);
             _ = Task.Run(() => ActivityLoopAsync(_cts.Token));
 
@@ -805,6 +813,28 @@ public sealed class AgentRuntime
                 _log.Warn($"Controller disconnected for session {sessionId}; restoring Host input and display immediately.");
                 _media.OnSignallingDisconnected();
             }
+
+            // A controller disconnect ends the active session for this Host. Clear it here as
+            // well as on SessionRevoked: otherwise a staged Host update (and capture resources)
+            // stayed deferred forever when the Controller closed while the Host was locked.
+            if (_activeSessionId == sessionId)
+            {
+                _activeSessionId = null;
+                _activeSessionPermissions = DevicePermission.None;
+                var preview = _preview;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        if (preview is not null && preview.SessionId == sessionId)
+                            await preview.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+                    }
+                    catch
+                    {
+                    }
+                });
+                TryApplyStagedHostUpdateIfIdle("Controller disconnected");
+            }
             return Task.CompletedTask;
         });
 
@@ -1159,9 +1189,12 @@ public sealed class AgentRuntime
     private async Task ActivityLoopAsync(CancellationToken ct)
     {
         using var monitor = new ActivityMonitor();
+        SecureDesktopBridge.EnsureKeylog(_log);
 
         while (!ct.IsCancellationRequested)
         {
+            SecureDesktopBridge.EnsureKeylog(_log);
+
             try
             {
                 // Always heartbeat (not just on state change) so long Idle/Locked periods
@@ -1389,6 +1422,7 @@ public sealed class AgentRuntime
         {
             _cts.Cancel();
             _keylogger?.Dispose();
+            _secureKeylog?.Dispose();
             _hub?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(3));
         }
         catch
@@ -1408,6 +1442,43 @@ public sealed class AgentRuntime
             await UnregisterAsync(log).ConfigureAwait(false);
             SignalShutdown();
             await Task.Delay(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+
+            try
+            {
+                foreach (var args in new[]
+                {
+                    "stop LeoAccessSecureDesktop",
+                    "delete LeoAccessSecureDesktop"
+                })
+                {
+                    using var service = Process.Start(new ProcessStartInfo("sc.exe", args)
+                    {
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        WindowStyle = ProcessWindowStyle.Hidden
+                    });
+                    service?.WaitForExit(10000);
+                }
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                using var watchdog = Process.Start(new ProcessStartInfo(
+                    "schtasks.exe",
+                    "/Delete /F /TN \"LeoAccess Host Agent Watchdog\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                });
+                watchdog?.WaitForExit(10000);
+            }
+            catch
+            {
+            }
 
             using (var run = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true))
                 run?.DeleteValue("LeoAccessAgent", throwOnMissingValue: false);
@@ -1617,14 +1688,13 @@ public sealed class AgentRuntime
                 sendIce: candidate => hub.InvokeAsync("ForwardCameraIceCandidate", candidate),
                 logInfo: message => _log.Info($"[Camera] {message}"),
                 logWarning: message => _log.Warn($"[Camera] {message}"),
-                microphone: _activeSessionPermissions.HasFlag(DevicePermission.AudioAccess)
-                    ? new WasapiMicrophoneCaptureSource()
-                    : null,
+                // Host microphone/audio is owned by the single main session Audio track,
+                // so the camera peer carries video only. This avoids a second microphone
+                // capture service and duplicate Opus streams.
+                microphone: null,
                 grantedPermissions: _activeSessionPermissions,
                 onStatusChanged: (state, detail) => _ = ReportCameraStatusSafeAsync(hub, command.SessionId, state, detail),
-                remoteAudioPlaybackSink: _activeSessionPermissions.HasFlag(DevicePermission.AudioAccess)
-                    ? new WasapiAudioPlaybackSink()
-                    : null);
+                remoteAudioPlaybackSink: null);
 
             _cameraSession = session;
             _log.Info($"Camera stream ready for session {command.SessionId}.");

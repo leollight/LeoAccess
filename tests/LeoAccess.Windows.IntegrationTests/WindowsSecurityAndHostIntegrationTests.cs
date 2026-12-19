@@ -247,8 +247,11 @@ public sealed class WindowsSecurityAndHostIntegrationTests
     {
         var providers = CaptureManager.CreateDefaultWindowsProviders();
         Assert.NotEmpty(providers);
-        Assert.Equal("WindowsGraphicsCapture", providers[0].ProviderName);
-        Assert.Contains(providers, p => p.ProviderName == "DxgiDesktopDuplication");
+        // Lock-screen providers are deliberately first so a locked Host never falls back to a
+        // black DXGI/WGC frame; DXGI remains the normal desktop provider and must precede WGC.
+        var providerNames = providers.Select(p => p.ProviderName).ToList();
+        Assert.Contains("DxgiDesktopDuplication", providerNames);
+        Assert.True(providerNames.IndexOf("DxgiDesktopDuplication") < providerNames.IndexOf("WindowsGraphicsCapture"));
 
         var monitors = Win32MonitorEnumerator.EnumerateMonitors();
         if (monitors.Count > 0)
@@ -1158,7 +1161,7 @@ public sealed class WindowsSecurityAndHostIntegrationTests
 
     [Fact]
     [Trait("Category", "WindowsIntegration")]
-    public void HostInstallationEngine_InteractiveAgentTaskXml_EnforcesLeastPrivilegeAndLogonTrigger()
+    public void HostInstallationEngine_InteractiveAgentTaskXml_EnforcesHighestAvailableAndLogonTrigger()
     {
         var agentPath = @"C:\Program Files\LeoAccess\Host\LeoAccess.Host.Agent.exe";
         var xml = HostInstallationEngine.BuildInteractiveAgentTaskXml(agentPath);
@@ -1167,9 +1170,9 @@ public sealed class WindowsSecurityAndHostIntegrationTests
         Assert.False(HostInstallationEngine.RequiresLogonScheduledTask(HostInstallationEngine.DefaultServiceAccount));
         Assert.True(HostInstallationEngine.RequiresLogonScheduledTask(HostInstallationEngine.LocalServiceAccount));
 
-        // Escalated RunLevel, SYSTEM principal, missing LogonTrigger, or wrong executable must fail verification.
+        // Least-privilege RunLevel, SYSTEM principal, missing LogonTrigger, or wrong executable must fail verification.
         Assert.False(HostInstallationEngine.VerifyInteractiveAgentTaskXml(
-            xml.Replace("LeastPrivilege", "HighestAvailable", StringComparison.Ordinal), agentPath, out _));
+            xml.Replace("HighestAvailable", "LeastPrivilege", StringComparison.Ordinal), agentPath, out _));
         Assert.False(HostInstallationEngine.VerifyInteractiveAgentTaskXml(
             xml.Replace(HostInstallationEngine.InteractiveUsersGroupSid, "S-1-5-18", StringComparison.Ordinal), agentPath, out _));
         Assert.False(HostInstallationEngine.VerifyInteractiveAgentTaskXml(

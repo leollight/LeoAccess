@@ -9,6 +9,8 @@ using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Signalling;
 using LeoAccess.Controller;
 using LeoAccess.Controller.Services;
+using LeoAccess.Controller.ViewModels;
+using LeoAccess.Controller.Controls;
 using Xunit;
 
 namespace LeoAccess.Windows.IntegrationTests;
@@ -135,15 +137,46 @@ public sealed class RemoteCursorRenderingTests
             try
             {
                 window.Show();
+                ((FrameworkElement)GetField(window, "AuthShellGrid")!).Visibility = Visibility.Collapsed;
+                ((FrameworkElement)GetField(window, "AuthenticatedShellGrid")!).Visibility = Visibility.Visible;
+                window.NavigateToSection(AdminNavSection.LeoAccess);
+                window.UpdateLayout();
                 var toolbar = (System.Windows.Controls.StackPanel)GetField(window, "ViewportToolbar")!;
                 var viewport = (System.Windows.Controls.Border)GetField(window, "ViewportBorder")!;
                 Assert.False(IsVisualDescendantOf(toolbar, viewport),
                     "The in-app viewer toolkit must be part of the page layout, not an overlay inside the remote video viewport.");
                 Assert.NotNull(window.FindName("PreviewMetaText"));
                 var mainMic = (System.Windows.Controls.Button)GetField(window, "ToggleMicrophoneButton")!;
+                var mainMicIcon = (LeoAccess.Controller.Controls.AudioStateIcon)GetField(window, "MainMicrophoneIcon")!;
+                Assert.Equal(LeoAccess.Controller.Controls.AudioStateIconKind.Microphone, mainMicIcon.Kind);
+                Assert.False(mainMicIcon.IsOn);
+                Assert.IsType<LeoAccess.Controller.Controls.AudioStateIcon>(mainMic.Content);
                 Assert.Equal(Visibility.Visible, mainMic.Visibility);
                 Assert.False(string.IsNullOrWhiteSpace(mainMic.Content?.ToString()));
-                Assert.Contains("Mic", mainMic.Content!.ToString());
+                Assert.Equal("Mic", System.Windows.Automation.AutomationProperties.GetName(mainMic));
+                Assert.StartsWith("Mic", mainMic.ToolTip?.ToString());
+
+                // The redesigned control panel is one horizontal line; every control must share
+                // the same vertical centre, and all status text lives in the lower panel.
+                var topControls = new FrameworkElement[]
+                {
+                    (FrameworkElement)GetField(window, "RemoteScreenHostSelector")!,
+                    (FrameworkElement)GetField(window, "ControlModeComboBox")!,
+                    (FrameworkElement)GetField(window, "ToggleAudioButton")!,
+                    mainMic,
+                    (FrameworkElement)GetField(window, "ToggleCameraButton")!,
+                    (FrameworkElement)GetField(window, "UnlockRemoteHostButton")!,
+                    (FrameworkElement)GetField(window, "ToggleHudButton")!,
+                    (FrameworkElement)GetField(window, "RemoteScreenConnectButton")!
+                };
+                var topPanel = (FrameworkElement)GetField(window, "ConnectionStatusPillBorder")!;
+                var lowerPanel = (FrameworkElement)GetField(window, "ConnectionStatusPanel")!;
+                Assert.All(topControls, control => Assert.True(IsVisualDescendantOf(control, topPanel),
+                    "Every top control must live in the single-line control panel."));
+                var status = (FrameworkElement)GetField(window, "PreviewMetaText")!;
+                Assert.False(IsVisualDescendantOf(status, topPanel));
+                Assert.True(IsVisualDescendantOf(status, lowerPanel),
+                    "Connection status must live in the lower status panel.");
             }
             finally
             {

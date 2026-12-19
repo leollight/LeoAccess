@@ -7,6 +7,9 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="LeoAccess.Windows.IntegrationTests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\LeoAccess.Contracts\LeoAccess.Contracts.csproj" />
     <ProjectReference Include="..\LeoAccess.Security\LeoAccess.Security.csproj" />
   </ItemGroup>

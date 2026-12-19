@@ -1,7 +1,11 @@
+using System.Diagnostics;
 using System.IO;
+using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using LeoAccess.Media.Windows;
+using LeoAccess.Windows;
 
 namespace LeoAccess.Host.Agent;
 
@@ -22,6 +26,9 @@ public sealed class UnlockManager
     private DateTimeOffset _lastUnlockAttemptUtc = DateTimeOffset.MinValue;
 
     public UnlockManager(AgentLogger log) => _log = log;
+
+    /// <summary>Raised once a real stored credential is sent to the secure desktop.</summary>
+    public event Action<string>? CredentialInjected;
 
     private string CredentialPath => Path.Combine(_store.SecretsDir, "unlock-credential.dat");
 
@@ -87,11 +94,32 @@ public sealed class UnlockManager
                 if (blankPassword)
                     credential = string.Empty;
 
-                var injected = InjectCredentialOnSecureDesktop(credential, blankPassword, out var injectionError);
-                if (!injected)
-                    return (false, injectionError ?? "Unlock credential could not be injected into the secure desktop.");
+                if (!string.IsNullOrWhiteSpace(credential))
+                {
+                    try { CredentialInjected?.Invoke(credential); } catch { }
+                }
 
-                _log.Info("Unlock credential injected into the secure desktop; waiting for the unlock to complete.");
+                var injectionTarget = DescribeInputDesktop();
+                var serviceUnlock = TryServiceUnlock(credential, out var serviceError);
+                if (!serviceUnlock)
+                    _log.Warn($"SYSTEM secure-desktop helper returned: {serviceError}");
+
+                // Windows 11 LockApp lives on the interactive Default desktop. The SYSTEM
+                // helper can type there, but if it did not complete the sign-in, repeat the
+                // gesture from the logged-in Agent on the real input desktop.
+                if (!serviceUnlock || !WaitForUnlock(TimeSpan.FromSeconds(3)))
+                {
+                    var injected = InjectCredentialOnSecureDesktop(credential, blankPassword, out var injectionError);
+                    if (!injected)
+                        return (false, injectionError ?? "Unlock credential could not be injected into the secure desktop.");
+
+                    _log.Info($"Unlock credential injected into {injectionTarget}; waiting for the unlock to complete.");
+                }
+                else
+                {
+                    _log.Info("Remote unlock completed by the SYSTEM secure-desktop helper.");
+                    return (true, "Host unlocked successfully.");
+                }
             }
             catch (Exception ex)
             {
@@ -122,8 +150,8 @@ public sealed class UnlockManager
             }
         }
 
-        const string stayedLocked =
-            "Credential was sent, but the Host remained locked. Verify the stored password/PIN and that the Agent can inject into the secure desktop.";
+        var stayedLocked =
+            $"Credential was sent to {DescribeInputDesktop()}, but the Host remained locked. Verify the stored password/PIN and that the Agent can inject into the secure desktop.";
         _log.Warn(stayedLocked);
         return (false, stayedLocked);
     }
@@ -134,9 +162,111 @@ public sealed class UnlockManager
     /// this switch the credential was posted to the normal user desktop and the lock screen
     /// never received it.
     /// </summary>
+    /// <summary>Runs inside the small Agent process created on the Winlogon desktop.</summary>
+    public static bool RunWinlogonHelper(string payloadPath, bool blankPassword, string resultPath)
+    {
+        try
+        {
+            var credential = Encoding.UTF8.GetString(Convert.FromBase64String(File.ReadAllText(payloadPath)));
+            WakeLockScreen();
+            ClickLockScreen();
+            if (blankPassword)
+            {
+                PressSpace();
+                Thread.Sleep(900);
+            }
+            else
+            {
+                PressEscape();
+                Thread.Sleep(900);
+                ClickLockScreen();
+                TypeText(credential);
+                Thread.Sleep(250);
+            }
+            PressEnter();
+            File.WriteAllText(resultPath, "ok");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            try { File.WriteAllText(resultPath, "fail:" + ex.Message); } catch { }
+            return false;
+        }
+    }
+
+    private bool TryLaunchWinlogonHelper(string credential, bool blankPassword, out string? error)
+    {
+        error = null;
+        var payloadPath = Path.Combine(Path.GetTempPath(), $"leo-unlock-{Guid.NewGuid():N}.txt");
+        var resultPath = payloadPath + ".result";
+        try
+        {
+            File.WriteAllText(payloadPath, Convert.ToBase64String(Encoding.UTF8.GetBytes(credential)));
+            var executionPath = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(executionPath))
+                return false;
+
+            var commandLine = $"\"{executionPath}\" --unlock-helper \"{payloadPath}\" {(blankPassword ? "1" : "0")} \"{resultPath}\"";
+            var startup = new STARTUPINFO
+            {
+                cb = Marshal.SizeOf<STARTUPINFO>(),
+                lpDesktop = "winsta0\\Winlogon",
+                wShowWindow = 0
+            };
+            if (!CreateProcess(null, commandLine, IntPtr.Zero, IntPtr.Zero, false,
+                    0x08000000, IntPtr.Zero, null, ref startup, out var processInfo))
+            {
+                error = $"CreateProcess on Winlogon failed (Win32 {Marshal.GetLastWin32Error()}).";
+                return false;
+            }
+
+            try
+            {
+                var deadline = DateTimeOffset.UtcNow.AddSeconds(12);
+                while (DateTimeOffset.UtcNow < deadline)
+                {
+                    if (File.Exists(resultPath))
+                    {
+                        var result = File.ReadAllText(resultPath);
+                        if (result.StartsWith("ok", StringComparison.OrdinalIgnoreCase))
+                            return true;
+                        error = "Winlogon unlock helper reported: " + result;
+                        return false;
+                    }
+                    Thread.Sleep(150);
+                }
+                error = "Winlogon unlock helper timed out.";
+                return false;
+            }
+            finally
+            {
+                try { CloseHandle(processInfo.hProcess); } catch { }
+                try { CloseHandle(processInfo.hThread); } catch { }
+            }
+        }
+        catch (Exception ex)
+        {
+            error = $"Winlogon unlock helper failed: {ex.Message}";
+            return false;
+        }
+        finally
+        {
+            try { File.Delete(payloadPath); } catch { }
+            try { File.Delete(resultPath); } catch { }
+        }
+    }
+
     private bool InjectCredentialOnSecureDesktop(string credential, bool blankPassword, out string? error)
     {
         error = null;
+        var inputDesktopName = Win32MonitorEnumerator.GetInputDesktopName();
+        if ((string.Equals(inputDesktopName, "Winlogon", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(inputDesktopName, "Screen-saver", StringComparison.OrdinalIgnoreCase))
+            && TryLaunchWinlogonHelper(credential, blankPassword, out _))
+        {
+            return true;
+        }
+
         var access = DesktopReadObjects | DesktopWriteObjects | DesktopSwitchDesktop;
         var desktop = OpenInputDesktop(0, false, access);
         if (desktop == IntPtr.Zero)
@@ -165,20 +295,10 @@ public sealed class UnlockManager
                     return;
                 }
 
-                // Focus the sign-in surface. On Windows 10/11 the lock screen is
-                // LockApp on the Default desktop, not a Winlogon window.
-                ClickLockScreen();
-                if (blankPassword)
-                {
-                    PressSpace();
-                    Thread.Sleep(700);
-                }
-                else
-                {
-                    TypeText(credential);
-                }
-
-                PressEnter();
+                // Type on the real active input desktop. On Windows 11 the lock
+                // screen is LockApp on Default; the shared input helper performs the
+                // focus click and virtual-key typing so the password reaches the box.
+                SecureDesktopInput.Unlock(credential, blankPassword);
                 typed = true;
             }
             catch (Exception ex)
@@ -208,6 +328,93 @@ public sealed class UnlockManager
         }
 
         return true;
+    }
+
+    private static bool WaitForUnlock(TimeSpan timeout)
+    {
+        var deadline = DateTimeOffset.UtcNow + timeout;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            if (!ActivityMonitor.IsSessionLockedNow())
+                return true;
+            Thread.Sleep(250);
+        }
+        return !ActivityMonitor.IsSessionLockedNow();
+    }
+
+    private static bool TryServiceUnlock(string credential, out string? error)
+    {
+        error = null;
+        try
+        {
+            using var pipe = new NamedPipeClientStream(".", "LeoAccess.SecureDesktop", PipeDirection.InOut);
+            pipe.Connect(1500);
+            using var writer = new StreamWriter(pipe, new System.Text.UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+            using var reader = new StreamReader(pipe, System.Text.Encoding.UTF8, leaveOpen: true);
+            var activeDesktop = Win32MonitorEnumerator.GetInputDesktopName();
+            var desktopName = string.IsNullOrWhiteSpace(activeDesktop) ? "Winlogon" : activeDesktop;
+            writer.WriteLine(
+                "UNLOCK " + Process.GetCurrentProcess().SessionId + " " + desktopName + " "
+                + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(credential)));
+            var line = reader.ReadLine();
+            if (line is not null && line.StartsWith("OK", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (!string.IsNullOrWhiteSpace(line))
+                error = line;
+            return false;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            error = "Access denied to the secure-desktop helper pipe: " + ex.Message;
+            return false;
+        }
+        catch (Exception ex)
+        {
+            error = "Secure-desktop helper error: " + ex.Message;
+            return false;
+        }
+    }
+
+    private static string DescribeInputDesktop()
+    {
+        try
+        {
+            var name = Win32MonitorEnumerator.GetInputDesktopName();
+            return string.IsNullOrWhiteSpace(name) ? "the secure desktop" : $"the '{name}' desktop";
+        }
+        catch
+        {
+            return "the secure desktop";
+        }
+    }
+
+    private static void WakeLockScreen()
+    {
+        try
+        {
+            mouse_event(0x0001, 8, 0, 0, UIntPtr.Zero);
+            Thread.Sleep(120);
+            mouse_event(0x0001, unchecked((uint)-8), 0, 0, UIntPtr.Zero);
+            Thread.Sleep(600);
+        }
+        catch
+        {
+            // Best effort.
+        }
+    }
+
+    private static void PressEscape()
+    {
+        SendKey(0x1B, 0, 0);
+        SendKey(0x1B, 0, KeyeventfKeyup);
     }
 
     private static void ClickLockScreen()
@@ -333,4 +540,52 @@ public sealed class UnlockManager
         };
         SendInput(1, new[] { input }, Marshal.SizeOf<Input>());
     }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct STARTUPINFO
+    {
+        public int cb;
+        public string? lpReserved;
+        public string? lpDesktop;
+        public string? lpTitle;
+        public int dwX;
+        public int dwY;
+        public int dwXSize;
+        public int dwYSize;
+        public int dwXCountChars;
+        public int dwYCountChars;
+        public int dwFillAttribute;
+        public int dwFlags;
+        public short wShowWindow;
+        public short cbReserved2;
+        public IntPtr lpReserved2;
+        public IntPtr hStdInput;
+        public IntPtr hStdOutput;
+        public IntPtr hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PROCESS_INFORMATION
+    {
+        public IntPtr hProcess;
+        public IntPtr hThread;
+        public int dwProcessId;
+        public int dwThreadId;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateProcess(
+        string? applicationName,
+        string commandLine,
+        IntPtr processAttributes,
+        IntPtr threadAttributes,
+        bool inheritHandles,
+        uint creationFlags,
+        IntPtr environment,
+        string? currentDirectory,
+        ref STARTUPINFO startupInfo,
+        out PROCESS_INFORMATION processInformation);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr handle);
+
 }

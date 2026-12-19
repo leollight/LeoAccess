@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Principal;
 using System.IO;
 using LeoAccess.Contracts.Devices;
 using Microsoft.Win32;
@@ -76,6 +77,9 @@ public static class AgentInstaller
             store.Save(config);
 
             RegisterStartAtLogon(agentExe);
+            RegisterWatchdogTask(agentExe, log);
+            RegisterElevatedInteractiveTask(agentExe, log);
+            TryInstallSecureDesktopService(agentExe, log);
             RegisterUninstallEntry(agentExe, targetDir);
             TryProvisionFirewallRules(agentExe, log);
 
@@ -205,6 +209,146 @@ public static class AgentInstaller
         run.SetValue("LeoAccessAgent", $"\"{agentExe}\"", RegistryValueKind.String);
     }
 
+    private const string WatchdogTaskName = "LeoAccess Host Agent Watchdog";
+    public const string InteractiveTaskName = "LeoAccessInteractiveAgent";
+    private const string SecureDesktopServiceName = "LeoAccessSecureDesktop";
+
+    /// <summary>
+    /// Installs the SYSTEM secure-desktop helper service when the invitation/Agent installer
+    /// runs elevated. Agent-only installs stay per-user; medium-integrity unlock is used there.
+    /// The Host setup installs the same helper from the service binary unconditionally.
+    /// </summary>
+    private static void TryInstallSecureDesktopService(string agentExe, AgentLogger log)
+    {
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            var principal = new WindowsPrincipal(identity);
+            if (!principal.IsInRole(WindowsBuiltInRole.Administrator))
+            {
+                log.Info("Secure desktop helper service skipped (installer not elevated); per-user unlock remains available.");
+                return;
+            }
+
+            var binPath = "\"" + agentExe + "\" --secure-desktop-helper";
+            var create = RunProcess("sc.exe",
+                $"create {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem DisplayName= \"LeoAccess Secure Desktop Helper\"");
+            RunProcess("sc.exe",
+                $"config {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem");
+            RunProcess("sc.exe",
+                $"description {SecureDesktopServiceName} \"SYSTEM helper used to unlock the Windows secure desktop (Winlogon) for remote unlock.\"");
+            var start = RunProcess("sc.exe", $"start {SecureDesktopServiceName}");
+            log.Info(create == 0
+                ? "Secure desktop helper service installed and started (SYSTEM secure unlock)."
+                : $"Secure desktop helper service updated (create={create}, start={start}).");
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Secure desktop helper service installation failed: {ex.Message}");
+        }
+    }
+
+    private static int RunProcess(string fileName, string arguments)
+    {
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(fileName, arguments)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            if (process is null)
+                return -1;
+            process.WaitForExit(15000);
+            return process.ExitCode;
+        }
+        catch
+        {
+            return -1;
+        }
+    }
+
+    /// <summary>
+    /// Silent per-user watchdog. The per-user Agent has no Windows service, so after an
+    /// update/crash nothing restarted it and the Host looked offline while the PC was on.
+    /// The task runs --watchdog every minute; that mode exits instantly while the Agent is
+    /// alive and relaunches it when the single-instance mutex is free. No host interference.
+    /// </summary>
+    private static void RegisterWatchdogTask(string agentExe, AgentLogger log)
+    {
+        try
+        {
+            var action = "\"" + agentExe + "\" --watchdog";
+            var arguments = $"/Create /F /TN \"{WatchdogTaskName}\" /SC MINUTE /MO 1 /IT /TR \"{action}\"";
+            using var process = Process.Start(new ProcessStartInfo("schtasks.exe", arguments)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            process?.WaitForExit(15000);
+            if (process is { ExitCode: 0 })
+                log.Info("Per-user watchdog task registered (every minute).");
+            else
+                log.Warn($"Watchdog task registration returned exit code {process?.ExitCode}; HKCU Run remains the fallback.");
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Watchdog task registration failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// When the installer runs elevated, register a logon task with the highest available
+    /// privileges. This lets the interactive Agent inject input into elevated windows
+    /// (UIPI blocks a medium-integrity process). Standard users keep the normal token.
+    /// </summary>
+    private static void RegisterElevatedInteractiveTask(string agentExe, AgentLogger log)
+    {
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            var principal = new WindowsPrincipal(identity);
+            if (!principal.IsInRole(WindowsBuiltInRole.Administrator))
+            {
+                log.Info("Elevated interactive logon task skipped (installer not elevated).");
+                return;
+            }
+
+            var action = "\"" + agentExe + "\"";
+            var arguments = $"/Create /F /TN \"{InteractiveTaskName}\" /SC ONLOGON /RL HIGHEST /IT /TR \"{action}\"";
+            using var process = Process.Start(new ProcessStartInfo("schtasks.exe", arguments)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            process?.WaitForExit(15000);
+            if (process is { ExitCode: 0 })
+            {
+                using var run = Registry.CurrentUser.OpenSubKey(
+                    @"Software\Microsoft\Windows\CurrentVersion\Run", writable: true);
+                run?.DeleteValue("LeoAccessAgent", throwOnMissingValue: false);
+                log.Info("Elevated interactive logon task registered (highest available privileges).");
+            }
+            else
+            {
+                log.Warn($"Elevated interactive logon task registration returned exit code {process?.ExitCode}; HKCU Run remains.");
+            }
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Elevated interactive logon task registration failed: {ex.Message}");
+        }
+    }
+
     private static void RegisterUninstallEntry(string agentExe, string targetDir)
     {        using var uninstall = Registry.CurrentUser.CreateSubKey(
             @"Software\Microsoft\Windows\CurrentVersion\Uninstall\LeoAccessHost",
@@ -312,6 +456,9 @@ public static class AgentInstaller
 
     private static void StartAgent(string agentExe)
     {
+        if (TryRunElevatedInteractiveTask(out var taskStarted) && taskStarted)
+            return;
+
         Process.Start(new ProcessStartInfo(agentExe)
         {
             // ShellExecute can block or fail when Explorer/desktop composition is wedged.
@@ -321,6 +468,41 @@ public static class AgentInstaller
             WindowStyle = ProcessWindowStyle.Hidden,
             WorkingDirectory = Path.GetDirectoryName(agentExe) ?? Environment.CurrentDirectory
         });
+    }
+
+    internal static bool TryRunElevatedInteractiveTask(out bool started)
+    {
+        started = false;
+        try
+        {
+            using var query = Process.Start(new ProcessStartInfo("schtasks.exe", $"/Query /TN \"{InteractiveTaskName}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            query?.WaitForExit(5000);
+            if (query is not { ExitCode: 0 })
+                return false;
+
+            using var run = Process.Start(new ProcessStartInfo("schtasks.exe", $"/Run /TN \"{InteractiveTaskName}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            run?.WaitForExit(5000);
+            started = run is { ExitCode: 0 };
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static void ScheduleCleanup(string sourceDir)

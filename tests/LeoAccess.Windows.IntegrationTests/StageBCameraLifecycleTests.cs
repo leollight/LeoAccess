@@ -153,6 +153,7 @@ public sealed class StageBCameraLifecycleTests
                 a => _ = Dispatcher.CurrentDispatcher.BeginInvoke(a));
 
             var camWindow = new CameraWindow(vm, device, enableLiveAudio: false);
+            var cameraMic = (System.Windows.Controls.Button)camWindow.FindName("MicrophoneButton")!;
             try
             {
                 var onStatus = typeof(CameraWindow)
@@ -214,14 +215,29 @@ public sealed class StageBCameraLifecycleTests
             {
                 var micButton = (System.Windows.Controls.Button)camWindow.FindName("MicrophoneButton")!;
                 Assert.Equal(Visibility.Visible, micButton.Visibility);
-                Assert.False(string.IsNullOrWhiteSpace(micButton.Content?.ToString()));
+                Assert.IsType<LeoAccess.Controller.Controls.AudioStateIcon>(micButton.Content);
                 var setMicVisual = typeof(CameraWindow).GetMethod(
                     "SetMicrophoneVisual", BindingFlags.Instance | BindingFlags.NonPublic)
                     ?? throw new InvalidOperationException("SetMicrophoneVisual not found.");
+                var cameraMicIcon = (LeoAccess.Controller.Controls.AudioStateIcon)camWindow.FindName("CameraMicrophoneIcon")!;
                 setMicVisual.Invoke(camWindow, [true]);
                 Assert.Same(camWindow.FindResource("DangerButtonStyle"), micButton.Style);
+                Assert.True(cameraMicIcon.IsOn);
                 setMicVisual.Invoke(camWindow, [false]);
                 Assert.Same(camWindow.FindResource("SecondaryButtonStyle"), micButton.Style);
+                Assert.False(cameraMicIcon.IsOn);
+
+                var setAudioVisual = typeof(CameraWindow).GetMethod(
+                    "UpdateAudioVisual", BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new InvalidOperationException("UpdateAudioVisual not found.");
+                var speakerButton = (System.Windows.Controls.Button)camWindow.FindName("SpeakerButton")!;
+                var cameraSpeakerIcon = (LeoAccess.Controller.Controls.AudioStateIcon)camWindow.FindName("CameraSpeakerIcon")!;
+                setAudioVisual.Invoke(camWindow, [true]);
+                Assert.True(cameraSpeakerIcon.IsOn);
+                Assert.Same(camWindow.FindResource("PrimaryButtonStyle"), speakerButton.Style);
+                setAudioVisual.Invoke(camWindow, [false]);
+                Assert.False(cameraSpeakerIcon.IsOn);
+                Assert.Same(camWindow.FindResource("SecondaryButtonStyle"), speakerButton.Style);
 
                 var enter = typeof(CameraWindow).GetMethod(
                     "EnterFloatingPreview", BindingFlags.Instance | BindingFlags.NonPublic)
@@ -232,6 +248,14 @@ public sealed class StageBCameraLifecycleTests
                 Assert.Equal(WindowStyle.ToolWindow, camWindow.WindowStyle);
                 Assert.Equal(Visibility.Collapsed, ((FrameworkElement)camWindow.FindName("HeaderPanel")!).Visibility);
                 Assert.Equal(Visibility.Collapsed, ((FrameworkElement)camWindow.FindName("CameraToolbarPanel")!).Visibility);
+                var floatingToolbar = (FrameworkElement)camWindow.FindName("FloatingToolbarPanel")!;
+                Assert.Equal(Visibility.Visible, floatingToolbar.Visibility);
+                foreach (var name in new[] { "FloatingPhotoButton", "FloatingVideoButton", "FloatingGalleryButton", "FloatingSpeakerButton", "FloatingMicrophoneButton" })
+                {
+                    var button = (System.Windows.Controls.Button)camWindow.FindName(name)!;
+                    Assert.Equal(Visibility.Visible, button.Visibility);
+                    Assert.True(button.IsEnabled);
+                }
 
                 camWindow.RestoreToMainWindow();
                 Assert.False(camWindow.IsFloatingPreview);
@@ -239,6 +263,7 @@ public sealed class StageBCameraLifecycleTests
                 Assert.Equal(WindowStyle.SingleBorderWindow, camWindow.WindowStyle);
                 Assert.Equal(Visibility.Visible, ((FrameworkElement)camWindow.FindName("HeaderPanel")!).Visibility);
                 Assert.Equal(Visibility.Visible, ((FrameworkElement)camWindow.FindName("CameraToolbarPanel")!).Visibility);
+                Assert.Equal(Visibility.Collapsed, ((FrameworkElement)camWindow.FindName("FloatingToolbarPanel")!).Visibility);
                 Assert.Equal(1080, camWindow.Width);
             }
             finally

@@ -56,12 +56,16 @@ public sealed class ActivityMonitor : IDisposable
         // on the secure desktop). Without this, remote unlock wrongly reported
         // "Host is not locked" while the device heartbeat said ScreenLocked.
         if (_lastSessionSwitchLocked)
+        {
+            LockScreenCaptureState.IsLocked = true;
             return true;
+        }
 
         var desktop = Win32MonitorEnumerator.GetInputDesktopName();
         if (string.Equals(desktop, "Winlogon", StringComparison.OrdinalIgnoreCase)
             || string.Equals(desktop, "Screen-saver", StringComparison.OrdinalIgnoreCase))
         {
+            LockScreenCaptureState.IsLocked = true;
             return true;
         }
 
@@ -80,6 +84,7 @@ public sealed class ActivityMonitor : IDisposable
                     if (name.Equals("LockApp", StringComparison.OrdinalIgnoreCase)
                         || name.Equals("LogonUI", StringComparison.OrdinalIgnoreCase))
                     {
+                        LockScreenCaptureState.IsLocked = true;
                         return true;
                     }
                 }
@@ -140,6 +145,7 @@ public sealed class ActivityMonitor : IDisposable
             case SessionSwitchReason.RemoteDisconnect:
                 IsSessionLocked = true;
                 _lastSessionSwitchLocked = true;
+                LockScreenCaptureState.IsLocked = true;
                 StateChanged?.Invoke(AgentActivityState.Locked);
                 break;
 
@@ -148,6 +154,7 @@ public sealed class ActivityMonitor : IDisposable
             case SessionSwitchReason.RemoteConnect:
                 IsSessionLocked = false;
                 _lastSessionSwitchLocked = false;
+                LockScreenCaptureState.IsLocked = false;
                 StateChanged?.Invoke(CurrentState);
                 break;
         }

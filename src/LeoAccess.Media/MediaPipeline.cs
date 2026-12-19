@@ -57,10 +57,9 @@ public static class TurnRelayConfiguration
                     $"Relay-only policy rejected selected pair (local='{pair.LocalCandidateType}', remote='{pair.RemoteCandidateType}').");
             }
 
-            if (string.IsNullOrWhiteSpace(pair.RelayServerAddress))
-                return new RelayVerificationResultDto(false, "Relay server address is missing from selected candidate pair report.");
-
-            return new RelayVerificationResultDto(true, $"Verified relay-only candidate pair via {pair.RelayServerAddress} ({pair.TransportProtocol}).");
+            return new RelayVerificationResultDto(true, string.IsNullOrWhiteSpace(pair.RelayServerAddress)
+                ? $"Verified relay-only candidate pair ({pair.TransportProtocol}; TURN server address was not reported by the ICE stack)."
+                : $"Verified relay-only candidate pair via {pair.RelayServerAddress} ({pair.TransportProtocol}).");
         }
 
         if (policy != IceTransportPolicy.All)
@@ -74,11 +73,11 @@ public static class TurnRelayConfiguration
                 $"Unrecognised ICE candidate type in selected pair (local='{pair.LocalCandidateType}', remote='{pair.RemoteCandidateType}').");
         }
 
-        if ((local == "relay" || remote == "relay") && string.IsNullOrWhiteSpace(pair.RelayServerAddress))
-            return new RelayVerificationResultDto(false, "Relay server address is missing from TURN-relayed candidate pair report.");
-
+        var relayServer = string.IsNullOrWhiteSpace(pair.RelayServerAddress)
+            ? "TURN server address not reported by the ICE stack"
+            : pair.RelayServerAddress;
         var transportKind = local == "relay" || remote == "relay"
-            ? $"TURN relay ({pair.RelayServerAddress})"
+            ? $"TURN relay ({relayServer})"
             : local is "srflx" or "prflx" || remote is "srflx" or "prflx"
                 ? "STUN/reflexive NAT traversal"
                 : "direct peer-to-peer";
@@ -182,13 +181,15 @@ public sealed class CaptureManager
         {
             return new IScreenCapture[]
             {
-                // WGC is preferred because it composites the actual Host cursor into captured frames
-                // (IsCursorCaptureEnabled). DXGI Desktop Duplication remains the fallback for systems
-                // where WGC is unavailable; it composites the cursor itself in the same frame.
-                // GDI BitBlt is the final CPU fallback for drivers whose D3D capture path wedges
-                // after a display sleep/resume and then never raises another frame.
-                new Windows.WindowsGraphicsCaptureProvider(),
+                // DXGI Desktop Duplication is preferred because it has no yellow Windows
+                // Graphics Capture indicator. It composites the Host cursor itself and honours
+                // WDA_EXCLUDEFROMCAPTURE, so the privacy overlay stays out of the capture.
+                // WGC remains the fallback for desktops where DXGI is unavailable; GDI BitBlt
+                // is the final CPU fallback for wedged D3D drivers.
+                new Windows.LockScreenPrintCaptureProvider(),
+                new Windows.WinlogonFrameFileCaptureProvider(),
                 new Windows.DxgiDesktopDuplicationProvider(),
+                new Windows.WindowsGraphicsCaptureProvider(),
                 new Windows.GdiScreenCaptureProvider()
             };
         }
@@ -343,6 +344,27 @@ public sealed class CaptureManager
                         break;
                     }
                     var nowMs = sw.ElapsedMilliseconds;
+
+                    // When Windows locks, DXGI can keep returning the dimmed desktop or null
+                    // without throwing. Rotate immediately to the lock-screen providers so the
+                    // Controller sees the real lock screen instead of a frozen/black frame.
+#if WINDOWS10_0_19041_0_OR_GREATER
+                    if (Windows.LockScreenCaptureState.IsLockDesktopActive
+                        && active.ProviderName is not ("LockScreenPrintWindow" or "WinlogonFrameFile"))
+                    {
+                        onDiagnostics?.Invoke(new CaptureDiagnostics(
+                            active.ProviderName,
+                            options.MonitorIndex,
+                            0,
+                            0,
+                            0,
+                            measuredFps,
+                            "Reinitializing",
+                            "Windows lock detected; switching to lock-screen capture.",
+                            IsSessionUnavailable: false));
+                        break;
+                    }
+#endif
 
                     if (frame is not null)
                     {

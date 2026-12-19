@@ -31,7 +31,12 @@ public sealed class ControllerConfiguration
     public string RememberedEmail { get; set; } = string.Empty;
     public ControlMode LastControlMode { get; set; } = ControlMode.Shared;
     public bool LastPrivacyScreenEnabled { get; set; } = false;
-    public string ControlModeShortcut { get; set; } = "Alt+P";
+    public string ControlModeShortcut { get; set; } = "Ctrl+Alt+M";
+    public string ExitFullScreenShortcut { get; set; } = "Esc";
+    public string PrivacyModeShortcut { get; set; } = "Alt+P";
+    public string AudioToggleShortcut { get; set; } = "Ctrl+Alt+A";
+    public string MicrophoneToggleShortcut { get; set; } = "Ctrl+Alt+V";
+    public string CameraToggleShortcut { get; set; } = "Ctrl+Alt+C";
 }
 
 public sealed record RememberedSessionRecord(
@@ -162,9 +167,42 @@ public sealed class ControllerConfigStore
             changed = true;
         }
 
-        if (string.IsNullOrWhiteSpace(config.ControlModeShortcut))
+        if (string.IsNullOrWhiteSpace(config.ExitFullScreenShortcut))
         {
-            config.ControlModeShortcut = "Alt+P";
+            config.ExitFullScreenShortcut = "Esc";
+            changed = true;
+        }
+
+        if (string.IsNullOrWhiteSpace(config.PrivacyModeShortcut))
+        {
+            config.PrivacyModeShortcut = "Alt+P";
+            changed = true;
+        }
+
+        if (string.IsNullOrWhiteSpace(config.AudioToggleShortcut))
+        {
+            config.AudioToggleShortcut = "Ctrl+Alt+A";
+            changed = true;
+        }
+
+        if (string.IsNullOrWhiteSpace(config.MicrophoneToggleShortcut))
+        {
+            config.MicrophoneToggleShortcut = "Ctrl+Alt+V";
+            changed = true;
+        }
+
+        if (string.IsNullOrWhiteSpace(config.CameraToggleShortcut))
+        {
+            config.CameraToggleShortcut = "Ctrl+Alt+C";
+            changed = true;
+        }
+
+        if (string.IsNullOrWhiteSpace(config.ControlModeShortcut)
+            || string.Equals(config.ControlModeShortcut.Trim(), "Alt+P", StringComparison.OrdinalIgnoreCase))
+        {
+            // Alt+P moved to the Privacy Mode shortcut; keep the old default from
+            // colliding with it while preserving a user-customised mode shortcut.
+            config.ControlModeShortcut = "Ctrl+Alt+M";
             changed = true;
         }
 

@@ -55,10 +55,9 @@ public sealed class PrivacyScreenController : IDisposable
     private const byte OverlayAlpha = 246;
     // COLORREF is 0x00BBGGRR. A near-black navy keeps the physical display
     // unreadable while still looking deliberate rather than like a dead panel.
-    private const uint OverlayBackgroundColor = 0x0020120B;
-    private const uint OverlayTitleColor = 0x00F4F7FB;
-    private const uint OverlayBodyColor = 0x00B7C5D8;
-    private const uint OverlayBrandColor = 0x007FA7D8;
+    // Neutral charcoal, no branding or text. The physical Host sees a frozen-looking
+    // neutral panel while the Controller keeps the live captured desktop.
+    private const uint OverlayBackgroundColor = 0x00201D1A;
 
     private readonly AgentLogger _log;
     private readonly ManualResetEventSlim _ready = new(false);
@@ -380,52 +379,6 @@ public sealed class PrivacyScreenController : IDisposable
 
             EnsureFontsAndBrush();
             FillRect(hdc, ref bounds, _backgroundBrush);
-            SetBkMode(hdc, TRANSPARENT_BK_MODE);
-
-            var width = Math.Max(1, bounds.Right - bounds.Left);
-            var height = Math.Max(1, bounds.Bottom - bounds.Top);
-            var titleHeight = Math.Max(56, height / 10);
-
-            var brandRect = new RECT
-            {
-                Left = 0,
-                Right = width,
-                Top = Math.Max(18, height / 12),
-                Bottom = Math.Max(18, height / 12) + Math.Max(24, height / 32)
-            };
-            SelectObject(hdc, _brandFont);
-            SetTextColor(hdc, OverlayBrandColor);
-            DrawText(hdc, "LEO ACCESS", -1, ref brandRect,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-
-            var titleRect = new RECT
-            {
-                Left = 0,
-                Right = width,
-                Top = height / 2 - titleHeight / 2,
-                Bottom = height / 2 + titleHeight / 2
-            };
-            SelectObject(hdc, _titleFont);
-            SetTextColor(hdc, OverlayTitleColor);
-            DrawText(hdc, "PRIVACY MODE", -1, ref titleRect,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-
-            var bodyTop = titleRect.Bottom + Math.Max(10, height / 60);
-            var bodyHeight = Math.Max(26, height / 30);
-            SelectObject(hdc, _bodyFont);
-            SetTextColor(hdc, OverlayBodyColor);
-            var line1 = new RECT { Left = 0, Right = width, Top = bodyTop, Bottom = bodyTop + bodyHeight };
-            DrawText(hdc, "This computer is being viewed and controlled remotely.", -1, ref line1,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            var line2 = new RECT
-            {
-                Left = 0,
-                Right = width,
-                Top = line1.Bottom + 4,
-                Bottom = line1.Bottom + 4 + bodyHeight
-            };
-            DrawText(hdc, "The local display is hidden; remote input remains active.", -1, ref line2,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
         finally
         {

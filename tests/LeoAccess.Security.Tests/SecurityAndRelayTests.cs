@@ -231,9 +231,17 @@ public sealed class SecurityAndRelayTests
             new SelectedCandidatePairDto(sessionId, "srflx", "srflx", "udp", string.Empty, "succeeded"),
             IceTransportPolicy.All).IsRelayVerified);
 
-        Assert.False(TurnRelayConfiguration.VerifySelectedCandidatePair(
+        var relayWithoutServer = TurnRelayConfiguration.VerifySelectedCandidatePair(
             new SelectedCandidatePairDto(sessionId, "relay", "srflx", "udp", string.Empty, "succeeded"),
-            IceTransportPolicy.All).IsRelayVerified);
+            IceTransportPolicy.All);
+        Assert.True(relayWithoutServer.IsRelayVerified);
+        Assert.Contains("TURN", relayWithoutServer.Reason);
+
+        var relayOnlyWithoutServer = TurnRelayConfiguration.VerifySelectedCandidatePair(
+            new SelectedCandidatePairDto(sessionId, "relay", "relay", "udp", string.Empty, "succeeded"),
+            IceTransportPolicy.RelayOnly);
+        Assert.True(relayOnlyWithoutServer.IsRelayVerified);
+        Assert.Contains("not reported", relayOnlyWithoutServer.Reason);
 
         Assert.True(TurnRelayConfiguration.VerifySelectedCandidatePair(
             new SelectedCandidatePairDto(sessionId, "relay", "relay", "tls", "turn.example:5349", "succeeded"),

@@ -36,7 +36,7 @@ This file tracks the disposition of the 35 findings in the Deep Security, Reliab
 | LOW-06 | Oversized classes | Defer | Only split where required by fixes. |
 | LOW-07 | Desktop test coverage | Improve | Add tests around the fixed controller/session paths. |
 
-The full 35-row audit text is not present in the repository; dispositions above use the findings supplied with the remediation request plus read-only production inspection. Any finding not reproducible in the current source is marked accordingly.
+The full 35-row audit text is not present in the repository; dispositions above use the findings supplied with the remediation request plus read-only production inspection. The supplied request names 3 Critical, 11 High, 10 Medium and 7 Low items. If the full report contains two additional Medium items (MED-11/MED-12) or further Low items, their text is required to name and verify them; no unlisted item is claimed fixed.
 
 ## Production baseline (read-only)
 
@@ -93,7 +93,7 @@ No production file was deleted, no service restarted, and no live configuration 
 - Contracts tests: **36 passed / 0 failed**.
 - NuGet vulnerability scan (`dotnet list package --vulnerable --include-transitive`): **no vulnerable packages** across all solution projects.
 - New focused tests: manifest/package validation and cache, Host ZIP allowlist/concurrency/cancellation, DTLS fingerprint recreation, stale-session grace, UsersController self-service authorization, ServerMigration private/metadata rejection, `/open/account` CSP, storage health, file-protection cleanup, updater Unicode/rollback and WinGet hash verification.
-- Skipped: 4 real-PostgreSQL tests (no `REMOTEDESKTOP_TEST_PG`), 3 Windows integration tests requiring an external Coturn/two-machine environment or live desktop capture.
+- Skipped: 4 real-PostgreSQL tests (no `REMOTEDESKTOP_TEST_PG`), 3 Windows integration tests requiring an external Coturn/two-machine environment or live desktop capture. The two reported RTP-received/zero-frame WebRTC scenarios did not reproduce in the current suite; the external Coturn relayed-media tests remain environment-dependent and are the only related skipped coverage.
 - WebDashboard tests/typecheck/audit: **not run ? Node.js/npm unavailable**.
 
 ## Remaining risks / production-only steps

@@ -66,7 +66,7 @@ public sealed record ControllerMediaDiagnosticsSnapshot(
 /// </summary>
 public sealed class WebRtcControllerMediaSession : IAsyncDisposable
 {
-    private sealed record EncodedVideoPacket(long Sequence, byte[] Payload, long ReceivedTimestampMs);
+    private sealed record EncodedVideoPacket(long Sequence, byte[] Payload, long ReceivedTimestampMs, bool IsKeyFrame);
     private sealed record EncodedAudioPacket(ushort RtpSequence, byte[] Payload);
 
     private readonly Guid _sessionId;
@@ -99,6 +99,8 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
 
     private readonly RTCPeerConnection _peerConnection;
     private readonly Channel<EncodedVideoPacket> _encodedPacketChannel;
+    private readonly object _videoEnqueueLock = new();
+    private long _pendingKeyFrameSequence;
     private readonly CancellationTokenSource _sessionCts = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
 
@@ -745,7 +747,28 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
         Interlocked.Increment(ref _rtpFramesReceived);
         _bitrateWindow.RecordFrame(nowMs, sample.Length);
 
-        _encodedPacketChannel.Writer.TryWrite(new EncodedVideoPacket(seq, sample, nowMs));
+        // SIPSorcery hands us the raw VP8 frame (its RTP framer strips the payload descriptor).
+        var isKeyFrame = Vp8FrameInspector.IsKeyFrame(sample);
+        var packet = new EncodedVideoPacket(seq, sample, nowMs, isKeyFrame);
+
+        lock (_videoEnqueueLock)
+        {
+            if (isKeyFrame)
+            {
+                // A key frame is the only packet that can recover the decoder. Drop older
+                // inter-frame backlog and never let a delta frame overwrite it before decode.
+                while (_encodedPacketChannel.Reader.TryRead(out _))
+                {
+                }
+
+                Volatile.Write(ref _pendingKeyFrameSequence, packet.Sequence);
+                _encodedPacketChannel.Writer.TryWrite(packet);
+            }
+            else if (Interlocked.Read(ref _pendingKeyFrameSequence) == 0)
+            {
+                _encodedPacketChannel.Writer.TryWrite(packet);
+            }
+        }
     }
 
     private async Task RunDecodeLoopAsync(CancellationToken ct)
@@ -756,6 +779,9 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
             {
                 if (ct.IsCancellationRequested || IsDisposed)
                     break;
+
+                if (packet.IsKeyFrame)
+                    Interlocked.CompareExchange(ref _pendingKeyFrameSequence, 0, packet.Sequence);
 
                 IReadOnlyList<DecodedVideoFrame> decodedFrames;
                 var decodeStartTick = Stopwatch.GetTimestamp();

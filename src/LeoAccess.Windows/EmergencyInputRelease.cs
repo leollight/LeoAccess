@@ -1,4 +1,6 @@
 using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Principal;
 
 namespace LeoAccess.Windows;
 
@@ -238,7 +240,7 @@ public static class EmergencyReleaseSignal
         var name = string.IsNullOrWhiteSpace(eventName) ? DefaultEventName : eventName.Trim();
         try
         {
-            var handle = new EventWaitHandle(initialState: false, EventResetMode.ManualReset, name);
+            var handle = CreateEvent(name);
             handle.Set();
             _ = Task.Run(async () =>
             {
@@ -270,6 +272,61 @@ public static class EmergencyReleaseSignal
         return new Listener(name, onTriggered);
     }
 
+    /// <summary>
+    /// Creates the named event with an explicit DACL. The elevated Agent and the unelevated
+    /// Controller run under the same user SID, so both can signal the event across elevation;
+    /// SYSTEM and Administrators retain full control for service/repair scenarios. Granting
+    /// Authenticated Users modify/synchronize keeps the fail-safe release usable even when the
+    /// two processes run in different logon sessions.
+    /// </summary>
+    private static EventWaitHandle CreateEvent(string name)
+    {
+        if (!OperatingSystem.IsWindows())
+            return new EventWaitHandle(initialState: false, EventResetMode.ManualReset, name);
+
+        var security = new EventWaitHandleSecurity();
+        var currentUser = WindowsIdentity.GetCurrent().User;
+        if (currentUser is not null)
+        {
+            security.AddAccessRule(new EventWaitHandleAccessRule(
+                currentUser,
+                EventWaitHandleRights.FullControl,
+                AccessControlType.Allow));
+        }
+
+        security.AddAccessRule(new EventWaitHandleAccessRule(
+            new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+            EventWaitHandleRights.FullControl,
+            AccessControlType.Allow));
+        security.AddAccessRule(new EventWaitHandleAccessRule(
+            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+            EventWaitHandleRights.FullControl,
+            AccessControlType.Allow));
+        security.AddAccessRule(new EventWaitHandleAccessRule(
+            new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+            EventWaitHandleRights.Modify | EventWaitHandleRights.Synchronize,
+            AccessControlType.Allow));
+
+        try
+        {
+            return EventWaitHandleAcl.Create(
+                initialState: false,
+                EventResetMode.ManualReset,
+                name,
+                out _,
+                security);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // The event already exists under a different owner. Authenticated Users were
+            // granted Modify/Synchronize above, so reopen with exactly those rights instead of
+            // requesting full control.
+            return EventWaitHandleAcl.OpenExisting(
+                name,
+                EventWaitHandleRights.Modify | EventWaitHandleRights.Synchronize);
+        }
+    }
+
     private sealed class Listener : IDisposable
     {
         private readonly EventWaitHandle _signalEvent;
@@ -279,7 +336,7 @@ public static class EmergencyReleaseSignal
 
         public Listener(string eventName, Action onTriggered)
         {
-            _signalEvent = new EventWaitHandle(initialState: false, EventResetMode.ManualReset, eventName);
+            _signalEvent = CreateEvent(eventName);
             _thread = new Thread(() =>
             {
                 var handles = new WaitHandle[] { _stopEvent, _signalEvent };

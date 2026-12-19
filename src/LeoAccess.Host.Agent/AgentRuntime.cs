@@ -1034,6 +1034,36 @@ public sealed class AgentRuntime
             return Task.CompletedTask;
         });
 
+        hub.On<WakeOnLanRelayRequestDto>("WakeOnLanRelay", async request =>
+        {
+            try
+            {
+                var send = await WakeOnLanRelay.SendAsync(
+                    request.MacAddress,
+                    request.TargetPrivateIp,
+                    _cts.Token);
+                _log.Info(
+                    $"Wake-on-LAN relay for {request.TargetDeviceId}: sent={send.PacketsSent} " +
+                    $"mac={request.MacAddress} error={send.Error ?? "none"}.");
+
+                await hub.InvokeAsync(
+                    "ReportWakeOnLanRelayResult",
+                    new WakeOnLanRelayResultDto(
+                        request.RequestId,
+                        _config.DeviceId ?? Guid.Empty,
+                        request.TargetDeviceId,
+                        send.Sent,
+                        send.PacketsSent,
+                        send.Error,
+                        DateTimeOffset.UtcNow),
+                    _cts.Token);
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Wake-on-LAN relay failed: {ex.Message}");
+            }
+        });
+
         hub.On<HostUpdateNotificationDto>("HostUpdateAvailable", notification =>
         {
             _log.Info($"Received HostUpdateAvailable notification v{notification.Version} (sha={notification.Sha256[..Math.Min(12, notification.Sha256.Length)]}).");

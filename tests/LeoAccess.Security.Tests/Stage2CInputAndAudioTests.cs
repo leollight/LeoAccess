@@ -105,6 +105,21 @@ public sealed class Stage2CInputAndAudioTests
     }
 
     [Fact]
+    public async Task RemoteInputSessionGuard_AcceptsStaleReleaseAllAndClearsHeldInput()
+    {
+        var executor = new FakeWin32InputExecutor();
+        await using var guard = new RemoteInputSessionGuard(executor, maxEventsPerSecond: 100, queueCapacity: 32);
+        var sid = Guid.NewGuid();
+        guard.BeginSession(sid, DevicePermissionBundles.StandardRemoteControl);
+
+        Assert.True(guard.Execute(new RemoteInputEventDto(sid, 50, RemoteInputEventKind.KeyDown, VirtualKeyCode: 0xA2)).Accepted);
+        Assert.Equal(1, guard.GetDiagnosticsSnapshot().HeldKeysCount);
+        Assert.True(guard.Execute(new RemoteInputEventDto(sid, 5, RemoteInputEventKind.ReleaseAll)).Accepted);
+        Assert.Equal(0, guard.GetDiagnosticsSnapshot().HeldKeysCount);
+        Assert.Contains(executor.KeyboardCalls, call => call.Vk == 0xA2 && call.IsKeyUp);
+    }
+
+    [Fact]
     public async Task RemoteInputSessionGuard_RejectsMalformedReplayStalePermissionsAndSession0()
     {
         var executor = new FakeWin32InputExecutor();

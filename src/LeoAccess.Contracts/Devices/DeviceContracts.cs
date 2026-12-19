@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json.Serialization;
 using LeoAccess.Contracts.Permissions;
 
@@ -284,6 +285,98 @@ public sealed record UpdateDeviceStatusDto(
     string? Reason = null,
     string? MacAddress = null,
     string? AppVersion = null);
+
+/// <summary>
+/// Wake-on-LAN request sent by the backend to an online Host on the target's LAN. The relay
+/// host broadcasts the magic packet locally, which is the only reliable way to wake a machine
+/// behind a home/office NAT when the backend runs in a data centre.
+/// </summary>
+public sealed record WakeOnLanRelayRequestDto(
+    Guid RequestId,
+    Guid TargetDeviceId,
+    string MacAddress,
+    string? TargetPrivateIp,
+    DateTimeOffset RequestedAt);
+
+/// <summary>Result reported by a LAN relay host after attempting the magic-packet broadcast.</summary>
+public sealed record WakeOnLanRelayResultDto(
+    Guid RequestId,
+    Guid RelayDeviceId,
+    Guid TargetDeviceId,
+    bool Sent,
+    int PacketsSent,
+    string? Error,
+    DateTimeOffset CompletedAt);
+
+/// <summary>Pure, platform-neutral magic-packet construction shared by backend and Host relay.</summary>
+public static class WakeOnLanPacket
+{
+    public const int PayloadLength = 6 + 16 * 6;
+
+    public static byte[]? TryParseMac(string? mac)
+    {
+        if (string.IsNullOrWhiteSpace(mac))
+            return null;
+
+        var compact = mac.Trim()
+            .Replace("-", string.Empty, StringComparison.Ordinal)
+            .Replace(":", string.Empty, StringComparison.Ordinal)
+            .Replace(".", string.Empty, StringComparison.Ordinal);
+        if (compact.Length != 12)
+            return null;
+
+        var bytes = new byte[6];
+        for (var i = 0; i < bytes.Length; i++)
+        {
+            if (!byte.TryParse(compact.AsSpan(i * 2, 2), System.Globalization.NumberStyles.HexNumber,
+                    System.Globalization.CultureInfo.InvariantCulture, out bytes[i]))
+            {
+                return null;
+            }
+        }
+
+        // Reject all-zero and multicast/broadcast MACs; neither can be a wake target.
+        if (bytes.All(b => b == 0) || (bytes[0] & 1) != 0)
+            return null;
+
+        return bytes;
+    }
+
+    public static byte[] BuildMagicPacket(ReadOnlySpan<byte> mac)
+    {
+        if (mac.Length != 6)
+            throw new ArgumentException("A MAC address must contain exactly six bytes.", nameof(mac));
+
+        var packet = new byte[PayloadLength];
+        packet.AsSpan(0, 6).Fill(0xFF);
+        for (var repeat = 0; repeat < 16; repeat++)
+            mac.CopyTo(packet.AsSpan(6 + repeat * 6, 6));
+        return packet;
+    }
+
+    public static IReadOnlyList<IPAddress> GetBroadcastTargets(string? privateIp)
+    {
+        var targets = new List<IPAddress> { IPAddress.Broadcast };
+        if (IPAddress.TryParse(privateIp, out var parsed)
+            && parsed.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork
+            && IsPrivateIPv4(parsed))
+        {
+            var bytes = parsed.GetAddressBytes();
+            targets.Add(new IPAddress(new[] { bytes[0], bytes[1], bytes[2], (byte)255 }));
+        }
+
+        return targets.Distinct().ToArray();
+    }
+
+    public static bool IsPrivateIPv4(IPAddress ip)
+    {
+        var bytes = ip.GetAddressBytes();
+        return bytes.Length == 4
+            && (bytes[0] == 10
+                || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)
+                || (bytes[0] == 192 && bytes[1] == 168));
+    }
+}
 
 public enum DeviceStatus
 {

@@ -1,4 +1,4 @@
-# LEO ACCESS (`1.1.9.9`, audit remediation branch)
+# LEO ACCESS (`1.1.10.0`, audit remediation branch; Host Agent `1.3.33`)
 
 Stealth remote-access platform by DAVINCII — **CONNECT • ACCESS • STEALTH**.
 
@@ -16,7 +16,7 @@ dotnet build LeoAccess.sln -c Release
 dotnet test  LeoAccess.sln -c Release
 powershell -File scripts\Build-HostAgentPayload.ps1      # agent zip + SHA-256 manifest -> backend staging (version from the Agent csproj)
 powershell -File installer\Build-ControllerPackage.ps1 -StageToBackend  # controller package for the website (version from Directory.Build.props)
-powershell -File installer\Build-ReleaseManifest.ps1 -Version 1.1.9.9 -ReleaseNotes "..."  # latest.json + latest-safe.json + update/setup ZIPs
+powershell -File installer\Build-ReleaseManifest.ps1 -Version 1.1.10.0 -ReleaseNotes "..."  # latest.json + latest-safe.json + update/setup ZIPs
 # Optional signing (never required for development builds):
 #   add -RequireAuthenticodeSignature -ExpectedSignerThumbprint <thumbprint> ...
 powershell -File scripts\Build-InvitationVbaTemplate.ps1  # regenerate golden vbaProject.bin (needs Word)
@@ -30,6 +30,16 @@ npm install
 npm run build
 # copy dist\* into src\LeoAccess.Backend\wwwroot
 ```
+
+## CI
+
+The GitHub Actions definition is in `ci/github-actions-ci.yml`: it builds the full solution in
+Release, runs every test project, checks NuGet advisories, and runs the WebDashboard
+typecheck/tests/audit. It is build/test only and never deploys to production. GitHub requires the
+`workflow` OAuth scope to add `.github/workflows/*`; run
+`powershell -File scripts\ops\Enable-GitHubActionsCi.ps1` once on a machine where `gh` can approve
+that scope. Wake-on-LAN uses an authenticated online Host on the target's LAN as a relay; the
+backend's direct broadcast remains a same-LAN fallback.
 
 Brand assets (legacy generator — the corrected wordmark in `artifacts/brand` and production
 `wwwroot` is canonical; only re-run when the master logo itself changes):

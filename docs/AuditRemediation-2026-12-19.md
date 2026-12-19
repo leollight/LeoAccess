@@ -84,21 +84,36 @@ No production file was deleted, no service restarted, and no live configuration 
 | LOW-06 | **Deferred** | No broad refactor; changes were kept local to the fixed components. |
 | LOW-07 | **Improved** | Added focused tests for manifest/package integrity, bounded ZIPs, fingerprints, stale-session grace, user authorization, SSRF, CSP, storage health, file-protection cleanup, updater paths and WinGet verification. |
 
+## Follow-up hardening (second pass, same source branch, version `1.1.10.0` / Agent `1.3.33`)
+
+| Area | Result |
+|---|---|
+| SSRF/IPv6 | `ServerMigrationService` now rejects IPv6 unique-local `fc00::/7`, deprecated site-local, IPv4-mapped private addresses and multicast. The HTTP probe resolves DNS again inside `ConnectCallback` and connects only to a validated public address, closing the resolve/connect rebind window. Regression rows cover `[fc00::1]`, `[fd12:...]` and `::ffff:10.0.0.5`. |
+| Release manifest | Byte count and a 64-hex-character SHA-256 are now mandatory for both controller and installer packages; missing/blank values fail validation instead of silently skipping the integrity check. |
+| Authorization boundary | Added `AuthorizationBoundaryTests`: an ordinary user cannot see another owner's Host, approve it, read its camera/keylogs, wake it, download the owner's invitation document, change another user's permission selection, or open `/api/users` / `/api/audit`; the owner's equivalent operations succeed. |
+| Input release | `RemoteInputEngine` always accepts `ReleaseAll`, even with a stale sequence, so an emergency release cannot be rejected after a concurrent/out-of-order event. `RemoteInputSessionGuard` regression test confirms held keys are cleared. |
+| WebRTC RTP-zero-decode | Reproduced under full-suite load: `rtp=765`, `decoded=0`. The two-slot `DropOldest` queue could discard every VP8 key frame while the decoder was busy, leaving only undecodable inter frames. The controller now detects the key-frame tag, drains the delta backlog and pins the key frame until the decoder consumes it. Added a VP8 frame-tag regression test; the 1080p loopback test passes repeatedly and in the full Windows suite. |
+| Wake-on-LAN relay | Backend dispatches an authenticated SignalR `WakeOnLanRelay` request to online approved Hosts sharing the target's observed public IP; the relay Host broadcasts the magic packet on its LAN and reports the result. Direct VPS broadcast remains a fallback. Packet/format and same/different-public-IP tests added. |
+| Emergency release ACL | The named event now has an explicit DACL granting the current user, SYSTEM, Administrators and Authenticated Users modify/synchronize, so an elevated Agent and unelevated Controller can signal each other across elevation boundaries. Existing release integration tests pass. |
+| Keyboard-hook performance | The low-level hook caches UI Automation focus for 250 ms and username reads for 400 ms (force-refreshed on Tab/Enter/focus change); the username is re-read once when a password field is entered so the final character is not lost. No disk I/O runs in the hook callback. |
+| CI | Added `ci/github-actions-ci.yml` (Windows build/test, NuGet vulnerability scan, artifact upload; Ubuntu Node 24 WebDashboard typecheck/tests/audit) and `scripts/ops/Enable-GitHubActionsCi.ps1` to install it under `.github/workflows` once the GitHub token has `workflow` scope. It does not deploy to production. MFA TOTP enrolment/verification endpoints already exist; login enforcement remains an explicit roadmap decision (default off). |
+
 ## Test results (this remediation)
 
 - Full solution build: **succeeded, 0 warnings, 0 errors**.
-- Backend tests: **161 passed / 4 skipped / 0 failed**.
-- Windows integration tests: **215 passed / 3 skipped / 0 failed**.
-- Security tests: **70 passed / 0 failed**.
-- Contracts tests: **36 passed / 0 failed**.
+- Backend tests: **168 passed / 4 skipped / 0 failed**.
+- Windows integration tests: **216 passed / 3 skipped / 0 failed**.
+- Security tests: **72 passed / 0 failed**.
+- Contracts tests: **50 passed / 0 failed**.
+- Combined: **506 passed / 7 skipped / 0 failed**.
 - NuGet vulnerability scan (`dotnet list package --vulnerable --include-transitive`): **no vulnerable packages** across all solution projects.
-- New focused tests: manifest/package validation and cache, Host ZIP allowlist/concurrency/cancellation, DTLS fingerprint recreation, stale-session grace, UsersController self-service authorization, ServerMigration private/metadata rejection, `/open/account` CSP, storage health, file-protection cleanup, updater Unicode/rollback and WinGet hash verification.
-- Skipped: 4 real-PostgreSQL tests (no `REMOTEDESKTOP_TEST_PG`), 3 Windows integration tests requiring an external Coturn/two-machine environment or live desktop capture. The two reported RTP-received/zero-frame WebRTC scenarios did not reproduce in the current suite; the external Coturn relayed-media tests remain environment-dependent and are the only related skipped coverage.
-- WebDashboard tests/typecheck/audit: **not run ? Node.js/npm unavailable**.
+- New focused tests: manifest/package validation and cache, Host ZIP allowlist/concurrency/cancellation, DTLS fingerprint recreation, stale-session grace, UsersController self-service authorization, ServerMigration private/metadata/IPv6 rejection, `/open/account` CSP, storage health, file-protection cleanup, updater Unicode/rollback, WinGet hash verification, Wake-on-LAN packet/relay selection, the cross-device/user/invitation authorization boundary, cross-elevation emergency-release DACL and VP8 key-frame detection.
+- Skipped: 4 real-PostgreSQL tests (no `REMOTEDESKTOP_TEST_PG`), 3 Windows integration tests requiring an external Coturn/two-machine environment or live desktop capture. The previously reported RTP-received/zero-frame WebRTC scenario was reproduced and fixed by key-frame-aware queueing; the external Coturn relayed-media test remains the only related skipped coverage.
+- WebDashboard tests/typecheck/audit: **not run locally ? Node.js/npm unavailable**; the new CI workflow runs them on a Node-enabled runner.
 
 ## Remaining risks / production-only steps
 
-1. Production still serves the stale `latest-safe.json` (1.1.9.5) and the old controller package until an approved deployment. The source and build script now guarantee consistency; verify `/api/updates/latest` and the downloaded ZIP SHA after deployment.
+1. Production still serves the stale `latest-safe.json` (1.1.9.5) and the old controller package until an approved deployment. The source is now versioned `1.1.10.0` / Agent `1.3.33`; rebuild the Controller/Agent packages and both manifests with `Build-ReleaseManifest.ps1`, then verify `/api/updates/latest`, `latest-safe.json` and the downloaded ZIP SHA after deployment.
 2. CRIT-05 cleanup/backup/permission/swap/Coturn changes require approval and must be executed in the order in `AuditRemediation-ProductionPlan.md`.
-3. Two-machine/real-Coturn and live lock-screen/elevated-window tests remain environment-dependent.
+3. Two-machine/real-Coturn, Wake-on-LAN from S5 with two Hosts behind the same NAT, and live lock-screen/elevated-window tests remain environment-dependent.
 4. No production service was restarted, no database was modified, and no VPS file was deleted during this remediation.

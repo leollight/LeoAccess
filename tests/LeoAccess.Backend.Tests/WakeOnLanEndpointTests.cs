@@ -104,4 +104,104 @@ public sealed class WakeOnLanEndpointTests
             withMac.StatusCode == HttpStatusCode.OK || withMac.StatusCode == HttpStatusCode.ServiceUnavailable,
             $"Unexpected wake status {(int)withMac.StatusCode}");
     }
+
+    [Fact]
+    public async Task Wake_DispatchesToOnlineRelayOnTheSamePublicIp()
+    {
+        await using var factory = new BackendTestFactory();
+        using var adminClient = factory.CreateClient();
+        await SetupAdminAsync(adminClient);
+
+        var targetId = Guid.NewGuid();
+        var relayId = Guid.NewGuid();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            db.Devices.AddRange(
+                new DeviceEntity
+                {
+                    Id = targetId,
+                    DisplayName = "SLEEPING-PC",
+                    OperatingSystem = "Windows 11",
+                    AppVersion = "1.3.32",
+                    Status = DeviceStatus.Sleeping,
+                    IsApproved = true,
+                    RegisteredAt = DateTimeOffset.UtcNow,
+                    LastObservedPublicIp = "198.51.100.10",
+                    LastReportedPrivateIp = "192.168.10.20",
+                    MacAddress = "AA-BB-CC-DD-EE-FF"
+                },
+                new DeviceEntity
+                {
+                    Id = relayId,
+                    DisplayName = "LAN-RELAY-PC",
+                    OperatingSystem = "Windows 11",
+                    AppVersion = "1.3.32",
+                    Status = DeviceStatus.Online,
+                    IsApproved = true,
+                    RegisteredAt = DateTimeOffset.UtcNow,
+                    LastObservedPublicIp = "198.51.100.10",
+                    LastReportedPrivateIp = "192.168.10.21"
+                });
+            await db.SaveChangesAsync();
+        }
+
+        var response = await adminClient.PostAsync($"/api/devices/{targetId}/wake", null);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(1, json.RootElement.GetProperty("relayCount").GetInt32());
+        Assert.Contains(
+            json.RootElement.GetProperty("relays").EnumerateArray(),
+            relay => relay.GetProperty("id").GetGuid() == relayId);
+    }
+
+    [Fact]
+    public async Task Wake_DoesNotUseRelayFromADifferentPublicIp()
+    {
+        await using var factory = new BackendTestFactory();
+        using var adminClient = factory.CreateClient();
+        await SetupAdminAsync(adminClient);
+
+        var targetId = Guid.NewGuid();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            db.Devices.AddRange(
+                new DeviceEntity
+                {
+                    Id = targetId,
+                    DisplayName = "OTHER-NETWORK-PC",
+                    OperatingSystem = "Windows 11",
+                    AppVersion = "1.3.32",
+                    Status = DeviceStatus.Sleeping,
+                    IsApproved = true,
+                    RegisteredAt = DateTimeOffset.UtcNow,
+                    LastObservedPublicIp = "198.51.100.10",
+                    LastReportedPrivateIp = "192.168.10.20",
+                    MacAddress = "AA-BB-CC-DD-EE-FF"
+                },
+                new DeviceEntity
+                {
+                    Id = Guid.NewGuid(),
+                    DisplayName = "FAR-RELAY-PC",
+                    OperatingSystem = "Windows 11",
+                    AppVersion = "1.3.32",
+                    Status = DeviceStatus.Online,
+                    IsApproved = true,
+                    RegisteredAt = DateTimeOffset.UtcNow,
+                    LastObservedPublicIp = "203.0.113.99",
+                    LastReportedPrivateIp = "10.0.0.5"
+                });
+            await db.SaveChangesAsync();
+        }
+
+        var response = await adminClient.PostAsync($"/api/devices/{targetId}/wake", null);
+        Assert.True(
+            response.StatusCode is HttpStatusCode.OK or HttpStatusCode.ServiceUnavailable,
+            $"Unexpected wake status {(int)response.StatusCode}");
+
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(0, json.RootElement.GetProperty("relayCount").GetInt32());
+    }
 }

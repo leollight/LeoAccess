@@ -52,6 +52,22 @@ public sealed class Stage4ScreenQualityTests
     }
 
     [Fact]
+    public void Vp8Encoder_ExposesKeyFrameBitInFirstPayloadByte()
+    {
+        const int w = 32;
+        const int h = 32;
+        var bgra = Enumerable.Repeat((byte)128, w * h * 4).ToArray();
+        using var encoder = new Vp8VideoEncoderAdapter();
+        encoder.ForceKeyFrame();
+        var key = encoder.EncodeFrame(new VideoFrame(w, h, 1000, bgra, w * 4, 0), 500, w, h);
+        var delta = encoder.EncodeFrame(new VideoFrame(w, h, 1100, bgra, w * 4, 0), 500, w, h);
+
+        Assert.True(key.Length > 0 && delta.Length > 0);
+        Assert.True(Vp8FrameInspector.IsKeyFrame(key), $"Expected key frame tag, first bytes: {BitConverter.ToString(key.Take(8).ToArray())}");
+        Assert.False(Vp8FrameInspector.IsKeyFrame(delta), $"Expected inter frame tag, first bytes: {BitConverter.ToString(delta.Take(8).ToArray())}");
+    }
+
+    [Fact]
     public void AreaFilteredDownscale_PreservesThinWhiteLinesAndTextStems_AtFastEncodeSpeed()
     {
         // Build a 1920x1080 dark canvas with thin 1px white vertical & horizontal text/hairlines

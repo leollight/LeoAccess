@@ -97,6 +97,9 @@ public sealed class ServerMigrationService
 
     public static bool IsPrivateOrReserved(IPAddress address)
     {
+        if (address.IsIPv4MappedToIPv6)
+            address = address.MapToIPv4();
+
         if (IPAddress.IsLoopback(address)
             || address.Equals(IPAddress.Any)
             || address.Equals(IPAddress.IPv6Any)
@@ -110,6 +113,10 @@ public sealed class ServerMigrationService
             if (address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast)
                 return true;
             if (address.Equals(IPAddress.IPv6Loopback))
+                return true;
+            var v6 = address.GetAddressBytes();
+            // IPv6 unique-local fc00::/7 and the deprecated site-local fec0::/10.
+            if ((v6[0] & 0xFE) == 0xFC || (v6[0] == 0xFE && (v6[1] & 0xC0) == 0xC0))
                 return true;
         }
 
@@ -132,19 +139,24 @@ public sealed class ServerMigrationService
         };
     }
 
-    public static async Task<bool> IsPublicHostAsync(string host, CancellationToken ct)
+    public static async Task<bool> IsPublicHostAsync(string host, CancellationToken ct) =>
+        (await ResolvePublicAddressesAsync(host, ct)).Count > 0;
+
+    public static async Task<IReadOnlyList<IPAddress>> ResolvePublicAddressesAsync(
+        string host,
+        CancellationToken ct)
     {
         if (IPAddress.TryParse(host, out var literal))
-            return !IsPrivateOrReserved(literal);
+            return IsPrivateOrReserved(literal) ? [] : [literal];
 
         try
         {
             var addresses = await Dns.GetHostAddressesAsync(host, ct);
-            return addresses.Length > 0 && addresses.All(address => !IsPrivateOrReserved(address));
+            return addresses.Where(address => !IsPrivateOrReserved(address)).Distinct().ToArray();
         }
         catch
         {
-            return false;
+            return [];
         }
     }
 
@@ -229,7 +241,8 @@ public sealed class ServerMigrationService
         }
 
         var targetUri = new Uri(normalized, UriKind.Absolute);
-        if (!await IsPublicHostAsync(targetUri.IdnHost, ct))
+        var resolvedTargets = await ResolvePublicAddressesAsync(targetUri.IdnHost, ct);
+        if (resolvedTargets.Count == 0)
         {
             return new TestServerEndpointResultDto(
                 normalized, false, false, false, null,
@@ -241,7 +254,29 @@ public sealed class ServerMigrationService
             AllowAutoRedirect = false,
             UseCookies = false,
             ConnectTimeout = TimeSpan.FromSeconds(5),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            // Pin the connection to the same validated address used for the policy check so a
+            // DNS rebind between resolve and connect cannot reach a private/metadata target.
+            ConnectCallback = async (context, connectCt) =>
+            {
+                var pinned = await ResolvePublicAddressesAsync(context.DnsEndPoint.Host, connectCt);
+                if (pinned.Count == 0)
+                    throw new IOException("Replacement server DNS no longer resolves to a public address.");
+                var socket = new Socket(pinned[0].AddressFamily, SocketType.Stream, ProtocolType.Tcp)
+                {
+                    NoDelay = true
+                };
+                try
+                {
+                    await socket.ConnectAsync(pinned[0], context.DnsEndPoint.Port, connectCt);
+                    return new NetworkStream(socket, ownsSocket: true);
+                }
+                catch
+                {
+                    socket.Dispose();
+                    throw;
+                }
+            }
         };
         using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(8) };
 

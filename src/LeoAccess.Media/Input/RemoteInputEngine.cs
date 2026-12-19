@@ -263,7 +263,8 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
                 return new InputExecutionResult(false, _lastError, diag);
             }
 
-            if (input.SequenceNumber <= _lastSequenceNumber)
+            if (input.Kind != RemoteInputEventKind.ReleaseAll
+                && input.SequenceNumber <= _lastSequenceNumber)
             {
                 Interlocked.Increment(ref _rejectedEvents);
                 _lastError = $"Input rejected: replayed or out-of-order sequence {input.SequenceNumber} <= {_lastSequenceNumber}.";
@@ -308,7 +309,9 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
             }
 
             // Commit sequence only after payload, session, permission, and rate-limit checks pass.
-            _lastSequenceNumber = input.SequenceNumber;
+            // ReleaseAll is always accepted, even with a stale sequence, so an emergency release
+            // can never be rejected after a concurrent/out-of-order input.
+            _lastSequenceNumber = Math.Max(_lastSequenceNumber, input.SequenceNumber);
 
             if (input.Kind == RemoteInputEventKind.ReleaseAll)
             {

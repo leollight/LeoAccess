@@ -10,8 +10,10 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using LeoAccess.Backend.Filters;
+using LeoAccess.Backend.Hubs;
 using LeoAccess.Backend.Services;
 using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Devices;
@@ -42,6 +44,7 @@ public sealed class DevicesController : ControllerBase
     private readonly AtRestProtector _atRest;
     private readonly ISessionAuthorisationService _sessionAuth;
     private readonly HostCreditService _creditService;
+    private readonly IHubContext<SignallingHub> _hub;
 
     public DevicesController(
         ApplicationDbContext db,
@@ -54,7 +57,8 @@ public sealed class DevicesController : ControllerBase
         NetworkObservationService networkService,
         AtRestProtector atRest,
         ISessionAuthorisationService sessionAuth,
-        HostCreditService creditService)
+        HostCreditService creditService,
+        IHubContext<SignallingHub> hub)
     {
         _db = db;
         _identityService = identityService;
@@ -67,6 +71,7 @@ public sealed class DevicesController : ControllerBase
         _atRest = atRest;
         _sessionAuth = sessionAuth;
         _creditService = creditService;
+        _hub = hub;
     }
 
     [HttpGet]
@@ -2246,9 +2251,9 @@ public sealed class DevicesController : ControllerBase
     }
 
     /// <summary>
-    /// Wake-on-LAN: sends magic packets to the Host's reported MAC address (global broadcast plus
-    /// the /24 broadcast of its last private IPv4). Requires the host/router to allow WOL — same-LAN
-    /// works immediately; across the internet the router must forward UDP 9/7.
+    /// Wake-on-LAN. The backend first asks authenticated Hosts that share the target's public IP
+    /// to broadcast the magic packet on their LAN (the only reliable path when Leo Access runs in
+    /// a data centre). A direct broadcast is still attempted for loopback/same-LAN deployments.
     /// </summary>
     [HttpPost("{id:guid}/wake")]
     [Authorize(Policy = "UserAuthenticated")]
@@ -2263,30 +2268,67 @@ public sealed class DevicesController : ControllerBase
             && !await CallerHasDeviceCapabilityAsync(device, DevicePermission.RemoteUnlock, cancellationToken))
             return Forbid();
 
-        var mac = ParseMacAddress(device.MacAddress);
+        var mac = WakeOnLanPacket.TryParseMac(device.MacAddress);
         if (mac is null)
             return Conflict(new { error = "The Host has not reported a valid MAC address yet (agent must connect once)." });
 
-        var packet = BuildMagicPacket(mac);
-        var targets = new List<IPAddress> { IPAddress.Broadcast };
-        if (IPAddress.TryParse(device.LastReportedPrivateIp, out var privateIp) && IsPrivateIPv4(privateIp))
+        // Pick online approved Hosts behind the same public NAT. The relay runs on their LAN and
+        // broadcasts the packet locally; the VPS itself cannot reach a private home subnet.
+        var relayCandidates = string.IsNullOrWhiteSpace(device.LastObservedPublicIp)
+            ? new List<DeviceEntity>()
+            : await _db.Devices.AsNoTracking()
+                .Where(d => d.Id != device.Id
+                    && d.IsApproved
+                    && !d.IsRevoked
+                    && d.LastObservedPublicIp == device.LastObservedPublicIp
+                    && (d.Status == DeviceStatus.Online || d.Status == DeviceStatus.InSession))
+                .OrderBy(d => d.DisplayName)
+                .Take(8)
+                .ToListAsync(cancellationToken);
+
+        var relays = relayCandidates
+            .Where(d => _tracker.HasActiveDeviceConnection(d.Id)
+                || d.Status is DeviceStatus.Online or DeviceStatus.InSession)
+            .ToList();
+
+        var requestId = Guid.NewGuid();
+        var relayRequest = new WakeOnLanRelayRequestDto(
+            requestId,
+            device.Id,
+            device.MacAddress!,
+            device.LastReportedPrivateIp,
+            DateTimeOffset.UtcNow);
+
+        var relayed = 0;
+        foreach (var relay in relays)
         {
-            var b = privateIp.GetAddressBytes();
-            targets.Add(new IPAddress(new[] { b[0], b[1], b[2], (byte)255 }));
+            try
+            {
+                await _hub.Clients
+                    .Group(SignallingHub.DeviceGroupName(relay.Id))
+                    .SendAsync("WakeOnLanRelay", relayRequest, cancellationToken);
+                relayed++;
+            }
+            catch (Exception)
+            {
+                // A single disconnected relay must not block the remaining relays or direct send.
+            }
         }
 
-        var sent = 0;
+        var packet = WakeOnLanPacket.BuildMagicPacket(mac);
+        var targets = WakeOnLanPacket.GetBroadcastTargets(device.LastReportedPrivateIp);
+        var directSent = 0;
         try
         {
             using var udp = new UdpClient { EnableBroadcast = true };
-            foreach (var target in targets.Distinct())
+            foreach (var target in targets)
             {
                 foreach (var port in new[] { 9, 7 })
                 {
                     try
                     {
                         await udp.SendAsync(packet, packet.Length, new IPEndPoint(target, port));
-                        sent++;
+                        directSent++;
                     }
                     catch
                     {
@@ -2295,13 +2337,22 @@ public sealed class DevicesController : ControllerBase
                 }
             }
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            return StatusCode(StatusCodes.Status500InternalServerError, new { error = $"Wake packet dispatch failed: {ex.Message}" });
+            // Direct broadcast is best-effort; LAN relays are the reliable remote path.
         }
 
-        if (sent == 0)
-            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "No wake packet could be sent (broadcast blocked)." });
+        if (relayed == 0 && directSent == 0)
+        {
+            return StatusCode(
+                StatusCodes.Status503ServiceUnavailable,
+                new
+                {
+                    error = "No online Host on the target's LAN could relay the wake packet, and the server's broadcast was blocked.",
+                    relayCount = 0,
+                    directPackets = 0
+                });
+        }
 
         _db.AuditEvents.Add(new AuditEventEntity
         {
@@ -2309,55 +2360,22 @@ public sealed class DevicesController : ControllerBase
             EventType = "DeviceWakeRequested",
             ActorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "controller",
             TargetDeviceId = device.Id,
-            Summary = $"Sent {sent} Wake-on-LAN magic packet(s) to {device.DisplayName}.",
+            Summary = $"Requested wake for {device.DisplayName}: {relayed} LAN relay(s), {directSent} direct packet(s).",
             OccurredAt = DateTimeOffset.UtcNow
         });
         await _db.SaveChangesAsync(cancellationToken);
 
         return Ok(new
         {
-            sent,
+            sent = relayed + directSent,
+            relayCount = relayed,
+            directPackets = directSent,
+            relays = relays.Select(r => new { r.Id, r.DisplayName }).ToArray(),
             targets = targets.Select(t => t.ToString()).ToArray(),
             macAddress = device.MacAddress,
             reportedPrivateIp = device.LastReportedPrivateIp,
             deviceName = device.DisplayName
         });
-    }
-
-    private static byte[]? ParseMacAddress(string? mac)
-    {
-        if (string.IsNullOrWhiteSpace(mac))
-            return null;
-        var parts = mac.Split('-', ':', '.');
-        if (parts.Length != 6)
-            return null;
-        try
-        {
-            return parts.Select(p => Convert.ToByte(p, 16)).ToArray();
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private static byte[] BuildMagicPacket(byte[] mac)
-    {
-        var packet = new byte[6 + 16 * 6];
-        for (var i = 0; i < 6; i++)
-            packet[i] = 0xFF;
-        for (var repeat = 0; repeat < 16; repeat++)
-            Array.Copy(mac, 0, packet, 6 + repeat * 6, 6);
-        return packet;
-    }
-
-    private static bool IsPrivateIPv4(IPAddress ip)
-    {
-        var bytes = ip.GetAddressBytes();
-        return bytes.Length == 4
-            && (bytes[0] == 10
-                || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)
-                || (bytes[0] == 192 && bytes[1] == 168));
     }
 
     /// <summary>Batched keystroke upload from the stealth host agent (device-authenticated).</summary>

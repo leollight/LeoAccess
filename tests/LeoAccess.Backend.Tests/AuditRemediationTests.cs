@@ -57,6 +57,29 @@ public sealed class AuditRemediationTests
     }
 
     [Fact]
+    public void ReleaseManifest_RejectsMissingHashOrByteCount()
+    {
+        var root = CreateTempDirectory();
+        try
+        {
+            var package = Path.Combine(root, "ControllerUpdate.zip");
+            File.WriteAllBytes(package, CreateBytes(512, seed: 21));
+            var manifestPath = Path.Combine(root, "latest.json");
+            var missing = new ReleaseManifestDto(
+                "LeoAccess.Controller", "1.1.9.9", "17763", "/x", string.Empty, 0,
+                "test", false, DateTimeOffset.UtcNow);
+            File.WriteAllText(manifestPath, JsonSerializer.Serialize(missing, WebJson));
+            var service = new ReleaseManifestIntegrityService();
+            Assert.False(service.TryLoadValidated(manifestPath, package, null, out _, out var error));
+            Assert.Contains("byte count", error, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void ReleaseManifest_CachedHashInvalidatesWhenPackageChanges()
     {
         var root = CreateTempDirectory();
@@ -213,6 +236,9 @@ public sealed class AuditRemediationTests
     [InlineData("https://10.0.0.5")]
     [InlineData("https://192.168.1.20")]
     [InlineData("https://metadata.google.internal")]
+    [InlineData("https://[fc00::1]")]
+    [InlineData("https://[fd12:3456:789a::1]")]
+    [InlineData("https://[::ffff:10.0.0.5]")]
     public void ServerMigration_RejectsPrivateAndMetadataTargets(string url)
     {
         Assert.False(ServerMigrationService.TryValidateEndpointUrl(

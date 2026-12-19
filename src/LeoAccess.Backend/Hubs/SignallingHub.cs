@@ -398,6 +398,25 @@ public sealed class SignallingHub : Hub
             .SendAsync("DeviceCommandResult", result, Context.ConnectionAborted);
     }
 
+    /// <summary>Receives a LAN relay's Wake-on-LAN result from the authenticated Host agent.</summary>
+    public async Task ReportWakeOnLanRelayResult(WakeOnLanRelayResultDto result)
+    {
+        if (result is null || result.RelayDeviceId == Guid.Empty || result.RequestId == Guid.Empty)
+            throw new HubException("Invalid Wake-on-LAN relay result.");
+
+        var participantType = Context.User?.FindFirst("participant_type")?.Value;
+        var deviceClaim = Context.User?.FindFirst("device_id")?.Value;
+        if (!string.Equals(participantType, "device", StringComparison.OrdinalIgnoreCase)
+            || !Guid.TryParse(deviceClaim, out var deviceId)
+            || deviceId != result.RelayDeviceId)
+        {
+            throw new HubException("Only the authenticated relay host may report a Wake-on-LAN result.");
+        }
+
+        await Clients.Group(ControlPlaneGroup)
+            .SendAsync("WakeOnLanRelayResult", result, Context.ConnectionAborted);
+    }
+
     public async Task JoinSessionChannel(Guid sessionId)
     {
         if (sessionId == Guid.Empty)

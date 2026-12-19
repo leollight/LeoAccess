@@ -63,6 +63,18 @@ public static class SecureDesktopHelper
                     security);
 
                 await pipe.WaitForConnectionAsync(cancellationToken).ConfigureAwait(false);
+                if (!IsAuthorizedClient(pipe, out var clientDetail))
+                {
+                    Console.Error.WriteLine("Rejected secure-desktop pipe client: " + clientDetail);
+                    try
+                    {
+                        using var rejectWriter = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+                        await rejectWriter.WriteLineAsync("ERR unauthorized client").ConfigureAwait(false);
+                    }
+                    catch { }
+                    continue;
+                }
+
                 using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
                 using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
                 var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
@@ -85,6 +97,40 @@ public static class SecureDesktopHelper
         }
 
         return 0;
+    }
+
+    private static bool IsAuthorizedClient(NamedPipeServerStream pipe, out string detail)
+    {
+        detail = string.Empty;
+        try
+        {
+            if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out var pid) || pid == 0)
+            {
+                detail = "client process id unavailable";
+                return false;
+            }
+
+            using var process = Process.GetProcessById((int)pid);
+            if (!process.ProcessName.Equals("LeoAccess.Host.Agent", StringComparison.OrdinalIgnoreCase))
+            {
+                detail = $"unexpected process '{process.ProcessName}' (PID {pid})";
+                return false;
+            }
+
+            var consoleSession = WTSGetActiveConsoleSessionId();
+            if (consoleSession is not (0 or 0xFFFFFFFF) && process.SessionId != (int)consoleSession)
+            {
+                detail = $"Agent session {process.SessionId} does not match console session {consoleSession}";
+                return false;
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            detail = ex.Message;
+            return false;
+        }
     }
 
     private static string ResolveInputDesktopName()
@@ -404,6 +450,9 @@ public static class SecureDesktopHelper
 
     [DllImport("kernel32.dll")]
     private static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetNamedPipeClientProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint processId);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);

@@ -83,20 +83,31 @@ public sealed class ReleaseManifestIntegrityService
         var expectedBytes = installer ? manifest.InstallerExpectedBytes : manifest.ExpectedBytes;
         var expectedHash = installer ? manifest.InstallerSha256 : manifest.Sha256;
 
-        if (expectedBytes > 0 && info.Length != expectedBytes)
+        if (expectedBytes <= 0)
+        {
+            error = $"Release manifest is missing the required byte count for {Path.GetFileName(packagePath)}.";
+            return false;
+        }
+
+        if (info.Length != expectedBytes)
         {
             error = $"Release manifest declares {expectedBytes} bytes for {Path.GetFileName(packagePath)} but the staged file is {info.Length} bytes.";
             return false;
         }
 
-        if (!string.IsNullOrWhiteSpace(expectedHash))
+        if (string.IsNullOrWhiteSpace(expectedHash)
+            || expectedHash.Trim().Length != 64
+            || !expectedHash.Trim().All(Uri.IsHexDigit))
         {
-            var actualHash = GetSha256Cached(packagePath);
-            if (!string.Equals(actualHash, expectedHash.Trim(), StringComparison.OrdinalIgnoreCase))
-            {
-                error = $"Release manifest SHA-256 does not match {Path.GetFileName(packagePath)}.";
-                return false;
-            }
+            error = $"Release manifest is missing a valid SHA-256 for {Path.GetFileName(packagePath)}.";
+            return false;
+        }
+
+        var actualHash = GetSha256Cached(packagePath);
+        if (!string.Equals(actualHash, expectedHash.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            error = $"Release manifest SHA-256 does not match {Path.GetFileName(packagePath)}.";
+            return false;
         }
 
         return true;

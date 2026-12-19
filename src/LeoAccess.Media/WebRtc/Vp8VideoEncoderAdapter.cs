@@ -10,6 +10,16 @@ public sealed record DecodedVideoFrame(
     VideoPixelFormatsEnum PixelFormat);
 
 /// <summary>
+/// Minimal VP8 frame inspection. SIPSorcery's RTP framer strips the VP8 payload descriptor,
+/// so byte 0 is the VP8 frame tag: bit 0 is 0 for a key frame and 1 for an inter frame.
+/// </summary>
+public static class Vp8FrameInspector
+{
+    public static bool IsKeyFrame(ReadOnlySpan<byte> encodedFrame) =>
+        encodedFrame.Length > 0 && (encodedFrame[0] & 0x01) == 0;
+}
+
+/// <summary>
 /// Thread-safe adapter around managed <see cref="VP8Codec"/> implementing <see cref="LeoAccess.Media.IVideoEncoder"/>.
 /// </summary>
 public sealed class Vp8VideoEncoderAdapter : LeoAccess.Media.IVideoEncoder

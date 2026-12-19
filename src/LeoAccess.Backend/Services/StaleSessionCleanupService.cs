@@ -155,6 +155,7 @@ public sealed class StaleSessionCleanupService : BackgroundService, IStaleSessio
 
         var openSessions = await db.Sessions
             .Include(s => s.HostDevice)
+            .Include(s => s.Events)
             .Where(s => s.State != SessionState.Completed
                 && s.State != SessionState.Rejected
                 && s.State != SessionState.TimedOut
@@ -461,9 +462,17 @@ public sealed class StaleSessionCleanupService : BackgroundService, IStaleSessio
             case SessionState.Disconnected:
                 // A Controller crash/close must not leave the Host InSession forever. The
                 // session survives a short network blip (default 120 s), then closes.
+                var lastControllerDisconnect = session.Events
+                    .Where(e => string.Equals(e.ActorIdentity, "controller:disconnect", StringComparison.Ordinal))
+                    .OrderByDescending(e => e.OccurredAt)
+                    .Select(e => (DateTimeOffset?)e.OccurredAt)
+                    .FirstOrDefault();
+                var graceStart = lastControllerDisconnect
+                    ?? session.ConnectedAt
+                    ?? session.CreatedAt;
                 if (session.ControllerUserId != Guid.Empty
                     && !_tracker.HasActiveUserConnection(session.ControllerUserId)
-                    && now - (session.ConnectedAt ?? session.CreatedAt) >= _controllerDisconnectTimeout)
+                    && now - graceStart >= _controllerDisconnectTimeout)
                 {
                     return (true, SessionState.TimedOut, "Controller disconnected; session grace period expired.");
                 }

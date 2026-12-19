@@ -22,23 +22,27 @@ public sealed class UpdatesController : ControllerBase
     private const string MinimumSafeAutoUpdateClientVersion = "1.1.7";
     private const string MinimumHeaderGatedClientVersion = "1.1.8";
     private const string UpdateZipRelativePath = "App_Data/Releases/ControllerUpdate.zip";
+    private const string InstallerZipRelativePath = "App_Data/Releases/ControllerSetup.zip";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly IWebHostEnvironment _environment;
     private readonly RelayOptions _relayOptions;
     private readonly HostUpdatePackageService _hostPackages;
     private readonly ControlPlaneNotifier _notifier;
+    private readonly ReleaseManifestIntegrityService _releaseIntegrity;
 
     public UpdatesController(
         IWebHostEnvironment environment,
         RelayOptions relayOptions,
         HostUpdatePackageService hostPackages,
-        ControlPlaneNotifier notifier)
+        ControlPlaneNotifier notifier,
+        ReleaseManifestIntegrityService releaseIntegrity)
     {
         _environment = environment;
         _relayOptions = relayOptions;
         _hostPackages = hostPackages;
         _notifier = notifier;
+        _releaseIntegrity = releaseIntegrity;
     }
 
     [AllowAnonymous]
@@ -54,12 +58,38 @@ public sealed class UpdatesController : ControllerBase
         // unheadered/legacy 1.1.6 installations remain isolated on latest.json (1.1.6).
         var canUseSafeChannel = !string.IsNullOrWhiteSpace(clientVersion)
             && ReleaseVersionComparer.Compare(clientVersion.Trim(), MinimumHeaderGatedClientVersion) >= 0;
-        var manifest = canUseSafeChannel
-            ? (LoadManifest(SafeChannelReleaseRelativePath) ?? LoadManifest(ReleaseRelativePath))
-            : LoadManifest(ReleaseRelativePath);
+        var updatePackagePath = Path.Combine(_environment.ContentRootPath, UpdateZipRelativePath);
+        var installerPackagePath = Path.Combine(_environment.ContentRootPath, InstallerZipRelativePath);
+        ReleaseManifestDto? manifest = null;
+        var feedError = string.Empty;
+
+        if (canUseSafeChannel)
+        {
+            _releaseIntegrity.TryLoadValidated(
+                Path.Combine(_environment.ContentRootPath, SafeChannelReleaseRelativePath),
+                updatePackagePath,
+                installerPackagePath,
+                out manifest,
+                out _);
+        }
 
         if (manifest is null)
-            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "The LEO ACCESS release feed is not available." });
+        {
+            _releaseIntegrity.TryLoadValidated(
+                Path.Combine(_environment.ContentRootPath, ReleaseRelativePath),
+                updatePackagePath,
+                installerPackagePath,
+                out manifest,
+                out feedError);
+        }
+
+        if (manifest is null)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+            {
+                error = string.IsNullOrWhiteSpace(feedError)
+                    ? "The LEO ACCESS release feed is not available."
+                    : feedError
+            });
 
         // Explicitly block serving > 1.1.6 updates to clients that report a broken < 1.1.7 updater.
         if (!string.IsNullOrWhiteSpace(clientVersion)
@@ -88,8 +118,9 @@ public sealed class UpdatesController : ControllerBase
     public IActionResult DownloadUpdatePackage()
     {
         var path = Path.Combine(_environment.ContentRootPath, UpdateZipRelativePath);
-        if (!System.IO.File.Exists(path))
-            return NotFound(new { error = "The staged update package is not available." });
+        var manifestPath = Path.Combine(_environment.ContentRootPath, ReleaseRelativePath);
+        if (!_releaseIntegrity.TryLoadValidated(manifestPath, path, installerPackagePath: null, out _, out var error))
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error });
 
         ApplyFeedHeaders();
         return PhysicalFile(path, "application/zip", "LEO-ACCESS-Update.zip", enableRangeProcessing: true);
@@ -147,24 +178,6 @@ public sealed class UpdatesController : ControllerBase
         var participantType = User.FindFirst("participant_type")?.Value;
         return string.Equals(participantType, "device", StringComparison.OrdinalIgnoreCase)
             || User.IsInRole(AppRoles.Administrator);
-    }
-
-    private ReleaseManifestDto? LoadManifest(string relativePath = ReleaseRelativePath)
-    {
-        var path = Path.Combine(_environment.ContentRootPath, relativePath);
-        if (!System.IO.File.Exists(path))
-            return null;
-
-        try
-        {
-            return JsonSerializer.Deserialize<ReleaseManifestDto>(
-                System.IO.File.ReadAllText(path),
-                JsonOptions);
-        }
-        catch
-        {
-            return null;
-        }
     }
 
     private string ResolvePublicBaseUri()

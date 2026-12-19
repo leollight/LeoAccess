@@ -93,6 +93,10 @@ public sealed class DocumentConversionService
                 {
                     if (textProcess is null)
                         return (null, "PDF text extraction could not be started.");
+                    // Drain both pipes while the process runs; otherwise a full 4 KB pipe
+                    // buffer can deadlock the converter before it reaches WaitForExit.
+                    var textStdout = textProcess.StandardOutput.ReadToEndAsync(cancellationToken);
+                    var textStderr = textProcess.StandardError.ReadToEndAsync(cancellationToken);
                     using var textTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     textTimeout.CancelAfter(TimeSpan.FromSeconds(45));
                     try
@@ -104,6 +108,8 @@ public sealed class DocumentConversionService
                         try { textProcess.Kill(entireProcessTree: true); } catch { }
                         return (null, "PDF text extraction timed out.");
                     }
+
+                    await Task.WhenAll(textStdout, textStderr);
                 }
 
                 if (!File.Exists(textPath) || new FileInfo(textPath).Length == 0)
@@ -239,6 +245,9 @@ public sealed class DocumentConversionService
 
             using var process = Process.Start(startInfo)
                 ?? throw new InvalidOperationException("LibreOffice could not be started.");
+            // Drain output before waiting to avoid the classic redirected-pipe deadlock.
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(90));
             try
@@ -251,9 +260,14 @@ public sealed class DocumentConversionService
                 return (null, "Document preview rendering timed out.");
             }
 
+            await Task.WhenAll(stdoutTask, stderrTask);
             var output = Directory.EnumerateFiles(outputDir, "*.pdf", SearchOption.TopDirectoryOnly).FirstOrDefault();
             if (output is null)
                 return (null, "The document preview could not be rendered.");
+
+            const long maxPreviewBytes = 64L * 1024 * 1024;
+            if (new FileInfo(output).Length > maxPreviewBytes)
+                return (null, "The rendered document preview exceeds the 64 MB limit.");
             return (await File.ReadAllBytesAsync(output, cancellationToken), null);
         }
         catch (Exception ex)

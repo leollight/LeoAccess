@@ -1,0 +1,11 @@
+[Unit]
+Description=Verify the latest Leo Access PostgreSQL backup in a temporary database
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+EnvironmentFile=-/etc/leoaccess/backup.env
+ExecStart=/bin/bash -c 'latest=$(ls -1t "${LEO_BACKUP_DIR:-/opt/leoaccess/backups/postgres}"/"${LEO_DB_NAME:-leoaccess_prod}"-*.dump.gpg | head -1); /opt/leoaccess/scripts/ops/Verify-LeoAccessPostgresBackup.sh "$latest"'
+Nice=10

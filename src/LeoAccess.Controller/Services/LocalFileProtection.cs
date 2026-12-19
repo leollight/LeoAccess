@@ -36,7 +36,7 @@ public sealed record ProtectExistingFilesResult(int Protected, int AlreadyProtec
 /// privileged malware running as the same Windows user. The PIN is required only when DPAPI
 /// auto-unlock is unavailable (another Windows profile or restored file set).
 /// </summary>
-public sealed class LocalFileProtection
+public sealed class LocalFileProtection : IDisposable
 {
     public const string ProtectedExtension = ".leoenc";
 
@@ -97,8 +97,9 @@ public sealed class LocalFileProtection
             if (string.Equals(_accountCode, normalized, StringComparison.OrdinalIgnoreCase))
                 return;
             _accountCode = normalized;
-            _unlocked.Clear();
+            ClearUnlockedLocked();
             _userLocked.Clear();
+            ClearOpenTempLocked();
         }
     }
 
@@ -174,8 +175,11 @@ public sealed class LocalFileProtection
             state.UpdatedUtc = DateTimeOffset.UtcNow;
 
             SaveState(hostId, hostName, state);
-            _unlocked[HostKey(hostId, hostName)] = masterKey;
-            _userLocked.Remove(HostKey(hostId, hostName));
+            var hostKey = HostKey(hostId, hostName);
+            if (_unlocked.Remove(hostKey, out var previousKey))
+                CryptographicOperations.ZeroMemory(previousKey);
+            _unlocked[hostKey] = masterKey;
+            _userLocked.Remove(hostKey);
             WriteAudit(hostId, hostName, "SetPin", "Success", null,
                 $"PBKDF2-SHA256 {PinWrapIterations} iterations; DPAPI CurrentUser auto-unlock enabled.");
             return FileProtectionResult.Ok(
@@ -218,8 +222,10 @@ public sealed class LocalFileProtection
     {
         lock (_sync)
         {
-            _unlocked.Remove(HostKey(hostId, hostName));
+            if (_unlocked.Remove(HostKey(hostId, hostName), out var lockedKey))
+                CryptographicOperations.ZeroMemory(lockedKey);
             _userLocked.Add(HostKey(hostId, hostName));
+            ClearOpenTempLocked();
             WriteAudit(hostId, hostName, "Lock", "Success", null, null);
             return FileProtectionResult.Ok("File protection locked. The PIN is required to open protected files.");
         }
@@ -231,7 +237,8 @@ public sealed class LocalFileProtection
         {
             foreach (var key in _unlocked.Keys)
                 _userLocked.Add(key);
-            _unlocked.Clear();
+            ClearUnlockedLocked();
+            ClearOpenTempLocked();
         }
     }
 
@@ -338,7 +345,14 @@ public sealed class LocalFileProtection
         var extension = Path.GetExtension(originalName);
         var name = Path.GetFileNameWithoutExtension(originalName);
         var target = Path.Combine(_tempRoot, $"{name}_{Guid.NewGuid():N}{extension}");
-        File.WriteAllBytes(target, plaintext);
+        try
+        {
+            File.WriteAllBytes(target, plaintext);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+        }
         WriteAudit(hostId, hostName, "Open", "Success", originalName, "Decrypted to the local viewer temp folder.");
         return target;
     }
@@ -569,6 +583,32 @@ public sealed class LocalFileProtection
             // The audit log is best-effort; encryption must not fail because the log is locked.
         }
     }
+
+    private void ClearUnlockedLocked()
+    {
+        foreach (var key in _unlocked.Values)
+            CryptographicOperations.ZeroMemory(key);
+        _unlocked.Clear();
+    }
+
+    private void ClearOpenTempLocked()
+    {
+        try
+        {
+            if (!Directory.Exists(_tempRoot))
+                return;
+            foreach (var file in Directory.EnumerateFiles(_tempRoot))
+            {
+                try { File.Delete(file); } catch { }
+            }
+        }
+        catch
+        {
+            // Best-effort temp cleanup.
+        }
+    }
+
+    public void Dispose() => LockAll();
 
     private static bool IsValidPin(string pin) =>
         !string.IsNullOrWhiteSpace(pin)

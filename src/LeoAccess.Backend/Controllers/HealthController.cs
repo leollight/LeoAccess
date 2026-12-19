@@ -25,6 +25,7 @@ public sealed class HealthController : ControllerBase
     private readonly IHostEnvironment _environment;
     private readonly IConfiguration _configuration;
     private readonly ILogger<HealthController> _logger;
+    private readonly StorageStatusService _storage;
 
     public HealthController(
         ApplicationDbContext db,
@@ -33,7 +34,8 @@ public sealed class HealthController : ControllerBase
         SecurityOptions securityOptions,
         IHostEnvironment environment,
         IConfiguration configuration,
-        ILogger<HealthController> logger)
+        ILogger<HealthController> logger,
+        StorageStatusService storage)
     {
         _db = db;
         _relayService = relayService;
@@ -42,6 +44,7 @@ public sealed class HealthController : ControllerBase
         _environment = environment;
         _configuration = configuration;
         _logger = logger;
+        _storage = storage;
     }
 
     [HttpGet]
@@ -102,6 +105,25 @@ public sealed class HealthController : ControllerBase
                 error = "PostgreSQL database is unreachable."
             });
         }
+    }
+
+    [HttpGet("storage")]
+    [AllowAnonymous]
+    public IActionResult GetStorage(CancellationToken cancellationToken)
+    {
+        ApplyNoStoreHeaders();
+        var status = _storage.GetStatus();
+        return Ok(new
+        {
+            status = status.Status,
+            root = status.Root,
+            totalBytes = status.TotalBytes,
+            freeBytes = status.FreeBytes,
+            freePercent = Math.Round(status.FreePercent, 2),
+            warningFreePercent = status.WarningFreePercent,
+            criticalFreePercent = status.CriticalFreePercent,
+            serverTimeUtc = DateTimeOffset.UtcNow
+        });
     }
 
     [HttpGet("admin-check")]

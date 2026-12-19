@@ -128,6 +128,9 @@ builder.Services.AddSingleton<StaleSessionCleanupService>();
 builder.Services.AddSingleton<IStaleSessionCleanupService>(sp => sp.GetRequiredService<StaleSessionCleanupService>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<StaleSessionCleanupService>());
 builder.Services.AddSingleton<HostUpdatePackageService>();
+builder.Services.AddSingleton<ReleaseManifestIntegrityService>();
+builder.Services.AddSingleton<StorageStatusService>();
+builder.Services.AddHostedService<StorageMonitorService>();
 builder.Services.AddHostedService<HostUpdateMonitorService>();
 
 builder.Services.AddRateLimiter(_ => { });

@@ -55,21 +55,23 @@ if ($Version -match '^\d+(\.\d+){1,3}$') {
 
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 $updateZip = Join-Path $OutputDirectory "ControllerUpdate.zip"
-if (Test-Path $updateZip) { Remove-Item $updateZip -Force }
+$updateZipTemp = Join-Path $OutputDirectory ("ControllerUpdate." + [Guid]::NewGuid().ToString("N") + ".tmp.zip")
 
 # The updater replaces the installed application directory from this ZIP. The ZIP root must
-# contain LeoAccess.Controller.exe and its complete published payload.
-Compress-Archive -Path (Join-Path $ControllerPublishDirectory "*") -DestinationPath $updateZip -CompressionLevel Optimal
-$updateHash = (Get-FileHash -LiteralPath $updateZip -Algorithm SHA256).Hash.ToLowerInvariant()
-$updateBytes = (Get-Item -LiteralPath $updateZip).Length
+# contain LeoAccess.Controller.exe and its complete published payload. Build to a temporary
+# file and publish with an atomic rename so clients never observe a partial ZIP.
+Compress-Archive -Path (Join-Path $ControllerPublishDirectory "*") -DestinationPath $updateZipTemp -CompressionLevel Optimal
+$updateHash = (Get-FileHash -LiteralPath $updateZipTemp -Algorithm SHA256).Hash.ToLowerInvariant()
+$updateBytes = (Get-Item -LiteralPath $updateZipTemp).Length
+Move-Item -LiteralPath $updateZipTemp -Destination $updateZip -Force
 
 # The public setup download and the manifest advertise the same bytes. Build one clean
 # end-user ZIP here so the website never depends on a separately-generated package.
 $setupZip = Join-Path $OutputDirectory "ControllerSetup.zip"
-if (Test-Path $setupZip) { Remove-Item $setupZip -Force }
+$setupZipTemp = Join-Path $OutputDirectory ("ControllerSetup." + [Guid]::NewGuid().ToString("N") + ".tmp.zip")
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$archive = [System.IO.Compression.ZipFile]::Open($setupZip, [System.IO.Compression.ZipArchiveMode]::Create)
+$archive = [System.IO.Compression.ZipFile]::Open($setupZipTemp, [System.IO.Compression.ZipArchiveMode]::Create)
 try {
     [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $installer, "Install LEO ACCESS.exe", [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
     $readme = @"
@@ -110,8 +112,9 @@ Downloading the Controller never grants Host access automatically.
 } finally {
     $archive.Dispose()
 }
-$installerHash = (Get-FileHash -LiteralPath $setupZip -Algorithm SHA256).Hash.ToLowerInvariant()
-$installerBytes = (Get-Item -LiteralPath $setupZip).Length
+$installerHash = (Get-FileHash -LiteralPath $setupZipTemp -Algorithm SHA256).Hash.ToLowerInvariant()
+$installerBytes = (Get-Item -LiteralPath $setupZipTemp).Length
+Move-Item -LiteralPath $setupZipTemp -Destination $setupZip -Force
 
 $manifest = [ordered]@{
     product = "LeoAccess.Controller"
@@ -131,9 +134,34 @@ $manifest = [ordered]@{
     installerExpectedBytes = $installerBytes
 }
 
+# Publish both feed files from the same in-memory manifest. Each file is written to a
+# temporary sibling and renamed atomically, so a reader never sees a half-written JSON
+# document. Both feeds always point at the ZIPs that were published immediately above.
+$manifestJson = $manifest | ConvertTo-Json -Depth 5
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $manifestPath = Join-Path $OutputDirectory "latest.json"
-$manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
-Write-Host "Release manifest: $manifestPath"
+$safeManifestPath = Join-Path $OutputDirectory "latest-safe.json"
+$manifestTemp = $manifestPath + "." + [Guid]::NewGuid().ToString("N") + ".tmp"
+$safeManifestTemp = $safeManifestPath + "." + [Guid]::NewGuid().ToString("N") + ".tmp"
+[System.IO.File]::WriteAllText($manifestTemp, $manifestJson, $utf8NoBom)
+[System.IO.File]::WriteAllText($safeManifestTemp, $manifestJson, $utf8NoBom)
+Move-Item -LiteralPath $manifestTemp -Destination $manifestPath -Force
+Move-Item -LiteralPath $safeManifestTemp -Destination $safeManifestPath -Force
+
+# Fail the release build if either published feed or package disagrees with the bytes on disk.
+foreach ($feed in @($manifestPath, $safeManifestPath)) {
+    $check = Get-Content -LiteralPath $feed -Raw | ConvertFrom-Json
+    if ($check.version -ne $Version -or $check.sha256 -ne $updateHash -or $check.installerSha256 -ne $installerHash) {
+        throw "Published manifest '$feed' does not match the staged packages."
+    }
+    if ((Get-Item -LiteralPath $updateZip).Length -ne $check.expectedBytes) {
+        throw "Update ZIP size does not match manifest '$feed'."
+    }
+    if ((Get-Item -LiteralPath $setupZip).Length -ne $check.installerExpectedBytes) {
+        throw "Setup ZIP size does not match manifest '$feed'."
+    }
+}
+Write-Host "Release manifests: $manifestPath, $safeManifestPath"
 Write-Host "Version: $Version"
 Write-Host "Update ZIP: $updateZip ($updateBytes bytes, SHA256=$updateHash)"
 Write-Host "Setup ZIP: $setupZip ($installerBytes bytes, SHA256=$installerHash)"

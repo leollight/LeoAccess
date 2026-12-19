@@ -1,4 +1,6 @@
-# Known Limitations & Environment Prerequisites (`1.1.9.9`)
+# Known Limitations & Environment Prerequisites (`1.1.9.9 + audit remediation branch`)
+
+0. **Audit remediation deployment (`SOURCE COMPLETE / NOT DEPLOYED`):** the 19 December audit fixes are implemented and tested in the repository, but production still serves the previous `latest-safe.json`/controller package and the old Host/Agent artifacts. Deploy with approval using the release manifest and verify the feed SHA and package bytes. Storage/Coturn/permission/backup changes require the separate operational approval described in `docs/AuditRemediation-ProductionPlan.md`. WebDashboard `npm test`/`tsc`/`npm audit` could not run because Node.js/npm are not installed on the build workstation.
 
 1. **Windows Graphics Capture yellow border (`MITIGATED`):** the normal capture path is DXGI Desktop Duplication, which has no capture indicator. WGC is now only a fallback (for example when DXGI is unavailable on a locked/secure desktop). The unpackaged Host still cannot declare the `graphicsCaptureWithoutBorder` package capability or obtain borderless consent, so a WGC fallback can show the system border until the Agent is packaged/MSIX-signed.
 2. **TURN relay latency (`ENVIRONMENTAL`):** When direct WebRTC connectivity fails, media and input traverse the public Coturn relay; pointer/video latency is materially higher than on a direct LAN route. The new pointer fast lane reduces controller-side queueing but cannot remove relay transit time.

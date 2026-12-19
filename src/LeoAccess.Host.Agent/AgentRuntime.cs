@@ -1042,6 +1042,11 @@ public sealed class AgentRuntime
         });
 
         _preview = new SessionPreviewPublisher(_log, dto => hub.InvokeAsync("ForwardCapturedFrame", dto));
+        if (_media is not null)
+        {
+            _media.WebRtcHealthyChanged += healthy => _preview?.SetPaused(healthy);
+            _preview.SetPaused(_media.WebRtcHealthy);
+        }
 
         await hub.StartAsync(ct);
         _hub = hub;
@@ -1118,6 +1123,11 @@ public sealed class AgentRuntime
             _log,
             dto => hub.InvokeAsync("ForwardCapturedFrame", dto));
         _preview = preview;
+        if (_media is not null)
+        {
+            preview.SetPaused(_media.WebRtcHealthy);
+            _media.WebRtcHealthyChanged += healthy => preview.SetPaused(healthy);
+        }
         preview.Start(sessionId);
         _log.Info($"Fresh preview publisher started for session {sessionId}.");
     }

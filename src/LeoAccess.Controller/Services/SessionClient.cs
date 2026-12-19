@@ -2451,32 +2451,43 @@ public sealed class SessionClient : IAsyncDisposable
 
     public async Task SendRemoteInputAsync(RemoteInputEventDto input, CancellationToken ct = default)
     {
-        // The Host guard rejects out-of-order sequence numbers. Keep pointer/button/key input on
-        // one ordered lane, but let ReleaseAll bypass a stalled movement invocation so Stop Input,
-        // logout, revocation and emergency release never wait behind mouse traffic.
-        var bypassMoveLane = input.Kind == RemoteInputEventKind.ReleaseAll;
-        if (!bypassMoveLane)
+        // The Host guard rejects out-of-order sequence numbers. Allocate the sequence while
+        // holding the same gate that serializes transmission, so send order and sequence order
+        // are identical. This also covers ReleaseAll; it waits briefly for the gate and only
+        // bypasses a genuinely stalled movement call so emergency release stays reliable.
+        var isReleaseAll = input.Kind == RemoteInputEventKind.ReleaseAll;
+        var gateAcquired = false;
+        if (isReleaseAll)
+        {
+            gateAcquired = await _inputSendGate.WaitAsync(TimeSpan.FromMilliseconds(250), ct);
+        }
+        else
+        {
             await _inputSendGate.WaitAsync(ct);
+            gateAcquired = true;
+        }
+
         try
         {
+            var orderedInput = input with { SequenceNumber = AllocateNextInputSequence() };
             EnsureAuthenticated();
             await EnsureControlHubConnectedAsync(ct);
             // Pointer motion is sent fire-and-forget: the Host coalesces to its own event
             // queue and never needs a Controller round-trip. Clicks, keys and releases still
             // use InvokeAsync so permission/sequence rejections surface to the Controller.
-            if (input.Kind is RemoteInputEventKind.MouseMoveAbsolute
+            if (orderedInput.Kind is RemoteInputEventKind.MouseMoveAbsolute
                 or RemoteInputEventKind.MouseMoveRelative)
             {
-                await _hubConnection!.SendAsync("ForwardRemoteInput", input, ct);
+                await _hubConnection!.SendAsync("ForwardRemoteInput", orderedInput, ct);
             }
             else
             {
-                await _hubConnection!.InvokeAsync("ForwardRemoteInput", input, ct);
+                await _hubConnection!.InvokeAsync("ForwardRemoteInput", orderedInput, ct);
             }
         }
         finally
         {
-            if (!bypassMoveLane)
+            if (gateAcquired)
                 _inputSendGate.Release();
         }
     }

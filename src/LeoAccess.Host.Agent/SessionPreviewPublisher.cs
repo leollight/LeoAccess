@@ -28,6 +28,7 @@ internal sealed class SessionPreviewPublisher : IAsyncDisposable
     private Task? _forwardTask;
     private long _frameNumber;
     private Guid _sessionId;
+    private volatile bool _paused;
 
     public Guid SessionId
     {
@@ -37,6 +38,14 @@ internal sealed class SessionPreviewPublisher : IAsyncDisposable
                 return _sessionId;
         }
     }
+
+    /// <summary>
+    /// Pauses capture/forwarding while healthy WebRTC video is flowing. The publisher stays
+    /// alive and resumes instantly if WebRTC stalls, so the fallback path remains available.
+    /// </summary>
+    public void SetPaused(bool paused) => _paused = paused;
+
+    internal bool IsPaused => _paused;
 
     public SessionPreviewPublisher(AgentLogger log, Func<CaptureFramePreviewDto, Task> sendAsync)
     {
@@ -120,7 +129,7 @@ internal sealed class SessionPreviewPublisher : IAsyncDisposable
                 new CaptureOptions(MonitorIndex: 0, TargetFps: 2, IncludeCursor: true),
                 (frame, diag, token) =>
                 {
-                    if (token.IsCancellationRequested)
+                    if (token.IsCancellationRequested || _paused)
                         return Task.CompletedTask;
 
                     var jpeg = EncodeBoundedPreviewJpeg(frame, MaxPreviewJpegBytes);

@@ -1040,6 +1040,33 @@ public sealed class SignallingHub : Hub
             {
                 // Best-effort fail-safe notification; Host lease watchdog still guarantees recovery.
             }
+
+            // Record the real disconnect instant so the stale-session sweep measures its grace
+            // period from now, not from the original ConnectedAt timestamp.
+            try
+            {
+                var session = await _db.Sessions.FirstOrDefaultAsync(s => s.Id == sessionId);
+                if (session is not null
+                    && session.State is SessionState.Connected or SessionState.Disconnected or SessionState.RelayConnecting)
+                {
+                    var disconnectedAt = DateTimeOffset.UtcNow;
+                    _db.SessionEvents.Add(new SessionEventEntity
+                    {
+                        Id = Guid.NewGuid(),
+                        SessionId = sessionId,
+                        PreviousState = session.State,
+                        NewState = session.State,
+                        ActorIdentity = "controller:disconnect",
+                        Note = "Controller signalling connection closed.",
+                        OccurredAt = disconnectedAt
+                    });
+                    await _db.SaveChangesAsync();
+                }
+            }
+            catch
+            {
+                // Presence tracking remains authoritative if the event write races session teardown.
+            }
         }
         var participantType = Context.User?.FindFirst("participant_type")?.Value;
         if (string.Equals(participantType, "user", StringComparison.OrdinalIgnoreCase))

@@ -161,7 +161,7 @@ public sealed class Stage12NotificationsAndReleaseTests
 
     [Fact]
     [Trait("Category", "Hosts")]
-    public async Task HardDeleteHost_RemovesDependentRecordsWithoutAuditSummary()
+    public async Task HardDeleteHost_RemovesDependentRecordsAndWritesDeletionAudit()
     {
         await using var factory = new BackendTestFactory(
             authRateLimitPermitCount: 200,
@@ -287,7 +287,8 @@ public sealed class Stage12NotificationsAndReleaseTests
             var token = await db.EnrolmentTokens.SingleAsync(t => t.TokenHash == "stage12-invitation");
             Assert.Null(token.TargetDeviceId);
             Assert.Null(token.UsedByDeviceId);
-            Assert.Equal(auditCountBefore, await db.AuditEvents.CountAsync());
+            Assert.Equal(auditCountBefore + 1, await db.AuditEvents.CountAsync());
+            Assert.True(await db.AuditEvents.AnyAsync(a => a.EventType == "DeviceDeleted" && a.TargetDeviceId == deviceId));
         }
     }
 

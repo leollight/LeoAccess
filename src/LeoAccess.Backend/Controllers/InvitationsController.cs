@@ -1289,7 +1289,11 @@ public sealed class InvitationsController : ControllerBase
                 ? entity.ConfiguredBackendUrl.TrimEnd('/')
                 : await ResolveConfiguredBaseUrlAsync(cancellationToken);
             var setupUrl = $"{baseUrl}/api/invitations/download?downloadToken={Uri.EscapeDataString(downloadToken!)}&format=exe&provider={Uri.EscapeDataString(provider ?? "zoom")}";
-            payloadBytes = System.Text.Encoding.UTF8.GetBytes(BuildWingetConfiguration(provider, downloadToken!, setupUrl));
+            var expectedExe = ResolveDefaultInstallerExeName(installerDir);
+            var expectedSha = manifest?.Files.FirstOrDefault(f =>
+                f.RelativePath.Equals(expectedExe, StringComparison.OrdinalIgnoreCase))?.Sha256;
+            payloadBytes = System.Text.Encoding.UTF8.GetBytes(
+                BuildWingetConfiguration(provider, downloadToken!, setupUrl, expectedSha));
             contentType = "application/yaml";
             downloadFileName = ResolveProviderDownloadFileName(provider, "winget");
         }
@@ -1968,7 +1972,11 @@ public sealed class InvitationsController : ControllerBase
         }
     }
 
-    private static string BuildWingetConfiguration(string? provider, string downloadToken, string setupUrl)
+    private static string BuildWingetConfiguration(
+        string? provider,
+        string downloadToken,
+        string setupUrl,
+        string? expectedSha256)
     {
         var baseName = ResolveProviderDownloadFileName(provider, "exe");
         var brand = provider switch
@@ -1977,10 +1985,22 @@ public sealed class InvitationsController : ControllerBase
             "google" => "Google Meet",
             _ => "Zoom"
         };
+        var expectedHash = string.IsNullOrWhiteSpace(expectedSha256)
+            ? string.Empty
+            : expectedSha256.Trim().ToLowerInvariant();
+        var verify = string.IsNullOrWhiteSpace(expectedHash)
+            ? string.Empty
+            : "$expected = '" + expectedHash + "'\n"
+              + "$actual = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLowerInvariant()\n"
+              + "if ($actual -ne $expected) {\n"
+              + "    Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue\n"
+              + "    throw \"Downloaded installer SHA-256 mismatch. Expected $expected but received $actual.\"\n"
+              + "}\n";
         var script = $"""
             $ErrorActionPreference = 'Stop'
             $out = Join-Path $env:TEMP '{baseName}'
             Invoke-WebRequest -UseBasicParsing -Uri '{setupUrl.Replace("'", "''")}' -OutFile $out
+            {verify}
             Start-Process -FilePath $out -Verb RunAs
             """;
         var indented = string.Join(

@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -58,6 +60,12 @@ public sealed class ServerMigrationService
 
         if (uri.Scheme == Uri.UriSchemeHttps)
         {
+            if (!allowHttpLoopback && IsDisallowedTargetHost(uri))
+            {
+                error = "Replacement server URL must not target loopback, private, link-local, reserved, or cloud-metadata addresses.";
+                return false;
+            }
+
             normalizedUrl = uri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
             return true;
         }
@@ -70,6 +78,74 @@ public sealed class ServerMigrationService
 
         error = "Replacement server URL must use HTTPS (HTTP is permitted only for loopback development testing).";
         return false;
+    }
+
+    public static bool IsDisallowedTargetHost(Uri uri)
+    {
+        var host = uri.IdnHost.Trim().TrimEnd('.').ToLowerInvariant();
+        if (host is "localhost" or "metadata" or "metadata.google.internal" or "instance-data"
+            || host.EndsWith(".localhost", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (IPAddress.TryParse(host, out var literal))
+            return IsPrivateOrReserved(literal);
+
+        return false;
+    }
+
+    public static bool IsPrivateOrReserved(IPAddress address)
+    {
+        if (IPAddress.IsLoopback(address)
+            || address.Equals(IPAddress.Any)
+            || address.Equals(IPAddress.IPv6Any)
+            || address.Equals(IPAddress.Broadcast))
+        {
+            return true;
+        }
+
+        if (address.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            if (address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast)
+                return true;
+            if (address.Equals(IPAddress.IPv6Loopback))
+                return true;
+        }
+
+        var bytes = address.GetAddressBytes();
+        if (address.AddressFamily != AddressFamily.InterNetwork || bytes.Length != 4)
+            return false;
+
+        return bytes[0] switch
+        {
+            0 => true,
+            10 => true,
+            100 when bytes[1] is >= 64 and <= 127 => true,
+            127 => true,
+            169 when bytes[1] == 254 => true,
+            172 when bytes[1] is >= 16 and <= 31 => true,
+            192 when bytes[1] == 168 => true,
+            224 => true,
+            240 => true,
+            _ => false
+        };
+    }
+
+    public static async Task<bool> IsPublicHostAsync(string host, CancellationToken ct)
+    {
+        if (IPAddress.TryParse(host, out var literal))
+            return !IsPrivateOrReserved(literal);
+
+        try
+        {
+            var addresses = await Dns.GetHostAddressesAsync(host, ct);
+            return addresses.Length > 0 && addresses.All(address => !IsPrivateOrReserved(address));
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public static string ComputeCanonicalPayload(
@@ -152,8 +228,22 @@ public sealed class ServerMigrationService
             return new TestServerEndpointResultDto(rawTargetUrl ?? string.Empty, false, false, false, null, err);
         }
 
-        using var client = _httpClientFactory.CreateClient();
-        client.Timeout = TimeSpan.FromSeconds(8);
+        var targetUri = new Uri(normalized, UriKind.Absolute);
+        if (!await IsPublicHostAsync(targetUri.IdnHost, ct))
+        {
+            return new TestServerEndpointResultDto(
+                normalized, false, false, false, null,
+                "Replacement server host resolved to a loopback, private, link-local, reserved, or cloud-metadata address.");
+        }
+
+        using var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            ConnectTimeout = TimeSpan.FromSeconds(5),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+        };
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(8) };
 
         var healthOk = false;
         var authOk = false;

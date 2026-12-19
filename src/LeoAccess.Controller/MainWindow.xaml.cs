@@ -295,6 +295,16 @@ public partial class MainWindow : Window
         _testHostManager.StatusChanged += status => BeginUi(() => SettingsTestComputerStatusText.Text = status);
         SettingsTestComputerNameText.Text = _testHostManager.TestComputerName;
 
+        Microsoft.Win32.SystemEvents.SessionSwitch += (_, args) =>
+        {
+            if (args.Reason is Microsoft.Win32.SessionSwitchReason.SessionLock
+                or Microsoft.Win32.SessionSwitchReason.ConsoleDisconnect
+                or Microsoft.Win32.SessionSwitchReason.RemoteDisconnect)
+            {
+                _fileProtection.LockAll();
+            }
+        };
+
         InitializeUiBindings();
         WireSessionClientEvents();
         Loaded += (_, _) =>
@@ -338,6 +348,8 @@ public partial class MainWindow : Window
                 try { await _sessionClient.TerminateSessionAsync(closingSessionId).WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
             }
             await _testHostManager.DisposeAsync();
+            _fileProtection.LockAll();
+            _fileProtection.Dispose();
             _videoRenderer.Dispose();
             _injectedInput.Dispose();
             await _sessionClient.DisposeAsync();
@@ -4945,6 +4957,7 @@ public partial class MainWindow : Window
         _lastHostCursor = null;
         HideRemoteCursor();
         StopEmailChangePolling();
+        _fileProtection.LockAll();
         await _sessionClient.SignOutAsync();
         _adminVm.NotifyAuthChanged();
         PasswordBox.Clear();

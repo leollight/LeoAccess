@@ -1,3 +1,13 @@
+# Audit Remediation - 19 December 2026 (source branch, not deployed)
+
+Full dispositions and test evidence are in `docs/AuditRemediation-2026-12-19.md`; the production storage/Coturn/backup plan is in `docs/AuditRemediation-ProductionPlan.md`.
+
+**Implemented in source:** validated/atomic release manifests; bounded-memory allowlisted invitation ZIPs; DTLS-fingerprint-aware WebRTC recreation; disconnect-anchored session grace; ordered input sequence allocation; non-admin self-service authorization; converter pipe draining; coalesced package hashing; atomic refresh rotation; device-delete audit/token/cache cleanup; migration SSRF protection; nonce CSP on `/open/account`; key/temp zeroization; Unicode-safe bounded updater; storage health monitoring; WinGet SHA verification.
+
+**Tests:** backend 161 passed / 4 real-Postgres skips; Windows integration 215 passed / 3 external skips; 0 failures. WebDashboard checks are pending because Node.js/npm are unavailable. No production deployment, service restart or VPS file deletion was performed.
+
+---
+
 # Release Notes - `1.1.9.9` (Panel Polish, Configurable Media Shortcuts, Clean Disconnect & Elevated-Window Input)
 
 **Release Version:** Controller/backend/Host `1.1.9.9`, per-user Host Agent `1.3.32`

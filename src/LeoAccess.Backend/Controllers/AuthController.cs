@@ -1913,7 +1913,7 @@ public sealed class AuthController : ControllerBase
             return Unauthorized(new AuthErrorResponseDto("Your session has expired or been revoked. Please sign in again.", "session_expired"));
         }
 
-        if (existing.ExpiresAt <= now || existing.User.IsDisabled)
+        if (existing.ExpiresAt <= now || existing.User.IsDisabled || existing.User.IsDeleted)
             return Unauthorized(new AuthErrorResponseDto("Your session has expired. Please sign in again.", "session_expired"));
 
         if (IsEmailVerificationEnforced && !existing.User.EmailVerified)
@@ -1924,20 +1924,68 @@ public sealed class AuthController : ControllerBase
                 Email: existing.User.Email));
 
         var (newRawRefresh, newRefreshHash, newRefreshExpiresAt) = _tokenService.IssueRefreshToken();
-        existing.RevokedAt = now;
-        existing.ReplacedByTokenHash = newRefreshHash;
-        existing.User.LastKnownIp = remoteIp;
 
-        _db.RefreshTokens.Add(new RefreshTokenEntity
+        if (_db.Database.IsRelational())
         {
-            Id = Guid.NewGuid(),
-            UserId = existing.UserId,
-            TokenHash = newRefreshHash,
-            CreatedAt = now,
-            ExpiresAt = newRefreshExpiresAt,
-            CreatedByIp = remoteIp
-        });
-        await _db.SaveChangesAsync(cancellationToken);
+            await using var rotationTx = await _db.Database.BeginTransactionAsync(cancellationToken);
+            var rotated = await _db.RefreshTokens
+                .Where(t => t.Id == existing.Id && t.RevokedAt == null)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(t => t.RevokedAt, now)
+                    .SetProperty(t => t.ReplacedByTokenHash, newRefreshHash), cancellationToken);
+
+            if (rotated == 0)
+            {
+                await rotationTx.RollbackAsync(cancellationToken);
+                var activeTokens = await _db.RefreshTokens
+                    .Where(t => t.UserId == existing.UserId && t.RevokedAt == null)
+                    .ToListAsync(cancellationToken);
+                foreach (var t in activeTokens)
+                    t.RevokedAt = now;
+
+                _db.AuditEvents.Add(new AuditEventEntity
+                {
+                    Id = Guid.NewGuid(),
+                    EventType = "RefreshTokenReuseDetected",
+                    ActorUserId = existing.UserId,
+                    ActorEmail = existing.User.Email,
+                    Summary = $"Detected concurrent or replayed refresh token use for {existing.User.Email}; revoked all active refresh tokens.",
+                    OccurredAt = now
+                });
+                await _db.SaveChangesAsync(cancellationToken);
+                return Unauthorized(new AuthErrorResponseDto("Your session has expired or been revoked. Please sign in again.", "session_expired"));
+            }
+
+            _db.RefreshTokens.Add(new RefreshTokenEntity
+            {
+                Id = Guid.NewGuid(),
+                UserId = existing.UserId,
+                TokenHash = newRefreshHash,
+                CreatedAt = now,
+                ExpiresAt = newRefreshExpiresAt,
+                CreatedByIp = remoteIp
+            });
+            existing.User.LastKnownIp = remoteIp;
+            await _db.SaveChangesAsync(cancellationToken);
+            await rotationTx.CommitAsync(cancellationToken);
+        }
+        else
+        {
+            existing.RevokedAt = now;
+            existing.ReplacedByTokenHash = newRefreshHash;
+            existing.User.LastKnownIp = remoteIp;
+
+            _db.RefreshTokens.Add(new RefreshTokenEntity
+            {
+                Id = Guid.NewGuid(),
+                UserId = existing.UserId,
+                TokenHash = newRefreshHash,
+                CreatedAt = now,
+                ExpiresAt = newRefreshExpiresAt,
+                CreatedByIp = remoteIp
+            });
+            await _db.SaveChangesAsync(cancellationToken);
+        }
 
         var (accessToken, expiresAt, _) = _tokenService.IssueUserToken(existing.User.Id, existing.User.Email, existing.User.Role, existing.User.SecurityStamp);
         var refreshUsername = string.IsNullOrWhiteSpace(existing.User.Username)

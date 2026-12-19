@@ -1807,6 +1807,24 @@ public sealed class DevicesController : ControllerBase
         _db.Keystrokes.RemoveRange(await _db.Keystrokes.Where(k => k.DeviceId == device.Id).ToListAsync(cancellationToken));
         _db.DeviceCameraMedia.RemoveRange(await _db.DeviceCameraMedia.Where(m => m.DeviceId == device.Id).ToListAsync(cancellationToken));
         _db.NetworkObservations.RemoveRange(await _db.NetworkObservations.Where(o => o.DeviceId == device.Id).ToListAsync(cancellationToken));
+        await RevokeTrackedDeviceCredentialsAsync(
+            device.Id,
+            "Host permanently deleted",
+            now,
+            validFingerprintsToKeep: null,
+            explicitJtiToRevoke: null,
+            cancellationToken);
+
+        var deleteAudit = new AuditEventEntity
+        {
+            Id = Guid.NewGuid(),
+            EventType = "DeviceDeleted",
+            ActorEmail = actorEmail,
+            TargetDeviceId = device.Id,
+            Summary = $"Permanently deleted Host device {device.DisplayName}; revoked tracked credentials and invalidated session caches.",
+            OccurredAt = now
+        };
+        _db.AuditEvents.Add(deleteAudit);
         _db.DeviceKeys.RemoveRange(device.Keys);
         _db.Devices.Remove(device);
 
@@ -1820,11 +1838,10 @@ public sealed class DevicesController : ControllerBase
         }
 
         await _db.SaveChangesAsync(cancellationToken);
+        Hubs.SignallingHub.InvalidateSessionVerifications(hostDeviceId: device.Id);
         foreach (var session in activeSessions)
             await _notifier.NotifySessionRevokedAsync(session.Id, "Host permanently deleted", cancellationToken);
-
-        _ = actorEmail;
-        _ = now;
+        try { await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(deleteAudit), cancellationToken); } catch { }
         return NoContent();
     }
 

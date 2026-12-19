@@ -27,15 +27,18 @@ public sealed class ControllerDistributionController : ControllerBase
     private readonly IHostEnvironment _environment;
     private readonly IConfiguration _configuration;
     private readonly IAuthenticodeVerifier _authenticodeVerifier = WindowsAuthenticodeVerifier.Instance;
+    private readonly ReleaseManifestIntegrityService _releaseIntegrity;
 
     public ControllerDistributionController(
         ApplicationDbContext db,
         IHostEnvironment environment,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        ReleaseManifestIntegrityService releaseIntegrity)
     {
         _db = db;
         _environment = environment;
         _configuration = configuration;
+        _releaseIntegrity = releaseIntegrity;
     }
 
     [HttpGet("download")]
@@ -230,7 +233,16 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
         var sharedSetup = Path.Combine(_environment.ContentRootPath, "App_Data", "Releases", "ControllerSetup.zip");
         var usingDefaultControllerDir = string.IsNullOrWhiteSpace(_configuration["ControllerPackage:Directory"]);
         if (usingDefaultControllerDir && System.IO.File.Exists(sharedSetup))
+        {
+            var manifestPath = Path.Combine(_environment.ContentRootPath, "App_Data", "Releases", "latest.json");
+            if (System.IO.File.Exists(manifestPath)
+                && !_releaseIntegrity.TryLoadValidated(manifestPath, null, sharedSetup, out _, out var releaseError))
+            {
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = releaseError });
+            }
+
             return PhysicalFile(sharedSetup, "application/zip", "LeoAccess-Controller-Setup.zip", enableRangeProcessing: true);
+        }
 
         var controllerDir = ResolveControllerPackageDirectory();
         if (!ValidateStagedControllerManifest(controllerDir, out var manifest, out var manifestError))
@@ -549,29 +561,24 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
         if (!ValidateStagedHostManifest(hostDir, out var manifest, out var error))
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error });
 
-        await using var zipMs = new MemoryStream();
-        using (var archive = new ZipArchive(zipMs, ZipArchiveMode.Create, leaveOpen: true))
-        {
-            foreach (var file in Directory.EnumerateFiles(hostDir, "*", SearchOption.AllDirectories))
+        var entries = HostPackageArchive.SelectEntries(hostDir);
+        if (entries.Count == 0)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new
             {
-                var name = Path.GetFileName(file);
-                if (name.EndsWith(".rdinvite", StringComparison.OrdinalIgnoreCase)
-                    || name.EndsWith(".key", StringComparison.OrdinalIgnoreCase)
-                    || name.EndsWith(".pfx", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
+                error = "No allowlisted Host release files are staged."
+            });
 
-                var rel = Path.GetRelativePath(hostDir, file).Replace('\\', '/');
-                var entry = archive.CreateEntry(rel, CompressionLevel.Optimal);
-                await using var dst = entry.Open();
-                await using var src = System.IO.File.OpenRead(file);
-                await src.CopyToAsync(dst, cancellationToken);
-            }
+        var tempZip = StreamingZipBuilder.CreateTempZip(entries, cancellationToken);
+        try
+        {
+            var stream = StreamingZipBuilder.OpenForResponse(tempZip);
+            tempZip = string.Empty;
+            return File(stream, "application/zip", "LeoAccess-Universal-Host-Windows.zip", enableRangeProcessing: true);
         }
-
-        zipMs.Position = 0;
-        return File(zipMs.ToArray(), "application/zip", "LeoAccess-Universal-Host-Windows.zip");
+        finally
+        {
+            StreamingZipBuilder.TryDelete(tempZip);
+        }
     }
 
     private string ResolveHostPackageDirectory()

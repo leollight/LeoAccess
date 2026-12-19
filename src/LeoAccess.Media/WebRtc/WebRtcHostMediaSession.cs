@@ -71,6 +71,7 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
     private readonly object _candidateSync = new();
     private readonly List<IceCandidateDto> _pendingRemoteCandidates = [];
     private bool _remoteDescriptionApplied;
+    private string? _remoteFingerprint;
 
     private Task? _captureTask;
     private Task? _encodeSendTask;
@@ -241,6 +242,7 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
         }
     }
     public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+    public string? RemoteFingerprint => Volatile.Read(ref _remoteFingerprint);
     public RTCPeerConnectionState ConnectionState => _peerConnection.connectionState;
 
     public bool RecordControllerAcknowledgement(ControllerMediaAcknowledgementDto ack)
@@ -349,6 +351,7 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
         foreach (var bufferedCandidate in bufferedCandidates)
             ApplyRemoteIceCandidateCore(bufferedCandidate);
 
+        _remoteFingerprint = WebRtcSdpFingerprint.ExtractSha256(remoteOfferSdp);
         var answer = _peerConnection.createAnswer(new RTCAnswerOptions());
         if (answer is null || string.IsNullOrWhiteSpace(answer.sdp))
         {

@@ -1,4 +1,4 @@
-# LEO ACCESS (`1.1.9.2`)
+# LEO ACCESS (`1.1.9.9`, audit remediation branch)
 
 Stealth remote-access platform by DAVINCII — **CONNECT • ACCESS • STEALTH**.
 
@@ -15,8 +15,10 @@ Stealth remote-access platform by DAVINCII — **CONNECT • ACCESS • STEALTH*
 dotnet build LeoAccess.sln -c Release
 dotnet test  LeoAccess.sln -c Release
 powershell -File scripts\Build-HostAgentPayload.ps1      # agent zip + SHA-256 manifest -> backend staging (version from the Agent csproj)
-powershell -File installer\Build-ControllerPackage.ps1 -StageToBackend -Version 1.1.9.2  # controller package for the website
-powershell -File installer\Build-ReleaseManifest.ps1 -Version 1.1.9.2 -ReleaseNotes "..."  # latest.json + update/setup ZIPs
+powershell -File installer\Build-ControllerPackage.ps1 -StageToBackend  # controller package for the website (version from Directory.Build.props)
+powershell -File installer\Build-ReleaseManifest.ps1 -Version 1.1.9.9 -ReleaseNotes "..."  # latest.json + latest-safe.json + update/setup ZIPs
+# Optional signing (never required for development builds):
+#   add -RequireAuthenticodeSignature -ExpectedSignerThumbprint <thumbprint> ...
 powershell -File scripts\Build-InvitationVbaTemplate.ps1  # regenerate golden vbaProject.bin (needs Word)
 ```
 

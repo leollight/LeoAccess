@@ -1925,9 +1925,16 @@ public sealed class HostWorker : BackgroundService
                 return;
             }
 
+            var offerFingerprint = WebRtcSdpFingerprint.ExtractSha256(offer.Sdp);
             if (_activeWebRtcSession is not null &&
-                (_activeWebRtcSession.SessionId != offer.SessionId || _activeWebRtcSession.IsDisposed))
+                (_activeWebRtcSession.SessionId != offer.SessionId
+                 || _activeWebRtcSession.IsDisposed
+                 || WebRtcSdpFingerprint.RequiresRecreation(
+                     _activeWebRtcSession.RemoteFingerprint, offerFingerprint)))
             {
+                // A new DTLS fingerprint belongs to a new peer connection. Applying it to the
+                // old SIPSorcery transport leaves media on a stale DTLS session after ICE
+                // recovery, so recreate the whole media session.
                 await _activeWebRtcSession.DisposeAsync();
                 _activeWebRtcSession = null;
             }
@@ -1978,6 +1985,14 @@ public sealed class HostWorker : BackgroundService
             }
 
             await _activeWebRtcSession.ApplyRemoteOfferAndCreateAnswerAsync(offer.Sdp, CancellationToken.None);
+        }
+        catch (ObjectDisposedException) when (!IsAuthorisedFrameSession(offer.SessionId))
+        {
+            // Expected teardown race after the session was revoked or replaced.
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected when the service is stopping or the media session is replaced.
         }
         catch (Exception ex)
         {

@@ -18,7 +18,7 @@ namespace LeoAccess.Backend.Controllers;
 
 [ApiController]
 [Route("api/users")]
-[Authorize(Policy = "AdminOnly")]
+[Authorize(Policy = "UserAuthenticated")]
 public sealed class UsersController : ControllerBase
 {
     private readonly ApplicationDbContext _db;
@@ -118,6 +118,7 @@ public sealed class UsersController : ControllerBase
             AccountCode: u.AccountCode,
             LastSeenAt: u.LastSeenAt);
 
+    [Authorize(Policy = "AdminOnly")]
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<UserDto>>> ListUsers(CancellationToken cancellationToken)
     {
@@ -137,6 +138,7 @@ public sealed class UsersController : ControllerBase
     /// Persistent audit trail of Leon funding operations performed by the signed-in administrator.
     /// Rows come directly from host credit transactions; they are never reconstructed from UI state.
     /// </summary>
+    [Authorize(Policy = "AdminOnly")]
     [HttpGet("funding-history")]
     public async Task<ActionResult<IReadOnlyList<AdminFundingAuditDto>>> GetFundingHistory(
         [FromQuery] int limit = 500,
@@ -240,6 +242,7 @@ public sealed class UsersController : ControllerBase
         return Ok(result);
     }
 
+    [Authorize(Policy = "AdminOnly")]
     [HttpPost]
     public async Task<ActionResult<UserDto>> CreateUser(
         [FromBody] CreateUserRequestDto request,
@@ -378,6 +381,7 @@ public sealed class UsersController : ControllerBase
         return Created(string.Empty, ToUserDto(user, primary));
     }
 
+    [Authorize(Policy = "AdminOnly")]
     [HttpPatch("{id:guid}/role")]
     public async Task<ActionResult<UserDto>> UpdateUserRole(
         Guid id,
@@ -635,6 +639,7 @@ public sealed class UsersController : ControllerBase
     /// stale tokens. The transition is recorded in the audit log and the promoted user receives
     /// the Administrator Granted notification.
     /// </summary>
+    [Authorize(Policy = "AdminOnly")]
     [HttpPost("{id:guid}/transfer-administrator")]
     [RequireStepUp]
     public async Task<ActionResult<TransferAdministratorResponseDto>> TransferAdministrator(
@@ -760,6 +765,7 @@ public sealed class UsersController : ControllerBase
             now));
     }
 
+    [Authorize(Policy = "AdminOnly")]
     [HttpPatch("{id:guid}/status")]
     public async Task<ActionResult<UserDto>> UpdateUserStatus(
         Guid id,
@@ -900,6 +906,7 @@ public sealed class UsersController : ControllerBase
         return Ok(ToUserDto(user, primary));
     }
 
+    [Authorize(Policy = "AdminOnly")]
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> DeleteUserAccount(
         Guid id,
@@ -1030,6 +1037,7 @@ public sealed class UsersController : ControllerBase
         return Ok(new DeleteUserAccountResponseDto(true, originalId, originalEmail));
     }
 
+    [Authorize(Policy = "AdminOnly")]
     [HttpPost("{id:guid}/unlock")]
     public async Task<ActionResult<UserDto>> UnlockUser(Guid id, CancellationToken cancellationToken)
     {
@@ -1056,6 +1064,7 @@ public sealed class UsersController : ControllerBase
         return Ok(ToUserDto(user, primary));
     }
 
+    [Authorize(Policy = "AdminOnly")]
     [HttpGet("{id:guid}/details")]
     public async Task<ActionResult<ControllerAccountDetailDto>> GetControllerAccountDetails(
         Guid id,
@@ -1134,6 +1143,7 @@ public sealed class UsersController : ControllerBase
             isOnline));
     }
 
+    [Authorize(Policy = "AdminOnly")]
     [HttpPost("{id:guid}/credits")]
     public async Task<ActionResult<IssueHostCreditsResponseDto>> IssueHostCredits(
         Guid id,

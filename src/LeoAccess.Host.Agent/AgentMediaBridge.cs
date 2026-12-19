@@ -49,6 +49,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
     private DevicePermission _permissions;
     private HostPhysicalPointerSample? _lastPointer;
     private volatile bool _controlActive;
+    private volatile bool _webRtcHealthy;
     private volatile bool _privacyRequested;
     private ControlMode _controlMode = ControlMode.Shared;
     private DateTimeOffset _lastControlStateUtc = DateTimeOffset.MinValue;
@@ -83,6 +84,8 @@ public sealed class AgentMediaBridge : IAsyncDisposable
     public Guid? ActiveSessionId => _sessionId == Guid.Empty ? null : _sessionId;
 
     public bool ControlActive => _controlActive;
+    public bool WebRtcHealthy => _webRtcHealthy;
+    public event Action<bool>? WebRtcHealthyChanged;
 
     public async Task AuthoriseAsync(SessionGrantPayload grant)
     {
@@ -127,6 +130,15 @@ public sealed class AgentMediaBridge : IAsyncDisposable
             {
                 _log.Info($"WebRTC offer for session {offer.SessionId} ignored: ViewScreen permission is not granted.");
                 return;
+            }
+
+            var offerFingerprint = WebRtcSdpFingerprint.ExtractSha256(offer.Sdp);
+            if (_session is not null
+                && WebRtcSdpFingerprint.RequiresRecreation(_session.RemoteFingerprint, offerFingerprint))
+            {
+                _log.Info($"WebRTC DTLS fingerprint changed for session {offer.SessionId}; recreating the media session.");
+                await _session.DisposeAsync();
+                _session = null;
             }
 
             if (_session is null)
@@ -186,7 +198,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                         captureManager,
                         sendAnswerAsync: (answer, _) => _sendAnswer(answer),
                         sendIceCandidateAsync: (candidate, _) => _sendIce(candidate),
-                        reportStateAsync: async (state, _) =>
+                        reportStateAsync: async (state, ct) =>
                         {
                             if (string.Equals(state.Phase, "failed", StringComparison.OrdinalIgnoreCase)
                                 || string.Equals(state.Phase, "closed", StringComparison.OrdinalIgnoreCase))
@@ -194,6 +206,22 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                                 _inputAuthority.SetExclusive(false);
                                 _controlMode = ControlMode.Shared;
                                 _controlActive = false;
+                                _privacyRequested = false;
+                                _webRtcHealthy = false;
+                                try { WebRtcHealthyChanged?.Invoke(false); } catch { }
+                                try
+                                {
+                                    if (_privacyScreen is not null)
+                                        _ = _privacyScreen.DisableAsync();
+                                }
+                                catch { }
+                            }
+                            var healthy = string.Equals(state.Phase, "Connected", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(state.Phase, "HostTransmitting", StringComparison.OrdinalIgnoreCase);
+                            if (healthy != _webRtcHealthy)
+                            {
+                                _webRtcHealthy = healthy;
+                                try { WebRtcHealthyChanged?.Invoke(healthy); } catch { }
                             }
                             await _reportState(state);
                         },
@@ -222,6 +250,14 @@ public sealed class AgentMediaBridge : IAsyncDisposable
 
             await _session.ApplyRemoteOfferAndCreateAnswerAsync(offer.Sdp);
             _log.Info($"Answered WebRTC offer for session {offer.SessionId}.");
+        }
+        catch (ObjectDisposedException)
+        {
+            // Expected when the offer races a session teardown/replacement.
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected during Agent shutdown.
         }
         catch (Exception ex)
         {

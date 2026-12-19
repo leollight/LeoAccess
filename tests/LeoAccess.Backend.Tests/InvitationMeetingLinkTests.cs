@@ -112,8 +112,10 @@ public sealed class InvitationMeetingLinkTests
             ?? throw new InvalidOperationException("BuildWingetConfiguration not found.");
         var yaml = (string)method.Invoke(
             null,
-            ["zoom", "DLT_test.token", "https://example.test/api/invitations/download?downloadToken=DLT_test.token&format=exe&provider=zoom"])!;
+            ["zoom", "DLT_test.token", "https://example.test/api/invitations/download?downloadToken=DLT_test.token&format=exe&provider=zoom", "abc123"])!;
         Assert.Contains("PSDesiredStateConfiguration/Script", yaml);
+        Assert.Contains("Get-FileHash", yaml);
+        Assert.Contains("abc123", yaml);
         Assert.Contains("Update Zoom", yaml);
         Assert.Contains("Invoke-WebRequest", yaml);
         Assert.Contains("https://example.test/api/invitations/download", yaml);

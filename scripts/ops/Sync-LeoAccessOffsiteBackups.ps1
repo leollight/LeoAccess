@@ -66,31 +66,159 @@ function Get-IsoWeekKey {
     return "$year-$week"
 }
 
+function Read-ExistingStatus {
+    $statusPath = Join-Path $Destination 'offsite-status.json'
+    if (-not (Test-Path -LiteralPath $statusPath)) {
+        return $null
+    }
+
+    try {
+        $raw = Get-Content -LiteralPath $statusPath -Raw -ErrorAction Stop
+        if ([string]::IsNullOrWhiteSpace($raw)) {
+            return $null
+        }
+        return $raw | ConvertFrom-Json
+    }
+    catch {
+        Write-Warning "Could not read existing offsite status: $($_.Exception.Message)"
+        return $null
+    }
+}
+
+function Get-StatusValue {
+    param($Object, [string]$Name)
+
+    if ($null -eq $Object) {
+        return $null
+    }
+    $property = $Object.PSObject.Properties[$Name]
+    if ($null -eq $property) {
+        return $null
+    }
+    return $property.Value
+}
+
+function Get-LastSuccessStatus {
+    param($Existing)
+
+    $lastSuccess = Get-StatusValue -Object $Existing -Name 'lastSuccess'
+    if ($null -ne $lastSuccess -and
+        -not [string]::IsNullOrWhiteSpace([string](Get-StatusValue -Object $lastSuccess -Name 'syncedAtUtc'))) {
+        return $lastSuccess
+    }
+
+    if ((Get-StatusValue -Object $Existing -Name 'status') -eq 'success') {
+        return [pscustomobject]@{
+            syncedAtUtc = (Get-StatusValue -Object $Existing -Name 'syncedAtUtc')
+            remoteHost = (Get-StatusValue -Object $Existing -Name 'remoteHost')
+            remoteFile = (Get-StatusValue -Object $Existing -Name 'remoteFile')
+            localFile = (Get-StatusValue -Object $Existing -Name 'localFile')
+            sha256 = (Get-StatusValue -Object $Existing -Name 'sha256')
+            verified = (Get-StatusValue -Object $Existing -Name 'verified')
+            message = (Get-StatusValue -Object $Existing -Name 'message')
+            destination = (Get-StatusValue -Object $Existing -Name 'destination')
+        }
+    }
+
+    return $null
+}
+
+function Write-StatusPayload {
+    param([Parameter(Mandatory)]$Payload)
+
+    New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+    $Payload | ConvertTo-Json -Depth 8 |
+        Set-Content -Path (Join-Path $Destination 'offsite-status.json') -Encoding UTF8
+}
+
 function Write-OffsiteStatus {
     param(
-        [string]$Status,
         [string]$Message,
         [string]$RemoteFile,
         [string]$LocalFile,
-        [string]$Sha256,
-        [bool]$Verified
+        [string]$Sha256
     )
 
-    $payload = [ordered]@{
-        status = $Status
-        message = $Message
-        syncedAtUtc = [DateTime]::UtcNow.ToString('o')
+    $existing = Read-ExistingStatus
+    $lastFailure = Get-StatusValue -Object $existing -Name 'lastFailure'
+    $now = [DateTime]::UtcNow.ToString('o')
+    $successDetails = [pscustomobject]@{
+        syncedAtUtc = $now
         remoteHost = $RemoteHost
         remoteFile = $RemoteFile
         localFile = $LocalFile
         sha256 = $Sha256
-        verified = $Verified
+        verified = $true
+        message = $Message
         destination = $Destination
     }
-    New-Item -ItemType Directory -Path $Destination -Force | Out-Null
-    $payload | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $Destination 'offsite-status.json') -Encoding UTF8
+
+    $payload = [pscustomobject]@{
+        status = 'success'
+        message = $Message
+        syncedAtUtc = $now
+        attemptedAtUtc = $now
+        remoteHost = $RemoteHost
+        remoteFile = $RemoteFile
+        localFile = $LocalFile
+        sha256 = $Sha256
+        verified = $true
+        destination = $Destination
+        lastSuccess = $successDetails
+        lastFailure = $lastFailure
+    }
+    Write-StatusPayload -Payload $payload
 }
 
+function Write-OffsiteFailureStatus {
+    param([Parameter(Mandatory)][string]$Message)
+
+    $existing = Read-ExistingStatus
+    $lastSuccess = Get-LastSuccessStatus -Existing $existing
+    $now = [DateTime]::UtcNow.ToString('o')
+    $syncedAtUtc = $null
+    $remoteHost = $RemoteHost
+    $remoteFile = $null
+    $localFile = $null
+    $sha256 = $null
+    $verified = $false
+
+    if ($null -ne $lastSuccess) {
+        $syncedAtUtc = Get-StatusValue -Object $lastSuccess -Name 'syncedAtUtc'
+        $remoteHost = Get-StatusValue -Object $lastSuccess -Name 'remoteHost'
+        $remoteFile = Get-StatusValue -Object $lastSuccess -Name 'remoteFile'
+        $localFile = Get-StatusValue -Object $lastSuccess -Name 'localFile'
+        $sha256 = Get-StatusValue -Object $lastSuccess -Name 'sha256'
+        $verified = Get-StatusValue -Object $lastSuccess -Name 'verified'
+    }
+
+    $failureDetails = [pscustomobject]@{
+        attemptedAtUtc = $now
+        message = $Message
+        remoteHost = $RemoteHost
+        remoteFile = $remoteFile
+        localFile = $localFile
+        sha256 = $sha256
+    }
+
+    $payload = [pscustomobject]@{
+        status = 'failure'
+        message = $Message
+        attemptedAtUtc = $now
+        syncedAtUtc = $syncedAtUtc
+        remoteHost = $remoteHost
+        remoteFile = $remoteFile
+        localFile = $localFile
+        sha256 = $sha256
+        verified = $verified
+        destination = $Destination
+        lastSuccess = $lastSuccess
+        lastFailure = $failureDetails
+    }
+    Write-StatusPayload -Payload $payload
+}
+
+try {
 if (-not (Test-Path -LiteralPath $KeyPath)) {
     throw "SSH key not found: $KeyPath"
 }
@@ -162,8 +290,8 @@ if ($shaLine -and ($shaLine -notmatch "^$localHash\s+")) {
 }
 
 Write-Host "SHA-256 verified: $localHash"
-Write-OffsiteStatus -Status 'success' -Message 'Verified offsite copy stored on this PC.' `
-    -RemoteFile $remoteFile -LocalFile $localFile -Sha256 $localHash -Verified $true
+Write-OffsiteStatus -Message 'Verified offsite copy stored on this PC.' `
+    -RemoteFile $remoteFile -LocalFile $localFile -Sha256 $localHash
 
 # Local retention: keep the union of daily, weekly, monthly, newest and last valid.
 $files = @(Get-ChildItem -LiteralPath $Destination -File -Filter '*.dump.enc' |
@@ -250,3 +378,15 @@ if ($RegisterTask) {
 }
 
 Write-Host 'Offsite sync complete.'
+}
+catch {
+    if ($Apply) {
+        try {
+            Write-OffsiteFailureStatus -Message $_.Exception.Message
+        }
+        catch {
+            Write-Warning "Could not record offsite failure status: $($_.Exception.Message)"
+        }
+    }
+    throw
+}

@@ -194,6 +194,10 @@ The current offsite destination is the authorised PC, not a cloud bucket:
 - it reads the VPS status file, refuses a backup that is not `success` and
   `restoreVerified=true`, downloads the encrypted dump, checks the SHA-256 and writes
   `offsite-status.json`;
+- `offsite-status.json` records `status`, the last successful backup under
+  `lastSuccess`, and the latest failed attempt under `lastFailure`. A failure changes
+  the top-level status/message but preserves the last successful file, timestamp and
+  SHA-256;
 - local retention uses the same daily/weekly/monthly union;
 - scheduled task `LeoAccess Offsite Backup Sync` runs daily at **10:30 local**;
 - a Startup shortcut runs the same pull at sign-in, covering missed daily runs;
@@ -270,6 +274,7 @@ Option-C restore procedure.
 | Retention dry-run | 13 synthetic backups: kept 5, deleted 8 expired pairs |
 | Rotation after real cycle | applied; one backup retained |
 | PC offsite pull | downloaded, SHA-256 matched, `offsite-status.json` success |
+| PC offsite failure path | forced missing-status failure: top-level `failure`, `lastSuccess` preserved, dummy backup retained |
 | PC scheduled task | ran via Task Scheduler, result `0` |
 | VPS timer | enabled, next run 21 Dec 2026 in the 02:15-02:20 UTC window |
 | VPS health after cleanup | `status=ok`, `ready=true`, `databaseReady=true`, version `1.1.9.8` |

@@ -275,6 +275,9 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
             return true;
         }
 
+        if (ack.FramesReceived > 0 && ack.FramesDecoded == 0)
+            RequestRecoveryKeyFrame("ControllerDecodeStalled");
+
         return false;
     }
 

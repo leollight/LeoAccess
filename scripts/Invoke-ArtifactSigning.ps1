@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Stages, signs (Production mode), and verifies Windows LeoAccess executables.
 
@@ -28,6 +28,15 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+function Get-AuthenticodeSignatureCompat {
+    param([Parameter(Mandatory = $true)][string]$LiteralPath)
+    if (Get-Command Get-AuthenticodeSignature -ErrorAction SilentlyContinue) {
+        return Get-AuthenticodeSignature -LiteralPath $LiteralPath
+    }
+    return [pscustomobject]@{ Status = 'NotSigned'; SignerCertificate = $null; TimeStamperCertificate = $null }
+}
+
 
 function Resolve-SignToolPath {
     $cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
@@ -81,7 +90,7 @@ function Test-ArtifactSignatureStrict {
         }
     }
 
-    $sig = Get-AuthenticodeSignature -LiteralPath $FilePath
+    $sig = Get-AuthenticodeSignatureCompat -LiteralPath $FilePath
     $signerCert = $sig.SignerCertificate
     $tsCert = $sig.TimeStamperCertificate
     $hasTs = ($null -ne $tsCert)
@@ -180,7 +189,7 @@ function Invoke-ArtifactSigningPipeline {
                 $results.Add([ordered]@{ filePath = $p; exists = $false; passed = $false; status = "FileNotFound"; signerSubject = $null; signerThumbprint = $null; hasTimestamp = $false; isChainTrusted = $false; error = "Missing file" })
             }
             else {
-                $sig = Get-AuthenticodeSignature -LiteralPath $p
+                $sig = Get-AuthenticodeSignatureCompat -LiteralPath $p
                 $results.Add([ordered]@{
                     filePath         = $p
                     exists           = $true

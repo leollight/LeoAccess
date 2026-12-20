@@ -6,7 +6,7 @@ Full dispositions and test evidence are in `docs/AuditRemediation-2026-12-19.md`
 
 **Tests:** backend 168 passed / 4 real-Postgres skips; Windows integration 216 passed / 3 external skips; security 72; contracts 50; combined 506 passed / 7 skipped / 0 failed. A GitHub Actions definition at `ci/github-actions-ci.yml` runs the build, tests, NuGet audit and WebDashboard checks once installed with `scripts/ops/Enable-GitHubActionsCi.ps1` (the GitHub token must have `workflow` scope). Local WebDashboard checks remain unavailable because Node.js/npm are not installed. No production deployment, service restart or VPS file deletion was performed.
 
-**Remaining approval-gated work:** production disk cleanup, encrypted off-site PostgreSQL backups, permission hardening, Coturn consolidation/certificate renewal, swap/journald limits, code signing and the real two-computer/TURN/WOL acceptance matrix. TOTP MFA endpoints exist; login enforcement is deliberately default-off pending a staged rollout.
+**Remaining approval-gated work:** production disk cleanup, encrypted off-site PostgreSQL backups, permission hardening, Coturn consolidation/certificate renewal, swap/journald limits, code signing and the real two-computer/TURN/WOL acceptance matrix.
 
 ---
 

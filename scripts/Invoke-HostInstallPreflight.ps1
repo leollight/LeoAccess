@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Strictly read-only, fail-closed preflight check before real LeoAccess Host installation.
     Detects Windows compatibility, elevation status, existing installations/services/tasks/registry,
@@ -18,6 +18,35 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+function Get-Sha256Compat {
+    param([Parameter(Mandatory = $true)][string]$LiteralPath)
+    $stream = [System.IO.File]::Open($LiteralPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+    try {
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $hash = $sha.ComputeHash($stream)
+            return (([System.BitConverter]::ToString($hash)) -replace '-', '').ToLowerInvariant()
+        }
+        finally { $sha.Dispose() }
+    }
+    finally { $stream.Dispose() }
+}
+
+function Get-AuthenticodeSignatureCompat {
+    param([Parameter(Mandatory = $true)][string]$LiteralPath)
+    if (Get-Command Get-AuthenticodeSignature -ErrorAction SilentlyContinue) {
+        return Get-AuthenticodeSignature -LiteralPath $LiteralPath
+    }
+    # Some hardened/CI PowerShell hosts cannot load Microsoft.PowerShell.Security.
+    # Treat the file as unsigned so every production path still fails closed.
+    return [pscustomobject]@{
+        Status = 'NotSigned'
+        SignerCertificate = $null
+        TimeStamperCertificate = $null
+    }
+}
+
 
 $Script:DefaultServiceName = "LeoAccessHostService"
 $Script:DefaultTaskName = "LeoAccessInteractiveAgent"
@@ -1027,7 +1056,7 @@ function Test-HostPackageDirectory {
                 $errors.Add("File size mismatch for '$normRel' (expected $expectedSize bytes, actual $($fileInfo.Length) bytes).")
             }
 
-            $actualSha = (Get-FileHash -LiteralPath $fullTarget -Algorithm SHA256).Hash.ToLowerInvariant()
+            $actualSha = (Get-Sha256Compat -LiteralPath $fullTarget)
             $shaMatch = ($actualSha -eq $rawSha.ToLowerInvariant())
             if (-not $shaMatch) {
                 $hashOkAll = $false
@@ -1037,7 +1066,7 @@ function Test-HostPackageDirectory {
             if ($fullTarget.EndsWith(".exe", [System.StringComparison]::OrdinalIgnoreCase)) {
                 $exeCount++
                 try {
-                    $sig = Get-AuthenticodeSignature -LiteralPath $fullTarget
+                    $sig = Get-AuthenticodeSignatureCompat -LiteralPath $fullTarget
                     $sigStatus = $sig.Status.ToString()
                     $signerThumb = $null
                     $hasTs = ($null -ne $sig.TimeStamperCertificate)

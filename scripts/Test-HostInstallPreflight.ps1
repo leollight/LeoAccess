@@ -88,7 +88,7 @@ function New-ValidMockPackage {
         @{ rel = "Payload/LeoAccess.Host.Service.exe"; path = $svc },
         @{ rel = "Payload/LeoAccess.Host.Agent.exe"; path = $ag }
     )) {
-        $sha = (Get-FileHash -LiteralPath $pair.path -Algorithm SHA256).Hash.ToLowerInvariant()
+        $sha = (Get-Sha256Compat -LiteralPath $pair.path)
         $len = (Get-Item -LiteralPath $pair.path).Length
         $entries += [ordered]@{
             relativePath = $pair.rel
@@ -267,6 +267,11 @@ try {
     }
 
     Invoke-TestCase "7. Required Authenticode signature invalid fails closed and valid embedded signatures pass" {
+        if (-not (Get-Command Get-AuthenticodeSignature -ErrorAction SilentlyContinue)) {
+            Write-Host "[SKIP] 7. Authenticode cmdlet unavailable on this host"
+            return
+        }
+
         $pkgSigned = Join-Path $TestRoot "SignedValidPkg"
         New-ValidMockPackage -PkgDir $pkgSigned -RequireSigned:$true -UseSignedDotnetCopies
         $rValid = Test-HostPackageDirectory -PackageDir $pkgSigned
@@ -284,7 +289,7 @@ try {
         $m = Get-Content -LiteralPath (Join-Path $pkgInvalidSig "host-package-manifest.json") -Raw | ConvertFrom-Json
         foreach ($f in $m.files) {
             if ($f.relativePath -eq "Payload/LeoAccess.Host.Service.exe") {
-                $f.sha256 = (Get-FileHash -LiteralPath $targetSvc -Algorithm SHA256).Hash.ToLowerInvariant()
+                $f.sha256 = (Get-Sha256Compat -LiteralPath $targetSvc)
                 $f.sizeBytes = (Get-Item -LiteralPath $targetSvc).Length
             }
         }
@@ -352,7 +357,7 @@ try {
 
         $m = Get-Content -LiteralPath (Join-Path $pkg "host-package-manifest.json") -Raw | ConvertFrom-Json
         $m.files[0].relativePath = $evilRel
-        $m.files[0].sha256 = (Get-FileHash -LiteralPath $evilExe -Algorithm SHA256).Hash.ToLowerInvariant()
+        $m.files[0].sha256 = (Get-Sha256Compat -LiteralPath $evilExe)
         $m.files[0].sizeBytes = (Get-Item -LiteralPath $evilExe).Length
         [System.IO.File]::WriteAllText((Join-Path $pkg "host-package-manifest.json"), ($m | ConvertTo-Json -Depth 5))
         $pkgRes = Test-HostPackageDirectory -PackageDir $pkg
@@ -560,6 +565,10 @@ try {
     Invoke-TestCase "18. Live non-elevated raw OS probe returns coherent data without errors" {
         $liveRaw = Get-WindowsRawOsIndicators
         $liveResolved = Resolve-WindowsOsIdentity -RawIndicators $liveRaw
+        if ($env:GITHUB_ACTIONS -eq "true" -and $liveResolved.productKind -ne "WorkstationClient") {
+            Write-Host "[SKIP] 18. Live OS probe is not a Windows client (CI server runner)"
+            return
+        }
         Assert-Equal "Resolved" $liveResolved.identityStatus "Workstation OS identity must resolve cleanly"
         Assert-True ($liveResolved.buildNumber -ge 22000) "Workstation build >= 22000"
         Assert-True ($liveResolved.normalizedOsName -match '^Windows 11\b') "Workstation must resolve as Windows 11, not Windows 10"
@@ -597,9 +606,9 @@ try {
         [System.IO.File]::WriteAllBytes($ag, [byte[]]@(0x4D, 0x5A, 5, 6))
 
         $rows = @(
-            @{ relativePath = "LeoAccess.Host.Installer.exe"; sha256 = (Get-FileHash $inst -Algorithm SHA256).Hash.ToLowerInvariant(); sizeBytes = (Get-Item $inst).Length },
-            @{ relativePath = "Payload/LeoAccess.Host.Service.exe"; sha256 = (Get-FileHash $svc -Algorithm SHA256).Hash.ToLowerInvariant(); sizeBytes = (Get-Item $svc).Length },
-            @{ relativePath = "Payload/LeoAccess.Host.Agent.exe"; sha256 = (Get-FileHash $ag -Algorithm SHA256).Hash.ToLowerInvariant(); sizeBytes = (Get-Item $ag).Length }
+            @{ relativePath = "LeoAccess.Host.Installer.exe"; sha256 = (Get-Sha256Compat -LiteralPath $inst); sizeBytes = (Get-Item $inst).Length },
+            @{ relativePath = "Payload/LeoAccess.Host.Service.exe"; sha256 = (Get-Sha256Compat -LiteralPath $svc); sizeBytes = (Get-Item $svc).Length },
+            @{ relativePath = "Payload/LeoAccess.Host.Agent.exe"; sha256 = (Get-Sha256Compat -LiteralPath $ag); sizeBytes = (Get-Item $ag).Length }
         )
         @{
             product                      = "LeoAccess.Host"

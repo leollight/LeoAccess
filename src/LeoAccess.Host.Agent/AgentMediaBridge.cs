@@ -84,6 +84,16 @@ public sealed class AgentMediaBridge : IAsyncDisposable
     public Guid? ActiveSessionId => _sessionId == Guid.Empty ? null : _sessionId;
 
     public bool ControlActive => _controlActive;
+
+    /// <summary>Asks the active Host media session to emit a fresh key frame after a decode stall.</summary>
+    public void RequestKeyFrame(string reason)
+    {
+        var session = _session;
+        if (session is { IsDisposed: false })
+        {
+            try { session.RequestRecoveryKeyFrame(reason); } catch { }
+        }
+    }
     public bool WebRtcHealthy => _webRtcHealthy;
     public event Action<bool>? WebRtcHealthyChanged;
 

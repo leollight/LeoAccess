@@ -98,7 +98,25 @@ public static class InstallerElevationPolicy
 
         var isElevated = probe.IsElevatedAdministrator();
         if (isElevated)
+        {
+            // Reject unsupported platforms/payloads before an elevated install starts any
+            // service, file-copy or registry mutation. Previously an elevated caller skipped
+            // the preflight entirely and could run installer actions on an unsupported OS.
+            if (parsed.Action == InstallerCliAction.Install)
+            {
+                var elevatedOptions = parsed.ToInstallOptions();
+                if (!probe.TryValidateInstallPreconditions(
+                        elevatedOptions,
+                        isElevated: true,
+                        out var elevatedExit,
+                        out var elevatedMessage))
+                {
+                    return new ElevationDecision(ElevationOutcome.PreconditionFailed, elevatedExit, elevatedMessage);
+                }
+            }
+
             return new ElevationDecision(ElevationOutcome.RunDirectly, 0, null);
+        }
 
         if (parsed.Action is InstallerCliAction.Start or InstallerCliAction.Stop or InstallerCliAction.Restart)
         {

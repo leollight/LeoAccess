@@ -553,6 +553,57 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
         });
     }
 
+    private void MaybeReportDecodeStall()
+    {
+        if (IsDisposed || Interlocked.Read(ref _rtpFramesReceived) == 0 || Interlocked.Read(ref _framesDecoded) > 0)
+            return;
+
+        var nowMs = _clock.ElapsedMilliseconds;
+        var previousAck = Interlocked.Read(ref _lastAckSentMs);
+        if (nowMs - previousAck < 1500)
+            return;
+        if (Interlocked.CompareExchange(ref _lastAckSentMs, nowMs, previousAck) != previousAck)
+            return;
+
+        var snapshot = GetDiagnosticsSnapshot();
+        var ack = new ControllerMediaAcknowledgementDto(
+            _sessionId,
+            snapshot.RtpFramesReceived,
+            snapshot.FramesDecoded,
+            snapshot.FramesRendered,
+            snapshot.FramesDropped,
+            snapshot.VideoWidth,
+            snapshot.VideoHeight,
+            snapshot.DecodedFps,
+            snapshot.RenderedFps,
+            snapshot.EstimatedBitrateKbps,
+            snapshot.ConnectionState,
+            snapshot.SelectedLocalCandidateType,
+            EndToEndMediaVerified: false,
+            ReportedAtUtc: DateTimeOffset.UtcNow,
+            DecodeProcessingMs: snapshot.DecodeProcessingMs,
+            PacketLossPercent: snapshot.MeasuredPacketLossPercent,
+            RttMs: snapshot.MeasuredRttMs);
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (!IsDisposed && !_sessionCts.IsCancellationRequested)
+                {
+                    await _reportControllerAckAsync(ack, _sessionCts.Token).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch
+            {
+                // A diagnostic acknowledgement failure must not kill the decode pipeline.
+            }
+        });
+    }
+
     public ControllerMediaDiagnosticsSnapshot GetDiagnosticsSnapshot()
     {
         RefreshObservedCandidatePair();
@@ -847,6 +898,7 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(500), ct).ConfigureAwait(false);
                 EmitDiagnostics();
+                MaybeReportDecodeStall();
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

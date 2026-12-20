@@ -870,6 +870,17 @@ public sealed class AgentRuntime
             return Task.CompletedTask;
         });
 
+        hub.On<ControllerMediaAcknowledgementDto>("ReceiveControllerMediaAcknowledgement", ack =>
+        {
+            if (ack.SessionId == _activeSessionId
+                && ack.FramesReceived > 0
+                && ack.FramesDecoded == 0)
+            {
+                _media?.RequestKeyFrame("ControllerDecodeStalled");
+            }
+            return Task.CompletedTask;
+        });
+
         hub.On<CameraSnapshotRequestDto>("TakeCameraSnapshot", async request =>
         {
             _log.Info($"Camera snapshot requested for device {request.DeviceId}.");

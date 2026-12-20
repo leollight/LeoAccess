@@ -473,6 +473,12 @@ public sealed class WebRtcHostMediaIntegrationTests
             Assert.NotNull(secondCtrlSession);
             Assert.Equal(session2.Id, secondCtrlSession!.SessionId);
 
+            // Host session replacement is asynchronous on the signalling thread.
+            await MultiEndpointTestHelpers.WaitUntilAsync(
+                () => host.Worker!.ActiveWebRtcSession?.SessionId == session2.Id,
+                TimeSpan.FromSeconds(10),
+                "Host did not replace its WebRTC media session for session 2.");
+
             // Stale Session 1 acknowledgement must be rejected by Host session 2 if active
             if (host.Worker!.ActiveWebRtcSession is { } hostSess2)
             {

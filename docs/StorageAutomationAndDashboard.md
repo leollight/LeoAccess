@@ -133,7 +133,7 @@ RandomizedDelaySec=300
 
 `Persistent=true` means a missed run starts after the host comes back. The timer was
 enabled on 20 December 2026 and the first scheduled run is
-**21 December 2026 02:18:59 UTC** (the randomized five-minute delay is visible in
+**21 December 2026, in the 02:15-02:20 UTC window** (the randomized five-minute delay is visible in
 `systemctl list-timers`).
 
 ### Cycle order
@@ -271,7 +271,7 @@ Option-C restore procedure.
 | Rotation after real cycle | applied; one backup retained |
 | PC offsite pull | downloaded, SHA-256 matched, `offsite-status.json` success |
 | PC scheduled task | ran via Task Scheduler, result `0` |
-| VPS timer | enabled, next run 21 Dec 2026 02:18:59 UTC |
+| VPS timer | enabled, next run 21 Dec 2026 in the 02:15-02:20 UTC window |
 | VPS health after cleanup | `status=ok`, `ready=true`, `databaseReady=true`, version `1.1.9.8` |
 
 ## 4. Known limits / follow-ups

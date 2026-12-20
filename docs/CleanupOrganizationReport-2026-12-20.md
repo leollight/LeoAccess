@@ -177,7 +177,7 @@ state.
 
 - Installed `leoaccess-backup.timer` on the VPS: daily 02:15 UTC, persistent,
   randomized by up to 5 minutes. Next run after installation:
-  21 December 2026 02:18:59 UTC.
+  21 December 2026, in the 02:15-02:20 UTC window.
 - Two real cycles succeeded (the latest shown): 7,202,080-byte encrypted dump, SHA-256
   `88871d9b3d84ce8107b69695ca3b4acb71cdc9dcdc5b964ece2509c19d13adc7`, archive check,
   byte-for-byte decrypt comparison, temporary-database restore, core counts matched,
@@ -211,8 +211,9 @@ Production services remained active and `/api/health` returned `status=ok`,
 
 ### Final recovery set
 
-- `C:\Users\deenl\Documents\LeoAccess-Server-Backups`: 2,794 files /
-  11,656,664,940 bytes.
+- `C:\Users\deenl\Documents\LeoAccess-Server-Backups`: 2,796 files /
+  11,663,868,497 bytes, including the two dynamic files under `Automated\`.
+  The static recovery manifest contains 2,790 entries.
 - Added `Rollback\stage2g15-source-20261220.tar.gz` (789,286,226 bytes, SHA-256
   `B890BA3739993FCFA581C6C7069B5AC9C550493FEFEFC88F77AF06F7505A9963`).
 - Removed four compressed copies that were byte-identical to extracted content:

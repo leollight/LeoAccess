@@ -40,10 +40,35 @@ jobs:
       - name: Build (Release)
         run: dotnet build LeoAccess.sln -c Release --no-restore
 
-      - name: Test (Release)
+      # Run projects one at a time. `dotnet test` on the solution starts all four
+      # testhosts together; on a shared 4-vCPU runner the software VP8 decoder can
+      # be starved while RTP frames keep arriving, producing false media timeouts.
+      - name: Test contracts (Release)
         run: >
-          dotnet test LeoAccess.sln -c Release --no-build
-          --logger "trx;LogFileName=leoaccess-tests.trx"
+          dotnet test tests/LeoAccess.Contracts.Tests/LeoAccess.Contracts.Tests.csproj
+          -c Release --no-build
+          --logger "trx;LogFileName=contracts.trx"
+          --results-directory TestResults
+
+      - name: Test security and media (Release)
+        run: >
+          dotnet test tests/LeoAccess.Security.Tests/LeoAccess.Security.Tests.csproj
+          -c Release --no-build
+          --logger "trx;LogFileName=security.trx"
+          --results-directory TestResults
+
+      - name: Test backend (Release)
+        run: >
+          dotnet test tests/LeoAccess.Backend.Tests/LeoAccess.Backend.Tests.csproj
+          -c Release --no-build
+          --logger "trx;LogFileName=backend.trx"
+          --results-directory TestResults
+
+      - name: Test Windows integration (Release)
+        run: >
+          dotnet test tests/LeoAccess.Windows.IntegrationTests/LeoAccess.Windows.IntegrationTests.csproj
+          -c Release --no-build
+          --logger "trx;LogFileName=windows-integration.trx"
           --results-directory TestResults
 
       - name: Check vulnerable NuGet packages

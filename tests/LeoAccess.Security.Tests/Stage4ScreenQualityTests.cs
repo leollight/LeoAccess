@@ -105,7 +105,9 @@ public sealed class Stage4ScreenQualityTests
             if (yVal > maxY) maxY = yVal;
         }
         Assert.True(maxY - minY >= 35, $"Downscaled hairlines lost contrast (minY={minY}, maxY={maxY}).");
-        Assert.True(sw.ElapsedMilliseconds < 250, $"Area downscale took unexpectedly long: {sw.ElapsedMilliseconds} ms.");
+        // Keep a generous ceiling for shared CI runners; this still catches accidental
+        // order-of-magnitude regressions in the area-averaged downscaler.
+        Assert.True(sw.ElapsedMilliseconds < 1000, $"Area downscale took unexpectedly long: {sw.ElapsedMilliseconds} ms.");
     }
 
     [Fact]

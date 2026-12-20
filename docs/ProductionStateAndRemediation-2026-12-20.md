@@ -187,3 +187,19 @@ Recommended: keep `coturn.service` as canonical, because it is the stock enabled
 - [ ] Confirm the two-computer acceptance test can follow the deployment.
 
 No production change has been executed yet.
+
+## Execution update - 20 December 2026
+
+Phase 6 (verified backups) is now implemented and tested:
+
+- `leoaccess-backup.timer` runs daily at 02:15 UTC with `Persistent=true`.
+- Each cycle dumps, encrypts with OpenSSL AES-256-CBC/PBKDF2, decrypts and compares
+  byte-for-byte, restores into a temporary database, checks core counts, promotes,
+  optionally copies offsite, then applies retention.
+- The PC pull task `LeoAccess Offsite Backup Sync` verifies the SHA-256 and stores the
+  encrypted copy under `LeoAccess-Server-Backups\Automated`.
+- One real cycle and one scheduled PC pull passed on 20 December 2026.
+- Final VPS usage after duplicate cleanup: 16.1 GB / 34% used; services healthy.
+
+The cloud offsite destination and webhook remain optional follow-ups; the PC is the
+active offsite copy. See `docs/StorageAutomationAndDashboard.md`.

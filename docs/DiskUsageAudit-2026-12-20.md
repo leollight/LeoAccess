@@ -442,3 +442,16 @@ Before any deletion, approve:
 5. A fresh encrypted DB dump before any deletion.
 
 No deletion, permission change, service restart or configuration change has been performed.
+
+## Execution update - 20 December 2026
+
+The audit's "requires further verification" items were resolved:
+
+- `pre-1.1.9` and `app-pre-1198` local files matched the VPS manifests exactly.
+- `packages-pre-1193` and `/tmp/leo-appdata-1198.tar.gz` hashes matched local copies.
+- The two `/home/ubuntu` staging source trees were archived to
+  `Rollback\stage2g15-source-20261220.tar.gz` before removal.
+- The VPS duplicates were deleted; the local recovery copies were retained.
+- Final VPS usage: 16,059,875,328 bytes used (34%), 31,244,615,680 bytes free.
+- Automated backups now live at `/var/backups/leoaccess/postgres` (encrypted,
+  restore-verified, daily 02:15 UTC) with a tested PC offsite pull.

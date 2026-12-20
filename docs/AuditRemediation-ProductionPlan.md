@@ -103,21 +103,25 @@ No swap currently exists. After approval, `scripts/ops/Enable-LeoAccessSwap.sh` 
 
 ## 2. Encrypted off-host PostgreSQL backups
 
-Implement with a systemd timer (preferred) or cron:
+Implemented with `leoaccess-backup.timer` and documented in
+`docs/StorageAutomationAndDashboard.md`:
 
-- `scripts/ops/Backup-LeoAccessPostgres.sh`:
+- `scripts/ops/Invoke-LeoAccessBackupCycle.sh`:
   - `pg_dump -Fc` the verified database (`LEO_DB_NAME`, default `leoaccess_prod`).
-  - Encrypt with `gpg --encrypt` to an operator-managed public key (no private key on the VPS).
-  - Write to a temp file, `pg_restore --list` verify, then atomically rename.
-  - Retention: 7 daily, 4 weekly, 3 monthly; prune only matching files.
-  - Optional off-host copy with `rclone`/`rsync` (configured by env; not in this repo).
-- `scripts/ops/Verify-LeoAccessPostgresBackup.sh`:
-  - Decrypt a selected backup to a temp file.
-  - Restore into a temporary database named `leoaccess_restore_verify_<timestamp>`.
-  - Query core table counts and compare with the source snapshot.
-  - Always drop the temp database; never touch `leoaccess_prod`.
-- Schedule daily at 02:15 UTC, verify weekly at 03:15 UTC; alert on non-zero exit.
-- Keep the GPG private key off the VPS. Store the passphrase/public key policy with the operator.
+  - Encrypt with OpenSSL AES-256-CBC/PBKDF2 using the operator-managed passphrase.
+  - Decrypt to a temp file, compare byte-for-byte, `pg_restore --list` verify.
+  - Restore into a temporary database, compare core counts, then promote atomically.
+  - Retention: 3 daily days, 2 weekly weeks, 2 monthly months; one backup may cover
+    multiple classes; the newest and last-valid backups are always protected.
+  - Optional off-host copy with `rclone` (configured by `LEO_BACKUP_REMOTE`).
+- `scripts/ops/Rotate-LeoAccessBackups.py`: dry-run by default; called with
+  `--apply` only after validation.
+- `scripts/ops/Sync-LeoAccessOffsiteBackups.ps1`: PC pull with SHA-256 verification
+  and the same retention union; daily task plus startup shortcut.
+- Schedule daily at 02:15 UTC with `Persistent=true`; status in
+  `/var/backups/leoaccess/postgres/backup-status.json`; optional webhook.
+- The passphrase is stored on the VPS root:postgres and separately in the local
+  recovery set. Keep both; without the passphrase the backups cannot be restored.
 
 ## 3. Monitoring and alerts
 

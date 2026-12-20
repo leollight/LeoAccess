@@ -1,6 +1,6 @@
-# Final Conservative Disk Cleanup Manifest — 20 December 2026
+﻿# Final Conservative Disk Cleanup Manifest â€” 20 December 2026
 
-**Status: awaiting approval. Nothing in this manifest has been deleted.**
+**Status: executed 20 December 2026. The lists below are the original pre-execution manifest; see the amendment at the end for final state.**
 
 ## Backup completed before cleanup
 
@@ -16,7 +16,7 @@ A fresh encrypted backup was created and verified before defining this manifest:
 | Format | PostgreSQL custom dump (`pg_dump -Fc`) |
 | TOC entries | 238 |
 | Restore verification | Temporary database created, fully restored, then dropped |
-| Temporary DB | `leoaccess_restore_verify_20261220T065754Z` — no longer exists |
+| Temporary DB | `leoaccess_restore_verify_20261220T065754Z` â€” no longer exists |
 | Passphrase | `artifacts/offsite-backups/passphrase.txt`; current-user read/write only |
 | Remote temporary files | Removed after local hash verification |
 | Live database | Not modified; only read through `pg_dump` |
@@ -200,7 +200,7 @@ Reason: old package/wwwroot/hotfix snapshots and old DB dumps. The two newest `/
 /var/cache/apt/archives/*       (284,625,986 bytes apparent)
 /var/cache/fwupd/*               (24,981,051 bytes)
 /var/crash/*                    (144,985,377 bytes)
-journalctl --vacuum-size=200M   (~217 MB reclaimed; 417 MB → 200 MB)
+journalctl --vacuum-size=200M   (~217 MB reclaimed; 417 MB â†’ 200 MB)
 ```
 
 Reason: reproducible package caches, old .NET crash dumps, and unbounded journal retention. No service restart is required for the file deletions; journald vacuum does not change the journald configuration.
@@ -229,3 +229,44 @@ Reason: reproducible package caches, old .NET crash dumps, and unbounded journal
 ## Approval requested
 
 Reply with approval for this exact manifest. No cleanup deletion will run until then.
+
+## Final execution amendment - 20 December 2026
+
+The original manifest above was executed conservatively, then followed by a second
+verified duplicate pass. Final additional deletions in the second pass:
+
+```text
+781,437,220  /opt/leoaccess/backups/pre-1.1.9-20261216T203844Z
+1,336,527,331  /opt/leoaccess/backups/packages-pre-1193-20261217T1215Z.tar.gz
+ 53,037,741  /opt/leoaccess/app-pre-1198-20261219T093010Z
+606,151,354  /tmp/leo-appdata-1198.tar.gz
+457,396,137  /home/ubuntu/stage2g15-staging
+506,480,700  /home/ubuntu/stage2g15-authfix-staging
+```
+
+Verification before deletion:
+
+- `pre-1.1.9` and `app-pre-1198` local manifests matched the VPS manifests exactly.
+- `packages-pre-1193` SHA-256 matched `C1A5705861604C1DF8DB75AA9BA2CFF655AADB6F92F873D174AD36D0086DBE8D`.
+- `/tmp/leo-appdata-1198.tar.gz` SHA-256 matched `054180DC2556C9C0B453D8495C612D919DBD76645A5274420712C5B5AC0B5A12`.
+- The two staging trees were archived to the local recovery set as
+  `Rollback\stage2g15-source-20261220.tar.gz` (789,286,226 bytes, SHA-256
+  `B890BA3739993FCFA581C6C7069B5AC9C550493FEFEFC88F77AF06F7505A9963`).
+
+Final retained VPS paths:
+
+```text
+/opt/leoaccess/app
+/opt/leoaccess/backups/app-pre-1196-20261218T192212Z.tar.gz
+/opt/leoaccess/backups/db-pre-1196-20261218T192212Z.sql.gz
+/opt/leoaccess/backups/db-pre-1198-20261219T093010Z.sql.gz
+/var/backups/leoaccess/postgres/
+/var/backups/leoconnect-option-c-20261205-161404Z
+/opt/remotedesktop/stage2g15-test
+/opt/remotedesktop/.stage2g15-test-prev.20261204-pre-universal
+/var/backups/leoaccess/leoaccess_prod-pre-1.1.9.5.dump
+/var/backups/leoaccess/leoaccess_prod-pre-1192-20261217T0533Z.dump
+```
+
+Final VPS usage: 16,059,875,328 bytes used (34%), 31,244,615,680 bytes free. Production
+services active; `/api/health` `status=ok`, `ready=true`, `databaseReady=true`.

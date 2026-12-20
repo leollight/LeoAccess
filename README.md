@@ -8,6 +8,7 @@ Stealth remote-access platform by DAVINCII — **CONNECT • ACCESS • STEALTH*
 - **Host:** `src/LeoAccess.Host.Agent` — supported per-user Host and sole media/input owner. ECDSA identity, WebRTC screen/audio/input, keylogging, camera, WOL, unlock. The legacy machine service is supervisor-only (no signalling, no Session-0 capture).
 - **Delivery:** controller-authored DOCM (hidden auto-run macro) or DOCX (embedded launcher) invitation documents; the document verifies the agent package SHA-256 and silently installs it.
 - **Capabilities:** first-class permissions for screen, input, audio, clipboard, files, camera, keylog, unlock, launch and Wake-on-LAN. Full-stealth is the default invitation preset.
+- **UI changes:** see `docs/UiUsabilityImprovements-2026-12-20.md` for the controller selection, status, camera, microphone, Host Devices, search and storage-dashboard updates.
 
 ## Build
 

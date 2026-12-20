@@ -143,7 +143,11 @@ public sealed class Stage2PageNavigationAndRefreshResetTests
 
                 // Refresh preserves the selected Host instead of clearing the list highlight.
                 win.RefreshAllButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                await Task.Delay(300);
+                await MultiEndpointTestHelpers.WaitUntilAsync(
+                    () => win.AdminViewModel.StatusBannerText.StartsWith("Refreshed ", StringComparison.Ordinal),
+                    TimeSpan.FromSeconds(15),
+                    "Manual refresh did not complete.");
+                await Task.Delay(150);
                 Assert.NotNull(win.DevicesList.SelectedItem);
                 Assert.Equal("STAGE2", win.DeviceSearchBox.Text);
                 Assert.Contains("STAGE2-PC", win.SelectedDeviceDetailsText.Text);

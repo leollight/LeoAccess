@@ -602,9 +602,12 @@ public sealed class Stage2B5ResilienceIntegrationTests
 
             try
             {
+                // Adaptive status travels over SignalR independently of VP8 decode. Shared
+                // CI runners can starve the software decoder even while RTP and adaptive
+                // updates flow; end-to-end decode is covered by the dedicated media tests.
                 await MultiEndpointTestHelpers.WaitUntilAsync(
-                    () => controller.ActiveWebRtcSession is { EndToEndMediaVerified: true } && !adaptiveUpdates.IsEmpty,
-                    // Full-suite load plus WGC->GDI fallback startup can exceed 15s.
+                    () => controller.ActiveWebRtcSession is { IsPeerConnected: true, RtpFramesReceived: > 0 }
+                          && !adaptiveUpdates.IsEmpty,
                     TimeSpan.FromSeconds(60),
                     "Adaptive quality updates were not received by Controller.");
             }

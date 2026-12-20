@@ -45,12 +45,14 @@ public sealed class CoturnIcePathIntegrationTests
             "DIRECT-HOST-01",
             expectedRelayOnly: false);
 
-        Assert.Equal("host", result.ControllerDiagnostics.SelectedLocalCandidateType);
-        Assert.Equal("host", result.ControllerDiagnostics.SelectedRemoteCandidateType);
+        // A direct path may be nominated as host/host locally or peer-reflexive when the
+        // runner sits behind NAT. Both are direct candidates; neither may be relayed.
+        Assert.Contains(result.ControllerDiagnostics.SelectedLocalCandidateType, new[] { "host", "prflx" });
+        Assert.Contains(result.ControllerDiagnostics.SelectedRemoteCandidateType, new[] { "host", "prflx" });
         Assert.Null(result.ControllerDiagnostics.SelectedRelayServerAddress);
         Assert.NotNull(result.HostObservedPair);
-        Assert.Equal("host", result.HostObservedPair!.LocalCandidateType);
-        Assert.Equal("host", result.HostObservedPair.RemoteCandidateType);
+        Assert.Contains(result.HostObservedPair!.LocalCandidateType, new[] { "host", "prflx" });
+        Assert.Contains(result.HostObservedPair.RemoteCandidateType, new[] { "host", "prflx" });
         Assert.True(result.RenderedFrames >= 2);
         Assert.True(result.ControllerDiagnostics.EndToEndMediaVerified);
     }

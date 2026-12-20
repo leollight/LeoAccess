@@ -301,6 +301,76 @@ public sealed class SessionClient : IAsyncDisposable
         }
     }
 
+    public async Task<ServerStorageDashboardDto?> GetServerStorageDashboardAsync(
+        bool forceRefresh = false,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(_backendBaseUrl) || !IsSignedIn)
+            return null;
+
+        var baseUrl = _backendBaseUrl.TrimEnd('/');
+        var dashboardUrl = forceRefresh
+            ? $"{baseUrl}/api/health/storage/dashboard?refresh=true"
+            : $"{baseUrl}/api/health/storage/dashboard";
+
+        try
+        {
+            using var res = await SendAuthorizedAsync(HttpMethod.Get, dashboardUrl, ct);
+            if (res.IsSuccessStatusCode)
+            {
+                return await res.Content.ReadFromJsonAsync<ServerStorageDashboardDto>(JsonOptions, ct);
+            }
+
+            if (res.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                using var fallback = await _httpClient.GetAsync($"{baseUrl}/api/health/storage", ct);
+                if (fallback.IsSuccessStatusCode)
+                {
+                    using var doc = JsonDocument.Parse(await fallback.Content.ReadAsStringAsync(ct));
+                    var rootEl = doc.RootElement;
+                    var root = rootEl.TryGetProperty("root", out var rEl) ? rEl.GetString() ?? "/" : "/";
+                    var status = rootEl.TryGetProperty("status", out var sEl) ? sEl.GetString() ?? "ok" : "ok";
+                    var total = rootEl.TryGetProperty("totalBytes", out var tEl) ? tEl.GetInt64() : 0L;
+                    var free = rootEl.TryGetProperty("freeBytes", out var fEl) ? fEl.GetInt64() : 0L;
+                    var warn = rootEl.TryGetProperty("warningFreePercent", out var wEl) ? wEl.GetInt32() : 15;
+                    var crit = rootEl.TryGetProperty("criticalFreePercent", out var cEl) ? cEl.GetInt32() : 5;
+                    var used = Math.Max(0L, total - free);
+                    var usedPct = total > 0 ? Math.Round(used * 100.0 / total, 2) : 0.0;
+                    var freePct = total > 0 ? Math.Round(free * 100.0 / total, 2) : 0.0;
+                    var now = DateTimeOffset.UtcNow;
+
+                    return new ServerStorageDashboardDto(
+                        VolumeRoot: root,
+                        Status: status,
+                        TotalBytes: total,
+                        UsedBytes: used,
+                        AvailableBytes: free,
+                        UsedPercent: usedPct,
+                        FreePercent: freePct,
+                        WarningFreePercent: warn,
+                        CriticalFreePercent: crit,
+                        CapturedAtUtc: now,
+                        Categories: new[]
+                        {
+                            new ServerStorageCategoryDto("database", "Database storage", 0, 0, 0, "Upgrade server to display category breakdown"),
+                            new ServerStorageCategoryDto("application", "Application storage", 0, 0, 0, "Upgrade server to display category breakdown"),
+                            new ServerStorageCategoryDto("backup", "Backup storage", 0, 0, 0, "Upgrade server to display category breakdown"),
+                            new ServerStorageCategoryDto("temporary", "Temporary files", 0, 0, 0, "Upgrade server to display category breakdown")
+                        },
+                        History: total > 0
+                            ? new[] { new ServerStorageHistoryPointDto(now, total, used, free, usedPct) }
+                            : Array.Empty<ServerStorageHistoryPointDto>());
+                }
+            }
+        }
+        catch
+        {
+            // Non-fatal: dashboard UI presents an offline/unavailable state cleanly.
+        }
+
+        return null;
+    }
+
     public async Task<BackendConnectivityDiagnostics> CheckBackendConnectivityAsync(string backendBaseUrl, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(backendBaseUrl)

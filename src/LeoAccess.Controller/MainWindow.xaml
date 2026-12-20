@@ -61,20 +61,21 @@
                                    Height="108"
                                    Stretch="Uniform"
                                    HorizontalAlignment="Center"
+                                   Margin="36,0,0,0"
                                    RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-wordmark.png"
+                            <Image x:Name="AuthLogoWordmarkImage" Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-wordmark.png"
                                    Width="276"
                                    Height="33"
                                    Stretch="Uniform"
                                    HorizontalAlignment="Center"
-                                   Margin="0,4,0,0"
+                                   Margin="4,4,0,0"
                                    RenderOptions.BitmapScalingMode="HighQuality"/>
                             <TextBlock Text="CONNECT &#x2022; ACCESS &#x2022; STEALTH"
                                        FontSize="12"
                                        FontWeight="Bold"
                                        Foreground="#0B2E59"
                                        HorizontalAlignment="Center"
-                                       Margin="2,4,0,0"/>
+                                       Margin="0,4,0,0"/>
                         </StackPanel>
                     </Border>
 
@@ -237,7 +238,7 @@
                 </Grid.RowDefinitions>
 
                 <!-- Clean Commercial Leo Access Header (No top auth bar clutter) -->
-                <Border Grid.Row="0" Background="{DynamicResource TopBarBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,0,0,1" Padding="14,10">
+                <Border x:Name="AuthenticatedHeaderBorder" Grid.Row="0" Background="{DynamicResource TopBarBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,0,0,1" Padding="14,5">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -247,15 +248,15 @@
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                             <Image x:Name="HeaderEmblemImage" Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-emblem.png"
                                    Width="128"
-                                   Height="128"
+                                   Height="69.5"
+                                   Stretch="Uniform"
+                                   VerticalAlignment="Bottom"
                                    Margin="0,0,14,0"
                                    RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <StackPanel VerticalAlignment="Center" Margin="0,8,0,0">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-wordmark.png"
-                                           Height="28" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,4,0"/>
-                                </StackPanel>
-                                <TextBlock x:Name="ConfigStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
+                            <StackPanel VerticalAlignment="Bottom">
+                                <TextBlock x:Name="ConfigStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,0,0,4"/>
+                                <Image x:Name="HeaderWordmarkImage" Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-wordmark.png"
+                                       Height="28" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Bottom" RenderOptions.BitmapScalingMode="HighQuality" Margin="0"/>
                             </StackPanel>
                         </StackPanel>
 
@@ -477,7 +478,7 @@
                     </Border>
 
                     <!-- Content Workspace -->
-                    <Grid Grid.Column="1" Margin="20,18">
+                    <Grid Grid.Column="1" Margin="14,8,14,10">
 
                         <!-- 1. MY COMPUTERS / OVERVIEW DASHBOARD -->
                         <ScrollViewer x:Name="OverviewView" VerticalScrollBarVisibility="Auto">
@@ -613,7 +614,7 @@
                                     <controls:CenteredDataGrid x:Name="OverviewOnlineDevicesList" Height="220" Style="{StaticResource AppDataGridStyle}">
                                         <DataGrid.Columns>
                                             <controls:CenteredTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.7*"/>
-                                            <controls:CenteredTextColumn Header="Status" Binding="{Binding HostStateDisplay}" Width="*"/>
+                                            <controls:CenteredTextColumn Header="State" Binding="{Binding ConciseStateDisplay}" Width="*"/>
                                         </DataGrid.Columns>
                                     </controls:CenteredDataGrid>
                                     <StackPanel Margin="0,10,0,0" Orientation="Horizontal" VerticalAlignment="Center">
@@ -647,14 +648,31 @@
                                 <DockPanel Margin="0,0,0,8">
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                                         <Button x:Name="OverviewConnectInviteButton" Content="Connect" Style="{StaticResource SuccessButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="OverviewConnectInviteButton_Click"/>
-                                        <Button x:Name="OverviewRevokeInviteButton" Content="Revoke" Style="{StaticResource DangerButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="OverviewRevokeInviteButton_Click"/>
-                                        <Button x:Name="OverviewDeleteInviteButton" Content="Delete" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="OverviewDeleteInviteButton_Click"/>
+                                        <Button x:Name="OverviewRevokeInviteButton" Content="Revoke" Style="{StaticResource WarningButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="OverviewRevokeInviteButton_Click"/>
+                                        <Button x:Name="OverviewDeleteInviteButton" Content="Delete" Style="{StaticResource DangerButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="OverviewDeleteInviteButton_Click"/>
                                         <Button x:Name="OverviewManageInvitationsButton" Content="Manage Invitations" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Click="OverviewManageInvitationsButton_Click"/>
                                     </StackPanel>
-                                    <TextBlock Text="Connections" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="Connections" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                                        <CheckBox x:Name="OverviewSelectAllConnectionsCheck" Content="Select All" VerticalAlignment="Center" Margin="0,0,10,0" Click="OverviewSelectAllConnectionsCheck_Click"/>
+                                        <Border Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="8,2" VerticalAlignment="Center">
+                                            <TextBlock x:Name="OverviewConnectionsSelectionCountText" Text="0 selected" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}"/>
+                                        </Border>
+                                    </StackPanel>
                                 </DockPanel>
-                                <controls:CenteredDataGrid x:Name="OverviewInvitationsList" Height="155" Style="{StaticResource AppDataGridStyle}" SelectionChanged="OverviewInvitationsList_SelectionChanged">
+                                <controls:CenteredDataGrid x:Name="OverviewInvitationsList" Height="155" Style="{StaticResource AppDataGridStyle}"
+                                                           SelectionMode="Extended" SelectionUnit="FullRow"
+                                                           SelectionChanged="OverviewInvitationsList_SelectionChanged">
                                     <DataGrid.Columns>
+                                        <DataGridTemplateColumn Width="42">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <CheckBox HorizontalAlignment="Center" VerticalAlignment="Center" Focusable="False"
+                                                              IsChecked="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}, Mode=OneWay}"
+                                                              PreviewMouseLeftButtonDown="DataGridRowCheckBox_PreviewMouseLeftButtonDown"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
                                         <controls:CenteredTextColumn Header="Computer" Binding="{Binding ComputerDisplay}" Width="1.8*"/>
                                         <controls:CenteredTextColumn Header="Name" Binding="{Binding LinkNameDisplay}" Width="1.8*"/>
                                         <controls:CenteredTextColumn Header="Type" Binding="{Binding LinkTypeDisplay}" Width="1.2*"/>
@@ -675,7 +693,7 @@
                     </Grid.RowDefinitions>
 
                     <!-- Single-line control panel: Host selector and evenly distributed controls. -->
-                    <Border x:Name="ConnectionStatusPillBorder" Grid.Row="0" Style="{StaticResource CardStyle}" Padding="12,5" Margin="0,0,0,6">
+                    <Border x:Name="ConnectionStatusPillBorder" Grid.Row="0" Style="{StaticResource CardStyle}" Padding="10,3" Margin="0,0,0,4" CornerRadius="10">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
@@ -695,33 +713,32 @@
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <ComboBox Grid.Column="0" x:Name="RemoteScreenHostSelector" Width="190" Height="30" VerticalContentAlignment="Center"
+                            <ComboBox Grid.Column="0" x:Name="RemoteScreenHostSelector" Width="184" Height="27" MinHeight="27" VerticalContentAlignment="Center"
                                       DisplayMemberPath="DisplayName" SelectionChanged="RemoteScreenHostSelector_SelectionChanged"
                                       ToolTip="Select a Host for the Remote Screen"/>
-                            <ComboBox Grid.Column="2" x:Name="ControlModeComboBox" Width="118" Height="30" VerticalContentAlignment="Center"
+                            <ComboBox Grid.Column="2" x:Name="ControlModeComboBox" Width="122" Height="27" MinHeight="27" VerticalContentAlignment="Center"
                                       ToolTip="Shared Control lets the person at the Host keep using their mouse and keyboard. Exclusive Control gives this Controller priority."
                                       SelectionChanged="ControlModeComboBox_SelectionChanged">
                                 <ComboBoxItem Content="Shared Control" Tag="Shared"/>
                                 <ComboBoxItem x:Name="ExclusiveControlModeItem" Content="Exclusive Control" Tag="Exclusive"/>
                             </ComboBox>
-                            <CheckBox Grid.Column="4" x:Name="PrivacyScreenToggle" Style="{StaticResource LabelFirstToggleSwitchStyle}" Content="Privacy Screen" Height="30" VerticalAlignment="Center"
+                            <CheckBox Grid.Column="4" x:Name="PrivacyScreenToggle" Style="{StaticResource LabelFirstToggleSwitchStyle}" Content="Privacy Screen" Height="27" VerticalAlignment="Center"
                                       IsEnabled="False" Checked="PrivacyScreenToggle_Changed" Unchecked="PrivacyScreenToggle_Changed"
                                       ToolTip="Hides the Host monitor while the Controller keeps seeing the live desktop."/>
-                            <Button Grid.Column="6" x:Name="ToggleAudioButton" Width="32" Height="30" Padding="0" Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Click="ToggleAudioButton_Click" ToolTip="Audio" AutomationProperties.AutomationId="RemoteAudioButton" AutomationProperties.Name="Audio">
+                            <Button Grid.Column="6" x:Name="ToggleAudioButton" Width="32" Height="27" Padding="0" Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Click="ToggleAudioButton_Click" ToolTip="Audio" AutomationProperties.AutomationId="RemoteAudioButton" AutomationProperties.Name="Audio">
                                 <controls:AudioStateIcon x:Name="MainAudioIcon" Kind="Speaker" IsOn="False"/>
                             </Button>
-                            <Button Grid.Column="8" x:Name="ToggleMicrophoneButton" Width="32" Height="30" Padding="0" Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Click="ToggleMicrophoneButton_Click" ToolTip="Mic" AutomationProperties.AutomationId="RemoteMicrophoneButton" AutomationProperties.Name="Mic">
+                            <Button Grid.Column="8" x:Name="ToggleMicrophoneButton" Width="32" Height="27" Padding="0" Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Click="ToggleMicrophoneButton_Click" ToolTip="Mic" AutomationProperties.AutomationId="RemoteMicrophoneButton" AutomationProperties.Name="Mic">
                                 <controls:AudioStateIcon x:Name="MainMicrophoneIcon" Kind="Microphone" IsOn="False"/>
                             </Button>
-                            <Button Grid.Column="10" x:Name="ToggleCameraButton" Width="96" Height="30" Padding="0" Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Click="ToggleCameraButton_Click" ToolTip="Camera" AutomationProperties.Name="Camera">
+                            <Button Grid.Column="10" x:Name="ToggleCameraButton" Width="92" Height="27" Padding="0" Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Click="ToggleCameraButton_Click" ToolTip="Camera" AutomationProperties.Name="Camera">
                                 <StackPanel Orientation="Horizontal">
-                                    <Path Data="M3,7 H14 V19 H3 Z M14,10.5 L20,7.5 V18.5 L14,15.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" Width="16" Height="16" Stretch="Uniform" VerticalAlignment="Center"/>
-                                    <TextBlock Text="Camera" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                    <Path Data="M3,7 H14 V19 H3 Z M14,10.5 L20,7.5 V18.5 L14,15.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" Width="15" Height="15" Stretch="Uniform" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Camera" Margin="5,0,0,0" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Button>
-                            <Button Grid.Column="12" x:Name="UnlockRemoteHostButton" Content="Unlock" Width="72" Height="30" Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Click="UnlockRemoteHostButton_Click"
+                            <Button Grid.Column="12" x:Name="UnlockRemoteHostButton" Content="Unlock" Width="68" Height="27" Padding="10,3" Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Click="UnlockRemoteHostButton_Click"
                                     ToolTip="Unlock the Host's Windows lock screen. Enabled when the Host reports Windows locked. Right-click to update the stored Windows password/PIN.">
                                 <Button.ContextMenu>
                                     <ContextMenu>
@@ -729,38 +746,39 @@
                                     </ContextMenu>
                                 </Button.ContextMenu>
                             </Button>
-                            <Button Grid.Column="14" x:Name="ToggleHudButton" Content="Diagnostics: Off" Width="124" Height="30" Style="{StaticResource SecondaryButtonStyle}" Click="ToggleHudButton_Click"/>
-                            <Button Grid.Column="16" x:Name="RemoteScreenConnectButton" Content="Connect" Width="104" Height="30" Style="{StaticResource SuccessButtonStyle}" Click="RemoteScreenConnectButton_Click"/>
-                            <Button x:Name="IceRestartButton" Content="Retry Now" Width="92" Height="30" Visibility="Collapsed" IsEnabled="False" Click="IceRestartButton_Click" HorizontalAlignment="Right" Margin="0,0,110,0" Grid.Column="16"/>
+                            <Button Grid.Column="14" x:Name="ToggleHudButton" Content="Diagnostics: Off" Width="120" Height="27" Padding="10,3" Style="{StaticResource SecondaryButtonStyle}" Click="ToggleHudButton_Click"/>
+                            <StackPanel Grid.Column="16" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button x:Name="IceRestartButton" Content="Retry Now" Width="88" Height="27" Padding="10,3" Visibility="Collapsed" IsEnabled="False" Click="IceRestartButton_Click" Margin="0,0,6,0"/>
+                                <Button x:Name="RemoteScreenConnectButton" Content="Connect" Width="98" Height="27" Padding="10,3" Style="{StaticResource SuccessButtonStyle}" Click="RemoteScreenConnectButton_Click"/>
+                            </StackPanel>
                         </Grid>
                     </Border>
 
-                    <!-- Lower panel: every connection/session message, Host IP and the viewer toolkit. -->
-                    <Border x:Name="ConnectionStatusPanel" Grid.Row="1" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,0,6">
+                    <!-- Lower panel: concise connection status, prominent bold Host IP, and viewer toolkit. -->
+                    <Border x:Name="ConnectionStatusPanel" Grid.Row="1" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,4" Margin="0,0,0,4">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0">
-                                <StackPanel Orientation="Horizontal">
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                <WrapPanel VerticalAlignment="Center">
                                     <Ellipse x:Name="ConnectionStatusDot" Width="9" Height="9" Fill="#64748B" Margin="0,0,7,0" VerticalAlignment="Center"/>
-                                    <TextBlock x:Name="ConnectionStatusHeadlineText" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Text="DISCONNECTED" VerticalAlignment="Center"/>
-                                    <TextBlock x:Name="PreviewMetaText" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="10,0,0,0"
-                                               Text="Idle - select a computer to start viewing."/>
-                                </StackPanel>
-                                <TextBlock x:Name="ConnectionStatusDetailText" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="16,2,0,0" Text=""/>
-                                <TextBlock x:Name="ConnectionHostIpText" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" Margin="16,2,0,0" Text="Host IP: -"/>
+                                    <TextBlock x:Name="ConnectionStatusHeadlineText" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Text="Offline" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="ConnectionHostIpText" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="14,0,0,0" VerticalAlignment="Center" Text="Host IP: -"/>
+                                    <TextBlock x:Name="PreviewMetaText" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="14,0,0,0" Text=""/>
+                                    <TextBlock x:Name="ConnectionStatusDetailText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="12,0,0,0" Text=""/>
+                                </WrapPanel>
                             </StackPanel>
-                            <StackPanel x:Name="ViewportToolbar" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="10,0,0,0">
-                                <Button x:Name="ViewportMinimizeButton" Width="30" Height="26" Padding="0" ToolTip="Minimise remote viewer" Style="{StaticResource SecondaryButtonStyle}" Click="ViewportMinimizeButton_Click" Margin="0,0,4,0">
-                                    <Path Data="M 3,12 H 21" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2" Width="18" Height="16" Stretch="Uniform"/>
+                            <StackPanel x:Name="ViewportToolbar" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                <Button x:Name="ViewportMinimizeButton" Width="28" Height="24" Padding="0" ToolTip="Minimise remote viewer" Style="{StaticResource SecondaryButtonStyle}" Click="ViewportMinimizeButton_Click" Margin="0,0,4,0">
+                                    <Path Data="M 3,12 H 21" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2" Width="16" Height="14" Stretch="Uniform"/>
                                 </Button>
-                                <Button x:Name="ViewportExpandButton" Width="30" Height="26" Padding="0" ToolTip="Expand remote desktop to full screen" Style="{StaticResource SecondaryButtonStyle}" Click="ViewportExpandButton_Click" Margin="0,0,4,0">
-                                    <Path Data="M 3,9 V 3 H 9 M 15,3 H 21 V 9 M 21,15 V 21 H 15 M 9,21 H 3 V 15" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2" Width="18" Height="18" Stretch="Uniform"/>
+                                <Button x:Name="ViewportExpandButton" Width="28" Height="24" Padding="0" ToolTip="Expand remote desktop to full screen" Style="{StaticResource SecondaryButtonStyle}" Click="ViewportExpandButton_Click" Margin="0,0,4,0">
+                                    <Path Data="M 3,9 V 3 H 9 M 15,3 H 21 V 9 M 21,15 V 21 H 15 M 9,21 H 3 V 15" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2" Width="16" Height="16" Stretch="Uniform"/>
                                 </Button>
-                                <Button x:Name="ViewportExitButton" Width="30" Height="26" Padding="0" ToolTip="Exit Remote Screen (keeps Host session)" Style="{StaticResource DangerButtonStyle}" Click="ViewportExitButton_Click">
-                                    <Path Data="M 4,4 L 20,20 M 20,4 L 4,20" Stroke="White" StrokeThickness="2" Width="16" Height="16" Stretch="Uniform"/>
+                                <Button x:Name="ViewportExitButton" Width="28" Height="24" Padding="0" ToolTip="Exit Remote Screen (keeps Host session)" Style="{StaticResource DangerButtonStyle}" Click="ViewportExitButton_Click">
+                                    <Path Data="M 4,4 L 20,20 M 20,4 L 4,20" Stroke="White" StrokeThickness="2" Width="15" Height="15" Stretch="Uniform"/>
                                 </Button>
                             </StackPanel>
                         </Grid>
@@ -829,7 +847,11 @@
 
                     <Border Grid.Row="0" Style="{StaticResource CardStyle}" Margin="0,0,0,10">
                         <DockPanel>
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <ComboBox x:Name="FilesHostFilterCombo" Width="210" Margin="0,0,10,0"
+                                          DisplayMemberPath="DisplayName"
+                                          SelectionChanged="FilesHostFilterCombo_SelectionChanged"
+                                          ToolTip="Select a Host to filter Gallery and Key Log records"/>
                                 <Button x:Name="FilesGalleryTabButton" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,0" Click="FilesGalleryTabButton_Click">
                                     <StackPanel Orientation="Horizontal">
                                         <Path Data="M3,4 H21 V20 H3 Z M6,16 L10,11 L13,14 L16,10 L21,16" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" Width="15" Height="15" Stretch="Uniform" Margin="0,0,6,0"/>
@@ -839,7 +861,7 @@
                                 <Button x:Name="FilesKeylogsTabButton" Style="{StaticResource SecondaryButtonStyle}" Click="FilesKeylogsTabButton_Click">
                                     <StackPanel Orientation="Horizontal">
                                         <Path Data="M3,6 H21 V18 H3 Z M6,9 H8 M10,9 H12 M14,9 H16 M18,9 H18.1 M6,12 H8 M10,12 H12 M14,12 H16 M6,15 H12" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" Width="15" Height="15" Stretch="Uniform" Margin="0,0,6,0"/>
-                                        <TextBlock Text="Key-Log" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Key Log" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
                             </StackPanel>
@@ -860,9 +882,11 @@
                         <Border Grid.Row="0" Style="{StaticResource CardStyle}" Margin="0,0,0,10">
                             <DockPanel>
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                    <TextBox x:Name="GallerySearchBox" Width="220" Margin="0,0,8,0" TextChanged="GallerySearchBox_TextChanged" ToolTip="Search file name, host or date"/>
+                                    <TextBox x:Name="GallerySearchBox" Style="{StaticResource ModernSearchBoxStyle}" Width="240" Margin="0,0,8,0"
+                                             Tag="Search file name, host, or date..."
+                                             TextChanged="GallerySearchBox_TextChanged" ToolTip="Search file name, host or date"/>
                                     <Button Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="GalleryRefreshButton_Click"/>
-                                    <Button x:Name="GalleryFileProtectionButton" Content="File Protection" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="GalleryFileProtectionButton_Click" ToolTip="Set a PIN and encrypt this Host's saved files at rest"/>
+                                    <Button x:Name="GalleryFileProtectionButton" Content="Encrypt" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="GalleryFileProtectionButton_Click" ToolTip="Set a PIN and encrypt this Host's saved files at rest"/>
                                     <Button Content="Open Folder" Style="{StaticResource SecondaryButtonStyle}" Click="GalleryOpenFolderButton_Click"/>
                                 </StackPanel>
                                 <TextBlock Text="Gallery" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
@@ -913,7 +937,9 @@
                         <Border Grid.Row="0" Style="{StaticResource CardStyle}" Margin="0,0,0,10">
                             <DockPanel>
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                    <TextBox x:Name="KeylogsSearchBox" Width="230" Margin="0,0,8,0" VerticalContentAlignment="Center" TextChanged="KeylogsSearchBox_TextChanged" ToolTip="Search Host, application, username or password"/>
+                                    <TextBox x:Name="KeylogsSearchBox" Style="{StaticResource ModernSearchBoxStyle}" Width="250" Margin="0,0,8,0"
+                                             Tag="Search host, app, username, or password..."
+                                             TextChanged="KeylogsSearchBox_TextChanged" ToolTip="Search Host, application, username or password"/>
                                     <Button Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" Click="KeylogsRefreshButton_Click"/>
                                 </StackPanel>
                                 <TextBlock Text="Key-Log" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
@@ -959,18 +985,16 @@
                                 <ComboBox x:Name="DeviceStatusFilterCombo" Width="160" Margin="0,0,8,0" SelectionChanged="DeviceFilterChanged">
                                     <ComboBoxItem Content="All" IsSelected="True"/>
                                     <ComboBoxItem Content="Online"/>
-                                    <ComboBoxItem Content="Hibernated"/>
-                                    <ComboBoxItem Content="Reconnecting"/>
                                     <ComboBoxItem Content="Offline"/>
-                                    <ComboBoxItem Content="Switched Off"/>
-                                    <ComboBoxItem Content="Pending Approval"/>
                                     <ComboBoxItem Content="Revoked"/>
                                 </ComboBox>
                                 <Button Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" Click="RefreshAllButton_Click"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Host Devices" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                                <TextBox x:Name="DeviceSearchBox" Width="260" ToolTip="Search by computer name, OS, owner, or ID"
+                                <TextBox x:Name="DeviceSearchBox" Style="{StaticResource ModernSearchBoxStyle}" Width="280"
+                                         Tag="Search computer, OS, owner, or ID..."
+                                         ToolTip="Search by computer name, OS, owner, or ID"
                                          TextChanged="DeviceSearchBox_TextChanged"/>
                             </StackPanel>
                         </DockPanel>
@@ -988,10 +1012,10 @@
                                 <controls:CenteredDataGrid x:Name="DevicesList" Style="{StaticResource AppDataGridStyle}" SelectionChanged="DevicesList_SelectionChanged" MouseDoubleClick="DevicesList_MouseDoubleClick">
                                     <DataGrid.Columns>
                                         <controls:CenteredTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.7*"/>
-                                        <controls:CenteredTextColumn Header="State" Binding="{Binding HostStateDisplay}" Width="1.2*"/>
-                                        <controls:CenteredTextColumn Header="IP Address" Binding="{Binding IpAddressDisplay}" Width="1.2*"/>
-                                        <controls:CenteredTextColumn Header="Activity" Binding="{Binding ActivityDisplay}" Width="0.9*"/>
-                                        <controls:CenteredTextColumn Header="Permissions" Binding="{Binding PermissionsDisplay}" Width="1.4*"/>
+                                        <controls:CenteredTextColumn Header="State" Binding="{Binding ConciseStateDisplay}" Width="1.05*"/>
+                                        <controls:CenteredTextColumn Header="IP Address" Binding="{Binding IpAddressDisplay}" Width="1.25*"/>
+                                        <controls:CenteredTextColumn Header="Permission" Binding="{Binding PermissionsDisplay}" Width="1.35*"/>
+                                        <controls:CenteredTextColumn Header="Last seen" Binding="{Binding LastSeenColumnDisplay}" Width="1.35*"/>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
                             </DockPanel>
@@ -1026,8 +1050,8 @@
                                     </Border>
 
                                     <WrapPanel Margin="0,2,0,0">
-                                        <Button x:Name="IssueReEnrolButton" Content="New Setup Code" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="IssueReEnrolButton_Click"/>
-                                        <Button x:Name="UnlockHostButton" Content="Unlock" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="UnlockHostButton_Click"/>
+                                        <Button x:Name="IssueReEnrolButton" Content="Unlock settings" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="IssueReEnrolButton_Click"
+                                                ToolTip="Configure or update the stored Windows unlock password or PIN for this Host"/>
                                     </WrapPanel>
                                 </StackPanel>
                             </Border>
@@ -1209,12 +1233,30 @@
                                             <ComboBoxItem Content="Active"/>
                                             <ComboBoxItem Content="Expired"/>
                                         </ComboBox>
+                                        <Button x:Name="RevokeInvitationLinkButton" Content="Revoke" Style="{StaticResource WarningButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="RevokeInvitationLinkButton_Click"/>
                                         <Button x:Name="DeleteInvitationLinkButton" Content="Delete" Style="{StaticResource DangerButtonStyle}" Padding="10,4" Click="DeleteInvitationLinkButton_Click"/>
                                     </StackPanel>
-                                    <TextBlock Text="Links" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="Links" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                                        <CheckBox x:Name="SelectAllInvitationLinksCheck" Content="Select All" VerticalAlignment="Center" Margin="0,0,10,0" Click="SelectAllInvitationLinksCheck_Click"/>
+                                        <Border Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="8,2" VerticalAlignment="Center">
+                                            <TextBlock x:Name="InvitationLinksSelectionCountText" Text="0 selected" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}"/>
+                                        </Border>
+                                    </StackPanel>
                                 </DockPanel>
-                                <controls:CenteredDataGrid x:Name="InvitationLinksGrid" Height="170" Style="{StaticResource AppDataGridStyle}" SelectionChanged="InvitationLinksGrid_SelectionChanged">
+                                <controls:CenteredDataGrid x:Name="InvitationLinksGrid" Height="170" Style="{StaticResource AppDataGridStyle}"
+                                                           SelectionMode="Extended" SelectionUnit="FullRow"
+                                                           SelectionChanged="InvitationLinksGrid_SelectionChanged">
                                     <DataGrid.Columns>
+                                        <DataGridTemplateColumn Width="42">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <CheckBox HorizontalAlignment="Center" VerticalAlignment="Center" Focusable="False"
+                                                              IsChecked="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}, Mode=OneWay}"
+                                                              PreviewMouseLeftButtonDown="DataGridRowCheckBox_PreviewMouseLeftButtonDown"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
                                         <controls:CenteredTextColumn Header="Name" Binding="{Binding LinkNameDisplay}" Width="2*"/>
                                         <controls:CenteredTextColumn Header="Type" Binding="{Binding LinkTypeDisplay}" Width="1*"/>
                                         <controls:CenteredTextColumn Header="Permissions" Binding="{Binding BundleSummary}" Width="1.5*"/>
@@ -1230,13 +1272,30 @@
                                 <DockPanel Margin="0,0,0,8">
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                                         <Button x:Name="SentConnectInviteButton" Content="Connect" Style="{StaticResource SuccessButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="SentConnectInviteButton_Click"/>
-                                        <Button x:Name="SentRevokeInviteButton" Content="Revoke" Style="{StaticResource DangerButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="SentRevokeInviteButton_Click"/>
-                                        <Button x:Name="SentDeleteInviteButton" Content="Delete" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Click="SentDeleteInviteButton_Click"/>
+                                        <Button x:Name="SentRevokeInviteButton" Content="Revoke" Style="{StaticResource WarningButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="SentRevokeInviteButton_Click"/>
+                                        <Button x:Name="SentDeleteInviteButton" Content="Delete" Style="{StaticResource DangerButtonStyle}" Padding="10,4" Click="SentDeleteInviteButton_Click"/>
                                     </StackPanel>
-                                    <TextBlock Text="Connections" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="Connections" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                                        <CheckBox x:Name="SelectAllConnectionsCheck" Content="Select All" VerticalAlignment="Center" Margin="0,0,10,0" Click="SelectAllConnectionsCheck_Click"/>
+                                        <Border Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="8,2" VerticalAlignment="Center">
+                                            <TextBlock x:Name="ConnectionsSelectionCountText" Text="0 selected" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}"/>
+                                        </Border>
+                                    </StackPanel>
                                 </DockPanel>
-                                <controls:CenteredDataGrid x:Name="InvitationsList" Height="190" Style="{StaticResource AppDataGridStyle}" SelectionChanged="SentInvitationsList_SelectionChanged">
+                                <controls:CenteredDataGrid x:Name="InvitationsList" Height="190" Style="{StaticResource AppDataGridStyle}"
+                                                           SelectionMode="Extended" SelectionUnit="FullRow"
+                                                           SelectionChanged="SentInvitationsList_SelectionChanged">
                                     <DataGrid.Columns>
+                                        <DataGridTemplateColumn Width="42">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <CheckBox HorizontalAlignment="Center" VerticalAlignment="Center" Focusable="False"
+                                                              IsChecked="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}, Mode=OneWay}"
+                                                              PreviewMouseLeftButtonDown="DataGridRowCheckBox_PreviewMouseLeftButtonDown"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
                                         <controls:CenteredTextColumn Header="Computer" Binding="{Binding ComputerDisplay}" Width="1.8*"/>
                                         <controls:CenteredTextColumn Header="Name" Binding="{Binding LinkNameDisplay}" Width="2*"/>
                                         <controls:CenteredTextColumn Header="Type" Binding="{Binding LinkTypeDisplay}" Width="1.2*"/>
@@ -1274,8 +1333,10 @@
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="People &amp; Accounts" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                                    <TextBox x:Name="UserSearchBox" Width="300" ToolTip="Search username, email, or Account ID" TextChanged="UserSearchBox_TextChanged"/>
-                                    <TextBlock Text="Search username, email or Account ID" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                    <TextBox x:Name="UserSearchBox" Style="{StaticResource ModernSearchBoxStyle}" Width="310"
+                                             Tag="Search username, email, or account ID..."
+                                             ToolTip="Search username, email, or Account ID"
+                                             TextChanged="UserSearchBox_TextChanged"/>
                                 </StackPanel>
                             </DockPanel>
                         </StackPanel>
@@ -1656,6 +1717,104 @@
                     <StackPanel>
                         <TextBlock Text="Settings" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10"/>
 
+                        <!-- Server storage dashboard: capacity, per-category usage, and rolling history. -->
+                        <Border x:Name="StorageDashboardCard" Style="{StaticResource CardStyle}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,8">
+                                    <Button x:Name="StorageDashboardRefreshButton" DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" VerticalAlignment="Top" Click="StorageDashboardRefreshButton_Click"/>
+                                    <StackPanel>
+                                        <TextBlock Text="Server Storage" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
+                                        <TextBlock Text="Capacity, application, database, backup, and temporary storage reported by the connected server. Alerts are shown at 70%, 80%, and 90% used." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </DockPanel>
+
+                                <TextBlock x:Name="StorageDashboardStatusText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Text="Sign in to load server storage."/>
+
+                                <StackPanel x:Name="StorageDashboardContent" Visibility="Collapsed">
+                                    <Grid Margin="0,2,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Border Grid.Column="0" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,6,0">
+                                            <StackPanel>
+                                                <TextBlock Text="Used" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}"/>
+                                                <TextBlock x:Name="StorageUsedValueText" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Text="—"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Grid.Column="1" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="3,0">
+                                            <StackPanel>
+                                                <TextBlock Text="Free" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}"/>
+                                                <TextBlock x:Name="StorageFreeValueText" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Text="—"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Grid.Column="2" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="6,0,0,0">
+                                            <StackPanel>
+                                                <TextBlock Text="Total capacity" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}"/>
+                                                <TextBlock x:Name="StorageTotalValueText" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Text="—"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <ProgressBar x:Name="StorageUsedProgressBar" Grid.Column="0" Height="10" Minimum="0" Maximum="100" Value="0" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="StorageUsedPercentText" Grid.Column="1" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="10,0,0,0" Text="0%"/>
+                                    </Grid>
+                                    <DockPanel Margin="0,4,0,10">
+                                        <TextBlock x:Name="StorageCapturedAtText" DockPanel.Dock="Right" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" Text=""/>
+                                        <TextBlock x:Name="StorageAlertText" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource SuccessBrush}" TextWrapping="Wrap" Text="Storage has not been sampled yet."/>
+                                    </DockPanel>
+
+                                    <TextBlock Text="Storage by category" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,2"/>
+                                    <ItemsControl x:Name="StorageCategoriesList">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid Margin="0,5">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="180"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="150"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                                        <TextBlock Text="{Binding Label}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                        <TextBlock Text="{Binding Description}" FontSize="10" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
+                                                    </StackPanel>
+                                                    <ProgressBar Grid.Column="1" Height="8" Minimum="0" Maximum="100" Value="{Binding PercentOfUsed}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                    <TextBlock Grid.Column="2" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" Text="{Binding SizeDisplay}" TextAlignment="Right" VerticalAlignment="Center"/>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <TextBlock Text="Usage history" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,12,0,2"/>
+                                    <TextBlock Text="Newest first. History is recorded by the server every 15 minutes or when usage changes by at least 1%." FontSize="10" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,4"/>
+                                    <ScrollViewer MaxHeight="170" VerticalScrollBarVisibility="Auto">
+                                        <ItemsControl x:Name="StorageHistoryList">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid Margin="0,3">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="180"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="150"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="{Binding CapturedDisplay}" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
+                                                        <ProgressBar Grid.Column="1" Height="7" Minimum="0" Maximum="100" Value="{Binding UsedPercent}" VerticalAlignment="Center" Margin="8,0,10,0"/>
+                                                        <TextBlock Grid.Column="2" Text="{Binding UsedDisplay}" FontSize="10.5" Foreground="{DynamicResource TextPrimaryBrush}" TextAlignment="Right" VerticalAlignment="Center"/>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
                         <Grid Margin="0,0,0,12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -1862,7 +2021,7 @@
                                 <StackPanel>
                                     <TextBlock Text="Host States" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
                                     <TextBlock FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" LineHeight="20"
-                                               Text="IN USE: someone is connected or using the Host.&#x0a;HIBERNATING: Windows is asleep or hibernating.&#x0a;IDLE: Windows is awake but no input has been detected.&#x0a;SCREEN LOCKED: the Windows lock screen is active.&#x0a;SWITCHED OFF: the Host is offline.&#x0a;UNKNOWN / UNAVAILABLE: LEO ACCESS has no reliable status yet."/>
+                                               Text="Connected: an active remote session is currently open on the Remote Screen.&#x0a;Online: the Host is online and ready for connection.&#x0a;Locked: the Host is online with its Windows lock screen active.&#x0a;Asleep: Windows is asleep or hibernating on the Host.&#x0a;Offline: Host is offline at the moment."/>
                                 </StackPanel>
                             </Border>
                         </Grid>

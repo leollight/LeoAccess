@@ -679,7 +679,7 @@ public static class ControllerDiagnosticsCollector
         sb.AppendLine("LeoAccess Diagnostics Report (Sensitive fields and secrets are automatically redacted)");
         sb.AppendLine("========================================================================");
         sb.AppendLine($"Correlation Run ID : {bundle.CorrelationRunId}");
-        sb.AppendLine($"Generated UTC      : {bundle.GeneratedAtUtc:u}");
+        sb.AppendLine($"Generated          : {DisplayTime.Format(bundle.GeneratedAtUtc, "dd/MM/yyyy HH:mm:ss")}");
         sb.AppendLine($"Controller Version : {bundle.AppVersion}");
         sb.AppendLine($"Backend URL        : {bundle.BackendUrl}");
         sb.AppendLine($"Signed In / Role   : {(bundle.IsSignedIn ? bundle.SignedInRole ?? "Signed in" : "Signed out")}");
@@ -705,7 +705,7 @@ public static class ControllerDiagnosticsCollector
         if (bundle.BackendRun is { } run)
         {
             sb.AppendLine($"[BACKEND DIAGNOSTIC CHECKS ({run.Scope} Scope — {run.Status})]");
-            sb.AppendLine($"Run ID: {run.RunId} | Started: {run.StartedAtUtc:u} | Duration: {run.TotalDurationMs} ms");
+            sb.AppendLine($"Run ID: {run.RunId} | Started: {DisplayTime.Format(run.StartedAtUtc, "dd/MM/yyyy HH:mm:ss")} | Duration: {run.TotalDurationMs} ms");
             sb.AppendLine($"Summary: {run.OverallSummary}");
             sb.AppendLine(new string('-', 72));
             foreach (var c in run.Checks)
@@ -737,7 +737,7 @@ public static class ControllerDiagnosticsCollector
             foreach (var log in bundle.RecentLogs.Take(50))
             {
                 var corr = string.IsNullOrWhiteSpace(log.CorrelationId) ? string.Empty : $" [corr={log.CorrelationId}]";
-                sb.AppendLine($"{log.TimestampUtc:u} [{log.Level}] {log.Source}{corr}: {log.Message}");
+                sb.AppendLine($"{DisplayTime.Format(log.TimestampUtc, "dd/MM/yyyy HH:mm:ss")} [{log.Level}] {log.Source}{corr}: {log.Message}");
                 if (!string.IsNullOrWhiteSpace(log.Details))
                     sb.AppendLine($"    {log.Details.Replace("\n", "\n    ")}");
             }

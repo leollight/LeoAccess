@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# LEGACY GPG restore check. The installed cycle verifies each backup automatically:
+#   scripts/ops/Invoke-LeoAccessBackupCycle.sh
 # Restore a selected encrypted backup into a temporary database and verify core rows.
 # Never touches the live database. Requires a .pgpass or PG* environment with CREATE DATABASE.
 set -euo pipefail

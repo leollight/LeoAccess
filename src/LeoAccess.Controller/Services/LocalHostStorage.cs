@@ -93,11 +93,11 @@ public sealed class LocalKeylogService
         var path = Path.Combine(keylogs, $"keylog-{safeName}.txt");
         var builder = new StringBuilder();
         builder.AppendLine($"LEO ACCESS keylog - {hostName} ({hostId})");
-        builder.AppendLine($"Updated (UTC): {DateTimeOffset.UtcNow:u}");
+        builder.AppendLine($"Updated: {DisplayTime.Format(DateTimeOffset.UtcNow, "dd/MM/yyyy HH:mm:ss")}");
         builder.AppendLine(new string('-', 72));
         foreach (var row in rows.OrderByDescending(r => r.At))
         {
-            builder.Append(row.At.ToLocalTime().ToString("u"))
+            builder.Append(DisplayTime.Format(row.At, "dd/MM/yyyy HH:mm:ss"))
                 .Append(" | ").Append(row.Host)
                 .Append(" | ").Append(row.Window)
                 .Append(" | ").Append(row.Username);

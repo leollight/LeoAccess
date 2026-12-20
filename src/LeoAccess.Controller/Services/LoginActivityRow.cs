@@ -33,14 +33,13 @@ public sealed record LoginActivityRow(
             if (!root.TryGetProperty("p", out _))
                 return null;
 
-            var local = entry.At.ToLocalTime();
             return new LoginActivityRow(
                 entry.Id,
                 entry.At,
                 string.IsNullOrWhiteSpace(entry.HostName) ? "Unknown Host" : entry.HostName,
                 entry.HostDeviceId ?? Guid.Empty,
-                local.ToString("dd/MM/yyyy"),
-                local.ToString("HH:mm:ss"),
+                DisplayTime.FormatDate(entry.At),
+                DisplayTime.Format(entry.At, "HH:mm:ss"),
                 string.IsNullOrWhiteSpace(entry.WindowTitle) ? "Unknown application" : entry.WindowTitle,
                 username,
                 password);

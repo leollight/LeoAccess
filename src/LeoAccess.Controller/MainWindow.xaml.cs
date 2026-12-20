@@ -802,7 +802,11 @@ public partial class MainWindow : Window
             OverviewView.ScrollToTop();
         if (section == AdminNavSection.Gallery)
         {
-            RefreshGallery();
+            RefreshFilesHostDropdown();
+            if (KeylogsSectionPanel.Visibility == Visibility.Visible)
+                ApplyKeylogFilter();
+            else
+                RefreshGallery();
         }
         LeoAccessView.Visibility = section == AdminNavSection.LeoAccess ? Visibility.Visible : Visibility.Collapsed;
         FilesView.Visibility = section == AdminNavSection.Gallery ? Visibility.Visible : Visibility.Collapsed;
@@ -813,7 +817,10 @@ public partial class MainWindow : Window
         EmailConfigurationView.Visibility = section == AdminNavSection.EmailConfiguration ? Visibility.Visible : Visibility.Collapsed;
         SettingsView.Visibility = section == AdminNavSection.Settings ? Visibility.Visible : Visibility.Collapsed;
         if (section == AdminNavSection.Settings)
+        {
             _ = RefreshTestComputerStatusAsync();
+            _ = RefreshStorageDashboardAsync(forceRefresh: false);
+        }
         HelpView.Visibility = section == AdminNavSection.Help ? Visibility.Visible : Visibility.Collapsed;
         ProfileView.Visibility = section == AdminNavSection.Profile ? Visibility.Visible : Visibility.Collapsed;
 
@@ -1333,7 +1340,11 @@ public partial class MainWindow : Window
             InviteAutoApproveCheck.IsEnabled = canInvite;
         }
 
-        SetActivityStatus(_adminVm.StatusBannerText);
+        if (_adminVm.StatusBannerSequence != _lastDisplayedStatusBannerSequence)
+        {
+            _lastDisplayedStatusBannerSequence = _adminVm.StatusBannerSequence;
+            SetActivityStatus(_adminVm.StatusBannerText);
+        }
 
         GlobalLoadingBar.Visibility = _adminVm.IsLoading ? Visibility.Visible : Visibility.Collapsed;
         if (_adminVm.HasError)
@@ -1387,7 +1398,7 @@ public partial class MainWindow : Window
         HubBadgeBorder.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(liveStatus.BadgeBorderHex));
         HubBadgeText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(liveStatus.BadgeForegroundHex));
 
-        IssueReEnrolButton.IsEnabled = isAdmin;
+        RefreshFilesHostDropdown();
 
         AccountSecurityStatusText.Text = !isSignedIn
             ? "Not signed in. Enter your email address and password to continue."
@@ -1403,6 +1414,7 @@ public partial class MainWindow : Window
         }
 
         RestoreSelections();
+        UpdateAllInvitationSelectionIndicators();
     }
 
     private static void RestoreSelectorSelection<T>(
@@ -4342,7 +4354,7 @@ public partial class MainWindow : Window
             {
                 protectionNote = protection.Unlocked
                     ? " Protected files: unlocked for this Windows user."
-                    : " Protected files: locked; use File Protection to enter the PIN.";
+                    : " Protected files: locked; use Encrypt to enter the PIN.";
             }
         }
         GalleryStatusText.Text = items.Count == 0
@@ -4361,7 +4373,9 @@ public partial class MainWindow : Window
 
     private void GalleryRefreshButton_Click(object sender, RoutedEventArgs e)
     {
+        RefreshFilesHostDropdown();
         RefreshGallery();
+        SetActivityStatus("Refreshed gallery files.");
     }
 
     private void GallerySearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshGallery();
@@ -4396,7 +4410,7 @@ public partial class MainWindow : Window
 
         if (string.IsNullOrWhiteSpace(hostName))
         {
-            GalleryStatusText.Text = "Select a Host or one of its gallery files before configuring File Protection.";
+            GalleryStatusText.Text = "Select a Host or one of its gallery files before configuring Encrypt.";
             return;
         }
 
@@ -4507,13 +4521,118 @@ public partial class MainWindow : Window
         }
     }
 
+    private sealed record FilesHostChoice(Guid? HostId, string? HostName, string DisplayName);
+    private bool _suppressFilesHostFilterEvents;
+    private long _lastDisplayedStatusBannerSequence;
+
+    private void RefreshFilesHostDropdown(Guid? preferredHostId = null, string? preferredHostName = null)
+    {
+        if (FilesHostFilterCombo is null)
+            return;
+
+        var targetId = preferredHostId ?? _galleryHostFilterId ?? _keylogHostFilterId;
+        var targetName = preferredHostName ?? _galleryHostFilter ?? _keylogHostFilter;
+
+        var choices = new List<FilesHostChoice>
+        {
+            new(null, null, "All Hosts")
+        };
+
+        var seenIds = new HashSet<Guid>();
+        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var device in _adminVm.AllDevices
+            .Where(d => !d.IsRevoked && d.Status != DeviceStatus.Revoked && d.IsApproved)
+            .OrderBy(d => d.DisplayName, StringComparer.OrdinalIgnoreCase))
+        {
+            seenIds.Add(device.Id);
+            seenNames.Add(device.DisplayName);
+            choices.Add(new FilesHostChoice(device.Id, device.DisplayName, device.DisplayName));
+        }
+
+        try
+        {
+            foreach (var item in _galleryService.List(null, null))
+            {
+                if (string.IsNullOrWhiteSpace(item.HostName))
+                    continue;
+                if (item.HostId != Guid.Empty && seenIds.Contains(item.HostId))
+                    continue;
+                if (!seenNames.Add(item.HostName))
+                    continue;
+                if (item.HostId != Guid.Empty)
+                    seenIds.Add(item.HostId);
+                choices.Add(new FilesHostChoice(item.HostId == Guid.Empty ? null : item.HostId, item.HostName, item.HostName));
+            }
+        }
+        catch
+        {
+            // Ignore local gallery enumeration failures when building dropdown choices.
+        }
+
+        foreach (var row in _allKeylogRows)
+        {
+            if (string.IsNullOrWhiteSpace(row.Host))
+                continue;
+            if (row.HostDeviceId != Guid.Empty && seenIds.Contains(row.HostDeviceId))
+                continue;
+            if (!seenNames.Add(row.Host))
+                continue;
+            if (row.HostDeviceId != Guid.Empty)
+                seenIds.Add(row.HostDeviceId);
+            choices.Add(new FilesHostChoice(row.HostDeviceId == Guid.Empty ? null : row.HostDeviceId, row.Host, row.Host));
+        }
+
+        FilesHostChoice selected = choices[0];
+        if (targetId is Guid tid && tid != Guid.Empty)
+        {
+            selected = choices.FirstOrDefault(c => c.HostId == tid)
+                ?? (!string.IsNullOrWhiteSpace(targetName)
+                    ? choices.FirstOrDefault(c => string.Equals(c.HostName, targetName, StringComparison.OrdinalIgnoreCase))
+                    : null)
+                ?? choices[0];
+        }
+        else if (!string.IsNullOrWhiteSpace(targetName))
+        {
+            selected = choices.FirstOrDefault(c => string.Equals(c.HostName, targetName, StringComparison.OrdinalIgnoreCase))
+                ?? choices[0];
+        }
+
+        _suppressFilesHostFilterEvents = true;
+        try
+        {
+            FilesHostFilterCombo.ItemsSource = choices;
+            FilesHostFilterCombo.SelectedItem = selected;
+        }
+        finally
+        {
+            _suppressFilesHostFilterEvents = false;
+        }
+    }
+
+    private void FilesHostFilterCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressFilesHostFilterEvents || FilesHostFilterCombo?.SelectedItem is not FilesHostChoice choice)
+            return;
+
+        _galleryHostFilterId = choice.HostId;
+        _galleryHostFilter = choice.HostName;
+        _keylogHostFilterId = choice.HostId;
+        _keylogHostFilter = choice.HostName;
+
+        if (KeylogsSectionPanel?.Visibility == Visibility.Visible)
+            ApplyKeylogFilter();
+        else
+            RefreshGallery();
+    }
+
     private void FilesGalleryTabButton_Click(object sender, RoutedEventArgs e) =>
-        ShowFilesSection(showKeylogs: false);
+        ShowFilesSection(showKeylogs: false, preserveCurrentHostFilter: true);
 
     private void FilesKeylogsTabButton_Click(object sender, RoutedEventArgs e) =>
-        ShowFilesSection(showKeylogs: true);
+        ShowFilesSection(showKeylogs: true, preserveCurrentHostFilter: true);
 
-    private void ShowFilesSection(bool showKeylogs, DeviceDto? preferredHost = null)
+    private void ShowFilesSection(bool showKeylogs, DeviceDto? preferredHost = null, bool preserveCurrentHostFilter = false)
     {
         if (FilesView is null)
             return;
@@ -4523,18 +4642,31 @@ public partial class MainWindow : Window
         FilesGalleryTabButton.Style = (Style)FindResource(showKeylogs ? "SecondaryButtonStyle" : "PrimaryButtonStyle");
         FilesKeylogsTabButton.Style = (Style)FindResource(showKeylogs ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
 
+        if (preferredHost is not null)
+        {
+            _galleryHostFilter = preferredHost.DisplayName;
+            _galleryHostFilterId = preferredHost.Id;
+            _keylogHostFilter = preferredHost.DisplayName;
+            _keylogHostFilterId = preferredHost.Id;
+        }
+        else if (!preserveCurrentHostFilter)
+        {
+            _galleryHostFilter = null;
+            _galleryHostFilterId = null;
+            _keylogHostFilter = null;
+            _keylogHostFilterId = null;
+        }
+
+        RefreshFilesHostDropdown(_galleryHostFilterId, _galleryHostFilter);
+
         if (showKeylogs)
         {
-            _keylogHostFilter = preferredHost?.DisplayName;
-            _keylogHostFilterId = preferredHost?.Id;
             if (KeylogsSearchBox is not null)
                 KeylogsSearchBox.Text = string.Empty;
             _ = LoadKeylogsAsync();
         }
         else
         {
-            _galleryHostFilter = preferredHost?.DisplayName;
-            _galleryHostFilterId = preferredHost?.Id;
             if (GallerySearchBox is not null)
                 GallerySearchBox.Text = string.Empty;
             RefreshGallery();
@@ -4574,11 +4706,13 @@ public partial class MainWindow : Window
     private async void KeylogsRefreshButton_Click(object sender, RoutedEventArgs e)
     {
         await LoadKeylogsAsync();
+        RefreshFilesHostDropdown();
         KeylogGrid?.UnselectAll();
         if (LoginActivitySelectionText is not null)
             LoginActivitySelectionText.Text = "Select one or more key-log records to delete.";
         if (DeleteLoginEventsButton is not null)
             DeleteLoginEventsButton.IsEnabled = false;
+        SetActivityStatus("Refreshed key log records.");
     }
 
     private async Task LoadKeylogsAsync()
@@ -4977,7 +5111,7 @@ public partial class MainWindow : Window
     {
         var current = _adminVm.CurrentSection;
         ResetPageTransientState(current);
-        await _adminVm.RefreshAllAsync();
+        await _adminVm.RefreshAllAsync(showRefreshNotification: true);
         ResetPageTransientState(current);
     }
 
@@ -5010,7 +5144,7 @@ public partial class MainWindow : Window
     {
         AccountPresenceStatusText.Text = isOnline
             ? "Online"
-            : DisplayTime.FormatPresence(lastOnlineAt);
+            : (lastOnlineAt.HasValue ? $"Last seen {DisplayTime.Format(lastOnlineAt.Value)}" : "Last seen unknown");
         AccountPresenceStatusText.Foreground = (Brush)FindResource(
             isOnline ? "SuccessBrush" : "MutedTextBrush");
     }
@@ -5063,12 +5197,14 @@ public partial class MainWindow : Window
     }
 
     private void RefreshSelectedDeviceDetails()
-    {        if (DevicesList.SelectedItem is not DeviceDto selected)
+    {
+        if (DevicesList.SelectedItem is not DeviceDto selected)
         {
             SelectedDeviceDetailsText.Text = "Select a device to inspect identity, last-seen status, permissions, and lifecycle actions.";
             LoadHostPermissionEditor(null);
             HostFilesGalleryButton.IsEnabled = false;
             HostFilesKeylogsButton.IsEnabled = false;
+            IssueReEnrolButton.IsEnabled = false;
             UpdateHostConnectionButton(null);
             return;
         }
@@ -5086,21 +5222,21 @@ public partial class MainWindow : Window
         SelectedDeviceDetailsText.Text =
             $"Display Name      : {d.DisplayName}\n" +
             $"Device ID         : {d.Id}\n" +
-            $"Availability      : {d.Status} (Approved={d.IsApproved}, Revoked={d.IsRevoked})\n" +
-            $"User Activity     : {d.ActivityDisplay} (updated {(d.ActivityUpdatedAt?.ToString("u") ?? "never")})\n" +
+            $"State             : {d.ConciseStateDisplay} (Approved={d.IsApproved}, Revoked={d.IsRevoked})\n" +
+            $"User Activity     : {d.ActivityDisplay} (updated {DisplayTime.FormatOr(d.ActivityUpdatedAt, "never")})\n" +
             $"Public IP         : {d.ObservedPublicIp ?? "(unavailable)"}\n" +
             $"Host Consent      : {ControllerAdminViewModel.FormatPermissionsShort(d.ConsentedPermissions)}\n" +
             $"Capabilities      : {DescribeCapabilities(d.ConsentedPermissions)}\n" +
             $"Operating System  : {d.OperatingSystem} (App v{d.AppVersion})\n" +
             $"Owner             : {d.OwnerEmailDisplay}\n" +
-            $"Registered UTC    : {d.RegisteredAt:u}\n" +
-            $"Last Connected    : {(d.LastConnectedAt?.ToString("u") ?? "Never")}\n" +
-            $"Last Disconnected : {(d.LastDisconnectedAt?.ToString("u") ?? "Never")}\n" +
-            $"Last Seen UTC     : {((d.LastSeenAt ?? d.LastOnlineAt)?.ToString("u") ?? "Never")}\n" +
+            $"Registered        : {DisplayTime.Format(d.RegisteredAt)}\n" +
+            $"Last Connected    : {DisplayTime.FormatOr(d.LastConnectedAt)}\n" +
+            $"Last Disconnected : {DisplayTime.FormatOr(d.LastDisconnectedAt)}\n" +
+            $"Last Seen         : {d.LastSeenColumnDisplay}\n" +
             $"Fingerprint       : {d.PublicKeyFingerprint}\n" +
             $"Grants            : {grantSummary}";
 
-        UnlockHostButton.IsEnabled = HasCapability(d, DevicePermission.RemoteUnlock);
+        IssueReEnrolButton.IsEnabled = d.IsApproved && !d.IsRevoked && HasCapability(d, DevicePermission.RemoteUnlock);
         LoadHostPermissionEditor(d);
         HostFilesGalleryButton.IsEnabled = d.IsApproved && !d.IsRevoked;
         HostFilesKeylogsButton.IsEnabled = d.IsApproved && !d.IsRevoked
@@ -5376,16 +5512,26 @@ public partial class MainWindow : Window
         if (DevicesList.SelectedItem is not DeviceDto d)
             return;
 
+        if (!d.ConsentedPermissions.HasFlag(DevicePermission.RemoteUnlock))
+        {
+            SetActivityStatus("Remote unlock is not enabled for this Host.");
+            return;
+        }
+
         try
         {
-            var token = await _sessionClient.IssueReEnrolTokenAsync(d.Id);
-            var preview = AuditSecretRedactor.MaskTokenPreview(token.Token);
-            var msg = SafeClipboardHelper.CopySecretWithRedactedStatus(_clipboardService, token.Token, "re-enrolment token", preview);
-            ActivityStatusText.Text = $"{msg} Expires {token.ExpiresAt:u}.";
+            if (await PromptAndStoreUnlockCredentialAsync(d))
+            {
+                SetActivityStatus($"Updated Windows unlock settings on '{d.DisplayName}'.");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            SetActivityStatus("Unlock settings update cancelled.");
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
         }
     }
 
@@ -5566,15 +5712,6 @@ public partial class MainWindow : Window
 
 
 
-
-
-
-    private async void UnlockHostButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (DevicesList.SelectedItem is not DeviceDto d)
-            return;
-        await UnlockOrWakeHostAsync(d, UnlockHostButton);
-    }
 
 
 
@@ -6128,32 +6265,157 @@ public partial class MainWindow : Window
             _adminVm.InvitationLinkFilter = text;
     }
 
+    private bool _updatingInvitationSelectAll;
+
+    private static T? FindVisualParent<T>(DependencyObject? child) where T : DependencyObject
+    {
+        var current = child;
+        while (current is not null)
+        {
+            if (current is T match)
+                return match;
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return null;
+    }
+
+    private void DataGridRowCheckBox_PreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (sender is DependencyObject dep && FindVisualParent<DataGridRow>(dep) is { } row)
+        {
+            row.IsSelected = !row.IsSelected;
+            e.Handled = true;
+        }
+    }
+
+    private void OverviewSelectAllConnectionsCheck_Click(object sender, RoutedEventArgs e) =>
+        ToggleDataGridSelectAll(OverviewInvitationsList, OverviewSelectAllConnectionsCheck);
+
+    private void SelectAllConnectionsCheck_Click(object sender, RoutedEventArgs e) =>
+        ToggleDataGridSelectAll(InvitationsList, SelectAllConnectionsCheck);
+
+    private void SelectAllInvitationLinksCheck_Click(object sender, RoutedEventArgs e) =>
+        ToggleDataGridSelectAll(InvitationLinksGrid, SelectAllInvitationLinksCheck);
+
+    private void ToggleDataGridSelectAll(DataGrid? grid, CheckBox? selectAllCheck)
+    {
+        if (_updatingInvitationSelectAll || grid is null || selectAllCheck is null)
+            return;
+
+        if (selectAllCheck.IsChecked == true && grid.Items.Count > 0)
+            grid.SelectAll();
+        else
+            grid.UnselectAll();
+
+        UpdateAllInvitationSelectionIndicators();
+    }
+
+    private void UpdateAllInvitationSelectionIndicators()
+    {
+        UpdateSingleGridSelectionIndicator(
+            OverviewInvitationsList,
+            OverviewSelectAllConnectionsCheck,
+            OverviewConnectionsSelectionCountText,
+            OverviewRevokeInviteButton,
+            OverviewDeleteInviteButton,
+            OverviewConnectInviteButton);
+
+        UpdateSingleGridSelectionIndicator(
+            InvitationsList,
+            SelectAllConnectionsCheck,
+            ConnectionsSelectionCountText,
+            SentRevokeInviteButton,
+            SentDeleteInviteButton,
+            SentConnectInviteButton);
+
+        UpdateSingleGridSelectionIndicator(
+            InvitationLinksGrid,
+            SelectAllInvitationLinksCheck,
+            InvitationLinksSelectionCountText,
+            RevokeInvitationLinkButton,
+            DeleteInvitationLinkButton,
+            connectButton: null);
+    }
+
+    private void UpdateSingleGridSelectionIndicator(
+        DataGrid? grid,
+        CheckBox? selectAllCheck,
+        TextBlock? countText,
+        Button? revokeButton,
+        Button? deleteButton,
+        Button? connectButton)
+    {
+        if (grid is null)
+            return;
+
+        var selected = grid.SelectedItems.OfType<InvitationViewItem>().ToList();
+        var total = grid.Items.Count;
+
+        if (countText is not null)
+        {
+            countText.Text = $"{selected.Count} selected";
+            countText.Foreground = (Brush)FindResource(selected.Count > 0 ? "PrimaryBrush" : "MutedTextBrush");
+        }
+
+        if (selectAllCheck is not null)
+        {
+            _updatingInvitationSelectAll = true;
+            try
+            {
+                selectAllCheck.IsEnabled = total > 0;
+                selectAllCheck.IsChecked = total > 0 && selected.Count == total;
+            }
+            finally
+            {
+                _updatingInvitationSelectAll = false;
+            }
+        }
+
+        if (revokeButton is not null)
+        {
+            var revocableCount = selected.Count(i => !string.Equals(i.Status, "Revoked", StringComparison.OrdinalIgnoreCase));
+            revokeButton.Content = selected.Count > 1 ? $"Revoke ({revocableCount})" : "Revoke";
+            revokeButton.IsEnabled = selected.Count == 0 || revocableCount > 0;
+        }
+
+        if (deleteButton is not null)
+        {
+            deleteButton.Content = selected.Count > 1 ? $"Delete ({selected.Count})" : "Delete";
+        }
+
+        if (connectButton is not null)
+        {
+            connectButton.IsEnabled = selected.Count <= 1;
+        }
+    }
+
     private void OverviewInvitationsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        UpdateAllInvitationSelectionIndicators();
         if (OverviewInvitationsList.SelectedItem is InvitationViewItem inv)
         {
             _selectedInvitationId = inv.Id;
             _selectedOverviewInvitationKey = inv.Id.ToString("N");
             _selectedOverviewInvitationIndex = OverviewInvitationsList.SelectedIndex;
-            OverviewRevokeInviteButton.IsEnabled = !string.Equals(inv.Status, "Revoked", StringComparison.OrdinalIgnoreCase);
         }
     }
 
     private async void SentInvitationsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (InvitationsList.SelectedItem is InvitationViewItem inv)
+        UpdateAllInvitationSelectionIndicators();
+        if (InvitationsList.SelectedItems.Count == 1 && InvitationsList.SelectedItem is InvitationViewItem inv)
         {
             _selectedInvitationId = inv.Id;
             _selectedInvitationKey = inv.Id.ToString("N");
             _selectedInvitationIndex = InvitationsList.SelectedIndex;
-            SentRevokeInviteButton.IsEnabled = !string.Equals(inv.Status, "Revoked", StringComparison.OrdinalIgnoreCase);
             await PopulateInvitationEditorAsync(inv);
         }
     }
 
     private async void InvitationLinksGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (InvitationLinksGrid.SelectedItem is InvitationViewItem link)
+        UpdateAllInvitationSelectionIndicators();
+        if (InvitationLinksGrid.SelectedItems.Count == 1 && InvitationLinksGrid.SelectedItem is InvitationViewItem link)
         {
             _selectedInvitationLinkKey = link.Id.ToString("N");
             _selectedInvitationLinkIndex = InvitationLinksGrid.SelectedIndex;
@@ -6289,119 +6551,246 @@ public partial class MainWindow : Window
     }
 
     private async void OverviewRevokeInviteButton_Click(object sender, RoutedEventArgs e)
-        => await RevokeInvitationAsync(OverviewInvitationsList.SelectedItem as InvitationViewItem);
+        => await RevokeSelectedConnectionsAsync(OverviewInvitationsList.SelectedItems.OfType<InvitationViewItem>().ToList());
 
     private async void SentRevokeInviteButton_Click(object sender, RoutedEventArgs e)
-        => await RevokeInvitationAsync(InvitationsList.SelectedItem as InvitationViewItem);
+        => await RevokeSelectedConnectionsAsync(InvitationsList.SelectedItems.OfType<InvitationViewItem>().ToList());
 
-    private async Task RevokeInvitationAsync(InvitationViewItem? invitation)
+    private async Task RevokeSelectedConnectionsAsync(IReadOnlyList<InvitationViewItem> selected)
     {
-        if (invitation is null)
+        if (selected.Count == 0)
         {
-            SetActivityStatus("Select an invitation first.");
+            SetActivityStatus("Select one or more connections first.");
             return;
         }
 
-        if (string.Equals(invitation.Status, "Revoked", StringComparison.OrdinalIgnoreCase))
+        var revocable = selected
+            .Where(i => !string.Equals(i.Status, "Revoked", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (revocable.Count == 0)
         {
-            SetActivityStatus("This invitation has already been revoked.");
+            SetActivityStatus(selected.Count == 1
+                ? "This connection has already been revoked."
+                : "All selected connections have already been revoked.");
             return;
         }
+
+        var message = revocable.Count == 1
+            ? $"Permanently revoke the host '{revocable[0].ComputerDisplay}'?\n\nIts active connection will be terminated, and it will not be able to reconnect with this invitation or its existing authorisation."
+            : $"Permanently revoke {revocable.Count} selected host connection(s)?\n\n{BuildBulkInvitationPreview(revocable, x => x.ComputerDisplay)}\n\nActive connections will be terminated immediately and cannot reconnect with their existing authorisation.";
 
         if (!_confirmationService.Confirm(
-                "Revoke Host",
-                $"Permanently revoke the host '{invitation.ComputerDisplay}'?\n\nIts active connection will be terminated, and it will not be able to reconnect with this invitation or its existing authorisation.",
+                revocable.Count == 1 ? "Revoke Host" : "Revoke Selected Connections",
+                message,
                 isDestructive: true))
+        {
             return;
+        }
 
         try
         {
-            await _adminVm.RevokeInvitationAsync(invitation.Id);
-            SetActivityStatus($"Host '{invitation.ComputerDisplay}' revoked permanently.");
+            var revokedCount = 0;
+            foreach (var item in revocable)
+            {
+                await _adminVm.RevokeInvitationAsync(item.Id);
+                revokedCount++;
+            }
+
+            UpdateAllInvitationSelectionIndicators();
+            SetActivityStatus(revokedCount == 1
+                ? $"Host '{revocable[0].ComputerDisplay}' revoked permanently."
+                : $"Revoked {revokedCount} host connections permanently.");
         }
         catch (Exception ex)
         {
-            ShowTemporaryGlobalError(AuditSecretRedactor.Sanitize(ex.Message));
+            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
         }
     }
 
     private async void OverviewDeleteInviteButton_Click(object sender, RoutedEventArgs e)
-        => await DeleteInvitationAsync(OverviewInvitationsList.SelectedItem as InvitationViewItem);
+        => await DeleteSelectedConnectionsAsync(
+            OverviewInvitationsList.SelectedItems.OfType<InvitationViewItem>().ToList(),
+            OverviewInvitationsList);
 
     private async void SentDeleteInviteButton_Click(object sender, RoutedEventArgs e)
-        => await DeleteInvitationAsync(InvitationsList.SelectedItem as InvitationViewItem);
+        => await DeleteSelectedConnectionsAsync(
+            InvitationsList.SelectedItems.OfType<InvitationViewItem>().ToList(),
+            InvitationsList);
 
-    private async Task DeleteInvitationAsync(InvitationViewItem? invitation)
+    private async Task DeleteSelectedConnectionsAsync(IReadOnlyList<InvitationViewItem> selected, DataGrid sourceGrid)
     {
-        if (invitation is null)
+        if (selected.Count == 0)
         {
-            SetActivityStatus("Select an invitation first.");
+            SetActivityStatus("Select one or more connections first.");
             return;
         }
 
-        if (!string.Equals(invitation.Status, "Revoked", StringComparison.OrdinalIgnoreCase))
+        var unrevoked = selected
+            .Where(i => !string.Equals(i.Status, "Revoked", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        string title;
+        string confirmPrompt;
+        if (unrevoked.Count > 0)
         {
-            MessageBox.Show(
-                this,
-                "This invitation must be revoked before it can be deleted. Revoke the host first, then delete the record.",
-                "Delete Unavailable",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
-            return;
+            title = selected.Count == 1 ? "Revoke and Delete Connection" : "Revoke and Delete Selected Connections";
+            confirmPrompt = selected.Count == 1
+                ? $"'{selected[0].ComputerDisplay}' is still active and must be revoked before deletion.\n\nPermanently revoke this host and delete its connection record? This cannot be undone."
+                : $"{unrevoked.Count} of {selected.Count} selected connection(s) are still active and will be revoked before permanent deletion:\n\n{BuildBulkInvitationPreview(selected, x => $"{x.ComputerDisplay} ({x.Status})")}\n\nProceed? This cannot be undone.";
+        }
+        else
+        {
+            title = selected.Count == 1 ? "Delete Connection" : "Delete Selected Connections";
+            confirmPrompt = selected.Count == 1
+                ? $"Permanently delete the revoked connection record for '{selected[0].ComputerDisplay}'? This cannot be undone."
+                : $"Permanently delete {selected.Count} revoked connection record(s)?\n\n{BuildBulkInvitationPreview(selected, x => x.ComputerDisplay)}\n\nThis cannot be undone.";
         }
 
-        if (!_confirmationService.Confirm(
-                "Delete Invitation",
-                $"Permanently delete the revoked invitation for '{invitation.ComputerDisplay}'? This cannot be undone.",
-                isDestructive: true))
+        if (!_confirmationService.Confirm(title, confirmPrompt, isDestructive: true))
             return;
 
         try
         {
-            var deletedIndex = InvitationsList.SelectedIndex;
-            await _adminVm.DeleteInvitationAsync(invitation.Id);
-            if (_selectedInvitationId == invitation.Id)
-                ClearInvitationPreview();
+            var deletedIndex = sourceGrid.SelectedIndex;
+            foreach (var active in unrevoked)
+            {
+                await _adminVm.RevokeInvitationAsync(active.Id);
+            }
+
+            var deletedCount = 0;
+            foreach (var item in selected)
+            {
+                await _adminVm.DeleteInvitationAsync(item.Id);
+                if (_selectedInvitationId == item.Id)
+                    ClearInvitationPreview();
+                deletedCount++;
+            }
+
             _selectedInvitationKey = null;
+            _selectedOverviewInvitationKey = null;
             _selectedInvitationIndex = deletedIndex;
+            _selectedOverviewInvitationIndex = deletedIndex;
+            sourceGrid.UnselectAll();
             RestoreSelections();
-            SetActivityStatus($"Deleted the invitation record for '{invitation.ComputerDisplay}'.");
+            UpdateAllInvitationSelectionIndicators();
+            SetActivityStatus(deletedCount == 1
+                ? $"Deleted the connection record for '{selected[0].ComputerDisplay}'."
+                : $"Deleted {deletedCount} connection records permanently.");
         }
         catch (Exception ex)
         {
-            ShowTemporaryGlobalError(AuditSecretRedactor.Sanitize(ex.Message));
+            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
+    }
+
+    private async void RevokeInvitationLinkButton_Click(object sender, RoutedEventArgs e)
+    {
+        var selected = InvitationLinksGrid.SelectedItems.OfType<InvitationViewItem>().ToList();
+        if (selected.Count == 0)
+        {
+            SetActivityStatus("Select one or more links first.");
+            return;
+        }
+
+        var revocable = selected
+            .Where(i => !string.Equals(i.Status, "Revoked", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (revocable.Count == 0)
+        {
+            SetActivityStatus(selected.Count == 1
+                ? "This link has already been revoked."
+                : "All selected links have already been revoked.");
+            return;
+        }
+
+        var prompt = revocable.Count == 1
+            ? $"Permanently revoke the invitation link '{revocable[0].LinkNameDisplay}'?\n\nIt will immediately stop accepting new installations or connections."
+            : $"Permanently revoke {revocable.Count} selected invitation link(s)?\n\n{BuildBulkInvitationPreview(revocable, x => x.LinkNameDisplay)}\n\nRevoked links can no longer be opened or used.";
+
+        if (!_confirmationService.Confirm(
+                revocable.Count == 1 ? "Revoke Invitation Link" : "Revoke Selected Links",
+                prompt,
+                isDestructive: true))
+        {
+            return;
+        }
+
+        try
+        {
+            var count = 0;
+            foreach (var link in revocable)
+            {
+                await _adminVm.RevokeInvitationAsync(link.Id);
+                count++;
+            }
+
+            UpdateAllInvitationSelectionIndicators();
+            SetActivityStatus(count == 1
+                ? $"Revoked invitation link '{revocable[0].LinkNameDisplay}'."
+                : $"Revoked {count} invitation links.");
+        }
+        catch (Exception ex)
+        {
+            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
         }
     }
 
     private async void DeleteInvitationLinkButton_Click(object sender, RoutedEventArgs e)
     {
-        if (InvitationLinksGrid.SelectedItem is not InvitationViewItem link)
+        var selected = InvitationLinksGrid.SelectedItems.OfType<InvitationViewItem>().ToList();
+        if (selected.Count == 0)
         {
-            SetActivityStatus("Select an invitation link first.");
+            SetActivityStatus("Select one or more invitation links first.");
             return;
         }
 
+        var prompt = selected.Count == 1
+            ? $"Permanently delete the invitation link '{selected[0].LinkNameDisplay}'? Existing established connections are not affected."
+            : $"Permanently delete {selected.Count} selected invitation link(s)?\n\n{BuildBulkInvitationPreview(selected, x => x.LinkNameDisplay)}\n\nExisting established connections are not affected.";
+
         if (!_confirmationService.Confirm(
-                "Delete Invitation Link",
-                $"Permanently delete the invitation link '{link.LinkNameDisplay}'? Existing established connections are not affected.",
+                selected.Count == 1 ? "Delete Invitation Link" : "Delete Selected Links",
+                prompt,
                 isDestructive: true))
+        {
             return;
+        }
 
         try
         {
             var deletedIndex = InvitationLinksGrid.SelectedIndex;
-            await _adminVm.DeleteInvitationLinkAsync(link.Id);
-            if (_selectedInvitationId == link.Id)
-                ClearInvitationPreview();
+            var deletedCount = 0;
+            foreach (var link in selected)
+            {
+                await _adminVm.DeleteInvitationLinkAsync(link.Id);
+                if (_selectedInvitationId == link.Id)
+                    ClearInvitationPreview();
+                deletedCount++;
+            }
+
             _selectedInvitationLinkKey = null;
             _selectedInvitationLinkIndex = deletedIndex;
+            InvitationLinksGrid.UnselectAll();
             RestoreSelections();
-            SetActivityStatus($"Deleted invitation link '{link.LinkNameDisplay}'.");
+            UpdateAllInvitationSelectionIndicators();
+            SetActivityStatus(deletedCount == 1
+                ? $"Deleted invitation link '{selected[0].LinkNameDisplay}'."
+                : $"Deleted {deletedCount} invitation links.");
         }
         catch (Exception ex)
         {
-            ShowTemporaryGlobalError(AuditSecretRedactor.Sanitize(ex.Message));
+            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
         }
+    }
+
+    private static string BuildBulkInvitationPreview(
+        IReadOnlyList<InvitationViewItem> items,
+        Func<InvitationViewItem, string> formatter)
+    {
+        var lines = items.Take(6).Select(i => $"• {formatter(i)}").ToList();
+        if (items.Count > 6)
+            lines.Add($"• …and {items.Count - 6} more");
+        return string.Join("\n", lines);
     }
 
 
@@ -6627,11 +7016,11 @@ public partial class MainWindow : Window
 
         SelectedHostDetailsText.Text =
             $"Computer       : {host.DisplayName}\n" +
-            $"State          : {host.HostStateDisplay}\n" +
+            $"State          : {host.ConciseStateDisplay}\n" +
             $"Operating Sys. : {host.OperatingSystem}\n" +
-            $"Owner          : {host.OwnerEmail}\n" +
+            $"Owner          : {host.OwnerEmailDisplay}\n" +
             $"Public IP      : {host.ObservedPublicIp ?? "-"}\n" +
-            $"Last Seen      : {(DisplayTime.Format(host.LastSeenAt) ?? "Never")}\n" +
+            $"Last Seen      : {host.LastSeenColumnDisplay}\n" +
             $"Consent Ceiling: {host.ConsentedPermissions}";
     }
 
@@ -7921,6 +8310,138 @@ public partial class MainWindow : Window
         SettingsTestComputerNameText.Text = _testHostManager.TestComputerName;
         SettingsTestComputerStatusText.Text = await _testHostManager.GetStatusAsync();
         UpdateTestComputerButtonsUi();
+    }
+
+    private bool _storageDashboardLoading;
+
+    private sealed record StorageCategoryRow(
+        string Label,
+        long SizeBytes,
+        double PercentOfUsed,
+        string SizeDisplay,
+        string Description);
+
+    private sealed record StorageHistoryRow(
+        DateTimeOffset CapturedAtUtc,
+        double UsedPercent,
+        string CapturedDisplay,
+        string UsedDisplay);
+
+    private async void StorageDashboardRefreshButton_Click(object sender, RoutedEventArgs e) =>
+        await RefreshStorageDashboardAsync(forceRefresh: true);
+
+    private async Task RefreshStorageDashboardAsync(bool forceRefresh)
+    {
+        if (StorageDashboardCard is null || _storageDashboardLoading)
+            return;
+
+        if (!_sessionClient.IsSignedIn)
+        {
+            StorageDashboardContent.Visibility = Visibility.Collapsed;
+            StorageDashboardStatusText.Visibility = Visibility.Visible;
+            StorageDashboardStatusText.Foreground = (Brush)FindResource("MutedTextBrush");
+            StorageDashboardStatusText.Text = "Sign in to load server storage.";
+            StorageDashboardRefreshButton.IsEnabled = false;
+            return;
+        }
+
+        _storageDashboardLoading = true;
+        StorageDashboardRefreshButton.IsEnabled = false;
+        StorageDashboardStatusText.Visibility = Visibility.Visible;
+        StorageDashboardStatusText.Foreground = (Brush)FindResource("MutedTextBrush");
+        StorageDashboardStatusText.Text = forceRefresh
+            ? "Refreshing server storage categories..."
+            : "Loading server storage...";
+
+        try
+        {
+            var dashboard = await _sessionClient.GetServerStorageDashboardAsync(forceRefresh);
+            if (dashboard is null)
+            {
+                StorageDashboardContent.Visibility = Visibility.Collapsed;
+                StorageDashboardStatusText.Foreground = (Brush)FindResource("DangerBrush");
+                StorageDashboardStatusText.Text =
+                    "Server storage is unavailable. The connected server may not expose the storage dashboard endpoint yet.";
+                return;
+            }
+
+            ApplyStorageDashboard(dashboard);
+        }
+        catch (Exception ex)
+        {
+            StorageDashboardContent.Visibility = Visibility.Collapsed;
+            StorageDashboardStatusText.Foreground = (Brush)FindResource("DangerBrush");
+            StorageDashboardStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+        finally
+        {
+            _storageDashboardLoading = false;
+            StorageDashboardRefreshButton.IsEnabled = _sessionClient.IsSignedIn;
+        }
+    }
+
+    private void ApplyStorageDashboard(ServerStorageDashboardDto dashboard)
+    {
+        var usedPercent = Math.Clamp(dashboard.UsedPercent, 0.0, 100.0);
+        StorageDashboardContent.Visibility = Visibility.Visible;
+        StorageDashboardStatusText.Visibility = Visibility.Collapsed;
+
+        StorageUsedValueText.Text = FormatStorageBytes(dashboard.UsedBytes);
+        StorageFreeValueText.Text = FormatStorageBytes(dashboard.AvailableBytes);
+        StorageTotalValueText.Text = FormatStorageBytes(dashboard.TotalBytes);
+        StorageUsedProgressBar.Value = usedPercent;
+        StorageUsedPercentText.Text = $"{usedPercent:F1}% used";
+        StorageCapturedAtText.Text =
+            $"Sampled {DisplayTime.Format(dashboard.CapturedAtUtc)} · {dashboard.VolumeRoot}";
+
+        var (alertText, alertBrush) = usedPercent switch
+        {
+            >= 90 => ("Critical: 90% or more of the volume is used. Free space is required now.", "DangerBrush"),
+            >= 80 => ("High: 80% or more of the volume is used. Plan cleanup before deploying.", "WarningTextBrush"),
+            >= 70 => ("Elevated: 70% or more of the volume is used. Review backups and temporary files.", "WarningTextBrush"),
+            _ => ("Healthy: volume usage is below the 70% warning threshold.", "SuccessBrush")
+        };
+        StorageAlertText.Text = alertText;
+        StorageAlertText.Foreground = (Brush)FindResource(alertBrush);
+        StorageUsedProgressBar.Foreground = (Brush)FindResource(alertBrush);
+
+        StorageCategoriesList.ItemsSource = dashboard.Categories
+            .Select(c => new StorageCategoryRow(
+                c.Label,
+                c.SizeBytes,
+                Math.Clamp(c.PercentOfUsed, 0.0, 100.0),
+                $"{FormatStorageBytes(c.SizeBytes)} ({c.PercentOfUsed:F1}% of used)",
+                c.Description))
+            .ToList();
+
+        StorageHistoryList.ItemsSource = dashboard.History
+            .OrderByDescending(p => p.CapturedAtUtc)
+            .Take(60)
+            .Select(p => new StorageHistoryRow(
+                p.CapturedAtUtc,
+                Math.Clamp(p.UsedPercent, 0.0, 100.0),
+                DisplayTime.Format(p.CapturedAtUtc),
+                $"{p.UsedPercent:F1}% · {FormatStorageBytes(p.UsedBytes)} used"))
+            .ToList();
+    }
+
+    private static string FormatStorageBytes(long bytes)
+    {
+        if (bytes <= 0)
+            return "0 B";
+
+        string[] units = ["B", "KB", "MB", "GB", "TB", "PB"];
+        double value = bytes;
+        var unit = 0;
+        while (value >= 1024 && unit < units.Length - 1)
+        {
+            value /= 1024;
+            unit++;
+        }
+
+        return unit == 0
+            ? $"{value:0} {units[unit]}"
+            : $"{value:0.0} {units[unit]}";
     }
 
     private async void ToggleAudioButton_Click(object sender, RoutedEventArgs e) =>

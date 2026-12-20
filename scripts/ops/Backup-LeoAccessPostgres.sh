@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# LEGACY GPG workflow. The installed automation uses OpenSSL and restore verification:
+#   scripts/ops/Invoke-LeoAccessBackupCycle.sh
+# Keep this script only for sites that still have an existing GPG recipient/key.
 # Encrypted PostgreSQL backup with retention and integrity verification.
 # Nothing outside LEO_BACKUP_DIR is modified. Run from a systemd timer or cron.
 set -euo pipefail

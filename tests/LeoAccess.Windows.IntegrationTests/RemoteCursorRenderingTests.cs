@@ -285,11 +285,19 @@ public sealed class RemoteCursorRenderingTests
                 Assert.True(shortcutBox.IsReadOnly);
 
                 var sent = (System.Windows.Controls.DataGrid)GetField(window, "InvitationsList")!;
-                Assert.Equal(["Computer", "Name", "Type", "Status"], sent.Columns.Select(c => c.Header?.ToString()));
+                Assert.Equal(
+                    ["Computer", "Name", "Type", "Status"],
+                    sent.Columns.Select(c => c.Header?.ToString()).Where(h => !string.IsNullOrWhiteSpace(h)));
                 var recent = (System.Windows.Controls.DataGrid)GetField(window, "OverviewInvitationsList")!;
-                Assert.Equal(["Computer", "Name", "Type", "Status"], recent.Columns.Select(c => c.Header?.ToString()));
+                Assert.Equal(
+                    ["Computer", "Name", "Type", "Status"],
+                    recent.Columns.Select(c => c.Header?.ToString()).Where(h => !string.IsNullOrWhiteSpace(h)));
                 var accounts = (System.Windows.Controls.DataGrid)GetField(window, "UsersList")!;
                 Assert.DoesNotContain(accounts.Columns, column => string.Equals(column.Header?.ToString(), "Last Seen", StringComparison.Ordinal));
+
+                Assert.NotNull(window.FindName("StorageDashboardCard"));
+                Assert.NotNull(window.FindName("StorageUsedProgressBar"));
+                Assert.NotNull(window.FindName("StorageCategoriesList"));
 
                 var provider = (System.Windows.Controls.ComboBox)GetField(window, "InviteMeetingProviderCombo")!;
                 var tags = provider.Items.Cast<System.Windows.Controls.ComboBoxItem>().Select(i => i.Tag?.ToString()).ToList();

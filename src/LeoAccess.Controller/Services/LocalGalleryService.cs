@@ -21,8 +21,8 @@ public sealed class GalleryItem
     public double? DurationSeconds { get; init; }
     public bool HasAudio { get; init; }
     public BitmapSource? Thumbnail { get; init; }
-    public string DisplayDate => CapturedAt.ToString("dd/MM/yyyy");
-    public string DisplayTime => CapturedAt.ToString("HH:mm:ss");
+    public string DisplayDate => Services.DisplayTime.FormatDate(CapturedAt);
+    public string DisplayTime => Services.DisplayTime.Format(CapturedAt, "HH:mm:ss");
     public string DurationDisplay => DurationSeconds is double s
         ? TimeSpan.FromSeconds(s).ToString(@"hh\:mm\:ss")
         : "—";

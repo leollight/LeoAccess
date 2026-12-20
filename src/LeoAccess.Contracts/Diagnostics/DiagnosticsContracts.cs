@@ -78,3 +78,32 @@ public sealed record DiagnosticRunDto(
     string? CurrentCheckName,
     string OverallSummary,
     IReadOnlyList<DiagnosticCheckResultDto> Checks);
+
+public sealed record ServerStorageCategoryDto(
+    string Key,
+    string Label,
+    long SizeBytes,
+    double PercentOfTotal,
+    double PercentOfUsed,
+    string Description);
+
+public sealed record ServerStorageHistoryPointDto(
+    DateTimeOffset CapturedAtUtc,
+    long TotalBytes,
+    long UsedBytes,
+    long FreeBytes,
+    double UsedPercent);
+
+public sealed record ServerStorageDashboardDto(
+    string VolumeRoot,
+    string Status,
+    long TotalBytes,
+    long UsedBytes,
+    long AvailableBytes,
+    double UsedPercent,
+    double FreePercent,
+    int WarningFreePercent,
+    int CriticalFreePercent,
+    DateTimeOffset CapturedAtUtc,
+    IReadOnlyList<ServerStorageCategoryDto> Categories,
+    IReadOnlyList<ServerStorageHistoryPointDto> History);

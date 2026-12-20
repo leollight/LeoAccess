@@ -60,11 +60,15 @@ done
 [[ ${#trees[@]} -gt 0 ]] && echo "KEEP newest rollback tree: ${trees[0]}"
 
 echo "== database backup pruning =="
-if [[ -d "$APP_ROOT/backups/postgres" ]]; then
-    find "$APP_ROOT/backups/postgres" -maxdepth 1 -type f -name 'leoaccess_prod-*.dump.gpg' \
+# The installed cycle performs policy-aware rotation. This manual fallback keeps the
+# newest 14 matching dumps in either the legacy or automated directory.
+for backup_dir in "$APP_ROOT/backups/postgres" "/var/backups/leoaccess/postgres"; do
+    [[ -d "$backup_dir" ]] || continue
+    find "$backup_dir" -maxdepth 1 -type f \
+        \( -name 'leoaccess_prod-*.dump.gpg' -o -name 'leoaccess_prod-*.dump.enc' \) \
         -printf '%T@ %p\n' | sort -nr | awk 'NR>14 {print $2}' | while IFS= read -r path; do
         remove_path "$path"
     done
-fi
+done
 
 echo "Done. APPLY=$APPLY"

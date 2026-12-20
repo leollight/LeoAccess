@@ -69,26 +69,80 @@ public sealed record DeviceDto(
             : (!string.IsNullOrWhiteSpace(ReportedPrivateIp) ? ReportedPrivateIp! : "Unknown");
 
     [JsonIgnore]
+    public bool IsConnectedOnRemoteScreen { get; init; }
+
+    [JsonIgnore]
+    public bool IsCurrentlyOnline =>
+        !IsRevoked && Status is DeviceStatus.Online or DeviceStatus.InSession;
+
+    [JsonIgnore]
+    public string ConciseStateDisplay
+    {
+        get
+        {
+            if (!IsCurrentlyOnline)
+                return "Offline";
+            if (IsConnectedOnRemoteScreen)
+                return "Connected";
+            if (IsInteractiveSessionLocked
+                || HostState == HostState.ScreenLocked
+                || string.Equals(ActivityState?.Trim(), "Locked", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Locked";
+            }
+            return "Online";
+        }
+    }
+
+    [JsonIgnore]
+    public DateTimeOffset? LastRecordedOnlineUtc
+    {
+        get
+        {
+            DateTimeOffset? latest = null;
+            foreach (var candidate in new[] { LastSeenAt, LastOnlineAt, LastHeartbeatAt, LastDisconnectedAt, LastConnectedAt })
+            {
+                if (candidate is DateTimeOffset ts && (latest is null || ts > latest.Value))
+                    latest = ts;
+            }
+            return latest;
+        }
+    }
+
+    [JsonIgnore]
+    public string LastSeenColumnDisplay
+    {
+        get
+        {
+            var offset = TimeSpan.FromHours(1);
+            if (IsCurrentlyOnline)
+            {
+                return DateTimeOffset.UtcNow
+                    .ToOffset(offset)
+                    .ToString("dd/MM/yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+            }
+
+            if (LastRecordedOnlineUtc is not DateTimeOffset lastOnline)
+                return "Never";
+
+            return lastOnline
+                .ToUniversalTime()
+                .ToOffset(offset)
+                .ToString("dd/MM/yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        }
+    }
+
+    [JsonIgnore]
     public string LastSeenPresenceDisplay
     {
         get
         {
-            if (Status is DeviceStatus.Online or DeviceStatus.InSession)
+            if (IsCurrentlyOnline)
                 return "Online";
-            if (LastSeenAt is not DateTimeOffset lastSeen)
+            if (LastRecordedOnlineUtc is not DateTimeOffset lastSeen)
                 return "Last seen unknown";
-            var offset = TimeSpan.FromHours(1);
-            var seen = lastSeen.ToUniversalTime().ToOffset(offset);
-            var now = DateTimeOffset.UtcNow.ToOffset(offset);
-            var days = (now.Date - seen.Date).Days;
-            var clock = seen.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
-            return days switch
-            {
-                0 => $"Last seen {clock}",
-                1 => $"Last seen Yesterday {clock}",
-                > 1 and < 7 => $"Last seen {days} days ago {clock}",
-                _ => $"Last seen {seen:dd/MM/yyyy HH:mm}"
-            };
+            var seen = lastSeen.ToUniversalTime().ToOffset(TimeSpan.FromHours(1));
+            return $"Last seen {seen.ToString("dd/MM/yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture)}";
         }
     }
 

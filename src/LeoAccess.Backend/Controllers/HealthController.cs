@@ -126,6 +126,17 @@ public sealed class HealthController : ControllerBase
         });
     }
 
+    [HttpGet("storage/dashboard")]
+    [Authorize(Policy = "UserAuthenticated")]
+    public async Task<ActionResult<ServerStorageDashboardDto>> GetStorageDashboard(
+        [FromQuery] bool refresh = false,
+        CancellationToken cancellationToken = default)
+    {
+        ApplyNoStoreHeaders();
+        var dashboard = await _storage.GetDashboardAsync(forceRefresh: refresh, cancellationToken);
+        return Ok(dashboard);
+    }
+
     [HttpGet("admin-check")]
     [Authorize(Policy = "AdminOnly")]
     public Task<IActionResult> AdminCheck(CancellationToken cancellationToken)

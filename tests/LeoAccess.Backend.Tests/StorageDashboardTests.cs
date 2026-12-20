@@ -1,0 +1,70 @@
+using LeoAccess.Backend.Services;
+using Microsoft.Extensions.Configuration;
+using Xunit;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+
+namespace LeoAccess.Backend.Tests;
+
+public sealed class StorageDashboardTests
+{
+    [Fact]
+    public async Task Dashboard_ReportsCategoriesAndPersistsHistory()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"leoaccess-storage-{Guid.NewGuid():N}");
+        var backups = Path.Combine(root, "App_Data", "Backups");
+        var temp = Path.Combine(root, "temp");
+        var historyPath = Path.Combine(root, "App_Data", "storage-history.json");
+        Directory.CreateDirectory(backups);
+        Directory.CreateDirectory(temp);
+
+        try
+        {
+            await File.WriteAllBytesAsync(Path.Combine(backups, "rollback.dump.enc"), new byte[4096]);
+            await File.WriteAllBytesAsync(Path.Combine(temp, "scratch.bin"), new byte[2048]);
+
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Storage:HistoryFilePath"] = historyPath,
+                    ["Storage:BackupDirectories:0"] = backups,
+                    ["Storage:TempDirectories:0"] = temp,
+                    ["Storage:ApplicationDirectories:0"] = root
+                })
+                .Build();
+
+            var environment = new TestHostEnvironment(root);
+            var service = new StorageStatusService(environment, configuration);
+
+            var dashboard = await service.GetDashboardAsync(forceRefresh: true);
+
+            Assert.True(dashboard.TotalBytes > 0);
+            Assert.True(dashboard.UsedBytes > 0);
+            Assert.True(dashboard.AvailableBytes >= 0);
+            Assert.InRange(dashboard.UsedPercent, 0, 100);
+            Assert.Equal(4, dashboard.Categories.Count);
+            Assert.Contains(dashboard.Categories, category =>
+                category.Key == "backup" && category.SizeBytes >= 4096);
+            Assert.Contains(dashboard.Categories, category =>
+                category.Key == "temporary" && category.SizeBytes >= 2048);
+            Assert.NotEmpty(dashboard.History);
+            Assert.True(File.Exists(historyPath));
+
+            var second = await service.GetDashboardAsync(forceRefresh: false);
+            Assert.NotEmpty(second.History);
+            Assert.Equal(dashboard.VolumeRoot, second.VolumeRoot);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class TestHostEnvironment(string contentRootPath) : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = Environments.Development;
+        public string ApplicationName { get; set; } = "LeoAccess.Backend.Tests";
+        public string ContentRootPath { get; set; } = contentRootPath;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
+    }
+}

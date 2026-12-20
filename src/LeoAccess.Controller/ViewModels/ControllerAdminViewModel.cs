@@ -89,7 +89,7 @@ public sealed record InvitationViewItem(
 
     public string ExpiryDisplay => ExpiresAt <= DateTimeOffset.UtcNow
         ? "Expired"
-        : ExpiresAt.ToOffset(TimeSpan.FromHours(1)).ToString("dd/MM/yyyy HH:mm");
+        : DisplayTime.Format(ExpiresAt);
 
     public bool IsExpired => ExpiresAt <= DateTimeOffset.UtcNow;
     public bool HasResponded => InstallationActivityAt is not null;
@@ -300,6 +300,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private bool _hasError;
     private string _errorMessage = string.Empty;
     private string _statusBannerText = string.Empty;
+    private long _statusBannerSequence;
     private bool _isDisconnected = true;
     private HubConnectionState _lastHubState = HubConnectionState.Disconnected;
     private string _hubStatusText = "Disconnected";
@@ -332,6 +333,26 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private string _deviceSearchText = string.Empty;
     private string _deviceStatusFilter = "All";
     private string _deviceSortBy = "Name";
+    private Guid? _activeRemoteScreenDeviceId;
+
+    public Guid? ActiveRemoteScreenDeviceId
+    {
+        get => _activeRemoteScreenDeviceId;
+        set
+        {
+            if (_activeRemoteScreenDeviceId == value)
+                return;
+            _activeRemoteScreenDeviceId = value;
+            OnPropertyChanged();
+            _dispatchUi(() =>
+            {
+                lock (_collectionSync)
+                {
+                    ApplyDeviceFilters();
+                }
+            });
+        }
+    }
     private Guid? _permissionHostFilterId;
     private Guid? _permissionUserFilterId;
     private string _permissionUserSearchText = string.Empty;
@@ -501,7 +522,22 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public bool IsLoading { get => _isLoading; private set => SetField(ref _isLoading, value); }
     public bool HasError { get => _hasError; private set => SetField(ref _hasError, value); }
     public string ErrorMessage { get => _errorMessage; private set => SetField(ref _errorMessage, value); }
-    public string StatusBannerText { get => _statusBannerText; set => SetField(ref _statusBannerText, AuditSecretRedactor.Sanitize(value)); }
+    public long StatusBannerSequence => Interlocked.Read(ref _statusBannerSequence);
+    public string StatusBannerText
+    {
+        get => _statusBannerText;
+        set
+        {
+            var sanitized = AuditSecretRedactor.Sanitize(value ?? string.Empty);
+            _statusBannerText = sanitized;
+            if (!string.IsNullOrWhiteSpace(sanitized))
+            {
+                Interlocked.Increment(ref _statusBannerSequence);
+                OnPropertyChanged(nameof(StatusBannerSequence));
+            }
+            OnPropertyChanged();
+        }
+    }
     public bool IsDisconnected { get => _isDisconnected; private set => SetField(ref _isDisconnected, value); }
     public string HubStatusText { get => _hubStatusText; private set => SetField(ref _hubStatusText, value); }
     public string BackendHealthSummary { get => _backendHealthSummary; private set => SetField(ref _backendHealthSummary, value); }
@@ -988,7 +1024,10 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         RebuildAllViews();
     }
 
-    public async Task RefreshAllAsync(CancellationToken ct = default)
+    public Task RefreshAllAsync(CancellationToken ct = default) =>
+        RefreshAllAsync(showRefreshNotification: false, ct);
+
+    public async Task RefreshAllAsync(bool showRefreshNotification, CancellationToken ct = default)
     {
         if (!_sessionClient.IsSignedIn)
         {
@@ -1124,7 +1163,10 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             IsDisconnected = false;
             HubStatusText = _sessionClient.HubState.ToString();
             await RefreshLiveStatusAsync(ct);
-            StatusBannerText = $"Refreshed {TotalDevicesCount} device(s), {ActiveSessionsCount} active session(s), {PendingDevicesCount} pending device(s).";
+            if (showRefreshNotification)
+            {
+                StatusBannerText = $"Refreshed {TotalDevicesCount} device(s), {ActiveSessionsCount} active session(s), {PendingDevicesCount} pending device(s).";
+            }
         }
         catch (Exception ex)
         {
@@ -2553,12 +2595,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         {
             query = DeviceStatusFilter switch
             {
-                "Online" => query.Where(d => d.Status is DeviceStatus.Online or DeviceStatus.InSession),
-                "Hibernated" => query.Where(d => d.HostState is HostState.Hibernating),
-                "Reconnecting" => query.Where(d => d.Status == DeviceStatus.Reconnecting),
-                "Offline" => query.Where(d => d.Status == DeviceStatus.Offline && d.HostState != HostState.SwitchedOff),
-                "Switched Off" => query.Where(d => d.HostState == HostState.SwitchedOff),
-                "Pending Approval" => query.Where(d => d.Status == DeviceStatus.PendingApproval),
+                "Online" => query.Where(d => d.IsCurrentlyOnline),
+                "Offline" => query.Where(d => !d.IsRevoked && d.Status != DeviceStatus.Revoked && !d.IsCurrentlyOnline && d.Status != DeviceStatus.PendingApproval),
                 "Revoked" => query.Where(d => d.Status == DeviceStatus.Revoked || d.IsRevoked),
                 _ => query
             };
@@ -2585,7 +2623,12 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
         FilteredDevices.Clear();
         foreach (var d in query)
-            FilteredDevices.Add(d);
+        {
+            var isConnectedSession = _activeRemoteScreenDeviceId == d.Id && d.IsCurrentlyOnline;
+            FilteredDevices.Add(d.IsConnectedOnRemoteScreen == isConnectedSession
+                ? d
+                : d with { IsConnectedOnRemoteScreen = isConnectedSession });
+        }
 
         PendingApprovalDevices.Clear();
         var pendingItems = _allDevices
@@ -2596,8 +2639,13 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             PendingApprovalDevices.Add(d);
 
         OnlineDevices.Clear();
-        foreach (var d in _allDevices.Where(d => (d.Status == DeviceStatus.Online || d.Status == DeviceStatus.InSession) && !d.IsRevoked && d.IsApproved))
-            OnlineDevices.Add(d);
+        foreach (var d in _allDevices.Where(d => d.IsCurrentlyOnline && d.IsApproved))
+        {
+            var isConnectedSession = _activeRemoteScreenDeviceId == d.Id;
+            OnlineDevices.Add(d.IsConnectedOnRemoteScreen == isConnectedSession
+                ? d
+                : d with { IsConnectedOnRemoteScreen = isConnectedSession });
+        }
 
         OnPropertyChanged(nameof(DevicesEmptyMessage));
         EvaluateAvailabilityWatches();

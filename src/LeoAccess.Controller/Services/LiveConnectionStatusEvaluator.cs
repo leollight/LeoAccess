@@ -141,7 +141,7 @@ public static class LiveConnectionStatusEvaluator
                 State: LiveConnectionState.Connected,
                 Label: "Connected",
                 Detail: input.LastVerifiedHeartbeatUtc.HasValue
-                    ? $"Verified server heartbeat at {input.LastVerifiedHeartbeatUtc.Value.ToLocalTime():HH:mm:ss}."
+                    ? $"Verified server heartbeat at {DisplayTime.Format(input.LastVerifiedHeartbeatUtc.Value, "dd/MM/yyyy HH:mm:ss")}."
                     : "Connected to Leo Access server.",
                 BadgeBackgroundHex: "#DCFCE7",
                 BadgeBorderHex: "#16A34A",

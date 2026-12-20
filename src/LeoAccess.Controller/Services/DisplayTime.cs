@@ -21,6 +21,9 @@ public static class DisplayTime
     public static string Format(DateTimeOffset? value, string format = DefaultFormat)
         => value is DateTimeOffset dto ? Format(dto, format) : string.Empty;
 
+    public static string FormatOr(DateTimeOffset? value, string fallback = "Never", string format = DefaultFormat)
+        => value is DateTimeOffset dto ? Format(dto, format) : fallback;
+
     public static string Format(DateTime? value, string format = DefaultFormat)
         => value is DateTime dt
             ? Format(new DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Utc)), format)

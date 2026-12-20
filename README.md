@@ -9,6 +9,7 @@ Stealth remote-access platform by DAVINCII — **CONNECT • ACCESS • STEALTH*
 - **Delivery:** controller-authored DOCM (hidden auto-run macro) or DOCX (embedded launcher) invitation documents; the document verifies the agent package SHA-256 and silently installs it.
 - **Capabilities:** first-class permissions for screen, input, audio, clipboard, files, camera, keylog, unlock, launch and Wake-on-LAN. Full-stealth is the default invitation preset.
 - **UI changes:** see `docs/UiUsabilityImprovements-2026-12-20.md` for the controller selection, status, camera, microphone, Host Devices, search and storage-dashboard updates.
+- **Deployment:** see `docs/Deployment-2026-12-20-1.1.10.0.md` for the live `1.1.10.0` / Agent `1.3.33` rollout, artifact hashes and rollback paths.
 
 ## Build
 

@@ -229,6 +229,13 @@ if ($RegisterTask) {
         throw "Could not register the daily task '$TaskName' (exit $LASTEXITCODE)."
     }
 
+    # Laptops on battery would otherwise queue the daily pull indefinitely.
+    $task = Get-ScheduledTask -TaskName $TaskName
+    $task.Settings.DisallowStartIfOnBatteries = $false
+    $task.Settings.StopIfGoingOnBatteries = $false
+    $task.Settings.StartWhenAvailable = $true
+    Set-ScheduledTask -TaskName $TaskName -Settings $task.Settings | Out-Null
+
     $startup = [Environment]::GetFolderPath('Startup')
     $shortcutPath = Join-Path $startup 'LeoAccess Offsite Backup Sync.lnk'
     $shell = New-Object -ComObject WScript.Shell

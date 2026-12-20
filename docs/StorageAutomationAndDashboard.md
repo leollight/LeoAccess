@@ -288,3 +288,14 @@ Option-C restore procedure.
 - 2FA/MFA remains out of scope.
 `nThe dashboard source is built and tested locally, but production still runs 1.1.9.8; until the next deployment the Controller uses the `/api/health/storage` fallback and shows capacity without category detail.`n
 - Final verification after implementation: Release build 0 warnings / 0 errors; tests 507 passed / 7 skipped / 0 failed.
+
+### Application rollback bundles
+
+The encrypted daily cycle covers the PostgreSQL database. Application rollback is
+separate: keep the current `/opt/leoaccess/app` tree, the previous 1.1.9.5 bundle
+(`app-pre-1196-20261218T192212Z.tar.gz`), the 1.1.9.8 binary snapshot and the local
+`Production/app` copy. These archives are verified by extraction/use and retained on
+both the VPS and the PC recovery set. Before an application deployment, snapshot the
+changed application tree if it differs from the retained rollback bundle, and copy the
+new bundle off the VPS. Do not overwrite the current rollback until the new release has
+passed acceptance.

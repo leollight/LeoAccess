@@ -236,3 +236,4 @@ assets is a separate retirement decision; the tag/history must not be rewritten.
 3. Decide whether to retire the legacy GitHub release assets.
 4. 2FA/MFA remains out of scope.
 - Full verification: Release build 0 warnings / 0 errors; tests 507 passed / 7 skipped / 0 failed.
+- CI run 50657013466 passed both jobs (build/test/dependency audit and web dashboard) on commit `7cb40a4`; the final documentation-only commits used `[skip ci]`.

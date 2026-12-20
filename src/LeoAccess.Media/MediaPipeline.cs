@@ -481,8 +481,10 @@ public sealed class CaptureManager
                 {
                     try
                     {
+                        // Dispose even when cancellation was requested: otherwise a provider
+                        // (DXGI/WGC) can outlive the capture loop and keep desktop resources open.
                         await Task.Run(async () => await active.DisposeAsync())
-                            .WaitAsync(TimeSpan.FromSeconds(2), cancellationToken);
+                            .WaitAsync(TimeSpan.FromSeconds(2));
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {

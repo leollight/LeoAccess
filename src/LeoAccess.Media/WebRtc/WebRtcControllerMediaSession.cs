@@ -182,8 +182,11 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
         if (_audioSendEnabled)
             _audioSendCodec = new OpusAudioCodecAdapter();
 
+        // Keep enough frames to survive decoder scheduling stalls and initial keyframe bursts.
+        // The previous two-slot queue could drop every decodable keyframe before the decode
+        // worker was scheduled, leaving an endless stream of inter frames (rtp > 0, decoded = 0).
         _encodedPacketChannel = Channel.CreateBounded<EncodedVideoPacket>(
-            new BoundedChannelOptions(2)
+            new BoundedChannelOptions(16)
             {
                 FullMode = BoundedChannelFullMode.DropOldest,
                 SingleReader = true,

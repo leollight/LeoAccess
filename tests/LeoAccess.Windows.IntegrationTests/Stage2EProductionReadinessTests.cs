@@ -322,6 +322,10 @@ public sealed class Stage2EProductionReadinessTests
 
             var firstFrameLatencyMs = connectSw.Elapsed.TotalMilliseconds;
 
+            // Let the encoder/decoder and adaptive-quality loop settle after startup. The
+            // assertions below still require the same sustained 3 FPS over the same window.
+            await Task.Delay(TimeSpan.FromSeconds(2));
+
             // Measure sustained throughput across a 3-second loopback window
             var measureStart = Stopwatch.StartNew();
             var startDecoded = controller.ActiveWebRtcSession!.FramesDecoded;
@@ -337,7 +341,7 @@ public sealed class Stage2EProductionReadinessTests
 
             _output.WriteLine(
                 $"Stage2E Loopback Benchmark (640x480 @ 15fps target, RelayOnly=false): " +
-                $"FirstFrameLatencyMs={firstFrameLatencyMs:F1}, " +
+                $"FirstFrameLatencyMs={firstFrameLatencyMs:F1}, WarmupSec=2.00, " +
                 $"SustainedWindowSec={elapsedSec:F2}, DecodedDelta={deltaFrames}, " +
                 $"MeasuredFps={measuredFps:F2}, ManagedDeltaMb={managedDeltaMb:F2}, WorkingSetMb={workingSetMb:F1}");
 

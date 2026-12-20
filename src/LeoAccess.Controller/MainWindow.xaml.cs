@@ -1388,7 +1388,7 @@ public partial class MainWindow : Window
         PendingApprovalBanner.Visibility = hasPending ? Visibility.Visible : Visibility.Collapsed;
         PendingApprovalBannerText.Text = hasPending ? _adminVm.PendingApprovalBannerText : string.Empty;
         PendingApprovalDeviceNameText.Text = _adminVm.FirstPendingDevice is { } pendingDev
-            ? $"({pendingDev.DisplayName} â€” {pendingDev.OperatingSystem})"
+            ? $"({pendingDev.DisplayName} — {pendingDev.OperatingSystem})"
             : string.Empty;
         BannerApprovePendingButton.IsEnabled = canInvite && hasPending;
         BannerRejectPendingButton.IsEnabled = canInvite && hasPending;
@@ -2797,7 +2797,7 @@ public partial class MainWindow : Window
         HelpDiagnosticsProgressBar.Visibility = Visibility.Visible;
         HelpDiagnosticsProgressBar.IsIndeterminate = false;
         HelpDiagnosticsProgressBar.Value = 5;
-        HelpDiagnosticsProgressText.Text = "Starting comprehensive client + backend diagnostics (Areas A-H)â€¦";
+        HelpDiagnosticsProgressText.Text = "Starting comprehensive client + backend diagnostics (Areas A-H)…";
 
         _diagnosticsPollCts?.Cancel();
         _diagnosticsPollCts = new CancellationTokenSource(TimeSpan.FromSeconds(75));
@@ -2811,7 +2811,7 @@ public partial class MainWindow : Window
                 try
                 {
                     HelpDiagnosticsProgressBar.Value = 10;
-                    HelpDiagnosticsProgressText.Text = "Running server-side service health diagnosticsâ€¦";
+                    HelpDiagnosticsProgressText.Text = "Running server-side service health diagnostics…";
                     var started = await _sessionClient.StartDiagnosticsRunAsync(ct);
                     _activeDiagnosticsRunId = started.RunId;
                     _latestDiagnosticsRun = started;
@@ -2983,7 +2983,7 @@ public partial class MainWindow : Window
 
             ? $"Running ({run.CompletedChecks}/{run.TotalChecks}): {run.CurrentCheckName ?? "Checking services "} ({run.ProgressPercent}%)"
 
-            : $"{run.OverallSummary} â€” {run.PassedCount} passed, {run.WarningCount} warnings, {run.FailedCount} failed, {run.SkippedCount} skipped ({run.TotalDurationMs} ms)";
+            : $"{run.OverallSummary} — {run.PassedCount} passed, {run.WarningCount} warnings, {run.FailedCount} failed, {run.SkippedCount} skipped ({run.TotalDurationMs} ms)";
 
 
 
@@ -3011,7 +3011,7 @@ public partial class MainWindow : Window
 
             var dur = c.DurationMs.HasValue ? $"{c.DurationMs} ms" : "pending";
 
-            sb.AppendLine($"[{c.Status.ToString().ToUpperInvariant()}] {c.Name} ({c.AffectedService}) â€” {dur}");
+            sb.AppendLine($"[{c.Status.ToString().ToUpperInvariant()}] {c.Name} ({c.AffectedService}) — {dur}");
 
             sb.AppendLine($"  {c.Summary}");
 
@@ -3140,7 +3140,7 @@ public partial class MainWindow : Window
         _availableBannerVersion = manifest.Version;
         ApplicationUpdateBannerDetailText.Text = string.IsNullOrWhiteSpace(manifest.ReleaseNotes)
             ? $"A new version of Leo Access (v{manifest.Version}) is ready to install."
-            : $"A new version of Leo Access (v{manifest.Version}) is ready to install â€” {manifest.ReleaseNotes.Trim()}";
+            : $"A new version of Leo Access (v{manifest.Version}) is ready to install — {manifest.ReleaseNotes.Trim()}";
         ApplicationUpdateBanner.Visibility = Visibility.Visible;
     }
 
@@ -3251,7 +3251,7 @@ public partial class MainWindow : Window
         }
         catch
         {
-            // Startup and background checks are best-effort; Settings â†’ Check for Updates reports precise errors.
+            // Startup and background checks are best-effort; Settings → Check for Updates reports precise errors.
         }
     }
 
@@ -3896,9 +3896,9 @@ public partial class MainWindow : Window
 
             EmailTemplateMandatoryText.Text = template.IsMandatory
 
-                ? "SECURITY / FINANCIAL â€” ALWAYS ON"
+                ? "SECURITY / FINANCIAL — ALWAYS ON"
 
-                : "OPTIONAL â€” CAN BE DISABLED";
+                : "OPTIONAL — CAN BE DISABLED";
 
             EmailTemplateMandatoryBadge.Background = template.IsMandatory
 
@@ -4446,7 +4446,7 @@ public partial class MainWindow : Window
     {
         if (GalleryItemsList.SelectedItem is GalleryItem item)
         {
-            GallerySelectionText.Text = $"Selected: {item.FileName}  Â·  Host: {item.HostName}";
+            GallerySelectionText.Text = $"Selected: {item.FileName}  ·  Host: {item.HostName}";
             GalleryDeleteButton.IsEnabled = _sessionClient.IsSignedIn;
             GalleryRenameButton.IsEnabled = _sessionClient.IsSignedIn;
         }
@@ -4782,9 +4782,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        var preview = string.Join("\n", selected.Take(8).Select(row => $"{row.Date} {row.Time} â€” {row.Window} â€” {row.Username}"));
+        var preview = string.Join("\n", selected.Take(8).Select(row => $"{row.Date} {row.Time} — {row.Window} — {row.Username}"));
         if (selected.Count > 8)
-            preview += $"\nâ€¦ and {selected.Count - 8} more.";
+            preview += $"\n… and {selected.Count - 8} more.";
 
         var confirmed = ConfirmDeleteDialog.Show(
             this,
@@ -6799,9 +6799,9 @@ public partial class MainWindow : Window
         IReadOnlyList<InvitationViewItem> items,
         Func<InvitationViewItem, string> formatter)
     {
-        var lines = items.Take(6).Select(i => $"â€¢ {formatter(i)}").ToList();
+        var lines = items.Take(6).Select(i => $"• {formatter(i)}").ToList();
         if (items.Count > 6)
-            lines.Add($"â€¢ â€¦and {items.Count - 6} more");
+            lines.Add($"• …and {items.Count - 6} more");
         return string.Join("\n", lines);
     }
 
@@ -7854,9 +7854,9 @@ public partial class MainWindow : Window
 
     private void ResetDiagnosticsHud(string status)
     {
-        HudHeaderText.Text = $"WebRTC Diagnostics HUD â€” {status}";
-        HudTransportText.Text = "ICE Candidate: Unknown (not connected) | Policy: â€”";
-        HudVideoText.Text = "Resolution: â€” | Dec FPS: 0.0 | Rend FPS: 0.0 | Bitrate: 0 kbps";
+        HudHeaderText.Text = $"WebRTC Diagnostics HUD — {status}";
+        HudTransportText.Text = "ICE Candidate: Unknown (not connected) | Policy: —";
+        HudVideoText.Text = "Resolution: — | Dec FPS: 0.0 | Rend FPS: 0.0 | Bitrate: 0 kbps";
         HudFrameCountersText.Text = "Frames (Recv/Dec/Rend/Drop): 0 / 0 / 0 / 0 | Decode: Unmeasured | E2E Latency: Unmeasured";
         HudAdaptationText.Text = "Adaptive Target: Unavailable | Measured RTT: Unavailable | Loss: Unavailable | Restarts/Reconnects: 0/0";
         HudAudioControlText.Text = "Audio (Opus): Disabled (0/0) | Control: Off | Desktop Input: Unchecked";
@@ -8209,7 +8209,7 @@ public partial class MainWindow : Window
             var pendingCleanup = _activeCameraCleanupTask;
             if (pendingCleanup is { IsCompleted: false })
             {
-                ActivityStatusText.Text = "Waiting for previous camera session to finish releasing hardwareâ€¦";
+                ActivityStatusText.Text = "Waiting for previous camera session to finish releasing hardware…";
                 try { await pendingCleanup.WaitAsync(TimeSpan.FromSeconds(10)); } catch { }
             }
 
@@ -8248,7 +8248,7 @@ public partial class MainWindow : Window
     private async void SettingsTestComputerConnectButton_Click(object sender, RoutedEventArgs e)
     {
         SettingsTestComputerConnectButton.IsEnabled = false;
-        SettingsTestComputerStatusText.Text = "Preparing the test computer. First use downloads the current Host agent onceâ€¦";
+        SettingsTestComputerStatusText.Text = "Preparing the test computer. First use downloads the current Host agent once…";
         try
         {
             var device = await _testHostManager.EnsureReadyAsync();
@@ -8259,7 +8259,7 @@ public partial class MainWindow : Window
             }
 
             SettingsTestComputerNameText.Text = _testHostManager.TestComputerName;
-            SettingsTestComputerStatusText.Text = $"Test host ready: {device.DisplayName}. Opening the normal Remote Screenâ€¦";
+            SettingsTestComputerStatusText.Text = $"Test host ready: {device.DisplayName}. Opening the normal Remote Screen…";
             await _adminVm.RefreshDevicesOnlyAsync();
             if (!await StartRemoteSessionAsync(device, navigateToRemoteScreen: true))
                 SettingsTestComputerStatusText.Text = "The test host did not confirm a live screen connection. Check Diagnostics and try again.";
@@ -8281,7 +8281,7 @@ public partial class MainWindow : Window
     {
         SettingsTestComputerStopButton.IsEnabled = false;
         SettingsTestComputerConnectButton.IsEnabled = false;
-        SettingsTestComputerStatusText.Text = "Stopping the test computer and releasing captured input & resourcesâ€¦";
+        SettingsTestComputerStatusText.Text = "Stopping the test computer and releasing captured input & resources…";
         try
         {
             EmergencyReleaseSignal.Trigger();
@@ -8423,7 +8423,7 @@ public partial class MainWindow : Window
         StorageUsedProgressBar.Value = usedPercent;
         StorageUsedPercentText.Text = $"{usedPercent:F1}% used";
         StorageCapturedAtText.Text =
-            $"Sampled {DisplayTime.Format(dashboard.CapturedAtUtc)} Â· {dashboard.VolumeRoot}";
+            $"Sampled {DisplayTime.Format(dashboard.CapturedAtUtc)} · {dashboard.VolumeRoot}";
 
         var (alertText, alertBrush) = usedPercent switch
         {
@@ -8460,7 +8460,7 @@ public partial class MainWindow : Window
                 p.CapturedAtUtc,
                 Math.Clamp(p.UsedPercent, 0.0, 100.0),
                 DisplayTime.Format(p.CapturedAtUtc),
-                $"{p.UsedPercent:F1}% Â· {FormatStorageBytes(p.UsedBytes)} used"))
+                $"{p.UsedPercent:F1}% · {FormatStorageBytes(p.UsedBytes)} used"))
             .ToList();
     }
 
@@ -10217,7 +10217,7 @@ public partial class MainWindow : Window
         try
         {
             var res = await _adminVm.TestServerEndpointAsync(url);
-            MigrationResultText.Text = $"Reachable={res.Reachable}, Health={res.HealthOk}, AuthStatus={res.AuthStatusOk}, Version={res.RemoteVersion ?? "â€”"} â€” {res.Message}";
+            MigrationResultText.Text = $"Reachable={res.Reachable}, Health={res.HealthOk}, AuthStatus={res.AuthStatusOk}, Version={res.RemoteVersion ?? "—"} — {res.Message}";
         }
         catch (Exception ex)
         {

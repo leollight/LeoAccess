@@ -5,7 +5,8 @@
 | Item | Location |
 |---|---|
 | Authoritative local source | `C:\Users\deenl\Documents\Default Project\LeoAccess` |
-| GitHub repository | `leollight/LeoConnect` |
+| Active GitHub repository | `leollight/LeoAccess` |
+| Preserved legacy repository | `leollight/LeoConnect` |
 | Working branch | `antigravity-remote-fixes` |
 | Local recovery set | `C:\Users\deenl\Documents\LeoAccess-Server-Backups` |
 | Automated offsite DB copies | `C:\Users\deenl\Documents\LeoAccess-Server-Backups\Automated` |
@@ -206,6 +207,7 @@ git rev-parse origin/antigravity-remote-fixes
 
 Rules:
 
+- `origin` is `leollight/LeoAccess`; `leoconnect` is the preserved legacy remote.
 - Never overwrite uncommitted work.
 - Resolve remote conflicts before committing.
 - Do not create a second project copy to work around a conflict.

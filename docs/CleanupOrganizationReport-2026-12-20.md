@@ -1,5 +1,9 @@
 ﻿# Storage Cleanup and Organisation Report â€” 20 December 2026
 
+> Historical note: at the time of this report, `leollight/LeoConnect` was the active
+> repository. The active repository is now `leollight/LeoAccess`; `LeoConnect` is retained
+> as the preserved legacy repository.
+
 ## 1. Authoritative locations
 
 - **Local source of truth:** `C:\Users\deenl\Documents\Default Project\LeoAccess`

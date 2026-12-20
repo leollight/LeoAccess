@@ -80,7 +80,7 @@ No production file was deleted, no service restarted, and no live configuration 
 | LOW-02 | **Addressed** | README and Architecture updated to 1.1.9.9, current Agent/media/SignalR behavior, audit documents and build commands. |
 | LOW-03 | **Plan** | Coturn/staging/nginx/public-service changes are in the production plan with rollback; no live changes. |
 | LOW-04 | **Addressed** | Device deletion audit added; sensitive values remain sanitized through `AuditSecretRedactor`; no secrets added to logs. |
-| LOW-05 | **Environment-blocked** | Node.js/npm are not installed on the build workstation, so WebDashboard `npm test`, `tsc --noEmit` and `npm audit` could not be run. Recorded as pending, not claimed as passed. |
+| LOW-05 | **Fixed via CI** | WebDashboard `npm test`, `tsc --noEmit` and `npm audit` pass in the GitHub Actions Ubuntu job (run 50572062695). Local Node.js/npm remain unavailable. |
 | LOW-06 | **Deferred** | No broad refactor; changes were kept local to the fixed components. |
 | LOW-07 | **Improved** | Added focused tests for manifest/package integrity, bounded ZIPs, fingerprints, stale-session grace, user authorization, SSRF, CSP, storage health, file-protection cleanup, updater paths and WinGet verification. |
 
@@ -96,7 +96,7 @@ No production file was deleted, no service restarted, and no live configuration 
 | Wake-on-LAN relay | Backend dispatches an authenticated SignalR `WakeOnLanRelay` request to online approved Hosts sharing the target's observed public IP; the relay Host broadcasts the magic packet on its LAN and reports the result. Direct VPS broadcast remains a fallback. Packet/format and same/different-public-IP tests added. |
 | Emergency release ACL | The named event now has an explicit DACL granting the current user, SYSTEM, Administrators and Authenticated Users modify/synchronize, so an elevated Agent and unelevated Controller can signal each other across elevation boundaries. Existing release integration tests pass. |
 | Keyboard-hook performance | The low-level hook caches UI Automation focus for 250 ms and username reads for 400 ms (force-refreshed on Tab/Enter/focus change); the username is re-read once when a password field is entered so the final character is not lost. No disk I/O runs in the hook callback. |
-| CI | Added `ci/github-actions-ci.yml` (Windows build/test, NuGet vulnerability scan, artifact upload; Ubuntu Node 24 WebDashboard typecheck/tests/audit) and `scripts/ops/Enable-GitHubActionsCi.ps1` to install it under `.github/workflows` once the GitHub token has `workflow` scope. It does not deploy to production. |
+| CI | **Active and green:** `.github/workflows/ci.yml` (source copy `ci/github-actions-ci.yml`) runs the Windows build/test suite, NuGet vulnerability scan and artifact upload, plus Ubuntu Node 24 WebDashboard typecheck/tests/audit. Run [50572062695](https://github.com/leollight/LeoConnect/actions/runs/50572062695) passed both jobs. It does not deploy to production. |
 
 ## Test results (this remediation)
 
@@ -109,11 +109,17 @@ No production file was deleted, no service restarted, and no live configuration 
 - NuGet vulnerability scan (`dotnet list package --vulnerable --include-transitive`): **no vulnerable packages** across all solution projects.
 - New focused tests: manifest/package validation and cache, Host ZIP allowlist/concurrency/cancellation, DTLS fingerprint recreation, stale-session grace, UsersController self-service authorization, ServerMigration private/metadata/IPv6 rejection, `/open/account` CSP, storage health, file-protection cleanup, updater Unicode/rollback, WinGet hash verification, Wake-on-LAN packet/relay selection, the cross-device/user/invitation authorization boundary, cross-elevation emergency-release DACL and VP8 key-frame detection.
 - Skipped: 4 real-PostgreSQL tests (no `REMOTEDESKTOP_TEST_PG`), 3 Windows integration tests requiring an external Coturn/two-machine environment or live desktop capture. The previously reported RTP-received/zero-frame WebRTC scenario was reproduced and fixed by key-frame-aware queueing; the external Coturn relayed-media test remains the only related skipped coverage.
-- WebDashboard tests/typecheck/audit: **not run locally ? Node.js/npm unavailable**; the new CI workflow runs them on a Node-enabled runner.
+- WebDashboard tests/typecheck/audit: **passed in GitHub Actions** on the Node 24 Ubuntu job of run [50572062695](https://github.com/leollight/LeoConnect/actions/runs/50572062695); local Node.js/npm remain unavailable on this workstation.
+
+## Release build and production inspection
+
+- Unsigned `1.1.10.0` / Agent `1.3.33` packages were built and locally validated; exact sizes, hashes and ZIP contents are in `docs/AuditRemediation-ReleaseBuild-2026-12-20.md`.
+- The fresh read-only production inspection, current state and approval-gated remediation/rollback plan are in `docs/ProductionStateAndRemediation-2026-12-20.md`.
+- The two-computer acceptance checklist is in `docs/TwoComputerAcceptanceChecklist-2026-12-20.md`.
 
 ## Remaining risks / production-only steps
 
-1. Production still serves the stale `latest-safe.json` (1.1.9.5) and the old controller package until an approved deployment. The source is now versioned `1.1.10.0` / Agent `1.3.33`; rebuild the Controller/Agent packages and both manifests with `Build-ReleaseManifest.ps1`, then verify `/api/updates/latest`, `latest-safe.json` and the downloaded ZIP SHA after deployment.
+1. Production still serves the stale `latest-safe.json` (1.1.9.5), reports backend `1.1.9.8`, and runs the old Controller/Agent artifacts until an approved deployment. The unsigned `1.1.10.0` / Agent `1.3.33` packages are built and validated locally; deploy them with approval, then verify `/api/updates/latest`, `latest-safe.json` and the downloaded ZIP SHA.
 2. CRIT-05 cleanup/backup/permission/swap/Coturn changes require approval and must be executed in the order in `AuditRemediation-ProductionPlan.md`.
 3. Two-machine/real-Coturn, Wake-on-LAN from S5 with two Hosts behind the same NAT, and live lock-screen/elevated-window tests remain environment-dependent.
 4. No production service was restarted, no database was modified, and no VPS file was deleted during this remediation.

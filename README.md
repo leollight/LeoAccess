@@ -33,13 +33,12 @@ npm run build
 
 ## CI
 
-The GitHub Actions definition is in `ci/github-actions-ci.yml`: it builds the full solution in
-Release, runs every test project, checks NuGet advisories, and runs the WebDashboard
-typecheck/tests/audit. It is build/test only and never deploys to production. GitHub requires the
-`workflow` OAuth scope to add `.github/workflows/*`; run
-`powershell -File scripts\ops\Enable-GitHubActionsCi.ps1` once on a machine where `gh` can approve
-that scope. Wake-on-LAN uses an authenticated online Host on the target's LAN as a relay; the
-backend's direct broadcast remains a same-LAN fallback.
+GitHub Actions CI is active at `.github/workflows/ci.yml` (source copy: `ci/github-actions-ci.yml`).
+It builds the full solution in Release, runs every test project, checks NuGet advisories, and runs
+the WebDashboard typecheck/tests/audit. It is build/test only and never deploys to production; run
+[50572062695](https://github.com/leollight/LeoConnect/actions/runs/50572062695) passed both jobs.
+Wake-on-LAN uses an authenticated online Host on the target's LAN as a relay; the backend's direct
+broadcast remains a same-LAN fallback.
 
 Brand assets (legacy generator — the corrected wordmark in `artifacts/brand` and production
 `wwwroot` is canonical; only re-run when the master logo itself changes):

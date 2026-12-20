@@ -240,7 +240,8 @@ public sealed class StageBCameraLifecycleTests
                 Assert.Same(camWindow.FindResource("SecondaryButtonStyle"), speakerButton.Style);
 
                 var enter = typeof(CameraWindow).GetMethod(
-                    "EnterFloatingPreview", BindingFlags.Instance | BindingFlags.NonPublic)
+                    "EnterFloatingPreview", BindingFlags.Instance | BindingFlags.NonPublic,
+                    binder: null, types: Type.EmptyTypes, modifiers: null)
                     ?? throw new InvalidOperationException("EnterFloatingPreview not found.");
                 enter.Invoke(camWindow, null);
                 Assert.True(camWindow.IsFloatingPreview);

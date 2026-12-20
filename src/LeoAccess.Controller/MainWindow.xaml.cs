@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Net.Http;
 using System.Reflection;
 using System.Security.Authentication;
@@ -164,6 +164,7 @@ public partial class MainWindow : Window
     private bool _handlingSessionInvalidation;
     private bool _signInInProgress;
     private Guid? _selectedInvitationId;
+    private bool _suppressInvitationLinkFill;
     private InvitationLinkKind _selectedInvitationKind = InvitationLinkKind.Document;
     private Task? _invitePreviewInitTask;
     private bool _invitePreviewReady;
@@ -481,7 +482,8 @@ public partial class MainWindow : Window
 
     private void WireSessionClientEvents()
     {
-        _sessionClient.StatusMessage += msg => BeginUi(() => SetActivityStatus(AuditSecretRedactor.Sanitize(msg)));
+        _sessionClient.StatusMessage += msg => BeginUi(() =>
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(msg)));
         _sessionClient.NotificationCreated += notification => BeginUi(() =>
         {
             SetActivityStatus($"Notification: {notification.Title}");
@@ -522,7 +524,8 @@ public partial class MainWindow : Window
             {
                 _activeCameraWindow?.Close();
                 _activeCameraWindow = null;
-                ActivityStatusText.Text = $"Camera access revoked: {reason}";
+                UpdateCameraButtonState();
+                ActivityStatusText.Text = $"Camera access revoked: {UserFriendlyErrorMapper.ToFriendlyMessage(reason)}";
             }
         });
         _sessionClient.WebRtcDiagnosticsUpdated += snapshot => BeginUi(() => UpdateDiagnosticsHud(snapshot));
@@ -601,6 +604,7 @@ public partial class MainWindow : Window
             _loopbackSession = false;
             _loopbackAudioPlaybackMuted = false;
             _activeSessionId = null;
+            _adminVm.ActiveRemoteScreenDeviceId = null;
             _hasRenderedWebRtcFrame = false;
             _lastInputDiag = null;
             _lastCaptureDiag = null;
@@ -627,8 +631,8 @@ public partial class MainWindow : Window
             if (_sessionClient.ActiveSessionId is not Guid activeId || diag.SessionId != activeId || diag.SessionId != _activeSessionId)
                 return;
             PreviewMetaText.Text = string.IsNullOrWhiteSpace(diag.LastError)
-                ? $"Connected | {diag.Width}x{diag.Height} live desktop"
-                : "Connected | screen capture issue (open Diagnostics for details)";
+                ? "Connected | live desktop"
+                : "Connected | screen capture warning";
         });
 
         _sessionClient.CapturedFrameReceived += frame => BeginUi(() =>
@@ -666,7 +670,7 @@ public partial class MainWindow : Window
 
                 _videoRenderer.SubmitPreview(bmp);
                 _lastRenderedFrameUtc = nowUtc;
-                PreviewMetaText.Text = $"Connected | {frame.Width}x{frame.Height} live desktop";
+                PreviewMetaText.Text = "Connected | live desktop";
                 if (firstRenderedFrame)
                 {
                     // The Host preview is a real live picture of the screen. Treat the first
@@ -1384,7 +1388,7 @@ public partial class MainWindow : Window
         PendingApprovalBanner.Visibility = hasPending ? Visibility.Visible : Visibility.Collapsed;
         PendingApprovalBannerText.Text = hasPending ? _adminVm.PendingApprovalBannerText : string.Empty;
         PendingApprovalDeviceNameText.Text = _adminVm.FirstPendingDevice is { } pendingDev
-            ? $"({pendingDev.DisplayName} — {pendingDev.OperatingSystem})"
+            ? $"({pendingDev.DisplayName} â€” {pendingDev.OperatingSystem})"
             : string.Empty;
         BannerApprovePendingButton.IsEnabled = canInvite && hasPending;
         BannerRejectPendingButton.IsEnabled = canInvite && hasPending;
@@ -1405,7 +1409,7 @@ public partial class MainWindow : Window
             : $"Signed in as {AccountIdentity.DisplayEmail(_sessionClient.SignedInEmail)} ({_sessionClient.SignedInRole}).";
         NavSignOutButton.IsEnabled = isSignedIn;
 
-        if (_selectedInvitationId is null)
+        if (_selectedInvitationId is null && !_suppressInvitationLinkFill)
         {
             GeneratedInviteLinkBox.Text = _adminVm.LatestInvitationLink;
             GeneratedInviteMetaText.Text = _adminVm.LatestInvitationExpiresAt is DateTimeOffset exp
@@ -2633,7 +2637,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             ShortcutSettingsStatusText.Foreground = (Brush)FindResource("DangerBrush");
-            ShortcutSettingsStatusText.Text = $"Could not save the shortcuts: {AuditSecretRedactor.Sanitize(ex.Message)}";
+            ShortcutSettingsStatusText.Text = $"Could not save the shortcuts: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
         }
     }
 
@@ -2793,7 +2797,7 @@ public partial class MainWindow : Window
         HelpDiagnosticsProgressBar.Visibility = Visibility.Visible;
         HelpDiagnosticsProgressBar.IsIndeterminate = false;
         HelpDiagnosticsProgressBar.Value = 5;
-        HelpDiagnosticsProgressText.Text = "Starting comprehensive client + backend diagnostics (Areas A-H)…";
+        HelpDiagnosticsProgressText.Text = "Starting comprehensive client + backend diagnostics (Areas A-H)â€¦";
 
         _diagnosticsPollCts?.Cancel();
         _diagnosticsPollCts = new CancellationTokenSource(TimeSpan.FromSeconds(75));
@@ -2807,7 +2811,7 @@ public partial class MainWindow : Window
                 try
                 {
                     HelpDiagnosticsProgressBar.Value = 10;
-                    HelpDiagnosticsProgressText.Text = "Running server-side service health diagnostics…";
+                    HelpDiagnosticsProgressText.Text = "Running server-side service health diagnosticsâ€¦";
                     var started = await _sessionClient.StartDiagnosticsRunAsync(ct);
                     _activeDiagnosticsRunId = started.RunId;
                     _latestDiagnosticsRun = started;
@@ -2867,7 +2871,7 @@ public partial class MainWindow : Window
             var friendly = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
             HelpDiagnosticsProgressText.Text = $"Diagnostics could not run: {friendly}";
             HelpDiagnosticsOutputBox.Text =
-                $"Diagnostics failed: {AuditSecretRedactor.Sanitize(ex.Message)}\n\n" +
+                $"Diagnostics failed: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}\n\n" +
                 _adminVm.BuildRedactedDiagnosticsReport(GetCurrentAppVersion());
             SetActivityStatus(friendly);
         }
@@ -2979,7 +2983,7 @@ public partial class MainWindow : Window
 
             ? $"Running ({run.CompletedChecks}/{run.TotalChecks}): {run.CurrentCheckName ?? "Checking services "} ({run.ProgressPercent}%)"
 
-            : $"{run.OverallSummary} — {run.PassedCount} passed, {run.WarningCount} warnings, {run.FailedCount} failed, {run.SkippedCount} skipped ({run.TotalDurationMs} ms)";
+            : $"{run.OverallSummary} â€” {run.PassedCount} passed, {run.WarningCount} warnings, {run.FailedCount} failed, {run.SkippedCount} skipped ({run.TotalDurationMs} ms)";
 
 
 
@@ -3007,7 +3011,7 @@ public partial class MainWindow : Window
 
             var dur = c.DurationMs.HasValue ? $"{c.DurationMs} ms" : "pending";
 
-            sb.AppendLine($"[{c.Status.ToString().ToUpperInvariant()}] {c.Name} ({c.AffectedService}) — {dur}");
+            sb.AppendLine($"[{c.Status.ToString().ToUpperInvariant()}] {c.Name} ({c.AffectedService}) â€” {dur}");
 
             sb.AppendLine($"  {c.Summary}");
 
@@ -3136,7 +3140,7 @@ public partial class MainWindow : Window
         _availableBannerVersion = manifest.Version;
         ApplicationUpdateBannerDetailText.Text = string.IsNullOrWhiteSpace(manifest.ReleaseNotes)
             ? $"A new version of Leo Access (v{manifest.Version}) is ready to install."
-            : $"A new version of Leo Access (v{manifest.Version}) is ready to install — {manifest.ReleaseNotes.Trim()}";
+            : $"A new version of Leo Access (v{manifest.Version}) is ready to install â€” {manifest.ReleaseNotes.Trim()}";
         ApplicationUpdateBanner.Visibility = Visibility.Visible;
     }
 
@@ -3247,7 +3251,7 @@ public partial class MainWindow : Window
         }
         catch
         {
-            // Startup and background checks are best-effort; Settings → Check for Updates reports precise errors.
+            // Startup and background checks are best-effort; Settings â†’ Check for Updates reports precise errors.
         }
     }
 
@@ -3892,9 +3896,9 @@ public partial class MainWindow : Window
 
             EmailTemplateMandatoryText.Text = template.IsMandatory
 
-                ? "SECURITY / FINANCIAL — ALWAYS ON"
+                ? "SECURITY / FINANCIAL â€” ALWAYS ON"
 
-                : "OPTIONAL — CAN BE DISABLED";
+                : "OPTIONAL â€” CAN BE DISABLED";
 
             EmailTemplateMandatoryBadge.Background = template.IsMandatory
 
@@ -4442,7 +4446,7 @@ public partial class MainWindow : Window
     {
         if (GalleryItemsList.SelectedItem is GalleryItem item)
         {
-            GallerySelectionText.Text = $"Selected: {item.FileName}  ·  Host: {item.HostName}";
+            GallerySelectionText.Text = $"Selected: {item.FileName}  Â·  Host: {item.HostName}";
             GalleryDeleteButton.IsEnabled = _sessionClient.IsSignedIn;
             GalleryRenameButton.IsEnabled = _sessionClient.IsSignedIn;
         }
@@ -4778,9 +4782,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        var preview = string.Join("\n", selected.Take(8).Select(row => $"{row.Date} {row.Time} — {row.Window} — {row.Username}"));
+        var preview = string.Join("\n", selected.Take(8).Select(row => $"{row.Date} {row.Time} â€” {row.Window} â€” {row.Username}"));
         if (selected.Count > 8)
-            preview += $"\n… and {selected.Count - 8} more.";
+            preview += $"\nâ€¦ and {selected.Count - 8} more.";
 
         var confirmed = ConfirmDeleteDialog.Show(
             this,
@@ -5084,6 +5088,7 @@ public partial class MainWindow : Window
             try { await _sessionClient.TerminateSessionAsync(signingOutSession).WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
         }
         _activeSessionId = null;
+        _adminVm.ActiveRemoteScreenDeviceId = null;
         _remoteControlActive = false;
         _hasRenderedWebRtcFrame = false;
         _lastInputDiag = null;
@@ -5392,6 +5397,7 @@ public partial class MainWindow : Window
             // Tear down every media surface tied to this session before the session ends.
             var camera = _activeCameraWindow;
             _activeCameraWindow = null;
+            UpdateCameraButtonState();
             if (camera is not null)
             {
                 try { camera.Close(); } catch { }
@@ -5418,6 +5424,7 @@ public partial class MainWindow : Window
             _shortcutMonitor?.SetEnabled(false);
             _loopbackSession = false;
             _activeSessionId = null;
+            _adminVm.ActiveRemoteScreenDeviceId = null;
             _hasRenderedWebRtcFrame = false;
             _lastInputDiag = null;
             _lastCaptureDiag = null;
@@ -5437,7 +5444,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            SetActivityStatus($"Disconnect failed: {AuditSecretRedactor.Sanitize(ex.Message)}");
+            SetActivityStatus($"Disconnect failed: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}");
         }
         finally
         {
@@ -5643,6 +5650,7 @@ public partial class MainWindow : Window
         {
             _activeRemoteHost = selected;
             ConnectionHostIpText.Text = $"Host IP: {HostAddressForDisplay(selected.ObservedPublicIp, selected.ReportedPrivateIp, selected)}";
+            UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.ForSelectedHost(selected));
             UpdateRemoteScreenConnectButton();
         }
     }
@@ -5957,6 +5965,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        _suppressInvitationLinkFill = true;
         CreateMeetingLinkButton.IsEnabled = false;
         CreateMeetingLinkButton.Content = "CREATING...";
         InviteMeetingStatusText.Visibility = Visibility.Collapsed;
@@ -5997,6 +6006,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            _suppressInvitationLinkFill = false;
             CreateMeetingLinkButton.IsEnabled = true;
             CreateMeetingLinkButton.Content = "Create Invites";
         }
@@ -6036,6 +6046,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        _suppressInvitationLinkFill = true;
         GenerateInvitationButton.IsEnabled = false;
         GenerateInvitationButton.Content = "Creating...";
         Mouse.OverrideCursor = Cursors.Wait;
@@ -6101,6 +6112,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            _suppressInvitationLinkFill = false;
             GenerateInvitationButton.IsEnabled = _adminVm.CanManageInvitations;
             GenerateInvitationButton.Content = "Create Invites";
             Mouse.OverrideCursor = null;
@@ -6188,7 +6200,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
+            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
         }
     }
 
@@ -6240,7 +6252,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
+            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
         }
     }
 
@@ -6787,9 +6799,9 @@ public partial class MainWindow : Window
         IReadOnlyList<InvitationViewItem> items,
         Func<InvitationViewItem, string> formatter)
     {
-        var lines = items.Take(6).Select(i => $"• {formatter(i)}").ToList();
+        var lines = items.Take(6).Select(i => $"â€¢ {formatter(i)}").ToList();
         if (items.Count > 6)
-            lines.Add($"• …and {items.Count - 6} more");
+            lines.Add($"â€¢ â€¦and {items.Count - 6} more");
         return string.Join("\n", lines);
     }
 
@@ -6805,7 +6817,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
+            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
         }
     }
 
@@ -6824,7 +6836,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
+            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
         }
     }
 
@@ -7217,7 +7229,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            AccountPermissionEditor.ShowStatus(AuditSecretRedactor.Sanitize(ex.Message), isError: true);
+            AccountPermissionEditor.ShowStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex), isError: true);
         }
         finally
         {
@@ -7249,7 +7261,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            HostPermissionEditor.ShowStatus(AuditSecretRedactor.Sanitize(ex.Message), isError: true);
+            HostPermissionEditor.ShowStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex), isError: true);
         }
         finally
         {
@@ -7381,6 +7393,7 @@ public partial class MainWindow : Window
             _overlayToolbarOffset = default;
             createdSessionId = session.Id;
             _activeSessionId = session.Id;
+            _adminVm.ActiveRemoteScreenDeviceId = selected.Id;
             _remoteControlActive = false;
             _autoInputPointerInside = false;
             _autoInputStartTask = null;
@@ -7405,8 +7418,8 @@ public partial class MainWindow : Window
             UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
             UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.WaitingForOtherComputer, _activeHostDisplayName));
             ActivityStatusText.Text = compat.UpdateRecommended && !string.IsNullOrWhiteSpace(compat.WarningMessage)
-                ? $"{detail} ({compat.WarningMessage})"
-                : detail;
+                ? $"{UserFriendlyErrorMapper.ToFriendlyMessage(detail)} ({compat.WarningMessage})"
+                : UserFriendlyErrorMapper.ToFriendlyMessage(detail);
 
             await _sessionClient.StartWebRtcMediaSessionAsync(session.Id);
             if (_loopbackSession)
@@ -7453,6 +7466,7 @@ public partial class MainWindow : Window
                     await StopRemoteControlAsync(sendReleaseAll: false, "Connection not confirmed");
                     _shortcutMonitor?.SetEnabled(false);
                     _activeSessionId = null;
+                    _adminVm.ActiveRemoteScreenDeviceId = null;
                     _videoRenderer.ClearSession();
                     UpdateSessionControlButtons(isConnected: false, DevicePermission.None);
                     try { await _sessionClient.TerminateSessionAsync(session.Id); } catch { }
@@ -7485,6 +7499,7 @@ public partial class MainWindow : Window
             }
 
             _activeSessionId = null;
+            _adminVm.ActiveRemoteScreenDeviceId = null;
             _videoRenderer.ClearSession();
             UpdateSessionControlButtons(isConnected: false, DevicePermission.None);
             ResetDiagnosticsHud("WebRTC startup failed");
@@ -7594,7 +7609,7 @@ public partial class MainWindow : Window
         {
             accent = Color.FromRgb(0xB9, 0x1C, 0x1C);
         }
-        else if (text.Contains("lock"))
+        else if (text.Contains("lock") || text.Contains("asleep"))
         {
             accent = Color.FromRgb(0xB4, 0x53, 0x09);
         }
@@ -7615,7 +7630,7 @@ public partial class MainWindow : Window
         ConnectionStatusDot.Fill = new SolidColorBrush(accent);
         ConnectionStatusHeadlineText.Foreground = new SolidColorBrush(accent);
         ConnectionStatusDetailText.Foreground = (Brush)FindResource("MutedTextBrush");
-        ConnectionHostIpText.Foreground = (Brush)FindResource("MutedTextBrush");
+        ConnectionHostIpText.Foreground = (Brush)FindResource("PrimaryBrush");
         PreviewMetaText.Foreground = (Brush)FindResource("TextPrimaryBrush");
     }
 
@@ -7833,15 +7848,15 @@ public partial class MainWindow : Window
             ? null
             : (isAdmin ? snapshot.LastError : AuditSecretRedactor.RedactIpAddresses(AuditSecretRedactor.Sanitize(snapshot.LastError)));
         PreviewMetaText.Text = string.IsNullOrWhiteSpace(safeLastError)
-            ? $"Connected | {resText}"
-            : "Connected | connection warning (open Diagnostics for details)";
+            ? "Connected | live desktop"
+            : "Connected | connection warning";
     }
 
     private void ResetDiagnosticsHud(string status)
     {
-        HudHeaderText.Text = $"WebRTC Diagnostics HUD — {status}";
-        HudTransportText.Text = "ICE Candidate: Unknown (not connected) | Policy: —";
-        HudVideoText.Text = "Resolution: — | Dec FPS: 0.0 | Rend FPS: 0.0 | Bitrate: 0 kbps";
+        HudHeaderText.Text = $"WebRTC Diagnostics HUD â€” {status}";
+        HudTransportText.Text = "ICE Candidate: Unknown (not connected) | Policy: â€”";
+        HudVideoText.Text = "Resolution: â€” | Dec FPS: 0.0 | Rend FPS: 0.0 | Bitrate: 0 kbps";
         HudFrameCountersText.Text = "Frames (Recv/Dec/Rend/Drop): 0 / 0 / 0 / 0 | Decode: Unmeasured | E2E Latency: Unmeasured";
         HudAdaptationText.Text = "Adaptive Target: Unavailable | Measured RTT: Unavailable | Loss: Unavailable | Restarts/Reconnects: 0/0";
         HudAudioControlText.Text = "Audio (Opus): Disabled (0/0) | Control: Off | Desktop Input: Unchecked";
@@ -7864,7 +7879,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
+            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
         }
         finally
         {
@@ -8092,7 +8107,7 @@ public partial class MainWindow : Window
             {
                 _remoteControlActive = false;
                 UpdateSessionControlButtons(isConnected: true, perms);
-                SetActivityStatus($"Failed starting remote control: {AuditSecretRedactor.Sanitize(ex.Message)}");
+                SetActivityStatus($"Failed starting remote control: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}");
                 return (false, true);
             }
             finally
@@ -8114,6 +8129,7 @@ public partial class MainWindow : Window
             return;
         // ON is only truthful while a session is actually live.
         var live = enabled && _activeSessionId is not null;
+        MainMicrophoneIcon.IsOn = live;
         ToggleMicrophoneButton.Style = (Style)FindResource(live ? "DangerButtonStyle" : "SecondaryButtonStyle");
         ToggleMicrophoneButton.ToolTip = live
             ? "Mic (ON - sending to Host)"
@@ -8146,6 +8162,18 @@ public partial class MainWindow : Window
         }
     }
 
+    private void UpdateCameraButtonState()
+    {
+        if (ToggleCameraButton is null)
+            return;
+
+        var open = _activeCameraWindow is not null;
+        ToggleCameraButton.Style = (Style)FindResource(open ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
+        ToggleCameraButton.ToolTip = open
+            ? "Camera window open - click to bring it forward"
+            : "Camera";
+    }
+
     private async void ToggleCameraButton_Click(object sender, RoutedEventArgs e) =>
         await ToggleRemoteCameraAsync();
 
@@ -8166,9 +8194,8 @@ public partial class MainWindow : Window
         {
             if (existing.WindowState == WindowState.Minimized)
                 existing.WindowState = WindowState.Normal;
-            if (existing.IsFloatingPreview)
-                existing.RestoreToMainWindow();
             existing.Activate();
+            UpdateCameraButtonState();
             return;
         }
 
@@ -8182,7 +8209,7 @@ public partial class MainWindow : Window
             var pendingCleanup = _activeCameraCleanupTask;
             if (pendingCleanup is { IsCompleted: false })
             {
-                ActivityStatusText.Text = "Waiting for previous camera session to finish releasing hardware…";
+                ActivityStatusText.Text = "Waiting for previous camera session to finish releasing hardwareâ€¦";
                 try { await pendingCleanup.WaitAsync(TimeSpan.FromSeconds(10)); } catch { }
             }
 
@@ -8204,9 +8231,11 @@ public partial class MainWindow : Window
                 {
                     _activeCameraWindow = null;
                     _activeCameraCleanupTask = camera.CloseCleanupTask;
+                    UpdateCameraButtonState();
                 }
             };
             camera.Show();
+            UpdateCameraButtonState();
         }
         finally
         {
@@ -8219,7 +8248,7 @@ public partial class MainWindow : Window
     private async void SettingsTestComputerConnectButton_Click(object sender, RoutedEventArgs e)
     {
         SettingsTestComputerConnectButton.IsEnabled = false;
-        SettingsTestComputerStatusText.Text = "Preparing the test computer. First use downloads the current Host agent once…";
+        SettingsTestComputerStatusText.Text = "Preparing the test computer. First use downloads the current Host agent onceâ€¦";
         try
         {
             var device = await _testHostManager.EnsureReadyAsync();
@@ -8230,7 +8259,7 @@ public partial class MainWindow : Window
             }
 
             SettingsTestComputerNameText.Text = _testHostManager.TestComputerName;
-            SettingsTestComputerStatusText.Text = $"Test host ready: {device.DisplayName}. Opening the normal Remote Screen…";
+            SettingsTestComputerStatusText.Text = $"Test host ready: {device.DisplayName}. Opening the normal Remote Screenâ€¦";
             await _adminVm.RefreshDevicesOnlyAsync();
             if (!await StartRemoteSessionAsync(device, navigateToRemoteScreen: true))
                 SettingsTestComputerStatusText.Text = "The test host did not confirm a live screen connection. Check Diagnostics and try again.";
@@ -8252,7 +8281,7 @@ public partial class MainWindow : Window
     {
         SettingsTestComputerStopButton.IsEnabled = false;
         SettingsTestComputerConnectButton.IsEnabled = false;
-        SettingsTestComputerStatusText.Text = "Stopping the test computer and releasing captured input & resources…";
+        SettingsTestComputerStatusText.Text = "Stopping the test computer and releasing captured input & resourcesâ€¦";
         try
         {
             EmergencyReleaseSignal.Trigger();
@@ -8262,6 +8291,7 @@ public partial class MainWindow : Window
                 await StopRemoteControlAsync(sendReleaseAll: true, "Test Remote Control stopped", releasePrivacy: true);
                 _shortcutMonitor?.SetEnabled(false);
                 _activeSessionId = null;
+                _adminVm.ActiveRemoteScreenDeviceId = null;
                 _loopbackSession = false;
                 _loopbackAudioPlaybackMuted = false;
                 _hasRenderedWebRtcFrame = false;
@@ -8319,7 +8349,8 @@ public partial class MainWindow : Window
         long SizeBytes,
         double PercentOfUsed,
         string SizeDisplay,
-        string Description);
+        string Description,
+        Brush BarBrush);
 
     private sealed record StorageHistoryRow(
         DateTimeOffset CapturedAtUtc,
@@ -8392,7 +8423,7 @@ public partial class MainWindow : Window
         StorageUsedProgressBar.Value = usedPercent;
         StorageUsedPercentText.Text = $"{usedPercent:F1}% used";
         StorageCapturedAtText.Text =
-            $"Sampled {DisplayTime.Format(dashboard.CapturedAtUtc)} · {dashboard.VolumeRoot}";
+            $"Sampled {DisplayTime.Format(dashboard.CapturedAtUtc)} Â· {dashboard.VolumeRoot}";
 
         var (alertText, alertBrush) = usedPercent switch
         {
@@ -8411,7 +8442,15 @@ public partial class MainWindow : Window
                 c.SizeBytes,
                 Math.Clamp(c.PercentOfUsed, 0.0, 100.0),
                 $"{FormatStorageBytes(c.SizeBytes)} ({c.PercentOfUsed:F1}% of used)",
-                c.Description))
+                c.Description,
+                (Brush)FindResource(c.Key switch
+                {
+                    "database" => "AccentBrush",
+                    "application" => "PrimaryBrush",
+                    "backup" => "SuccessBrush",
+                    "temporary" => "WarningTextBrush",
+                    _ => "PrimaryBrush"
+                })))
             .ToList();
 
         StorageHistoryList.ItemsSource = dashboard.History
@@ -8421,7 +8460,7 @@ public partial class MainWindow : Window
                 p.CapturedAtUtc,
                 Math.Clamp(p.UsedPercent, 0.0, 100.0),
                 DisplayTime.Format(p.CapturedAtUtc),
-                $"{p.UsedPercent:F1}% · {FormatStorageBytes(p.UsedBytes)} used"))
+                $"{p.UsedPercent:F1}% Â· {FormatStorageBytes(p.UsedBytes)} used"))
             .ToList();
     }
 
@@ -8472,7 +8511,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
+            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
         }
     }
 
@@ -8582,9 +8621,7 @@ public partial class MainWindow : Window
         UpdateMicrophoneButton(_sessionClient.RemoteMicrophoneEnabled);
         var canCamera = frameReady && perms.HasFlag(DevicePermission.CameraAccess);
         ToggleCameraButton.IsEnabled = canCamera;
-        if (!canCamera)
-        {
-        }
+        UpdateCameraButtonState();
         UnlockRemoteHostButton.IsEnabled = _hostConfirmedLocked
             && _activeRemoteHost is { } unlockHost
             && unlockHost.ConsentedPermissions.HasFlag(DevicePermission.RemoteUnlock);
@@ -8677,7 +8714,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            SetActivityStatus($"Control state report failed: {AuditSecretRedactor.Sanitize(ex.Message)}");
+            SetActivityStatus($"Control state report failed: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}");
             return null;
         }
         finally
@@ -8749,7 +8786,7 @@ public partial class MainWindow : Window
                     silent: true);
             }
             if (!string.IsNullOrWhiteSpace(policy.Error))
-                SetActivityStatus(AuditSecretRedactor.Sanitize(policy.Error));
+                SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(policy.Error));
             UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
         }
 
@@ -9180,14 +9217,14 @@ public partial class MainWindow : Window
         if (locked)
         {
             HostLockedOverlayDetail.Text = "Use Unlock to sign in";
-            ConnectionStatusHeadlineText.Text = "WINDOWS LOCKED";
+            ConnectionStatusHeadlineText.Text = "Locked";
             ConnectionStatusDetailText.Text = string.IsNullOrWhiteSpace(detail)
-                ? "Viewing the Windows lock screen. Use Unlock to sign in."
-                : detail;
+                ? "Use Unlock to sign in."
+                : UserFriendlyErrorMapper.ToFriendlyMessage(detail);
         }
-        else if (string.Equals(ConnectionStatusHeadlineText.Text, "WINDOWS LOCKED", StringComparison.OrdinalIgnoreCase))
+        else if (string.Equals(ConnectionStatusHeadlineText.Text, "Locked", StringComparison.OrdinalIgnoreCase))
         {
-            ConnectionStatusHeadlineText.Text = _activeSessionId is not null ? "CONNECTED" : "DISCONNECTED";
+            ConnectionStatusHeadlineText.Text = _activeSessionId is not null ? "Connected" : "Offline";
             ConnectionStatusDetailText.Text = string.Empty;
         }
     }
@@ -9223,7 +9260,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            SetActivityStatus($"Could not save the control-mode preference: {AuditSecretRedactor.Sanitize(ex.Message)}");
+            SetActivityStatus($"Could not save the control-mode preference: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}");
         }
     }
 
@@ -9239,7 +9276,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            SetActivityStatus($"Could not save the Privacy Screen preference: {AuditSecretRedactor.Sanitize(ex.Message)}");
+            SetActivityStatus($"Could not save the Privacy Screen preference: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}");
         }
     }
 
@@ -10008,7 +10045,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = AuditSecretRedactor.Sanitize(ex.Message);
+            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
             if (ex.Message.Contains("denied", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("revoked", StringComparison.OrdinalIgnoreCase))
             {
                 _autoInputBlocked = true;
@@ -10180,7 +10217,7 @@ public partial class MainWindow : Window
         try
         {
             var res = await _adminVm.TestServerEndpointAsync(url);
-            MigrationResultText.Text = $"Reachable={res.Reachable}, Health={res.HealthOk}, AuthStatus={res.AuthStatusOk}, Version={res.RemoteVersion ?? "—"} — {res.Message}";
+            MigrationResultText.Text = $"Reachable={res.Reachable}, Health={res.HealthOk}, AuthStatus={res.AuthStatusOk}, Version={res.RemoteVersion ?? "â€”"} â€” {res.Message}";
         }
         catch (Exception ex)
         {

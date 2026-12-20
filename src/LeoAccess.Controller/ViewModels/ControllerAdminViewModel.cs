@@ -529,6 +529,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         set
         {
             var sanitized = AuditSecretRedactor.Sanitize(value ?? string.Empty);
+            if (!string.IsNullOrWhiteSpace(sanitized))
+                sanitized = UserFriendlyErrorMapper.ToFriendlyMessage(sanitized);
             _statusBannerText = sanitized;
             if (!string.IsNullOrWhiteSpace(sanitized))
             {

@@ -3,8 +3,10 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:LeoAccess.Controller.Controls"
         Title="LEO ACCESS — Camera"
-        Width="1080" Height="760"
-        WindowStartupLocation="CenterOwner"
+        Width="440" Height="330"
+        MinWidth="320" MinHeight="240"
+        Topmost="True"
+        WindowStartupLocation="Manual"
         Background="{DynamicResource AppBackgroundBrush}">
     <Window.Resources>
         <ResourceDictionary>
@@ -14,7 +16,7 @@
         </ResourceDictionary>
     </Window.Resources>
 
-    <Grid Margin="18">
+    <Grid x:Name="RootCameraGrid" Margin="8">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -22,13 +24,13 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <DockPanel x:Name="HeaderPanel" Grid.Row="0" Margin="0,0,0,12">
+        <DockPanel x:Name="HeaderPanel" Grid.Row="0" Margin="0,0,0,10" Visibility="Collapsed">
             <StackPanel Orientation="Horizontal">
                 <Image Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-emblem.png"
-                       Width="88" Height="88" Margin="0,0,14,0"
+                       Width="64" Height="36" Stretch="Uniform" Margin="0,0,12,0"
                        RenderOptions.BitmapScalingMode="HighQuality"/>
                 <StackPanel VerticalAlignment="Center">
-                    <TextBlock FontSize="20" FontWeight="Black" FontFamily="Segoe UI Variable Display, Segoe UI">
+                    <TextBlock FontSize="18" FontWeight="Black" FontFamily="Segoe UI Variable Display, Segoe UI">
                         <Run Text="LIVE" Foreground="#123BCE"/>
                         <Run Text=" CAMERA" Foreground="#0E9F76"/>
                     </TextBlock>
@@ -37,70 +39,80 @@
             </StackPanel>
         </DockPanel>
 
-        <DockPanel x:Name="CameraToolbarPanel" Grid.Row="1" Margin="0,0,0,10">
+        <DockPanel x:Name="CameraToolbarPanel" Grid.Row="1" Margin="0,0,0,8" Visibility="Collapsed">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <Ellipse x:Name="CameraActivityDot" Width="8" Height="8" Fill="#64748B" Margin="0,0,5,0"/>
                 <TextBlock x:Name="CameraActivityText" AutomationProperties.AutomationId="CameraActivityText" Text="Camera: connecting" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,10,0" VerticalAlignment="Center"/>
-                <Button x:Name="SpeakerButton" Width="38" Height="32" Padding="0" ToolTip="Mute Host camera audio" AutomationProperties.AutomationId="CameraSpeakerButton" AutomationProperties.Name="Speaker" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="SpeakerButton_Click">
+                <Button x:Name="SpeakerButton" Width="36" Height="30" Padding="0" ToolTip="Mute Host camera audio" AutomationProperties.AutomationId="CameraSpeakerButton" AutomationProperties.Name="Speaker" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="SpeakerButton_Click">
                     <controls:AudioStateIcon x:Name="CameraSpeakerIcon" Kind="Speaker" IsOn="False"/>
                 </Button>
-                <Button x:Name="MicrophoneButton" Width="38" Height="32" Padding="0" ToolTip="Send your microphone to the Host" AutomationProperties.AutomationId="CameraMicrophoneButton" AutomationProperties.Name="Microphone" Style="{StaticResource SecondaryButtonStyle}" Click="MicrophoneButton_Click">
+                <Button x:Name="MicrophoneButton" Width="36" Height="30" Padding="0" ToolTip="Send your microphone to the Host" AutomationProperties.AutomationId="CameraMicrophoneButton" AutomationProperties.Name="Microphone" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="MicrophoneButton_Click">
                     <controls:AudioStateIcon x:Name="CameraMicrophoneIcon" Kind="Microphone" IsOn="False"/>
                 </Button>
+                <Button x:Name="CameraMaximizeButton" Content="⛶" Width="36" Height="30" Padding="0" ToolTip="Maximise camera to full screen" AutomationProperties.AutomationId="CameraMaximizeButton" AutomationProperties.Name="Maximise camera" Style="{StaticResource SecondaryButtonStyle}" Click="MaximizeToggleButton_Click"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal">
-                <Button x:Name="PhotoModeButton" Content="📷 Photo" FontFamily="Segoe UI Emoji" FontSize="13" Height="32" Padding="12,0" ToolTip="Photo mode" AutomationProperties.Name="Photo mode" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,0" Click="PhotoModeButton_Click"/>
-                <Button x:Name="VideoModeButton" Content="🎥 Video" FontFamily="Segoe UI Emoji" FontSize="13" Height="32" Padding="12,0" ToolTip="Video recording mode" AutomationProperties.Name="Video mode" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="VideoModeButton_Click"/>
-                <Button x:Name="GalleryModeButton" Content="🖼️ Gallery" FontFamily="Segoe UI Emoji" FontSize="13" Height="32" Padding="12,0" ToolTip="Open the Host gallery" AutomationProperties.Name="Gallery" Style="{StaticResource SecondaryButtonStyle}" Click="GalleryModeButton_Click"/>
+                <Button x:Name="PhotoModeButton" Content="📷 Photo" FontFamily="Segoe UI Emoji" FontSize="12.5" Height="30" Padding="10,0" ToolTip="Photo mode" AutomationProperties.Name="Photo mode" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,6,0" Click="PhotoModeButton_Click"/>
+                <Button x:Name="VideoModeButton" Content="🎥 Video" FontFamily="Segoe UI Emoji" FontSize="12.5" Height="30" Padding="10,0" ToolTip="Video recording mode" AutomationProperties.Name="Video mode" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" Click="VideoModeButton_Click"/>
+                <Button x:Name="GalleryModeButton" Content="🖼️ Gallery" FontFamily="Segoe UI Emoji" FontSize="12.5" Height="30" Padding="10,0" ToolTip="Open the Host gallery" AutomationProperties.Name="Gallery" Style="{StaticResource SecondaryButtonStyle}" Click="GalleryModeButton_Click"/>
             </StackPanel>
         </DockPanel>
 
-        <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="10" Background="#0B1B33">
+        <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="6" Background="#0B1B33">
             <Grid>
-                <StackPanel x:Name="FloatingToolbarPanel" Visibility="Collapsed" Orientation="Horizontal"
-                            HorizontalAlignment="Center" VerticalAlignment="Top" Margin="8"
-                            Background="#D90B1220" Panel.ZIndex="6">
-                    <Button x:Name="FloatingPhotoButton" Content="📷" FontFamily="Segoe UI Emoji" FontSize="15"
-                            Width="36" Height="30" Padding="0" Margin="2" ToolTip="Photo mode"
-                            AutomationProperties.Name="Photo mode" Style="{StaticResource SecondaryButtonStyle}"
-                            Click="PhotoModeButton_Click"/>
-                    <Button x:Name="FloatingVideoButton" Content="🎥" FontFamily="Segoe UI Emoji" FontSize="15"
-                            Width="36" Height="30" Padding="0" Margin="2" ToolTip="Video recording mode"
-                            AutomationProperties.Name="Video mode" Style="{StaticResource SecondaryButtonStyle}"
-                            Click="VideoModeButton_Click"/>
-                    <Button x:Name="FloatingGalleryButton" Content="🖼" FontFamily="Segoe UI Emoji" FontSize="15"
-                            Width="36" Height="30" Padding="0" Margin="2" ToolTip="Open the Host gallery"
-                            AutomationProperties.Name="Gallery" Style="{StaticResource SecondaryButtonStyle}"
-                            Click="GalleryModeButton_Click"/>
-                    <Button x:Name="FloatingSpeakerButton" Width="36" Height="30" Padding="0" Margin="2" ToolTip="Audio" AutomationProperties.AutomationId="FloatingCameraSpeakerButton" AutomationProperties.Name="Audio" Style="{StaticResource SecondaryButtonStyle}" Click="SpeakerButton_Click">
-                        <controls:AudioStateIcon x:Name="FloatingSpeakerIcon" Kind="Speaker" IsOn="False"/>
-                    </Button>
-                    <Button x:Name="FloatingMicrophoneButton" Width="36" Height="30" Padding="0" Margin="2" ToolTip="Mic" AutomationProperties.AutomationId="FloatingCameraMicrophoneButton" AutomationProperties.Name="Mic" Style="{StaticResource SecondaryButtonStyle}" Click="MicrophoneButton_Click">
-                        <controls:AudioStateIcon x:Name="FloatingMicrophoneIcon" Kind="Microphone" IsOn="False"/>
-                    </Button>
-                    <Button Content="✕" Width="36" Height="30" Padding="0" Margin="2" ToolTip="Close camera"
-                            Style="{StaticResource DangerButtonStyle}" Click="CloseButton_Click"/>
-                </StackPanel>
+                <Border x:Name="FloatingToolbarPanel" Visibility="Visible"
+                        HorizontalAlignment="Center" VerticalAlignment="Top" Margin="6"
+                        Background="#D90B1220" BorderBrush="#3360A5FA" BorderThickness="1" CornerRadius="10" Padding="3,2"
+                        Panel.ZIndex="6">
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="FloatingPhotoButton" Content="📷" FontFamily="Segoe UI Emoji" FontSize="14"
+                                Width="34" Height="28" Padding="0" Margin="2" ToolTip="Photo mode"
+                                AutomationProperties.Name="Photo mode" Style="{StaticResource SecondaryButtonStyle}"
+                                Click="PhotoModeButton_Click"/>
+                        <Button x:Name="FloatingVideoButton" Content="🎥" FontFamily="Segoe UI Emoji" FontSize="14"
+                                Width="34" Height="28" Padding="0" Margin="2" ToolTip="Video recording mode"
+                                AutomationProperties.Name="Video mode" Style="{StaticResource SecondaryButtonStyle}"
+                                Click="VideoModeButton_Click"/>
+                        <Button x:Name="FloatingGalleryButton" Content="🖼" FontFamily="Segoe UI Emoji" FontSize="14"
+                                Width="34" Height="28" Padding="0" Margin="2" ToolTip="Open the Host gallery"
+                                AutomationProperties.Name="Gallery" Style="{StaticResource SecondaryButtonStyle}"
+                                Click="GalleryModeButton_Click"/>
+                        <Button x:Name="FloatingSpeakerButton" Width="34" Height="28" Padding="0" Margin="2" ToolTip="Audio" AutomationProperties.AutomationId="FloatingCameraSpeakerButton" AutomationProperties.Name="Audio" Style="{StaticResource SecondaryButtonStyle}" Click="SpeakerButton_Click">
+                            <controls:AudioStateIcon x:Name="FloatingSpeakerIcon" Kind="Speaker" IsOn="False"/>
+                        </Button>
+                        <Button x:Name="FloatingMicrophoneButton" Width="34" Height="28" Padding="0" Margin="2" ToolTip="Mic" AutomationProperties.AutomationId="FloatingCameraMicrophoneButton" AutomationProperties.Name="Mic" Style="{StaticResource SecondaryButtonStyle}" Click="MicrophoneButton_Click">
+                            <controls:AudioStateIcon x:Name="FloatingMicrophoneIcon" Kind="Microphone" IsOn="False"/>
+                        </Button>
+                        <Button x:Name="FloatingMaximizeButton" Content="⛶" FontSize="14" Width="34" Height="28" Padding="0" Margin="2"
+                                ToolTip="Maximise camera to full screen"
+                                AutomationProperties.AutomationId="FloatingCameraMaximizeButton"
+                                AutomationProperties.Name="Maximise camera"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Click="MaximizeToggleButton_Click"/>
+                        <Button x:Name="FloatingCloseButton" Content="✕" Width="34" Height="28" Padding="0" Margin="2" ToolTip="Close camera"
+                                Style="{StaticResource DangerButtonStyle}" Click="CloseButton_Click"/>
+                    </StackPanel>
+                </Border>
                 <TextBlock x:Name="PlaceholderText"
                            Text="Connecting to the Host camera…"
                            Foreground="#9FC0E2" FontSize="13" TextAlignment="Center"
                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 <Image x:Name="SnapshotImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" Visibility="Collapsed"/>
                 <Border x:Name="PhotoFlashOverlay" Background="White" Opacity="0" IsHitTestVisible="False" Panel.ZIndex="5"/>
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,16">
-                    <Button x:Name="CaptureButton" Content="●" FontSize="34" Width="78" Height="78" Padding="0"
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12">
+                    <Button x:Name="CaptureButton" Content="●" FontSize="28" Width="62" Height="62" Padding="0"
                             AutomationProperties.AutomationId="CameraCaptureButton" AutomationProperties.Name="Capture"
                             Style="{StaticResource DangerButtonStyle}" Visibility="Collapsed" Click="CaptureButton_Click"/>
-                    <TextBlock x:Name="TimerText" Foreground="White" FontFamily="Consolas" FontSize="20" FontWeight="Bold"
-                               HorizontalAlignment="Center" Margin="0,8,0,0" Visibility="Collapsed"/>
+                    <TextBlock x:Name="TimerText" Foreground="White" FontFamily="Consolas" FontSize="17" FontWeight="Bold"
+                               HorizontalAlignment="Center" Margin="0,6,0,0" Visibility="Collapsed"/>
                 </StackPanel>
-                <Border x:Name="RecordingBadge" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10"
-                        Background="#CC7F1D1D" CornerRadius="6" Padding="10,4" Visibility="Collapsed">
-                    <TextBlock Text="● REC" AutomationProperties.AutomationId="CameraRecordingBadge" AutomationProperties.Name="Recording" Foreground="White" FontWeight="Bold" FontSize="12"/>
+                <Border x:Name="RecordingBadge" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8"
+                        Background="#CC7F1D1D" CornerRadius="6" Padding="8,3" Visibility="Collapsed">
+                    <TextBlock Text="● REC" AutomationProperties.AutomationId="CameraRecordingBadge" AutomationProperties.Name="Recording" Foreground="White" FontWeight="Bold" FontSize="11.5"/>
                 </Border>
             </Grid>
         </Border>
 
-        <TextBlock Grid.Row="3" x:Name="StatusText" AutomationProperties.AutomationId="CameraStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="2,8,0,0" TextWrapping="Wrap"/>
+        <TextBlock Grid.Row="3" x:Name="StatusText" Visibility="Collapsed" AutomationProperties.AutomationId="CameraStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="2,6,0,0" TextWrapping="Wrap"/>
     </Grid>
 </Window>

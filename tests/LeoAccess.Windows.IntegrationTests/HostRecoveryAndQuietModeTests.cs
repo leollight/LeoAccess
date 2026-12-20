@@ -124,7 +124,7 @@ public sealed class HostRecoveryAndQuietModeTests
             "FriendLaptop");
 
         Assert.Equal(FriendlyConnectionState.WaitingForWindowsResume, sleeping.State);
-        Assert.Equal("Waiting for Windows to Resume", sleeping.Headline);
+        Assert.Equal("Asleep", sleeping.Headline);
         Assert.Contains("Attempt 2/12", sleeping.Detail);
         Assert.Contains("grace window", sleeping.Detail, StringComparison.OrdinalIgnoreCase);
 

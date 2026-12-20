@@ -430,7 +430,8 @@ public sealed class LeoAccessWpfRedesignTests
                         new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
 
                     var deadline = DateTime.UtcNow.AddSeconds(30);
-                    while (string.IsNullOrWhiteSpace(win.GeneratedInviteLinkBox.Text) && DateTime.UtcNow < deadline)
+                    while (!win.GeneratedInviteLinkBox.Text.EndsWith("/meet/google", StringComparison.Ordinal)
+                           && DateTime.UtcNow < deadline)
                         await Task.Delay(100);
 
                     Assert.EndsWith("/meet/google", win.GeneratedInviteLinkBox.Text, StringComparison.Ordinal);
@@ -451,7 +452,8 @@ public sealed class LeoAccessWpfRedesignTests
                     win.InvitationLinksGrid.SelectedItem = item;
 
                     deadline = DateTime.UtcNow.AddSeconds(15);
-                    while (string.IsNullOrWhiteSpace(win.GeneratedInviteLinkBox.Text) && DateTime.UtcNow < deadline)
+                    while (!win.GeneratedInviteLinkBox.Text.EndsWith("/meet/google", StringComparison.Ordinal)
+                           && DateTime.UtcNow < deadline)
                         await Task.Delay(100);
 
                     Assert.EndsWith("/meet/google", win.GeneratedInviteLinkBox.Text, StringComparison.Ordinal);

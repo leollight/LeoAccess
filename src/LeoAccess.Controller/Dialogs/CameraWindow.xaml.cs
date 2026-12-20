@@ -22,10 +22,13 @@ public partial class CameraWindow : Window
 {
     private bool _cameraAudioMuted;
     private bool _remoteMicEnabled;
-    private bool _floatingPreview;
+    private bool _floatingPreview = true;
+    private bool _isFullScreenMaximized;
+    private Rect _floatingRestoreBounds = new(0, 0, 440, 330);
     private Window? _mainWindow;
 
     public bool IsFloatingPreview => _floatingPreview;
+    public bool IsFullScreenMaximized => _isFullScreenMaximized;
 
     /// <summary>Minimises the camera into its live floating window without ending the peer.</summary>
     public void MinimizeToFloating()
@@ -78,6 +81,8 @@ public partial class CameraWindow : Window
         InitializeComponent();
         CaptureExclusion.Exclude(this);
         StateChanged += CameraWindow_StateChanged;
+        KeyDown += CameraWindow_KeyDown;
+        EnterFloatingPreview(activateWindow: false);
         _adminVm = adminVm;
         _sessionClient = adminVm.Client;
         _device = device;
@@ -302,7 +307,7 @@ public partial class CameraWindow : Window
                 if (state.Equals("Failed", StringComparison.OrdinalIgnoreCase)
                     || state.Equals("Closed", StringComparison.OrdinalIgnoreCase))
                 {
-                    _hostTerminalError ??= "Live camera WebRTC connection failed.";
+                    _hostTerminalError ??= "Camera is unavailable.";
                     break;
                 }
 
@@ -328,7 +333,7 @@ public partial class CameraWindow : Window
             {
                 _usingLiveTrack = true;
                 _liveTimer.Stop();
-                StatusText.Text = "Live camera track connected.";
+                StatusText.Text = "Live camera connected.";
                 return true;
             }
 
@@ -399,7 +404,7 @@ public partial class CameraWindow : Window
                 && (_lastLiveStatusAt == DateTime.MinValue || DateTime.UtcNow - _lastLiveStatusAt > TimeSpan.FromMilliseconds(600)))
             {
                 _lastLiveStatusAt = DateTime.UtcNow;
-                StatusText.Text = $"Live camera (WebRTC) · frame {Volatile.Read(ref _liveFrameCount)}";
+                StatusText.Text = "Live camera connected.";
             }
         });
     }
@@ -458,8 +463,8 @@ public partial class CameraWindow : Window
             if (status.State is "Unavailable" or "Failed" or "PermissionDenied")
             {
                 _hostTerminalError = string.IsNullOrWhiteSpace(status.Message)
-                    ? $"Host camera {status.State}."
-                    : status.Message;
+                    ? "Camera is unavailable."
+                    : UserFriendlyErrorMapper.ToFriendlyMessage(status.Message);
                 try { _connectCts?.Cancel(); } catch { }
                 StatusText.Text = _hostTerminalError;
                 CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
@@ -472,7 +477,7 @@ public partial class CameraWindow : Window
             if (status.State is "Initializing" or "Capturing" or "Busy" && !string.IsNullOrWhiteSpace(status.Message))
             {
                 if (Interlocked.Read(ref _liveFrameCount) == 0)
-                    StatusText.Text = status.Message!;
+                    StatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(status.Message);
             }
         });
     }
@@ -483,7 +488,7 @@ public partial class CameraWindow : Window
         {
             if (_livePeer is null || _livePeer.SessionId != sessionId)
                 return;
-            _hostTerminalError = $"Camera & Audio stopped: {reason}";
+            _hostTerminalError = $"Camera & Audio stopped: {UserFriendlyErrorMapper.ToFriendlyMessage(reason)}";
             StatusText.Text = _hostTerminalError;
             await StopLiveCameraTrackAsync();
             CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
@@ -502,7 +507,7 @@ public partial class CameraWindow : Window
             }
             catch (Exception ex)
             {
-                StatusText.Text = $"Camera answer failed: {ex.Message}";
+                StatusText.Text = $"Camera answer failed: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
             }
         });
     }
@@ -595,7 +600,7 @@ public partial class CameraWindow : Window
             if (_recording)
                 StatusText.Text = "Recording live camera to local storage…";
             else if (!_finalizingRecording && DateTimeOffset.UtcNow > _statusHoldUntil)
-                StatusText.Text = $"Live camera · {DateTimeOffset.Now:HH:mm:ss}";
+                StatusText.Text = "Live camera connected.";
         }
         catch (Exception ex)
         {
@@ -755,7 +760,7 @@ public partial class CameraWindow : Window
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"Could not save the photo: {ex.Message}";
+            StatusText.Text = $"Could not save the photo: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
         }
         finally
         {
@@ -812,7 +817,7 @@ public partial class CameraWindow : Window
             TimerText.Visibility = Visibility.Collapsed;
             _recordTimer.Stop();
             UpdateCaptureButtonVisual();
-            StatusText.Text = $"Could not start local recording: {ex.Message}";
+            StatusText.Text = $"Could not start local recording: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
         }
     }
 
@@ -835,7 +840,7 @@ public partial class CameraWindow : Window
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"Recording error: {ex.Message}";
+            StatusText.Text = $"Recording error: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
         }
     }
 
@@ -889,7 +894,7 @@ public partial class CameraWindow : Window
         }
         catch (Exception ex)
         {
-            StatusText.Text = $"Could not render the MP4: {ex.Message}";
+            StatusText.Text = $"Could not render the MP4: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
         }
         finally
         {
@@ -948,6 +953,7 @@ public partial class CameraWindow : Window
         }
 
         MicrophoneButton.IsEnabled = false;
+        FloatingMicrophoneButton.IsEnabled = false;
         try
         {
             var next = !_sessionClient.RemoteMicrophoneEnabled;
@@ -967,6 +973,7 @@ public partial class CameraWindow : Window
         finally
         {
             MicrophoneButton.IsEnabled = CanUseCameraAudio;
+            FloatingMicrophoneButton.IsEnabled = CanUseCameraAudio;
         }
     }
 
@@ -982,58 +989,198 @@ public partial class CameraWindow : Window
         _remoteMicEnabled = enabled;
         CameraMicrophoneIcon.IsOn = enabled;
         FloatingMicrophoneIcon.IsOn = enabled;
-        MicrophoneButton.ToolTip = enabled ? "Mic (on)" : "Mic (off)";
+        MicrophoneButton.ToolTip = enabled ? "Mic (ON - sending to Host)" : "Mic (OFF - muted)";
         FloatingMicrophoneButton.ToolTip = MicrophoneButton.ToolTip;
         var style = enabled ? "DangerButtonStyle" : "SecondaryButtonStyle";
         MicrophoneButton.Style = (Style)FindResource(style);
         FloatingMicrophoneButton.Style = (Style)FindResource(style);
     }
 
-    public void SetMainWindow(Window? mainWindow) => _mainWindow = mainWindow;
+    public void SetMainWindow(Window? mainWindow)
+    {
+        _mainWindow = mainWindow;
+        PositionFloatingOverMainWindow();
+    }
 
     public void SetFloating(bool floating)
     {
         if (_isClosing)
             return;
-        Topmost = floating;
+        // Keep the camera floating above the remote screen at all times unless explicitly restored to non-floating mode.
+        Topmost = floating || _floatingPreview || _isFullScreenMaximized;
         ShowInTaskbar = true;
-        if (floating && Owner is not null)
+        if ((floating || _floatingPreview) && Owner is not null)
             Owner = null;
+    }
+
+    private void CameraWindow_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == System.Windows.Input.Key.Escape && _isFullScreenMaximized)
+        {
+            ExitFullScreenToFloating();
+            e.Handled = true;
+        }
     }
 
     private void CameraWindow_StateChanged(object? sender, EventArgs e)
     {
-        if (_isClosing || WindowState != WindowState.Minimized)
+        if (_isClosing)
             return;
 
-        if (_floatingPreview)
-            RestoreToMainWindow();
-        else
+        if (WindowState == WindowState.Maximized)
+        {
+            _isFullScreenMaximized = true;
+            UpdateMaximizeButtonsVisual();
+            return;
+        }
+
+        if (WindowState == WindowState.Normal && _isFullScreenMaximized)
+        {
+            _isFullScreenMaximized = false;
+            UpdateMaximizeButtonsVisual();
+            return;
+        }
+
+        if (WindowState != WindowState.Minimized)
+            return;
+
+        if (!_floatingPreview)
             EnterFloatingPreview();
     }
 
-    private void EnterFloatingPreview()
+    private void PositionFloatingOverMainWindow()
+    {
+        var area = SystemParameters.WorkArea;
+        var targetWidth = Width > 0 && !double.IsNaN(Width) ? Width : 440;
+        var targetHeight = Height > 0 && !double.IsNaN(Height) ? Height : 330;
+
+        if (_mainWindow is { IsVisible: true, WindowState: not WindowState.Minimized } hostWin
+            && !double.IsNaN(hostWin.Left) && !double.IsNaN(hostWin.Top)
+            && hostWin.ActualWidth > 200 && hostWin.ActualHeight > 200)
+        {
+            var rightEdge = hostWin.WindowState == WindowState.Maximized ? area.Right : hostWin.Left + hostWin.ActualWidth;
+            var bottomEdge = hostWin.WindowState == WindowState.Maximized ? area.Bottom : hostWin.Top + hostWin.ActualHeight;
+            Left = Math.Clamp(rightEdge - targetWidth - 24, area.Left + 12, Math.Max(area.Left + 12, area.Right - targetWidth - 12));
+            Top = Math.Clamp(bottomEdge - targetHeight - 28, area.Top + 12, Math.Max(area.Top + 12, area.Bottom - targetHeight - 12));
+        }
+        else
+        {
+            Left = Math.Max(area.Left + 16, area.Right - targetWidth - 24);
+            Top = Math.Max(area.Top + 16, area.Bottom - targetHeight - 24);
+        }
+
+        _floatingRestoreBounds = new Rect(Left, Top, targetWidth, targetHeight);
+    }
+
+    private void EnterFloatingPreview() => EnterFloatingPreview(activateWindow: true);
+
+    private void EnterFloatingPreview(bool activateWindow)
     {
         _floatingPreview = true;
+        _isFullScreenMaximized = false;
         Topmost = true;
         ShowInTaskbar = true;
         Owner = null;
+        WindowState = WindowState.Normal;
         WindowStyle = WindowStyle.ToolWindow;
         ResizeMode = ResizeMode.CanResize;
-        WindowState = WindowState.Normal;
-        // The floating viewer is the live feed, not a second full control surface.
+        RootCameraGrid.Margin = new Thickness(6);
         HeaderPanel.Visibility = Visibility.Collapsed;
         CameraToolbarPanel.Visibility = Visibility.Collapsed;
         StatusText.Visibility = Visibility.Collapsed;
         FloatingToolbarPanel.Visibility = Visibility.Visible;
         MinWidth = 300;
         MinHeight = 220;
-        Width = 380;
-        Height = 300;
-        var area = SystemParameters.WorkArea;
-        Left = Math.Max(area.Left + 16, area.Right - Width - 24);
-        Top = Math.Max(area.Top + 16, area.Bottom - Height - 24);
-        Activate();
+        Width = 440;
+        Height = 330;
+        PositionFloatingOverMainWindow();
+        UpdateMaximizeButtonsVisual();
+        if (activateWindow && IsVisible)
+            Activate();
+    }
+
+    public void ToggleFullScreenMaximize()
+    {
+        if (_isClosing)
+            return;
+
+        if (_isFullScreenMaximized || WindowState == WindowState.Maximized)
+        {
+            ExitFullScreenToFloating();
+        }
+        else
+        {
+            EnterFullScreenMaximize();
+        }
+    }
+
+    public void EnterFullScreenMaximize()
+    {
+        if (_isClosing)
+            return;
+
+        if (WindowState == WindowState.Normal && Width > 0 && Height > 0)
+            _floatingRestoreBounds = new Rect(Left, Top, Width, Height);
+
+        _isFullScreenMaximized = true;
+        _floatingPreview = false;
+        Topmost = true;
+        Owner = null;
+        WindowStyle = WindowStyle.SingleBorderWindow;
+        ResizeMode = ResizeMode.CanResize;
+        RootCameraGrid.Margin = new Thickness(14);
+        HeaderPanel.Visibility = Visibility.Collapsed;
+        CameraToolbarPanel.Visibility = Visibility.Visible;
+        StatusText.Visibility = Visibility.Visible;
+        FloatingToolbarPanel.Visibility = Visibility.Visible;
+        WindowState = WindowState.Maximized;
+        UpdateMaximizeButtonsVisual();
+        if (IsVisible)
+            Activate();
+    }
+
+    public void ExitFullScreenToFloating()
+    {
+        if (_isClosing)
+            return;
+
+        _isFullScreenMaximized = false;
+        _floatingPreview = true;
+        Topmost = true;
+        Owner = null;
+        WindowState = WindowState.Normal;
+        WindowStyle = WindowStyle.ToolWindow;
+        ResizeMode = ResizeMode.CanResize;
+        RootCameraGrid.Margin = new Thickness(6);
+        HeaderPanel.Visibility = Visibility.Collapsed;
+        CameraToolbarPanel.Visibility = Visibility.Collapsed;
+        StatusText.Visibility = Visibility.Collapsed;
+        FloatingToolbarPanel.Visibility = Visibility.Visible;
+        MinWidth = 300;
+        MinHeight = 220;
+        Width = _floatingRestoreBounds.Width >= 300 ? _floatingRestoreBounds.Width : 440;
+        Height = _floatingRestoreBounds.Height >= 220 ? _floatingRestoreBounds.Height : 330;
+        Left = _floatingRestoreBounds.Left;
+        Top = _floatingRestoreBounds.Top;
+        UpdateMaximizeButtonsVisual();
+        if (IsVisible)
+            Activate();
+    }
+
+    private void UpdateMaximizeButtonsVisual()
+    {
+        var icon = _isFullScreenMaximized ? "❐" : "⛶";
+        var tip = _isFullScreenMaximized ? "Restore floating camera window" : "Maximise camera to full screen";
+        if (FloatingMaximizeButton is not null)
+        {
+            FloatingMaximizeButton.Content = icon;
+            FloatingMaximizeButton.ToolTip = tip;
+        }
+        if (CameraMaximizeButton is not null)
+        {
+            CameraMaximizeButton.Content = icon;
+            CameraMaximizeButton.ToolTip = tip;
+        }
     }
 
     public void RestoreToMainWindow()
@@ -1042,9 +1189,11 @@ public partial class CameraWindow : Window
             return;
 
         _floatingPreview = false;
+        _isFullScreenMaximized = false;
         Topmost = false;
         WindowStyle = WindowStyle.SingleBorderWindow;
         ResizeMode = ResizeMode.CanResize;
+        RootCameraGrid.Margin = new Thickness(18);
         MinWidth = 720;
         MinHeight = 520;
         Width = 1080;
@@ -1054,14 +1203,18 @@ public partial class CameraWindow : Window
         CameraToolbarPanel.Visibility = Visibility.Visible;
         StatusText.Visibility = Visibility.Visible;
         FloatingToolbarPanel.Visibility = Visibility.Collapsed;
+        UpdateMaximizeButtonsVisual();
         if (_mainWindow is not null)
         {
             Owner = _mainWindow;
             _mainWindow.WindowState = WindowState.Normal;
             _mainWindow.Activate();
         }
-        Activate();
+        if (IsVisible)
+            Activate();
     }
+
+    private void MaximizeToggleButton_Click(object sender, RoutedEventArgs e) => ToggleFullScreenMaximize();
 
     private void ExpandButton_Click(object sender, RoutedEventArgs e)
     {

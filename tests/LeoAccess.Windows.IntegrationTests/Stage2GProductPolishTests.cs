@@ -175,15 +175,18 @@ public sealed class Stage2GProductPolishTests
         Assert.Contains("server", refused, StringComparison.OrdinalIgnoreCase);
 
         Assert.Equal("Connecting", ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.Connecting, "Office PC").Headline);
-        Assert.Equal("Waiting for the other computer", ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.WaitingForOtherComputer, "Office PC").Headline);
-        Assert.Equal("Establishing secure connection", ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.EstablishingSecureConnection, "Office PC").Headline);
+        Assert.Equal("Connecting", ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.WaitingForOtherComputer, "Office PC").Headline);
+        Assert.Equal("Connecting", ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.EstablishingSecureConnection, "Office PC").Headline);
         Assert.Equal("Connected", ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.Connected, "Office PC").Headline);
-        Assert.Equal("Reconnecting", ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.Reconnecting, "Office PC").Headline);
-        Assert.Equal("Connection failed", ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.ConnectionFailed, "Office PC").Headline);
+        Assert.Equal("Connecting", ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.Reconnecting, "Office PC").Headline);
+        Assert.Equal("Offline", ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.ConnectionFailed, "Office PC").Headline);
+        Assert.Equal("Locked", ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.WaitingForWindowsUnlock, "Office PC").Headline);
+        Assert.Equal("Asleep", ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.HostSleeping, "Office PC").Headline);
 
         var liveConnected = ConnectionStatusTranslator.FromConnectionTelemetry("Connected", hasRenderedFrames: true, 1280, 720, 0, null, "Office PC");
         Assert.Equal("Connected", liveConnected.Headline);
-        Assert.Contains("1280×720", liveConnected.Detail);
+        Assert.DoesNotContain("1280", liveConnected.Detail);
+        Assert.Contains("Office PC", liveConnected.Detail);
     }
 
     [Fact]

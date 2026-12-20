@@ -1,11 +1,18 @@
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Text.RegularExpressions;
 using LeoAccess.Security;
 
 namespace LeoAccess.Controller.Services;
 
-public static class UserFriendlyErrorMapper
+public static partial class UserFriendlyErrorMapper
 {
+    [GeneratedRegex(@"\bHTTP\s+\d{3}\b|\(\d{3}\)|\bstatus\s*code\s*:?\s*\d{3}\b", RegexOptions.IgnoreCase)]
+    private static partial Regex HttpCodePattern();
+
+    [GeneratedRegex(@"\b([A-Za-z0-9_]+\.)*[A-Za-z0-9_]*Exception\b:?", RegexOptions.IgnoreCase)]
+    private static partial Regex ExceptionNamePattern();
+
     public static string ToFriendlyMessage(Exception exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
@@ -30,10 +37,10 @@ public static class UserFriendlyErrorMapper
                 "account_already_active" => "This account is already active. You can sign in now.",
                 "account_locked" => "This account is temporarily locked due to too many failed sign-in attempts. Wait a few minutes or reset your password.",
                 "account_disabled" => "This account has been suspended. Contact your Administrator for assistance.",
-                "wrong_portal_role" => AuditSecretRedactor.Sanitize(authEx.Message),
+                "wrong_portal_role" => CleanTechnicalNoise(AuditSecretRedactor.Sanitize(authEx.Message)),
                 "session_expired" => "Your session has expired. Please sign in again.",
                 "rate_limited" => "Too many requests were sent too quickly. Wait a moment and try again.",
-                _ => AuditSecretRedactor.Sanitize(authEx.Message)
+                _ => ToFriendlyMessage(authEx.Message)
             };
         }
 
@@ -42,9 +49,9 @@ public static class UserFriendlyErrorMapper
             return "Unable to reach your Leo Access server. Check your internet connection or verify the server address in Settings.";
         }
 
-        if (exception is TaskCanceledException)
+        if (exception is TaskCanceledException or TimeoutException)
         {
-            return "The connection timed out while waiting for a response. Please check your network and try again.";
+            return "The request timed out while waiting for a response. Please check your network and try again.";
         }
 
         return ToFriendlyMessage(exception.Message);
@@ -55,34 +62,54 @@ public static class UserFriendlyErrorMapper
         var sanitized = AuditSecretRedactor.Sanitize(technicalMessage ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(sanitized))
         {
-            return "Something unexpected happened. Try refreshing, or open Help & Support for quick diagnostics.";
+            return "Unable to complete that action right now. Try refreshing or check your connection.";
         }
 
         if (sanitized.Contains("PendingApproval", StringComparison.OrdinalIgnoreCase)
             || sanitized.Contains("waiting for approval", StringComparison.OrdinalIgnoreCase)
             || sanitized.Contains("must be approved", StringComparison.OrdinalIgnoreCase))
         {
-            return "This computer is registered and waiting for approval before you can connect. Ask your administrator to approve it, or click Approve on the home banner.";
+            return "This computer is registered and waiting for approval before you can connect.";
+        }
+
+        if (sanitized.Contains("AuthorisationRejected", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("rejected by host", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("rejected the session", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("declined the connection", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("declined by", StringComparison.OrdinalIgnoreCase)
+            || (sanitized.Contains("session", StringComparison.OrdinalIgnoreCase)
+                && sanitized.Contains("reject", StringComparison.OrdinalIgnoreCase)))
+        {
+            return "The host declined the connection request.";
+        }
+
+        if (sanitized.Contains("not online", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("currently offline", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("host is offline", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("device is offline", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("no active connection for host", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Host is offline at the moment.";
         }
 
         if (sanitized.Contains("HubException", StringComparison.OrdinalIgnoreCase)
             || sanitized.Contains("SignalR", StringComparison.OrdinalIgnoreCase)
             || sanitized.Contains("WebSocket", StringComparison.OrdinalIgnoreCase))
         {
-            if (sanitized.Contains("not online", StringComparison.OrdinalIgnoreCase)
-                || sanitized.Contains("offline", StringComparison.OrdinalIgnoreCase))
+            if (sanitized.Contains("offline", StringComparison.OrdinalIgnoreCase)
+                || sanitized.Contains("unreachable", StringComparison.OrdinalIgnoreCase))
             {
-                return "The remote computer appears to be offline or asleep right now. Make sure it is turned on and connected to the internet.";
+                return "Host is offline at the moment.";
             }
 
             if (sanitized.Contains("unauthorized", StringComparison.OrdinalIgnoreCase)
                 || sanitized.Contains("forbidden", StringComparison.OrdinalIgnoreCase)
                 || sanitized.Contains("denied", StringComparison.OrdinalIgnoreCase))
             {
-                return "You don't currently have permission for that action on this computer. Check your approval or permission settings.";
+                return "You don't currently have permission for that action on this computer.";
             }
 
-            return "Lost live communication with the LeoAccess server. We will reconnect automatically as soon as your network is stable.";
+            return "Reconnecting to the Leo Access service...";
         }
 
         if (sanitized.Contains("actively refused", StringComparison.OrdinalIgnoreCase)
@@ -90,7 +117,7 @@ public static class UserFriendlyErrorMapper
             || sanitized.Contains("Name or service not known", StringComparison.OrdinalIgnoreCase)
             || sanitized.Contains("Unable to connect", StringComparison.OrdinalIgnoreCase))
         {
-            return "Unable to reach your LEO ACCESS server. Make sure the server is running and the server address in Settings is correct.";
+            return "Unable to reach your Leo Access server. Make sure the server is online and the address in Settings is correct.";
         }
 
         if (sanitized.Contains("email_not_verified", StringComparison.OrdinalIgnoreCase)
@@ -127,7 +154,13 @@ public static class UserFriendlyErrorMapper
         if (sanitized.Contains("403", StringComparison.OrdinalIgnoreCase)
             || sanitized.Contains("Forbidden", StringComparison.OrdinalIgnoreCase))
         {
-            return "Your account doesn't have access to complete that step, or this workstation still needs administrator approval.";
+            return "Your account doesn't have access to complete that step, or this computer still needs approval.";
+        }
+
+        if (sanitized.Contains("404", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("NotFound", StringComparison.OrdinalIgnoreCase))
+        {
+            return "The requested item is no longer available.";
         }
 
         if (sanitized.Contains("429", StringComparison.OrdinalIgnoreCase)
@@ -136,16 +169,18 @@ public static class UserFriendlyErrorMapper
             return "Too many attempts were sent too quickly. Wait a moment and try again.";
         }
 
-        if (sanitized.Contains("revoked", StringComparison.OrdinalIgnoreCase))
+        if (sanitized.Contains("500", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("502", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("503", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("504", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("Response status code does not indicate success", StringComparison.OrdinalIgnoreCase))
         {
-            return "Access to this device or session was turned off or revoked. An administrator can re-invite or re-approve it if needed.";
+            return "The server is temporarily unavailable. Please try again in a moment.";
         }
 
-        if (sanitized.Contains("locked", StringComparison.OrdinalIgnoreCase)
-            || sanitized.Contains("MFA", StringComparison.OrdinalIgnoreCase)
-            || sanitized.Contains("TOTP", StringComparison.OrdinalIgnoreCase))
+        if (sanitized.Contains("revoked", StringComparison.OrdinalIgnoreCase))
         {
-            return sanitized;
+            return "Access to this computer was revoked.";
         }
 
         if (sanitized.Contains("Backend Server URL", StringComparison.OrdinalIgnoreCase)
@@ -154,6 +189,33 @@ public static class UserFriendlyErrorMapper
             return "No server address is configured yet. Open Settings → Server & Network Configuration.";
         }
 
-        return sanitized;
+        if (string.Equals(sanitized, "Connection failed", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(sanitized, "Connection failed.", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Host is offline at the moment.";
+        }
+
+        return CleanTechnicalNoise(sanitized);
+    }
+
+    public static string CleanTechnicalNoise(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+            return string.Empty;
+
+        var firstLine = message.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)[0].Trim();
+        var cleaned = HttpCodePattern().Replace(firstLine, string.Empty);
+        cleaned = ExceptionNamePattern().Replace(cleaned, string.Empty);
+        cleaned = Regex.Replace(cleaned, @"\b(GET|POST|PUT|DELETE|PATCH)\s+/\S+\s*(failed)?\s*:?", string.Empty, RegexOptions.IgnoreCase);
+        cleaned = Regex.Replace(cleaned, @"\s{2,}", " ").Trim(' ', ':', '-', '—');
+
+        if (string.IsNullOrWhiteSpace(cleaned)
+            || string.Equals(cleaned, "Connection failed", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(cleaned, "Connection failed.", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Host is offline at the moment.";
+        }
+
+        return cleaned;
     }
 }

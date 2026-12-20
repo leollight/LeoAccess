@@ -1,3 +1,4 @@
+using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Sessions;
 using LeoAccess.Contracts.Signalling;
 using LeoAccess.Media.WebRtc;
@@ -28,19 +29,11 @@ public sealed record FriendlyConnectionStatus(
 
 public static class ConnectionStatusTranslator
 {
-    /// <summary>
-    /// True when the Host reports that screen capture is blocked by the Windows lock or
-    /// secure desktop. Older Host agents report this as a CaptureError with a "locked"
-    /// detail instead of the HostLocked phase.
-    /// </summary>
     public static bool IsHostLockedNegotiationState(WebRtcNegotiationStateDto? state)
     {
         if (state is null || string.IsNullOrWhiteSpace(state.Phase))
             return false;
 
-        // Only an explicit HostLocked phase is authoritative. CaptureError details such as
-        // "Interactive desktop is locked or switched to secure desktop" are also produced
-        // during capture-provider transitions and must not display a false unlock banner.
         return string.Equals(state.Phase, "HostLocked", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -48,79 +41,139 @@ public static class ConnectionStatusTranslator
         !string.IsNullOrWhiteSpace(detail)
         && detail.Contains("locked", StringComparison.OrdinalIgnoreCase);
 
+    public static FriendlyConnectionStatus ForSelectedHost(DeviceDto? host)
+    {
+        if (host is null)
+            return new FriendlyConnectionStatus(FriendlyConnectionState.Idle, "Offline", string.Empty);
+
+        if (!host.IsCurrentlyOnline)
+        {
+            if (host.HostState == HostState.Hibernating)
+            {
+                return new FriendlyConnectionStatus(
+                    FriendlyConnectionState.HostSleeping,
+                    "Asleep",
+                    "Host is asleep at the moment.");
+            }
+
+            return new FriendlyConnectionStatus(
+                FriendlyConnectionState.Idle,
+                "Offline",
+                "Host is offline at the moment.");
+        }
+
+        if (host.IsInteractiveSessionLocked
+            || host.HostState == HostState.ScreenLocked
+            || string.Equals(host.ActivityState?.Trim(), "Locked", StringComparison.OrdinalIgnoreCase))
+        {
+            return new FriendlyConnectionStatus(
+                FriendlyConnectionState.WaitingForWindowsUnlock,
+                "Locked",
+                $"{host.DisplayName} is locked. Connect or use Unlock to sign in.");
+        }
+
+        return new FriendlyConnectionStatus(
+            FriendlyConnectionState.Idle,
+            "Offline",
+            string.Empty);
+    }
+
     public static FriendlyConnectionStatus FromPhase(
         FriendlyConnectionState state,
         string? hostName = null,
         string? detailOverride = null)
     {
-        var target = string.IsNullOrWhiteSpace(hostName) ? "the other computer" : hostName.Trim();
+        var target = string.IsNullOrWhiteSpace(hostName) ? "the host" : hostName.Trim();
+        var cleanOverride = string.IsNullOrWhiteSpace(detailOverride)
+            ? null
+            : UserFriendlyErrorMapper.ToFriendlyMessage(detailOverride);
+
         return state switch
         {
             FriendlyConnectionState.Connecting => new FriendlyConnectionStatus(
                 state,
                 "Connecting",
-                detailOverride ?? $"Starting a secure session with {target}..."),
+                cleanOverride ?? $"Starting a secure session with {target}..."),
 
             FriendlyConnectionState.WaitingForOtherComputer => new FriendlyConnectionStatus(
                 state,
-                "Waiting for the other computer",
-                detailOverride ?? $"Waiting for {target} to answer and share its screen..."),
+                "Connecting",
+                cleanOverride ?? $"Waiting for {target} to respond..."),
 
             FriendlyConnectionState.EstablishingSecureConnection => new FriendlyConnectionStatus(
                 state,
-                "Establishing secure connection",
-                detailOverride ?? $"Securing the encrypted video and audio stream with {target}..."),
+                "Connecting",
+                cleanOverride ?? $"Establishing encrypted stream with {target}..."),
 
             FriendlyConnectionState.Connected => new FriendlyConnectionStatus(
                 state,
                 "Connected",
-                detailOverride ?? $"Session active with {target}. Encrypted remote screen and input."),
+                cleanOverride ?? $"Session active with {target}."),
 
             FriendlyConnectionState.Reconnecting => new FriendlyConnectionStatus(
                 state,
-                "Reconnecting",
-                detailOverride ?? $"Connection interrupted — automatically reconnecting to {target}..."),
+                "Connecting",
+                cleanOverride ?? $"Reconnecting to {target}..."),
 
             FriendlyConnectionState.HostSleeping => new FriendlyConnectionStatus(
                 state,
-                "Host Sleeping or Unreachable",
-                detailOverride ?? $"{target} appears asleep, offline, or its lid is closed ? Host may be sleeping. Waiting to reconnect once it comes back online."),
+                "Asleep",
+                cleanOverride ?? $"{target} is asleep. Waiting for it to wake."),
 
             FriendlyConnectionState.WaitingForWindowsResume => new FriendlyConnectionStatus(
                 state,
-                "Waiting for Windows to Resume",
-                detailOverride ?? $"{target} entered Windows sleep. LeoAccess will reconnect automatically once Windows wakes and restores networking."),
+                "Asleep",
+                cleanOverride ?? $"{target} entered sleep mode. Waiting for Windows to wake."),
 
             FriendlyConnectionState.WaitingForWindowsUnlock => new FriendlyConnectionStatus(
                 state,
-                "WINDOWS LOCKED",
-                detailOverride ?? $"{target} is locked. Viewing the Windows lock screen; use Unlock to sign in."),
+                "Locked",
+                cleanOverride ?? $"{target} is locked. Use Unlock to sign in."),
 
             FriendlyConnectionState.AccessRevoked => new FriendlyConnectionStatus(
                 state,
-                "Access Revoked",
-                detailOverride ?? $"Remote access to {target} was revoked. Reconnection has been stopped."),
+                "Offline",
+                cleanOverride ?? $"Access to {target} was revoked."),
 
             FriendlyConnectionState.SessionEnded => new FriendlyConnectionStatus(
                 state,
-                "Session Ended",
-                detailOverride ?? $"The session with {target} has ended."),
+                "Offline",
+                cleanOverride ?? string.Empty),
 
             FriendlyConnectionState.RecoveryCancelled => new FriendlyConnectionStatus(
                 state,
-                "Reconnection Cancelled",
-                detailOverride ?? $"Automatic reconnection to {target} was cancelled. Select Connect to try again."),
+                "Offline",
+                cleanOverride ?? "Host is offline at the moment."),
 
-            FriendlyConnectionState.ConnectionFailed => new FriendlyConnectionStatus(
-                state,
-                "Connection failed",
-                detailOverride ?? $"Could not stay connected to {target}. Check that both computers are awake and online, then try again."),
+            FriendlyConnectionState.ConnectionFailed => ClassifyUnavailablePhase(state, cleanOverride),
 
             _ => new FriendlyConnectionStatus(
                 FriendlyConnectionState.Idle,
-                "DISCONNECTED",
-                detailOverride ?? string.Empty)
+                "Offline",
+                cleanOverride ?? string.Empty)
         };
+    }
+
+    private static FriendlyConnectionStatus ClassifyUnavailablePhase(
+        FriendlyConnectionState state,
+        string? cleanDetail)
+    {
+        if (!string.IsNullOrWhiteSpace(cleanDetail))
+        {
+            if (cleanDetail.Contains("locked", StringComparison.OrdinalIgnoreCase))
+                return new FriendlyConnectionStatus(FriendlyConnectionState.WaitingForWindowsUnlock, "Locked", cleanDetail);
+            if (cleanDetail.Contains("asleep", StringComparison.OrdinalIgnoreCase)
+                || cleanDetail.Contains("sleep", StringComparison.OrdinalIgnoreCase)
+                || cleanDetail.Contains("hibernat", StringComparison.OrdinalIgnoreCase))
+            {
+                return new FriendlyConnectionStatus(FriendlyConnectionState.HostSleeping, "Asleep", cleanDetail);
+            }
+        }
+
+        return new FriendlyConnectionStatus(
+            state,
+            "Offline",
+            string.IsNullOrWhiteSpace(cleanDetail) ? "Host is offline at the moment." : cleanDetail);
     }
 
     public static FriendlyConnectionStatus FromRecoveryProgress(
@@ -143,18 +196,22 @@ public static class ConnectionStatusTranslator
             _ => FriendlyConnectionState.Idle
         };
 
-        var detail = progress.Detail;
+        var baseDetail = string.IsNullOrWhiteSpace(progress.Detail)
+            ? FromPhase(state, hostName).Detail
+            : UserFriendlyErrorMapper.ToFriendlyMessage(progress.Detail);
+
+        var detail = baseDetail;
         if (progress.AttemptNumber > 0 && progress.MaxAttempts > 0 && progress.CanCancel)
         {
             var graceSuffix = progress.GracePeriodExpiresAtUtc is DateTimeOffset grace
-                ? $" (grace window until {grace.ToLocalTime():HH:mm:ss})"
+                ? $" (grace window until {DisplayTime.Format(grace, "dd/MM/yyyy HH:mm:ss")})"
                 : string.Empty;
-            detail = $"{progress.Detail} [Attempt {progress.AttemptNumber}/{progress.MaxAttempts}{graceSuffix}]";
+            detail = $"{baseDetail} [Attempt {progress.AttemptNumber}/{progress.MaxAttempts}{graceSuffix}]";
         }
 
         return new FriendlyConnectionStatus(
             state,
-            string.IsNullOrWhiteSpace(progress.Headline) ? FromPhase(state, hostName).Headline : progress.Headline,
+            FromPhase(state, hostName).Headline,
             detail);
     }
 
@@ -164,8 +221,6 @@ public static class ConnectionStatusTranslator
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
-        // "Frames rendered" is a lifetime counter. Use the last rendered-frame time so a
-        // genuinely interrupted stream shows Reconnecting instead of staying Connected forever.
         var recentFrame = snapshot.LastFrameRenderedAtUtc is DateTimeOffset renderedAt
             && DateTimeOffset.UtcNow - renderedAt < TimeSpan.FromSeconds(2.5);
         return FromConnectionTelemetry(
@@ -188,7 +243,7 @@ public static class ConnectionStatusTranslator
         string? hostName = null)
     {
         var stateText = connectionState ?? string.Empty;
-        var target = string.IsNullOrWhiteSpace(hostName) ? "the other computer" : hostName.Trim();
+        var target = string.IsNullOrWhiteSpace(hostName) ? "the host" : hostName.Trim();
 
         if (!string.IsNullOrWhiteSpace(lastError)
             && stateText.Contains("Failed", StringComparison.OrdinalIgnoreCase))
@@ -209,12 +264,7 @@ public static class ConnectionStatusTranslator
 
         if (hasRenderedFrames)
         {
-            return FromPhase(
-                FriendlyConnectionState.Connected,
-                target,
-                videoWidth > 0 && videoHeight > 0
-                    ? $"Viewing {target} clearly at {videoWidth}×{videoHeight}."
-                    : null);
+            return FromPhase(FriendlyConnectionState.Connected, target);
         }
 
         if (stateText.Contains("Connected", StringComparison.OrdinalIgnoreCase)

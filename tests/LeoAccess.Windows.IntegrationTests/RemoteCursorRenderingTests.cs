@@ -4,10 +4,12 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Input;
 using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Signalling;
 using LeoAccess.Controller;
+using LeoAccess.Controller.Dialogs;
 using LeoAccess.Controller.Services;
 using LeoAccess.Controller.ViewModels;
 using LeoAccess.Controller.Controls;
@@ -155,6 +157,48 @@ public sealed class RemoteCursorRenderingTests
                 Assert.False(string.IsNullOrWhiteSpace(mainMic.Content?.ToString()));
                 Assert.Equal("Mic", System.Windows.Automation.AutomationProperties.GetName(mainMic));
                 Assert.StartsWith("Mic", mainMic.ToolTip?.ToString());
+
+                var updateMic = typeof(MainWindow).GetMethod(
+                    "UpdateMicrophoneButton", BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new InvalidOperationException("UpdateMicrophoneButton not found.");
+                SetField(window, "_activeSessionId", Guid.NewGuid());
+                updateMic.Invoke(window, [true]);
+                Assert.True(mainMicIcon.IsOn);
+                Assert.Same(window.FindResource("DangerButtonStyle"), mainMic.Style);
+                updateMic.Invoke(window, [false]);
+                Assert.False(mainMicIcon.IsOn);
+                Assert.Same(window.FindResource("SecondaryButtonStyle"), mainMic.Style);
+                SetField(window, "_activeSessionId", null);
+
+                var cameraButton = (System.Windows.Controls.Button)GetField(window, "ToggleCameraButton")!;
+                var cameraDevice = new DeviceDto(
+                    Guid.NewGuid(), "CAM-BUTTON-PC", "Windows 11", "1.1.9.5", "fp-camera",
+                    DeviceStatus.InSession, IsApproved: true, IsRevoked: false,
+                    UnattendedAccessEnabled: true, RegisteredAt: DateTimeOffset.UtcNow,
+                    LastOnlineAt: DateTimeOffset.UtcNow,
+                    Capabilities: new DeviceCapabilitiesDto(1, true, true, "VP8", false, true),
+                    ConsentedPermissions: DevicePermissionBundles.FullStealth);
+                var camera = new CameraWindow(
+                    (ControllerAdminViewModel)GetField(window, "_adminVm")!,
+                    cameraDevice, enableLiveAudio: false);
+                try
+                {
+                    SetField(window, "_activeCameraWindow", camera);
+                    var updateCamera = typeof(MainWindow).GetMethod(
+                        "UpdateCameraButtonState", BindingFlags.Instance | BindingFlags.NonPublic)
+                        ?? throw new InvalidOperationException("UpdateCameraButtonState not found.");
+                    updateCamera.Invoke(window, null);
+                    Assert.Same(window.FindResource("PrimaryButtonStyle"), cameraButton.Style);
+                    Assert.Contains("open", cameraButton.ToolTip?.ToString(), StringComparison.OrdinalIgnoreCase);
+
+                    SetField(window, "_activeCameraWindow", null);
+                    updateCamera.Invoke(window, null);
+                    Assert.Same(window.FindResource("SecondaryButtonStyle"), cameraButton.Style);
+                }
+                finally
+                {
+                    camera.Close();
+                }
 
                 // The redesigned control panel is one horizontal line; every control must share
                 // the same vertical centre, and all status text lives in the lower panel.
@@ -396,7 +440,7 @@ public sealed class RemoteCursorRenderingTests
     private static object? GetField(object instance, string name) =>
         instance.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)?.GetValue(instance);
 
-    private static void SetField(object instance, string name, object value) =>
+    private static void SetField(object instance, string name, object? value) =>
         (instance.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
          ?? throw new InvalidOperationException($"Field {name} not found.")).SetValue(instance, value);
 

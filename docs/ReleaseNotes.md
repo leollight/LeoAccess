@@ -16,7 +16,7 @@ Full dispositions and test evidence are in `docs/AuditRemediation-2026-12-19.md`
 
 **Release version:** Controller/backend `1.1.11.0`, per-user Host Agent `1.3.34`.
 **Local verification:** 542 passed / 7 skipped / 0 failed; Release and Debug solution builds 0 warnings / 0 errors.
-**Production:** backend `1.1.11.0` is live on `linux-arm64`; the dedicated migration signing key is provisioned and loaded. GitHub Actions run `50885883408` passed on the application commit `c72acf1`. See `docs/Deployment-2026-12-21-1.1.11.0.md`.
+**Production:** backend `1.1.11.0` is live on `linux-arm64`; the dedicated migration signing key is provisioned and loaded. GitHub Actions run `50891077224` passed on the final application commit `f85aa50`. See `docs/Deployment-2026-12-21-1.1.11.0.md`.
 
 - Camera window now uses a single custom top bar with two window controls and no duplicate floating toolbar.
 - Detached viewers expose Shared/Exclusive and Privacy Screen at the top centre and Close Full Screen at the top right.

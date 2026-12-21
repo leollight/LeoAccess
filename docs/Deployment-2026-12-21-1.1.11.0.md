@@ -15,11 +15,11 @@ Production is live on `https://connect.leoaccess.online`:
 
 ## Source and verification
 
-- Application commit: `d77bff1`
+- Application commit: `c72acf1`
 - Branch: `antigravity-remote-fixes`
 - Full local suite before packaging: 542 passed / 7 skipped / 0 failed
 - Debug and Release solution builds: 0 warnings / 0 errors
-- GitHub Actions CI run `50873635477` passed on the application commit `d77bff1`
+- GitHub Actions CI run `50885883408` passed on the application commit `c72acf1`
 - External health: `status=ok`, `ready=true`, `databaseReady=true`, version `1.1.11.0`
 - Migration signing log: `Loaded the dedicated server migration signing key from ...`
 - Anonymous storage endpoints: `/api/health/storage` and
@@ -28,10 +28,10 @@ Production is live on `https://connect.leoaccess.online`:
 
 ## Published files
 
-- Controller update ZIP: 84,660,918 bytes,
-  SHA-256 `7fa6ff1b587ad865e44c1a73918d1fe0d26a21b94eb1a75a3ac27974c026b81d`
-- Controller setup ZIP: 152,188,666 bytes,
-  SHA-256 `d098695de2de6278cbf15ea509abdeddb7505cc1f5f7dbb638696d7d178f0bbc`
+- Controller update ZIP: 84,660,915 bytes,
+  SHA-256 `26133980187d3dcf58989ef72eaa78bc3d7246de499c66b816bfd755ee4d1620`
+- Controller setup ZIP: 152,188,737 bytes,
+  SHA-256 `285d8256d67a0bb15a0219999953b8f71493f0b422b9d6055d618749ee1151e8`
 - Host Agent ZIP: 73,315,805 bytes,
   SHA-256 `1e4fc0887bc74d39fb0d60389042792b077155627ab8e95c47fa01108ac1af00`
 - Host installer: 152,689,380 bytes,

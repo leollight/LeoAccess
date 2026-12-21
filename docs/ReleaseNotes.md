@@ -12,10 +12,11 @@ Full dispositions and test evidence are in `docs/AuditRemediation-2026-12-19.md`
 
 **Remaining approval-gated work:** production disk cleanup, encrypted off-site PostgreSQL backups, permission hardening, Coturn consolidation/certificate renewal, swap/journald limits, code signing and the real two-computer/TURN/WOL acceptance matrix. The deployed `1.1.10.0` / Agent `1.3.33` packages remain development-unsigned.
 
-## UI and usability refresh in the working tree (pending deployment)
+## UI and usability refresh — deployed 21 December 2026 (`1.1.11.0` / Agent `1.3.34`)
 
-**Pending release version:** Controller/backend `1.1.11.0`, per-user Host Agent `1.3.34`.
+**Release version:** Controller/backend `1.1.11.0`, per-user Host Agent `1.3.34`.
 **Local verification:** 542 passed / 7 skipped / 0 failed; Release and Debug solution builds 0 warnings / 0 errors.
+**Production:** backend `1.1.11.0` is live on `linux-arm64`; the dedicated migration signing key is provisioned and loaded. See `docs/Deployment-2026-12-21-1.1.11.0.md`.
 
 - Camera window now uses a single custom top bar with two window controls and no duplicate floating toolbar.
 - Detached viewers expose Shared/Exclusive and Privacy Screen at the top centre and Close Full Screen at the top right.

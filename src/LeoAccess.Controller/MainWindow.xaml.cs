@@ -386,6 +386,9 @@ public partial class MainWindow : Window
                 if (_adminVm.CanManageInvitations)
                     await _adminVm.RefreshInvitationsAsync();
 
+                if (SettingsView.Visibility == Visibility.Visible && _adminVm.IsAdmin)
+                    await RefreshStorageDashboardAsync(forceRefresh: false);
+
                 if (UsersView.Visibility == Visibility.Visible
                     && UsersList.SelectedItem is UserDto selectedUser)
                 {

@@ -1009,6 +1009,18 @@ public sealed class AgentRuntime
             _log.Warn($"Device revoked by control plane: {termination.Reason}.");
             _revoked = true;
             _cts.Cancel();
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(500).ConfigureAwait(false);
+                    await UninstallAsync(_log).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _log.Warn($"Authorised uninstall after revocation failed: {ex.Message}");
+                }
+            });
             return Task.CompletedTask;
         });
 

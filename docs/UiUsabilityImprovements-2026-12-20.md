@@ -1,4 +1,4 @@
-# Leo Access UI and Usability Improvements
+﻿# Leo Access UI and Usability Improvements
 
 Date: 20 December 2026
 Branch: `antigravity-remote-fixes`
@@ -7,8 +7,10 @@ Branch: `antigravity-remote-fixes`
 
 ### Connections, links, and refresh behavior
 
-- Connections and invitation-link lists use extended row selection with checkboxes.
-- Each list has `Select All` and a live selected-item count.
+- Connections and invitation-link lists use standard extended row selection: click,
+  Ctrl/Shift and drag across rows. Visible checkboxes and `Select All` were removed in
+  the 21 December follow-up.
+- Each list keeps a live selected-item count.
 - Bulk revoke and delete actions show a confirmation preview before running.
 - Automatic refreshes no longer emit a "Refreshed" status banner. The banner is
   emitted only from the manual Refresh action.
@@ -42,8 +44,8 @@ The Windows-lock overlay uses `Locked` rather than the old uppercase banner.
 
 - The camera opens as a small floating window over the remote screen, positioned
   near the lower-right of the main window.
-- Floating mode hides the large header/toolbar and shows the compact overlaid
-  toolbar.
+- The 21 December follow-up replaced the old overlaid duplicate toolbar with one
+  custom top bar shared by mini and full-screen modes.
 - The floating and full toolbar both provide a maximize/restore control; Escape
   restores the floating window.
 - The Camera toolbar button changes visual state and tooltip while the camera
@@ -82,7 +84,7 @@ The Windows-lock overlay uses `Locked` rather than the old uppercase banner.
 ## Verification
 
 - Release build: 0 warnings / 0 errors.
-- Full .NET suite: 507 passed / 7 skipped / 0 failed.
+- Full .NET suite: 531 passed / 7 skipped / 0 failed (after the security corrections).
 - UI-targeted tests cover multi-select columns, microphone pixel state, camera
   floating/restore and toolbar state, friendly status translation, meeting-link
   creation/selection, and storage dashboard service behavior.

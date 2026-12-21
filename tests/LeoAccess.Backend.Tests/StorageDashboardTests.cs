@@ -42,17 +42,72 @@ public sealed class StorageDashboardTests
             Assert.True(dashboard.UsedBytes > 0);
             Assert.True(dashboard.AvailableBytes >= 0);
             Assert.InRange(dashboard.UsedPercent, 0, 100);
-            Assert.Equal(4, dashboard.Categories.Count);
+            Assert.Equal(5, dashboard.Categories.Count);
             Assert.Contains(dashboard.Categories, category =>
                 category.Key == "backup" && category.SizeBytes >= 4096);
             Assert.Contains(dashboard.Categories, category =>
                 category.Key == "temporary" && category.SizeBytes >= 2048);
+            Assert.Contains(dashboard.Categories, category =>
+                category.Key == "system" && category.SizeBytes >= 0);
             Assert.NotEmpty(dashboard.History);
             Assert.True(File.Exists(historyPath));
 
             var second = await service.GetDashboardAsync(forceRefresh: false);
             Assert.NotEmpty(second.History);
             Assert.Equal(dashboard.VolumeRoot, second.VolumeRoot);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Theory]
+    [InlineData(49, "ok")]
+    [InlineData(50, "warning")]
+    [InlineData(51, "warning")]
+    [InlineData(70, "warning")]
+    [InlineData(80, "warning")]
+    [InlineData(90, "critical")]
+    public void StorageStatus_WarnsAboveFiftyPercentUsed(double usedPercent, string expected)
+    {
+        Assert.Equal(expected, StorageStatusService.EvaluateStatus(usedPercent, 50, 90));
+    }
+
+    [Fact]
+    public async Task Cleanup_RemovesOnlyStaleApplicationTemporaryFiles()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"leoaccess-cleanup-{Guid.NewGuid():N}");
+        var appTemp = Path.Combine(root, "App_Data", "Temp");
+        var configuredTemp = Path.Combine(root, "scratch");
+        Directory.CreateDirectory(appTemp);
+        Directory.CreateDirectory(configuredTemp);
+
+        try
+        {
+            var staleAppFile = Path.Combine(appTemp, "stale-upload.bin");
+            var activeAppFile = Path.Combine(appTemp, "active-upload.bin");
+            var staleConfiguredFile = Path.Combine(configuredTemp, "stale-scratch.bin");
+            await File.WriteAllBytesAsync(staleAppFile, new byte[1024]);
+            await File.WriteAllBytesAsync(activeAppFile, new byte[2048]);
+            await File.WriteAllBytesAsync(staleConfiguredFile, new byte[512]);
+            File.SetLastWriteTimeUtc(staleAppFile, DateTime.UtcNow.AddHours(-3));
+            File.SetLastWriteTimeUtc(staleConfiguredFile, DateTime.UtcNow.AddHours(-2));
+
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Storage:CleanupDirectories:0"] = configuredTemp
+                })
+                .Build();
+
+            var service = new StorageStatusService(new TestHostEnvironment(root), configuration);
+            var removed = await service.CleanTemporaryFilesAsync();
+
+            Assert.True(removed >= 1536);
+            Assert.False(File.Exists(staleAppFile));
+            Assert.False(File.Exists(staleConfiguredFile));
+            Assert.True(File.Exists(activeAppFile));
         }
         finally
         {

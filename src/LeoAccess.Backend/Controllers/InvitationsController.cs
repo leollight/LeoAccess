@@ -293,11 +293,50 @@ public sealed class InvitationsController : ControllerBase
         var cleanNotes = string.IsNullOrWhiteSpace(req.Notes) ? null : TrimBounded(req.Notes, 500);
 
         var linkKind = Enum.IsDefined(req.LinkKind) ? req.LinkKind : InvitationLinkKind.Document;
-        var linkName = string.IsNullOrWhiteSpace(req.LinkName)
-            ? (InvitationLinkKinds.IsMeeting(linkKind)
+        var scopeOwnerId = ownerUserId ?? callerUserId;
+        string linkName;
+        if (!string.IsNullOrWhiteSpace(req.LinkName))
+        {
+            linkName = TrimBounded(req.LinkName, 80);
+        }
+        else
+        {
+            // API callers that omit a name get a readable, unique default instead of
+            // failing a later invitation because the previous default still exists.
+            var baseName = InvitationLinkKinds.IsMeeting(linkKind)
                 ? $"{InvitationLinkKinds.DisplayName(linkKind)} Meeting"
-                : "Host Invitation")
-            : TrimBounded(req.LinkName, 80);
+                : "Host Invitation";
+            linkName = baseName;
+            var suffix = 2;
+            while (await _db.EnrolmentTokens.AsNoTracking().AnyAsync(
+                       t => t.LinkKind == linkKind
+                            && t.LinkName == linkName
+                            && t.RevokedAt == null
+                            && t.ExpiresAt > now
+                            && (t.OwnerUserId == scopeOwnerId
+                                || (t.OwnerUserId == null && t.IssuedByUserId == callerUserId)),
+                       cancellationToken))
+            {
+                linkName = $"{baseName} {suffix++}";
+            }
+        }
+
+        var normalizedLinkName = linkName.ToLowerInvariant();
+        var duplicateName = await _db.EnrolmentTokens.AsNoTracking().AnyAsync(
+            t => t.LinkKind == linkKind
+                 && (t.LinkName ?? string.Empty).ToLower() == normalizedLinkName
+                 && t.RevokedAt == null
+                 && t.ExpiresAt > now
+                 && (t.OwnerUserId == scopeOwnerId
+                     || (t.OwnerUserId == null && t.IssuedByUserId == callerUserId)),
+            cancellationToken);
+        if (duplicateName)
+        {
+            return Conflict(new
+            {
+                error = $"An invitation link named '{linkName}' already exists for {InvitationLinkKinds.DisplayName(linkKind)}. Choose a different name."
+            });
+        }
 
         // Stealth invitation document validation (controller-authored DOCM/DOCX carrier).
         // Meeting invitations are pure links and never carry a DOCM/DOCX payload.
@@ -748,6 +787,104 @@ public sealed class InvitationsController : ControllerBase
             entity.LinkName));
     }
 
+    [HttpPost("api/invitations/{id:guid}/rename")]
+    [Authorize(Policy = "UserAuthenticated")]
+    public async Task<ActionResult<InvitationSummaryDto>> RenameInvitationLink(
+        Guid id,
+        [FromBody] RenameInvitationLinkRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        Guid.TryParse(userIdStr, out var callerUserId);
+        var isAdmin = User.IsInRole(AppRoles.Administrator);
+        var entity = await _db.EnrolmentTokens.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+        if (entity is null)
+            return NotFound(new { error = "Invitation was not found." });
+        if (!isAdmin && entity.IssuedByUserId != callerUserId && entity.OwnerUserId != callerUserId)
+            return NotFound(new { error = "Invitation was not found." });
+
+        var name = request.LinkName?.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+            return BadRequest(new { error = "Enter a name for the invitation link." });
+        name = name.Length > 80 ? name[..80] : name;
+
+        var scopeOwnerId = entity.OwnerUserId ?? entity.IssuedByUserId;
+        var normalizedName = name.ToLowerInvariant();
+        var duplicateName = await _db.EnrolmentTokens.AsNoTracking().AnyAsync(
+            t => t.Id != entity.Id
+                 && t.LinkKind == entity.LinkKind
+                 && (t.LinkName ?? string.Empty).ToLower() == normalizedName
+                 && t.RevokedAt == null
+                 && t.ExpiresAt > DateTimeOffset.UtcNow
+                 && (t.OwnerUserId == scopeOwnerId
+                     || (t.OwnerUserId == null && t.IssuedByUserId == entity.IssuedByUserId)),
+            cancellationToken);
+        if (duplicateName)
+        {
+            return Conflict(new
+            {
+                error = $"An invitation link named '{name}' already exists for {InvitationLinkKinds.DisplayName(entity.LinkKind)}. Choose a different name."
+            });
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        entity.LinkName = name;
+        entity.LifecycleUpdatedAt = now;
+        _db.AuditEvents.Add(new AuditEventEntity
+        {
+            Id = Guid.NewGuid(),
+            EventType = "InvitationLinkRenamed",
+            ActorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? entity.IssuedByEmail,
+            Summary = $"Renamed invitation link {entity.TokenPreview} to '{name}'.",
+            OccurredAt = now
+        });
+        await _db.SaveChangesAsync(cancellationToken);
+
+        var summaryDto = EntityMappers.ToInvitationSummaryDto(entity, null, now);
+        await _notifier.NotifyInvitationUpdatedAsync(summaryDto, cancellationToken);
+        return Ok(summaryDto);
+    }
+
+    [HttpPost("api/invitations/{id:guid}/permissions")]
+    [Authorize(Policy = "UserAuthenticated")]
+    public async Task<ActionResult<InvitationSummaryDto>> UpdateInvitationLinkPermissions(
+        Guid id,
+        [FromBody] UpdateInvitationPermissionsRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        Guid.TryParse(userIdStr, out var callerUserId);
+        var isAdmin = User.IsInRole(AppRoles.Administrator);
+        var entity = await _db.EnrolmentTokens.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+        if (entity is null)
+            return NotFound(new { error = "Invitation was not found." });
+        if (!isAdmin && entity.IssuedByUserId != callerUserId && entity.OwnerUserId != callerUserId)
+            return NotFound(new { error = "Invitation was not found." });
+        if (entity.RevokedAt is not null || entity.LifecycleState == InvitationLifecycleState.Revoked)
+            return Conflict(new { error = "This invitation has been revoked." });
+
+        var permissions = DevicePermissionGroups.Normalize(request.GrantedPermissions);
+        if (!permissions.HasFlag(DevicePermission.ViewScreen))
+            return BadRequest(new { error = "View Screen is required for an invitation link." });
+
+        var now = DateTimeOffset.UtcNow;
+        entity.GrantedPermissions = permissions;
+        entity.LifecycleUpdatedAt = now;
+        _db.AuditEvents.Add(new AuditEventEntity
+        {
+            Id = Guid.NewGuid(),
+            EventType = "InvitationLinkPermissionsUpdated",
+            ActorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? entity.IssuedByEmail,
+            Summary = $"Updated permissions for future connections through invitation {entity.TokenPreview} to {permissions}.",
+            OccurredAt = now
+        });
+        await _db.SaveChangesAsync(cancellationToken);
+
+        var summaryDto = EntityMappers.ToInvitationSummaryDto(entity, null, now);
+        await _notifier.NotifyInvitationUpdatedAsync(summaryDto, cancellationToken);
+        return Ok(summaryDto);
+    }
+
     [HttpDelete("api/invitations/{id:guid}")]
     [Authorize(Policy = "UserAuthenticated")]
     public Task<IActionResult> DeleteInvitation(Guid id, CancellationToken cancellationToken) =>
@@ -756,7 +893,7 @@ public sealed class InvitationsController : ControllerBase
     [HttpDelete("api/invitations/{id:guid}/link")]
     [Authorize(Policy = "UserAuthenticated")]
     public Task<IActionResult> DeleteInvitationLink(Guid id, CancellationToken cancellationToken) =>
-        DeleteInvitationCore(id, allowUnrevoked: true, cancellationToken);
+        DeleteInvitationCore(id, allowUnrevoked: false, cancellationToken);
 
     private async Task<IActionResult> DeleteInvitationCore(
         Guid id,
@@ -831,7 +968,10 @@ public sealed class InvitationsController : ControllerBase
 
     [HttpPost("api/invitations/{id:guid}/revoke")]
     [Authorize(Policy = "UserAuthenticated")]
-    public async Task<ActionResult<InvitationSummaryDto>> RevokeInvitation(Guid id, CancellationToken cancellationToken)
+    public async Task<ActionResult<InvitationSummaryDto>> RevokeInvitation(
+        Guid id,
+        [FromQuery] bool linkOnly = false,
+        CancellationToken cancellationToken = default)
     {
         var entity = await _db.EnrolmentTokens.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
         if (entity is null)
@@ -850,7 +990,7 @@ public sealed class InvitationsController : ControllerBase
         var deviceId = entity.UsedByDeviceId ?? entity.TargetDeviceId;
         DeviceEntity? device = null;
         var revokedSessions = new List<SessionEntity>();
-        if (deviceId is Guid targetDeviceId)
+        if (!linkOnly && deviceId is Guid targetDeviceId)
         {
             device = await _db.Devices.FirstOrDefaultAsync(d => d.Id == targetDeviceId, cancellationToken);
             if (device is not null)
@@ -892,17 +1032,19 @@ public sealed class InvitationsController : ControllerBase
         var audit = new AuditEventEntity
         {
             Id = Guid.NewGuid(),
-            EventType = "InvitationRevoked",
+            EventType = linkOnly ? "InvitationLinkRevoked" : "InvitationRevoked",
             ActorEmail = actor,
             TargetDeviceId = device?.Id,
-            Summary = $"Revoked invitation {entity.TokenPreview} (UsedCount={entity.UsedCount}/{entity.MaxUses}); host authorisation permanently invalidated.",
+            Summary = linkOnly
+                ? $"Revoked invitation link {entity.TokenPreview}; future connections are blocked and existing connections remain active."
+                : $"Revoked invitation {entity.TokenPreview} (UsedCount={entity.UsedCount}/{entity.MaxUses}); host authorisation permanently invalidated.",
             OccurredAt = now
         };
         _db.AuditEvents.Add(audit);
         await _db.SaveChangesAsync(cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
 
-        if (device is not null)
+        if (!linkOnly && device is not null)
         {
             await _notifier.NotifyDeviceRevokedAsync(device.Id, "Host invitation revoked by administrator.", cancellationToken);
             await _notifier.DisconnectObsoleteDeviceConnectionsAsync(

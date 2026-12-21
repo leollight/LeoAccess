@@ -6,6 +6,16 @@
 1. **`JwtTokenService`:** Derives an HMAC-SHA256 signing key (`SymmetricSecurityKey`) used to issue and validate both administrator/user JWT bearer tokens and enrolled Windows host device JWT tokens.
 2. **`TotpService`:** Protects stored TOTP MFA authenticator secrets and computes v2 salted HMAC-SHA256 digests for single-use MFA recovery codes.
 
+### Dedicated server-migration signing key
+
+Server migrations use a separate ECDSA P-256 key managed by `ServerMigrationSigningKey`, not `session-signing.key` / `SESSION_SECRET`:
+
+- Private key: backend-only PKCS#8 PEM at `Security:ServerMigrationSigningKeyPath` / `SERVER_MIGRATION_SIGNING_KEY_PATH`, defaulting to `<ContentRoot>/App_Data/server-migration-signing.key` (mode `0600`).
+- Public key: pinned in `ServerMigrationTrust` in `LeoAccess.Security` and compiled into Controller and Host; `KeyId` is the SHA-256 digest of the SubjectPublicKeyInfo DER.
+- Missing production key disables migration signing without breaking normal sign-in. Development may generate a development-only key, but clients must pin its public key.
+- Rotation requires adding the new public key/`KeyId` to the pinned trust set, deploying clients, and then switching the backend key path.
+- Never commit or ship the private migration key, and never reuse `SESSION_SECRET` for migration signatures.
+
 ## 2. Why `session-signing.key` Is Excluded From Distributable Source ZIPs
 - `src/LeoAccess.Backend/App_Data/session-signing.key` is a **host-specific runtime secret** (on Windows, encrypted using `ProtectedData` with `DataProtectionScope.LocalMachine` entropy `LeoAccess.Backend.SessionSigningKey.v1`).
 - It was inadvertently captured in an earlier Stage 2A.3 ZIP snapshot, and deliberately excluded (along with all `App_Data/`, `bin/`, and `obj/` paths) from Stage 2A.4 and subsequent release archives so runtime signing secrets are never distributed in source archives or installer payloads.

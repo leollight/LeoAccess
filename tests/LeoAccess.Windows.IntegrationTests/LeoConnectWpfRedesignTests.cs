@@ -573,15 +573,17 @@ public sealed class LeoAccessWpfRedesignTests
 
     [Fact]
     [Trait("Category", "LeoAccess")]
-    public async Task TopUpDialog_UsesActualUsernameAndCopiesAdminEmail()
+    public async Task TopUpDialog_UsesActualUsernameAndConfiguredAdministratorContact()
     {
         await RunOnStaAsync(() =>
         {
             var clipboard = new NoopClipboard();
-            var dialog = new TopUpDialog("actual-user", clipboard);
+            var contact = new LeoAccess.Contracts.Configuration.AdministratorContactDto(
+                "admin@example.com", "+447700900123");
+            var dialog = new TopUpDialog("actual-user", clipboard, contact);
             Assert.Equal("ACTUAL-USER Requesting Top Up", dialog.TopUpSubjectText.Text);
-            dialog.CopyAdminEmailButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
-            Assert.Contains("Leoaccess.online@gmail.com", clipboard.History);
+            Assert.Equal("admin@example.com", dialog.AdminContactEmailText.Text);
+            Assert.True(dialog.WhatsAppAdminTopUpButton.IsEnabled);
             dialog.Close();
             return Task.CompletedTask;
         }).WaitAsync(TimeSpan.FromSeconds(10));

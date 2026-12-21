@@ -210,6 +210,10 @@ public enum InvitationDocumentFormat
     DocxManual = 2
 }
 
+public sealed record RenameInvitationLinkRequestDto(string LinkName);
+
+public sealed record UpdateInvitationPermissionsRequestDto(DevicePermission GrantedPermissions);
+
 public sealed record InvitationLinkDto(
     Guid InvitationId,
     string InvitationUrl,

@@ -61,7 +61,6 @@
                     <CheckBox x:Name="QuickPermViewScreen" Content="View Screen" IsChecked="True" Margin="0,0,14,6"/>
                     <CheckBox x:Name="QuickPermMouse" Content="Mouse Control" IsChecked="True" Margin="0,0,14,6"/>
                     <CheckBox x:Name="QuickPermKeyboard" Content="Keyboard Control" IsChecked="True" Margin="0,0,14,6"/>
-                    <CheckBox x:Name="QuickPermClipboard" Content="Clipboard Access" IsChecked="True" Margin="0,0,14,6"/>
                     <CheckBox x:Name="QuickPermCameraAudio" Content="Camera &amp; Audio" IsChecked="True" Margin="0,0,14,6"/>
                     <CheckBox x:Name="QuickPermKeylog" Content="Keylogger" IsChecked="True" Margin="0,0,14,6"/>
                     <CheckBox x:Name="QuickPermUnlock" Content="Remote Unlock" IsChecked="True" Margin="0,0,14,6"/>

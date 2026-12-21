@@ -21,6 +21,7 @@ public sealed class ConfigController : ControllerBase
     private readonly IEffectiveRelayService _relayService;
     private readonly ControlPlaneNotifier _notifier;
     private readonly ServerMigrationService _migrationService;
+    private readonly AdministratorContactStore _administratorContacts;
 
     public ConfigController(
         ApplicationDbContext db,
@@ -28,7 +29,8 @@ public sealed class ConfigController : ControllerBase
         IConfiguration configuration,
         IEffectiveRelayService relayService,
         ControlPlaneNotifier notifier,
-        ServerMigrationService migrationService)
+        ServerMigrationService migrationService,
+        AdministratorContactStore administratorContacts)
     {
         _db = db;
         _environment = environment;
@@ -36,6 +38,48 @@ public sealed class ConfigController : ControllerBase
         _relayService = relayService;
         _notifier = notifier;
         _migrationService = migrationService;
+        _administratorContacts = administratorContacts;
+    }
+
+    [HttpGet("administrator-contact")]
+    [AllowAnonymous]
+    public ActionResult<AdministratorContactDto> GetAdministratorContact() =>
+        Ok(_administratorContacts.Get());
+
+    [HttpPut("administrator-contact")]
+    [Authorize(Policy = "AdminOnly")]
+    public async Task<ActionResult<AdministratorContactDto>> UpdateAdministratorContact(
+        [FromBody] UpdateAdministratorContactRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var email = User.FindFirst(ClaimTypes.Email)?.Value ?? string.Empty;
+        var callerIdRaw = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        Guid.TryParse(callerIdRaw, out var callerId);
+        var bootstrap = await _db.SystemBootstraps.AsNoTracking()
+            .FirstOrDefaultAsync(b => b.Key == "PRIMARY_ADMIN", cancellationToken);
+        var configuredEmail = (_configuration["Security:PrimaryAdministratorEmail"]
+            ?? "Leoaccess.online@gmail.com").Trim();
+        var isPrimary = (bootstrap?.ClaimedByUserId is Guid primaryId && primaryId == callerId)
+            || string.Equals(email, configuredEmail, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(email, bootstrap?.ClaimedByEmail, StringComparison.OrdinalIgnoreCase);
+        if (!isPrimary)
+            return Forbid();
+
+        if (string.IsNullOrWhiteSpace(request.Email))
+            return BadRequest(new { error = "Administrator email address is required." });
+
+        var saved = _administratorContacts.Save(
+            new AdministratorContactDto(request.Email.Trim(), request.WhatsAppNumber?.Trim() ?? string.Empty));
+        _db.AuditEvents.Add(new AuditEventEntity
+        {
+            Id = Guid.NewGuid(),
+            EventType = "AdministratorContactUpdated",
+            ActorEmail = email,
+            Summary = $"Updated administrator contact details (Email={saved.Email}, WhatsApp configured={!string.IsNullOrWhiteSpace(saved.WhatsAppNumber)}).",
+            OccurredAt = DateTimeOffset.UtcNow
+        });
+        await _db.SaveChangesAsync(cancellationToken);
+        return Ok(saved);
     }
 
     [HttpGet("runtime")]

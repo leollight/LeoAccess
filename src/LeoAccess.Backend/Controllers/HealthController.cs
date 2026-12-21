@@ -108,7 +108,7 @@ public sealed class HealthController : ControllerBase
     }
 
     [HttpGet("storage")]
-    [AllowAnonymous]
+    [Authorize(Policy = "AdminOnly")]
     public IActionResult GetStorage(CancellationToken cancellationToken)
     {
         ApplyNoStoreHeaders();
@@ -127,7 +127,7 @@ public sealed class HealthController : ControllerBase
     }
 
     [HttpGet("storage/dashboard")]
-    [Authorize(Policy = "UserAuthenticated")]
+    [Authorize(Policy = "AdminOnly")]
     public async Task<ActionResult<ServerStorageDashboardDto>> GetStorageDashboard(
         [FromQuery] bool refresh = false,
         CancellationToken cancellationToken = default)
@@ -135,6 +135,15 @@ public sealed class HealthController : ControllerBase
         ApplyNoStoreHeaders();
         var dashboard = await _storage.GetDashboardAsync(forceRefresh: refresh, cancellationToken);
         return Ok(dashboard);
+    }
+
+    [HttpPost("storage/cleanup")]
+    [Authorize(Policy = "AdminOnly")]
+    public async Task<ActionResult<object>> CleanStorageTemporaryFiles(CancellationToken cancellationToken = default)
+    {
+        ApplyNoStoreHeaders();
+        var removed = await _storage.CleanTemporaryFilesAsync(cancellationToken);
+        return Ok(new { removedBytes = removed, message = "Temporary files older than one hour were removed." });
     }
 
     [HttpGet("admin-check")]

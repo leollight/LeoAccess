@@ -79,7 +79,7 @@ public partial class PermissionEditorControl : UserControl
         // File Transfer no longer has a toggle; preserve an existing grant without
         // silently enabling it for targets that never had it.
         _preservedLegacyPermissions = DevicePermissionGroups.Normalize(permissions)
-            & (DevicePermission.WakeOnLan | DevicePermission.FileTransfer);
+            & (DevicePermission.WakeOnLan | DevicePermission.FileTransfer | DevicePermission.ClipboardAccess);
         TargetTitleText.Text = title;
         TargetDetailText.Text = detail;
         EditorPanel.IsEnabled = canEdit;
@@ -116,7 +116,6 @@ public partial class PermissionEditorControl : UserControl
         DevicePermission.ViewScreen
         | DevicePermission.ControlMouse
         | DevicePermission.ControlKeyboard
-        | DevicePermission.ClipboardAccess
         | DevicePermission.FileTransfer
         | DevicePermissionGroups.CameraAudio
         | DevicePermission.KeylogAccess
@@ -127,7 +126,6 @@ public partial class PermissionEditorControl : UserControl
         (nameof(PermViewScreenCheck), DevicePermission.ViewScreen),
         (nameof(PermControlMouseCheck), DevicePermission.ControlMouse),
         (nameof(PermControlKeyboardCheck), DevicePermission.ControlKeyboard),
-        (nameof(PermClipboardAccessCheck), DevicePermission.ClipboardAccess),
         (nameof(PermKeylogAccessCheck), DevicePermission.KeylogAccess),
         (nameof(PermRemoteUnlockCheck), DevicePermission.RemoteUnlock)
     ];

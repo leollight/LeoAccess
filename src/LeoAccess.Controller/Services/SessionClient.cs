@@ -84,6 +84,7 @@ public sealed class SessionClient : IAsyncDisposable
     private readonly TimeSpan _recoveryGracePeriod;
     private readonly Func<IAudioPlaybackSink>? _audioPlaybackSinkFactory;
     private readonly Func<IAudioCaptureSource>? _microphoneSourceFactory;
+    private readonly IServerMigrationSignatureVerifier _serverMigrationVerifier;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
     private readonly SemaphoreSlim _inputSendGate = new(1, 1);
     private readonly SemaphoreSlim _webRtcSessionLock = new(1, 1);
@@ -146,13 +147,15 @@ public sealed class SessionClient : IAsyncDisposable
         ReconnectBackoffPolicy? recoveryBackoff = null,
         Func<IAudioPlaybackSink>? audioPlaybackSinkFactory = null,
         TimeSpan? recoveryGracePeriod = null,
-        Func<IAudioCaptureSource>? microphoneSourceFactory = null)
+        Func<IAudioCaptureSource>? microphoneSourceFactory = null,
+        IServerMigrationSignatureVerifier? serverMigrationVerifier = null)
     {
         _configStore = configStore ?? new ControllerConfigStore();
         _hubReconnectDelays = hubReconnectDelays;
         _audioPlaybackSinkFactory = audioPlaybackSinkFactory
             ?? (OperatingSystem.IsWindows() ? () => new LeoAccess.Media.Windows.WasapiAudioPlaybackSink() : null);
         _microphoneSourceFactory = microphoneSourceFactory;
+        _serverMigrationVerifier = serverMigrationVerifier ?? ServerMigrationSignatureVerifier.Default;
         _recoveryBackoff = recoveryBackoff ?? new ReconnectBackoffPolicy(
             initialDelay: TimeSpan.FromSeconds(2),
             maxDelay: TimeSpan.FromSeconds(30),
@@ -369,6 +372,63 @@ public sealed class SessionClient : IAsyncDisposable
         }
 
         return null;
+    }
+
+    public async Task<AdministratorContactDto?> GetAdministratorContactAsync(
+        string? backendBaseUrl = null,
+        CancellationToken ct = default)
+    {
+        var baseUrl = string.IsNullOrWhiteSpace(backendBaseUrl)
+            ? _backendBaseUrl
+            : backendBaseUrl.Trim();
+        if (string.IsNullOrWhiteSpace(baseUrl))
+            return null;
+
+        try
+        {
+            return await _httpClient.GetFromJsonAsync<AdministratorContactDto>(
+                $"{baseUrl.TrimEnd('/')}/api/config/administrator-contact",
+                JsonOptions,
+                ct);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public Task<AdministratorContactDto> SaveAdministratorContactAsync(
+        AdministratorContactDto contact,
+        CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<AdministratorContactDto>(
+            HttpMethod.Put,
+            "/api/config/administrator-contact",
+            new UpdateAdministratorContactRequestDto(contact.Email, contact.WhatsAppNumber),
+            ct);
+
+    public async Task<long> CleanServerStorageTemporaryFilesAsync(CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(_backendBaseUrl) || !IsSignedIn)
+            return 0;
+
+        try
+        {
+            using var res = await SendAuthorizedAsync(
+                HttpMethod.Post,
+                $"{_backendBaseUrl.TrimEnd('/')}/api/health/storage/cleanup",
+                ct);
+            if (!res.IsSuccessStatusCode)
+                return 0;
+
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+            return doc.RootElement.TryGetProperty("removedBytes", out var removed)
+                ? removed.GetInt64()
+                : 0L;
+        }
+        catch
+        {
+            return 0;
+        }
     }
 
     public async Task<BackendConnectivityDiagnostics> CheckBackendConnectivityAsync(string backendBaseUrl, CancellationToken ct = default)
@@ -588,19 +648,23 @@ public sealed class SessionClient : IAsyncDisposable
     public async Task<bool> TryApplySignedServerMigrationAsync(RuntimeConfigurationDto? runtimeConfig, CancellationToken ct = default)
     {
         var migration = runtimeConfig?.ServerMigration;
-        if (migration is null
-            || !string.Equals(migration.MigrationStatus, "Active", StringComparison.OrdinalIgnoreCase)
-            || string.IsNullOrWhiteSpace(migration.ActiveBackendBaseUrl)
-            || string.IsNullOrWhiteSpace(migration.SignatureBase64))
+        if (migration is null)
+            return false;
+
+        var cfg = _configStore.Load();
+        if (!ServerMigrationApplyPolicy.TryValidate(
+                migration,
+                _serverMigrationVerifier,
+                DateTimeOffset.UtcNow,
+                cfg.LastAppliedConfigVersion,
+                allowHttpLoopback: false,
+                out var targetUrl,
+                out var validationError))
         {
+            StatusMessage?.Invoke($"Rejected server migration v{migration.ConfigVersion}: {validationError}");
             return false;
         }
 
-        var cfg = _configStore.Load();
-        if (migration.ConfigVersion <= cfg.LastAppliedConfigVersion)
-            return false;
-
-        var targetUrl = migration.ActiveBackendBaseUrl.Trim().TrimEnd('/');
         if (string.Equals(targetUrl, _backendBaseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
         {
             cfg.LastAppliedConfigVersion = migration.ConfigVersion;
@@ -610,7 +674,10 @@ public sealed class SessionClient : IAsyncDisposable
 
         var probe = await CheckBackendConnectivityAsync(targetUrl, ct);
         if (!probe.Reachable)
+        {
+            StatusMessage?.Invoke($"Rejected server migration v{migration.ConfigVersion}: the target server is not healthy.");
             return false;
+        }
 
         cfg.PreviousBackendBaseUrl = _backendBaseUrl;
         cfg.BackendBaseUrl = targetUrl;
@@ -1541,10 +1608,33 @@ public sealed class SessionClient : IAsyncDisposable
         }
     }
 
-    public Task<InvitationSummaryDto> RevokeOneLinkInvitationAsync(Guid invitationId, CancellationToken ct = default) =>
+    public Task<InvitationSummaryDto> RenameInvitationLinkAsync(
+        Guid invitationId,
+        string linkName,
+        CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<InvitationSummaryDto>(
             HttpMethod.Post,
-            $"/api/invitations/{invitationId}/revoke",
+            $"/api/invitations/{invitationId}/rename",
+            new RenameInvitationLinkRequestDto(linkName),
+            ct);
+
+    public Task<InvitationSummaryDto> UpdateInvitationLinkPermissionsAsync(
+        Guid invitationId,
+        DevicePermission permissions,
+        CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<InvitationSummaryDto>(
+            HttpMethod.Post,
+            $"/api/invitations/{invitationId}/permissions",
+            new UpdateInvitationPermissionsRequestDto(permissions),
+            ct);
+
+    public Task<InvitationSummaryDto> RevokeOneLinkInvitationAsync(
+        Guid invitationId,
+        bool linkOnly = false,
+        CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<InvitationSummaryDto>(
+            HttpMethod.Post,
+            $"/api/invitations/{invitationId}/revoke{(linkOnly ? "?linkOnly=true" : string.Empty)}",
             payload: null,
             ct);
 

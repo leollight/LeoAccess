@@ -25,6 +25,7 @@ public sealed class ControllerConfiguration
     public string Theme { get; set; } = "Light";
     public bool FirstRunCompleted { get; set; } = false;
     public string UpdateManifestUrl { get; set; } = string.Empty;
+    public bool LegacyIpEndpointMigrationCompleted { get; set; }
     public string? DismissedUpdateVersion { get; set; }
     public string PreferredRole { get; set; } = "ControlOthers";
     public bool RememberMeEnabled { get; set; } = false;
@@ -53,6 +54,8 @@ public sealed record RememberedCredentialRecord(
 
 public sealed class ControllerConfigStore
 {
+    private const string LegacyIpEndpoint = "https://132.145.31.227";
+    private const string LegacyIpUpdateFeed = "https://132.145.31.227/api/updates/latest";
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private static readonly byte[] RememberMeEntropy = Encoding.UTF8.GetBytes("LeoAccess.Controller.RememberMe.v1");
     private static readonly byte[] RememberedCredentialEntropy = Encoding.UTF8.GetBytes("LeoAccess.Controller.RememberedCredentials.v1");
@@ -149,6 +152,25 @@ public sealed class ControllerConfigStore
         if (EnsureControllerIdentityInitialized(path, config))
             changed = true;
 
+        if (!config.LegacyIpEndpointMigrationCompleted)
+        {
+            if (IsExactLegacyBackendEndpoint(config.BackendBaseUrl))
+            {
+                config.BackendBaseUrl = ControllerConfiguration.DefaultBackendBaseUrl;
+                changed = true;
+            }
+
+            if (IsExactLegacyUpdateFeed(config.UpdateManifestUrl))
+            {
+                config.UpdateManifestUrl = $"{ControllerConfiguration.DefaultBackendBaseUrl}/api/updates/latest";
+                changed = true;
+            }
+
+            MigrateRememberedEndpointRecords();
+            config.LegacyIpEndpointMigrationCompleted = true;
+            changed = true;
+        }
+
         if (string.IsNullOrWhiteSpace(config.BackendBaseUrl))
         {
             config.BackendBaseUrl = ControllerConfiguration.DefaultBackendBaseUrl;
@@ -212,18 +234,73 @@ public sealed class ControllerConfigStore
         return config;
     }
 
-    public void SaveRememberedCredentials(string backendBaseUrl, string identifier, string password)
-    {
-        if (string.IsNullOrWhiteSpace(backendBaseUrl)
-            || string.IsNullOrWhiteSpace(identifier)
-            || string.IsNullOrWhiteSpace(password))
-            return;
+    private static bool IsExactLegacyBackendEndpoint(string? rawUrl) =>
+        IsExactLegacyEndpoint(rawUrl, expectedPath: string.Empty);
 
-        var record = new RememberedCredentialRecord(
-            backendBaseUrl.TrimEnd('/'),
-            identifier.Trim(),
-            password,
-            DateTimeOffset.UtcNow);
+    private static bool IsExactLegacyUpdateFeed(string? rawUrl) =>
+        IsExactLegacyEndpoint(rawUrl, expectedPath: "/api/updates/latest");
+
+    private static bool IsExactLegacyEndpoint(string? rawUrl, string expectedPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawUrl)
+            || !Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out var uri)
+            || uri.Scheme != Uri.UriSchemeHttps
+            || uri.Port != 443
+            || !string.Equals(uri.IdnHost, "132.145.31.227", StringComparison.OrdinalIgnoreCase)
+            || !string.IsNullOrEmpty(uri.UserInfo)
+            || !string.IsNullOrEmpty(uri.Query)
+            || !string.IsNullOrEmpty(uri.Fragment))
+        {
+            return false;
+        }
+
+        var normalized = uri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
+        if (!string.Equals(normalized, LegacyIpEndpoint, StringComparison.Ordinal))
+            return false;
+
+        return string.Equals(
+            uri.AbsolutePath.TrimEnd('/'),
+            expectedPath,
+            StringComparison.Ordinal);
+    }
+
+    private void MigrateRememberedEndpointRecords()
+    {
+        var rememberedSession = LoadRememberedSession();
+        if (rememberedSession is not null
+            && IsExactLegacyBackendEndpoint(rememberedSession.BackendBaseUrl))
+        {
+            WriteRememberedSessionRecord(
+                rememberedSession with { BackendBaseUrl = ControllerConfiguration.DefaultBackendBaseUrl });
+        }
+
+        var rememberedCredential = LoadRememberedCredentials();
+        if (rememberedCredential is not null
+            && IsExactLegacyBackendEndpoint(rememberedCredential.BackendBaseUrl))
+        {
+            WriteRememberedCredentialRecord(
+                rememberedCredential with { BackendBaseUrl = ControllerConfiguration.DefaultBackendBaseUrl });
+        }
+    }
+
+    private void WriteRememberedSessionRecord(RememberedSessionRecord record)
+    {
+        var plainBytes = JsonSerializer.SerializeToUtf8Bytes(record, JsonOptions);
+        try
+        {
+            var protectedBytes = OperatingSystem.IsWindows()
+                ? ProtectedData.Protect(plainBytes, RememberMeEntropy, DataProtectionScope.CurrentUser)
+                : plainBytes;
+            File.WriteAllBytes(ResolveRememberedSessionPath(), protectedBytes);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plainBytes);
+        }
+    }
+
+    private void WriteRememberedCredentialRecord(RememberedCredentialRecord record)
+    {
         var plainBytes = JsonSerializer.SerializeToUtf8Bytes(record, JsonOptions);
         try
         {
@@ -236,6 +313,20 @@ public sealed class ControllerConfigStore
         {
             CryptographicOperations.ZeroMemory(plainBytes);
         }
+    }
+
+    public void SaveRememberedCredentials(string backendBaseUrl, string identifier, string password)
+    {
+        if (string.IsNullOrWhiteSpace(backendBaseUrl)
+            || string.IsNullOrWhiteSpace(identifier)
+            || string.IsNullOrWhiteSpace(password))
+            return;
+
+        WriteRememberedCredentialRecord(new RememberedCredentialRecord(
+            backendBaseUrl.TrimEnd('/'),
+            identifier.Trim(),
+            password,
+            DateTimeOffset.UtcNow));
 
         var cfg = Load();
         cfg.RememberMeEnabled = true;
@@ -316,23 +407,11 @@ public sealed class ControllerConfigStore
         if (string.IsNullOrWhiteSpace(backendBaseUrl) || string.IsNullOrWhiteSpace(refreshToken))
             return;
 
-        var record = new RememberedSessionRecord(
+        WriteRememberedSessionRecord(new RememberedSessionRecord(
             backendBaseUrl.TrimEnd('/'),
             email.Trim(),
             refreshToken.Trim(),
-            DateTimeOffset.UtcNow);
-        var plainBytes = JsonSerializer.SerializeToUtf8Bytes(record, JsonOptions);
-        try
-        {
-            var protectedBytes = OperatingSystem.IsWindows()
-                ? ProtectedData.Protect(plainBytes, RememberMeEntropy, DataProtectionScope.CurrentUser)
-                : plainBytes;
-            File.WriteAllBytes(ResolveRememberedSessionPath(), protectedBytes);
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(plainBytes);
-        }
+            DateTimeOffset.UtcNow));
 
         var cfg = Load();
         cfg.RememberMeEnabled = true;

@@ -28,7 +28,7 @@ public sealed class RemoteOverlayWindow : Window
     private readonly bool _fullScreen;
     private readonly Button _closeButton;
     private readonly Button _modeButton;
-    private readonly Border _privacyBadge;
+    private readonly Button _privacyButton;
 
     private int _videoWidth = 1920;
     private int _videoHeight = 1080;
@@ -86,7 +86,13 @@ public sealed class RemoteOverlayWindow : Window
         _modeButton.ToolTip = privacyActive && mode == ControlMode.Exclusive
             ? "Exclusive Control with Host Privacy Screen"
             : "Switch between Shared and Exclusive Control";
-        _privacyBadge.Visibility = privacyActive ? Visibility.Visible : Visibility.Collapsed;
+        _privacyButton.Content = privacyActive ? "Privacy Screen: On" : "Privacy Screen";
+        _privacyButton.ToolTip = privacyActive
+            ? "Disable Host Privacy Screen"
+            : "Freeze the Host display and switch to Exclusive Control";
+        _privacyButton.Background = new SolidColorBrush(privacyActive
+            ? Color.FromArgb(0xFF, 0x0E, 0x9F, 0x76)
+            : Color.FromArgb(0xCC, 0x0F, 0x17, 0x2A));
     }
 
     public void FocusContent() => _image.Focus();
@@ -175,7 +181,7 @@ public sealed class RemoteOverlayWindow : Window
 
         _closeButton = new Button
         {
-            Content = fullScreen ? "Exit Full Screen" : "Close Viewer",
+            Content = fullScreen ? "Close Full Screen" : "Close Viewer",
             Padding = new Thickness(12, 5, 12, 5),
             Opacity = 0.9
         };
@@ -191,65 +197,65 @@ public sealed class RemoteOverlayWindow : Window
         };
         _modeButton.Click += (_, _) => ToggleModeRequested?.Invoke();
 
-        _privacyBadge = new Border
+        _privacyButton = new Button
         {
+            Content = "Privacy Screen",
+            Padding = new Thickness(10, 5, 10, 5),
+            Opacity = 0.94,
+            Margin = new Thickness(8, 0, 0, 0),
+            Foreground = Brushes.White,
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0xA9, 0xB8, 0xCC)),
+            BorderThickness = new Thickness(1)
+        };
+        _privacyButton.Click += (_, _) => PrivacyToggleRequested?.Invoke();
+
+        var controls = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 14, 0, 0),
-            Padding = new Thickness(11, 6, 11, 6),
-            CornerRadius = new CornerRadius(7),
-            Background = new SolidColorBrush(Color.FromArgb(0xB3, 0x0B, 0x12, 0x20)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0xA9, 0xB8, 0xCC)),
-            BorderThickness = new Thickness(1),
-            IsHitTestVisible = false,
-            Visibility = Visibility.Collapsed,
-            Child = new TextBlock
-            {
-                Text = "PRIVACY MODE  •  HOST DISPLAY HIDDEN",
-                Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xF4, 0xF7, 0xFB)),
-                FontSize = 10.5,
-                FontWeight = FontWeights.Bold
-            }
-        };
-
-        var actions = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(12),
-            Background = new SolidColorBrush(Color.FromArgb(0xB0, 0x0F, 0x17, 0x2A)),
+            Background = new SolidColorBrush(Color.FromArgb(0xCC, 0x0B, 0x12, 0x20)),
             RenderTransform = new TranslateTransform(toolbarOffset.X, toolbarOffset.Y)
         };
         var dragHandle = new Thumb
         {
             Width = 22,
-            Height = 26,
+            Height = 30,
             Background = new SolidColorBrush(Color.FromRgb(0x42, 0x60, 0x80)),
-            ToolTip = "Drag toolbar"
+            ToolTip = "Drag controls"
         };
         dragHandle.DragDelta += (_, e) =>
         {
-            if (actions.RenderTransform is not TranslateTransform t)
+            if (controls.RenderTransform is not TranslateTransform t)
                 return;
 
             t.X += e.HorizontalChange;
             t.Y += e.VerticalChange;
-            // Keep the detached-viewer toolkit inside the rendered surface.
-            var maxX = Math.Max(0, _image.ActualWidth - actions.ActualWidth - 8);
-            var maxY = Math.Max(0, _image.ActualHeight - actions.ActualHeight - 8);
-            t.X = Math.Clamp(t.X, -maxX, 0);
+            var maxX = Math.Max(0, _image.ActualWidth - controls.ActualWidth - 8);
+            var maxY = Math.Max(0, _image.ActualHeight - controls.ActualHeight - 8);
+            t.X = Math.Clamp(t.X, -maxX, maxX);
             t.Y = Math.Clamp(t.Y, 0, maxY);
             ToolbarOffsetChanged?.Invoke(new Point(t.X, t.Y));
         };
-        actions.Children.Add(dragHandle);
-        actions.Children.Add(_modeButton);
-        actions.Children.Add(_closeButton);
+        controls.Children.Add(dragHandle);
+        controls.Children.Add(_modeButton);
+        controls.Children.Add(_privacyButton);
+
+        var closePanel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(12)
+        };
+        _closeButton.Visibility = fullScreen ? Visibility.Visible : Visibility.Collapsed;
+        closePanel.Children.Add(_closeButton);
 
         var grid = new Grid();
         grid.Children.Add(_image);
-        grid.Children.Add(_privacyBadge);
-        grid.Children.Add(actions);
+        grid.Children.Add(controls);
+        grid.Children.Add(closePanel);
         Content = grid;
 
         _image.SizeChanged += (_, _) =>

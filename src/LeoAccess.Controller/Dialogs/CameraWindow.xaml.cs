@@ -1082,13 +1082,13 @@ public partial class CameraWindow : Window
         ShowInTaskbar = true;
         Owner = null;
         WindowState = WindowState.Normal;
-        WindowStyle = WindowStyle.ToolWindow;
+        WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.CanResize;
         RootCameraGrid.Margin = new Thickness(6);
         HeaderPanel.Visibility = Visibility.Collapsed;
-        CameraToolbarPanel.Visibility = Visibility.Collapsed;
+        CameraToolbarPanel.Visibility = Visibility.Visible;
         StatusText.Visibility = Visibility.Collapsed;
-        FloatingToolbarPanel.Visibility = Visibility.Visible;
+        FloatingToolbarPanel.Visibility = Visibility.Collapsed;
         MinWidth = 300;
         MinHeight = 220;
         Width = 440;
@@ -1126,13 +1126,13 @@ public partial class CameraWindow : Window
         _floatingPreview = false;
         Topmost = true;
         Owner = null;
-        WindowStyle = WindowStyle.SingleBorderWindow;
+        WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.CanResize;
         RootCameraGrid.Margin = new Thickness(14);
         HeaderPanel.Visibility = Visibility.Collapsed;
         CameraToolbarPanel.Visibility = Visibility.Visible;
         StatusText.Visibility = Visibility.Visible;
-        FloatingToolbarPanel.Visibility = Visibility.Visible;
+        FloatingToolbarPanel.Visibility = Visibility.Collapsed;
         WindowState = WindowState.Maximized;
         UpdateMaximizeButtonsVisual();
         if (IsVisible)
@@ -1149,13 +1149,13 @@ public partial class CameraWindow : Window
         Topmost = true;
         Owner = null;
         WindowState = WindowState.Normal;
-        WindowStyle = WindowStyle.ToolWindow;
+        WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.CanResize;
         RootCameraGrid.Margin = new Thickness(6);
         HeaderPanel.Visibility = Visibility.Collapsed;
-        CameraToolbarPanel.Visibility = Visibility.Collapsed;
+        CameraToolbarPanel.Visibility = Visibility.Visible;
         StatusText.Visibility = Visibility.Collapsed;
-        FloatingToolbarPanel.Visibility = Visibility.Visible;
+        FloatingToolbarPanel.Visibility = Visibility.Collapsed;
         MinWidth = 300;
         MinHeight = 220;
         Width = _floatingRestoreBounds.Width >= 300 ? _floatingRestoreBounds.Width : 440;
@@ -1180,8 +1180,15 @@ public partial class CameraWindow : Window
         {
             CameraMaximizeButton.Content = icon;
             CameraMaximizeButton.ToolTip = tip;
+            CameraMaximizeButton.Visibility = _isFullScreenMaximized ? Visibility.Collapsed : Visibility.Visible;
         }
+        if (CameraMinimizeButton is not null)
+            CameraMinimizeButton.Visibility = _isFullScreenMaximized ? Visibility.Visible : Visibility.Collapsed;
     }
+
+    private void CameraMinimizeButton_Click(object sender, RoutedEventArgs e) => EnterFloatingPreview();
+
+    private void CameraCloseButton_Click(object sender, RoutedEventArgs e) => Close();
 
     public void RestoreToMainWindow()
     {
@@ -1191,7 +1198,7 @@ public partial class CameraWindow : Window
         _floatingPreview = false;
         _isFullScreenMaximized = false;
         Topmost = false;
-        WindowStyle = WindowStyle.SingleBorderWindow;
+        WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.CanResize;
         RootCameraGrid.Margin = new Thickness(18);
         MinWidth = 720;
@@ -1199,7 +1206,7 @@ public partial class CameraWindow : Window
         Width = 1080;
         Height = 760;
         WindowState = WindowState.Normal;
-        HeaderPanel.Visibility = Visibility.Visible;
+        HeaderPanel.Visibility = Visibility.Collapsed;
         CameraToolbarPanel.Visibility = Visibility.Visible;
         StatusText.Visibility = Visibility.Visible;
         FloatingToolbarPanel.Visibility = Visibility.Collapsed;
@@ -1225,7 +1232,7 @@ public partial class CameraWindow : Window
     private void ReduceButton_Click(object sender, RoutedEventArgs e)
     {
         WindowState = WindowState.Normal;
-        WindowStyle = WindowStyle.SingleBorderWindow;
+        WindowStyle = WindowStyle.None;
         Width = 1080;
         Height = 760;
         if (_mainWindow is not null)

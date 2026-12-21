@@ -165,7 +165,7 @@ public sealed class Stage2GProductPolishTests
     public void UserFriendlyErrorMapper_And_ConnectionStatusTranslator_ProducePlainEnglishAndRedactSecrets()
     {
         var pending = UserFriendlyErrorMapper.ToFriendlyMessage("POST /api/sessions failed (403): Device is in PendingApproval state.");
-        Assert.Contains("waiting for approval", pending, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("awaiting approval", pending, StringComparison.OrdinalIgnoreCase);
 
         var offline = UserFriendlyErrorMapper.ToFriendlyMessage("HubException: Host is currently offline. Bearer secret-jwt-token-123456");
         Assert.Contains("offline", offline, StringComparison.OrdinalIgnoreCase);

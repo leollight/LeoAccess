@@ -77,6 +77,14 @@ builder.Services.AddSingleton(sp =>
     return new LoadedSigningKey(key);
 });
 
+builder.Services.AddSingleton(sp =>
+{
+    var config = sp.GetRequiredService<IConfiguration>();
+    var env = sp.GetRequiredService<IHostEnvironment>();
+    var logger = sp.GetRequiredService<ILogger<ServerMigrationSigningKey>>();
+    return ServerMigrationSigningKey.LoadOrCreate(config, env, logger);
+});
+
 builder.Services.AddSingleton<ITokenService>(sp =>
 {
     var opts = sp.GetRequiredService<SecurityOptions>();
@@ -130,6 +138,7 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<StaleSessionCleanu
 builder.Services.AddSingleton<HostUpdatePackageService>();
 builder.Services.AddSingleton<ReleaseManifestIntegrityService>();
 builder.Services.AddSingleton<StorageStatusService>();
+builder.Services.AddSingleton<AdministratorContactStore>();
 builder.Services.AddHostedService<StorageMonitorService>();
 builder.Services.AddHostedService<HostUpdateMonitorService>();
 

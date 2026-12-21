@@ -58,6 +58,8 @@ public sealed class StorageStatusService
             ?? Path.DirectorySeparatorChar.ToString();
         var warning = Math.Clamp(_configuration.GetValue("Storage:WarningFreePercent", 15), 2, 99);
         var critical = Math.Clamp(_configuration.GetValue("Storage:CriticalFreePercent", 5), 1, warning - 1);
+        var warningUsed = Math.Clamp(_configuration.GetValue("Storage:WarningUsedPercent", 50), 1, 99);
+        var criticalUsed = Math.Clamp(_configuration.GetValue("Storage:CriticalUsedPercent", 90), warningUsed + 1, 100);
 
         try
         {
@@ -65,7 +67,8 @@ public sealed class StorageStatusService
             var total = Math.Max(1L, drive.TotalSize);
             var free = Math.Max(0L, drive.AvailableFreeSpace);
             var percent = free * 100.0 / total;
-            var status = percent <= critical ? "critical" : percent <= warning ? "warning" : "ok";
+            var usedPercent = Math.Max(0.0, 100.0 - percent);
+            var status = EvaluateStatus(usedPercent, warningUsed, criticalUsed);
             return new StorageStatus(root, total, free, percent, status, warning, critical);
         }
         catch (Exception)
@@ -73,6 +76,13 @@ public sealed class StorageStatusService
             return new StorageStatus(root, 0, 0, 0, "unknown", warning, critical);
         }
     }
+
+    public static string EvaluateStatus(double usedPercent, int warningUsedPercent, int criticalUsedPercent) =>
+        usedPercent >= criticalUsedPercent
+            ? "critical"
+            : usedPercent >= warningUsedPercent
+                ? "warning"
+                : "ok";
 
     public void RecordHistorySnapshot()
     {
@@ -144,6 +154,61 @@ public sealed class StorageStatusService
             History: history);
     }
 
+    public Task<long> CleanTemporaryFilesAsync(CancellationToken cancellationToken = default)
+    {
+        var contentRoot = SafeGetFullPath(_environment.ContentRootPath);
+        var candidates = new List<string> { Path.Combine(contentRoot, "App_Data", "Temp") };
+        var configured = _configuration.GetSection("Storage:CleanupDirectories").Get<string[]>()
+            ?? Array.Empty<string>();
+        candidates.AddRange(configured.Select(path => ResolveRelativeToRoot(contentRoot, path)));
+
+        var directories = ResolveDistinctDirectories(candidates);
+        var cutoff = DateTime.UtcNow.AddHours(-1);
+        long removedBytes = 0;
+
+        foreach (var directory in directories)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    try
+                    {
+                        var info = new FileInfo(file);
+                        if (info.LastWriteTimeUtc > cutoff)
+                            continue;
+
+                        var length = info.Length;
+                        info.Delete();
+                        removedBytes += length;
+                    }
+                    catch (IOException)
+                    {
+                        // A file may be actively written; leave it for the next cleanup.
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                        // Read-only or locked file; leave it for the next cleanup.
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Keep cleanup best-effort and never remove active application data.
+            }
+        }
+
+        lock (_cacheSync)
+        {
+            _cachedCategories = null;
+            _cachedCategoriesAtUtc = DateTimeOffset.MinValue;
+        }
+
+        return Task.FromResult(removedBytes);
+    }
+
     private async Task<IReadOnlyList<ServerStorageCategoryDto>> ComputeCategoriesAsync(
         long totalBytes,
         long usedBytes,
@@ -162,13 +227,16 @@ public sealed class StorageStatusService
             backupDirs.Concat(tempDirs),
             OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var appBytes = MeasureDirectoriesBytes(appDirs, excludedFromApp, maxEntries: MaxDirectoryEntriesPerScan);
+        var categorizedBytes = databaseBytes + appBytes + backupBytes + tempBytes;
+        var otherBytes = Math.Max(0L, usedBytes - categorizedBytes);
 
         return new[]
         {
             BuildCategory("database", "Database storage", databaseBytes, totalBytes, usedBytes, "PostgreSQL tables, indexes, audit logs, and metadata"),
             BuildCategory("application", "Application storage", appBytes, totalBytes, usedBytes, "Backend binaries, staged installers, update packages, and app data"),
             BuildCategory("backup", "Backup storage", backupBytes, totalBytes, usedBytes, "Deployment backups, rollback snapshots, and archived packages"),
-            BuildCategory("temporary", "Temporary files", tempBytes, totalBytes, usedBytes, "Transient uploads, conversion scratch files, and OS temp cache")
+            BuildCategory("temporary", "Temporary files", tempBytes, totalBytes, usedBytes, "Transient uploads, conversion scratch files, and app temp cache"),
+            BuildCategory("system", "Operating system and other", otherBytes, totalBytes, usedBytes, "OS, logs, databases outside the app volume, and other non-application data")
         };
     }
 

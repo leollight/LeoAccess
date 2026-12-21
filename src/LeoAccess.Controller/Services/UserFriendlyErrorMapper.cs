@@ -69,7 +69,7 @@ public static partial class UserFriendlyErrorMapper
             || sanitized.Contains("waiting for approval", StringComparison.OrdinalIgnoreCase)
             || sanitized.Contains("must be approved", StringComparison.OrdinalIgnoreCase))
         {
-            return "This computer is registered and waiting for approval before you can connect.";
+            return "This computer is registered and awaiting approval before you can connect.";
         }
 
         if (sanitized.Contains("AuthorisationRejected", StringComparison.OrdinalIgnoreCase)
@@ -178,7 +178,11 @@ public static partial class UserFriendlyErrorMapper
             return "The server is temporarily unavailable. Please try again in a moment.";
         }
 
-        if (sanitized.Contains("revoked", StringComparison.OrdinalIgnoreCase))
+        if (sanitized.Contains("revoked", StringComparison.OrdinalIgnoreCase)
+            && (sanitized.Contains("computer", StringComparison.OrdinalIgnoreCase)
+                || sanitized.Contains("device", StringComparison.OrdinalIgnoreCase)
+                || sanitized.Contains("session", StringComparison.OrdinalIgnoreCase)
+                || sanitized.Contains("host", StringComparison.OrdinalIgnoreCase)))
         {
             return "Access to this computer was revoked.";
         }

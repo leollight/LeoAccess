@@ -30,7 +30,7 @@ public partial class QuickInviteDialog : Window
             if (QuickPermViewScreen.IsChecked == true) perms |= DevicePermission.ViewScreen;
             if (QuickPermMouse.IsChecked == true) perms |= DevicePermission.ControlMouse;
             if (QuickPermKeyboard.IsChecked == true) perms |= DevicePermission.ControlKeyboard;
-            if (QuickPermClipboard.IsChecked == true) perms |= DevicePermission.ClipboardAccess;
+            // Clipboard has no user-facing toggle; it remains an implicit capability.
             perms |= DevicePermission.FileTransfer;
             if (QuickPermCameraAudio.IsChecked == true) perms |= DevicePermissionGroups.CameraAudio;
             if (QuickPermKeylog.IsChecked == true) perms |= DevicePermission.KeylogAccess;

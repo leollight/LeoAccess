@@ -13,7 +13,8 @@ public sealed record PrivacyOverlayRect(int Left, int Top, int Width, int Height
 /// <summary>
 /// Host Privacy Screen. Creates one opaque, click-through, topmost window per physical monitor
 /// and marks every window with WDA_EXCLUDEFROMCAPTURE before showing it. The captured desktop
-/// therefore remains live for the Controller while the physical monitors show black.
+/// therefore remains live for the Controller while the physical monitors keep showing the last
+/// visible desktop frame captured when privacy was enabled.
 ///
 /// Fail-safe rules:
 ///  - the overlay is only shown after GetWindowDisplayAffinity confirms capture exclusion;
@@ -52,16 +53,26 @@ public sealed class PrivacyScreenController : IDisposable
     private const uint DT_VCENTER = 0x00000004;
     private const uint DT_SINGLELINE = 0x00000020;
     private const uint DT_NOPREFIX = 0x00000800;
-    private const byte OverlayAlpha = 246;
-    // COLORREF is 0x00BBGGRR. A near-black navy keeps the physical display
-    // unreadable while still looking deliberate rather than like a dead panel.
-    // Neutral charcoal, no branding or text. The physical Host sees a frozen-looking
-    // neutral panel while the Controller keeps the live captured desktop.
+    private const byte OverlayAlpha = 255;
+    private const uint SRCCOPY = 0x00CC0020;
+    private const uint CAPTUREBLT = 0x40000000;
+    private const int HALFTONE = 4;
+    private const int SM_XVIRTUALSCREEN = 76;
+    private const int SM_YVIRTUALSCREEN = 77;
+    private const int SM_CXVIRTUALSCREEN = 78;
+    private const int SM_CYVIRTUALSCREEN = 79;
+    // Fallback only; normal privacy mode paints the last captured desktop frame.
     private const uint OverlayBackgroundColor = 0x00201D1A;
 
     private readonly AgentLogger _log;
     private readonly ManualResetEventSlim _ready = new(false);
     private readonly List<IntPtr> _windows = [];
+    private readonly Dictionary<IntPtr, PrivacyOverlayRect> _windowRects = [];
+    private IntPtr _snapshotBitmap;
+    private int _snapshotLeft;
+    private int _snapshotTop;
+    private int _snapshotWidth;
+    private int _snapshotHeight;
     private Thread? _thread;
     private Dispatcher? _dispatcher;
     private WndProcDelegate? _wndProc;
@@ -180,6 +191,8 @@ public sealed class PrivacyScreenController : IDisposable
                 return Fail("Host Privacy Screen could not register its overlay window class.");
 
             EnsureFontsAndBrush();
+            if (!CaptureDesktopSnapshot())
+                return Fail("Host Privacy Screen could not capture the last visible desktop frame.");
 
             var monitors = Win32MonitorEnumerator.EnumerateMonitors();
             if (monitors.Count == 0)
@@ -209,6 +222,7 @@ public sealed class PrivacyScreenController : IDisposable
                 }
 
                 created.Add(hwnd);
+                _windowRects[hwnd] = rect;
                 // WS_EX_LAYERED + WS_EX_TRANSPARENT is the combination that removes a
                 // top-level window from system-wide hit testing. Without LAYERED, the
                 // overlay still received every remote click and the Host applications
@@ -279,14 +293,17 @@ public sealed class PrivacyScreenController : IDisposable
         }
 
         _windows.Clear();
+        _windowRects.Clear();
+        ReleaseSnapshot();
         _active = false;
         ScreenCapturePrivacy.IsPrivacyScreenActive = false;
     }
 
-    private static void DestroyCreated(List<IntPtr> created)
+    private void DestroyCreated(List<IntPtr> created)
     {
         foreach (var hwnd in created)
         {
+            _windowRects.Remove(hwnd);
             try
             {
                 DestroyWindow(hwnd);
@@ -303,6 +320,8 @@ public sealed class PrivacyScreenController : IDisposable
     {
         _active = false;
         ScreenCapturePrivacy.IsPrivacyScreenActive = false;
+        ReleaseSnapshot();
+        _windowRects.Clear();
         _lastError = error;
         _log.Warn(error);
         return new PrivacyScreenResult(false, false, error);
@@ -369,6 +388,76 @@ public sealed class PrivacyScreenController : IDisposable
         return DefWindowProc(hwnd, message, wParam, lParam);
     }
 
+    private bool CaptureDesktopSnapshot()
+    {
+        ReleaseSnapshot();
+
+        var left = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        var top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        var width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        var height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if (width <= 0 || height <= 0)
+            return false;
+
+        var screenDc = GetDC(IntPtr.Zero);
+        if (screenDc == IntPtr.Zero)
+            return false;
+
+        var memoryDc = CreateCompatibleDC(screenDc);
+        if (memoryDc == IntPtr.Zero)
+        {
+            ReleaseDC(IntPtr.Zero, screenDc);
+            return false;
+        }
+
+        var bitmap = CreateCompatibleBitmap(screenDc, width, height);
+        if (bitmap == IntPtr.Zero)
+        {
+            DeleteDC(memoryDc);
+            ReleaseDC(IntPtr.Zero, screenDc);
+            return false;
+        }
+
+        var previous = SelectObject(memoryDc, bitmap);
+        var copied = BitBlt(
+            memoryDc,
+            0,
+            0,
+            width,
+            height,
+            screenDc,
+            left,
+            top,
+            SRCCOPY | CAPTUREBLT);
+        SelectObject(memoryDc, previous);
+        DeleteDC(memoryDc);
+        ReleaseDC(IntPtr.Zero, screenDc);
+
+        if (!copied)
+        {
+            DeleteObject(bitmap);
+            return false;
+        }
+
+        _snapshotBitmap = bitmap;
+        _snapshotLeft = left;
+        _snapshotTop = top;
+        _snapshotWidth = width;
+        _snapshotHeight = height;
+        return true;
+    }
+
+    private void ReleaseSnapshot()
+    {
+        if (_snapshotBitmap == IntPtr.Zero)
+            return;
+
+        try { DeleteObject(_snapshotBitmap); } catch { }
+        _snapshotBitmap = IntPtr.Zero;
+        _snapshotWidth = 0;
+        _snapshotHeight = 0;
+    }
+
     private void PaintOverlay(IntPtr hwnd)
     {
         var hdc = BeginPaint(hwnd, out var paint);
@@ -378,6 +467,31 @@ public sealed class PrivacyScreenController : IDisposable
                 return;
 
             EnsureFontsAndBrush();
+            if (_snapshotBitmap != IntPtr.Zero && _windowRects.TryGetValue(hwnd, out var rect))
+            {
+                var memoryDc = CreateCompatibleDC(hdc);
+                if (memoryDc != IntPtr.Zero)
+                {
+                    var previous = SelectObject(memoryDc, _snapshotBitmap);
+                    SetStretchBltMode(hdc, HALFTONE);
+                    StretchBlt(
+                        hdc,
+                        0,
+                        0,
+                        bounds.Right,
+                        bounds.Bottom,
+                        memoryDc,
+                        rect.Left - _snapshotLeft,
+                        rect.Top - _snapshotTop,
+                        rect.Width,
+                        rect.Height,
+                        SRCCOPY);
+                    SelectObject(memoryDc, previous);
+                    DeleteDC(memoryDc);
+                    return;
+                }
+            }
+
             FillRect(hdc, ref bounds, _backgroundBrush);
         }
         finally
@@ -416,6 +530,8 @@ public sealed class PrivacyScreenController : IDisposable
         catch
         {
         }
+
+        ReleaseSnapshot();
 
         try
         {
@@ -526,6 +642,53 @@ public sealed class PrivacyScreenController : IDisposable
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hwnd, int command);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDC(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(IntPtr hwnd, IntPtr hdc);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int width, int height);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern bool BitBlt(
+        IntPtr hdcDest,
+        int xDest,
+        int yDest,
+        int width,
+        int height,
+        IntPtr hdcSource,
+        int xSource,
+        int ySource,
+        uint rop);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern bool StretchBlt(
+        IntPtr hdcDest,
+        int xDest,
+        int yDest,
+        int widthDest,
+        int heightDest,
+        IntPtr hdcSource,
+        int xSource,
+        int ySource,
+        int widthSource,
+        int heightSource,
+        uint rop);
+
+    [DllImport("gdi32.dll")]
+    private static extern int SetStretchBltMode(IntPtr hdc, int mode);
 
     [DllImport("user32.dll")]
     private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint colorKey, byte alpha, uint flags);

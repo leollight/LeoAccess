@@ -1,7 +1,6 @@
 ﻿using System.IO;
 using System.Net.Http;
 using System.Reflection;
-using System.Security.Authentication;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -136,6 +135,7 @@ public partial class MainWindow : Window
     private CameraWindow? _activeCameraWindow;
     private Task? _activeCameraCleanupTask;
     private bool _openingCameraWindow;
+    private bool _testRemoteControlSetupActive;
     private readonly LoopbackTestHostManager _testHostManager;
     private readonly LocalFileProtection _fileProtection = new();
     private readonly LocalGalleryService _galleryService;
@@ -166,6 +166,7 @@ public partial class MainWindow : Window
     private Guid? _selectedInvitationId;
     private bool _suppressInvitationLinkFill;
     private InvitationLinkKind _selectedInvitationKind = InvitationLinkKind.Document;
+    private InvitationLinkKind _createInvitationKind = InvitationLinkKind.Document;
     private Task? _invitePreviewInitTask;
     private bool _invitePreviewReady;
     private string? _invitePreviewDocumentPath;
@@ -173,6 +174,12 @@ public partial class MainWindow : Window
     private DispatcherTimer? _activityToastTimer;
     private DispatcherTimer? _activationKeyHideTimer;
     private DispatcherTimer? _activationKeyCopiedTimer;
+    private DispatcherTimer? _copyFeedbackTimer;
+    private Button? _copyFeedbackButton;
+    private object? _copyFeedbackOriginalContent;
+    private Style? _copyFeedbackOriginalStyle;
+    private DevicePermission _invitationPermissionSnapshot;
+    private bool _suppressInvitationPermissionUi;
     private string? _lastSuccessfulServerTestUrl;
     private bool _updateCheckInProgress;
     private bool _updateApplyInProgress;
@@ -183,6 +190,8 @@ public partial class MainWindow : Window
     private bool _refreshingGallery;
     private string? _galleryHostFilter;
     private System.ComponentModel.ICollectionView? _remoteHostSelectorView;
+    private static readonly Guid TestRemoteControlOptionId = new("7A11E57E-7E57-4A11-9E57-7E57A11E57E0");
+    private readonly System.Collections.ObjectModel.ObservableCollection<DeviceDto> _remoteHostChoices = new();
     private Guid? _galleryHostFilterId;
     private string? _keylogHostFilter;
     private Guid? _keylogHostFilterId;
@@ -252,7 +261,7 @@ public partial class MainWindow : Window
         _adminVm.HostBecameAvailable += name =>
         {
             ControllerSounds.Play(ControllerSound.ComputerAvailable);
-            ActivityStatusText.Text = $"{name} is now available.";
+            SetActivityStatus($"{name} is now available.");
         };
         _adminVm.DevicesRefreshed += () => BeginUi(RestoreDeviceSelection);
 
@@ -293,7 +302,12 @@ public partial class MainWindow : Window
         _testHostManager = new LoopbackTestHostManager(
             _sessionClient,
             () => _shortcutMonitor?.CurrentShortcut ?? ControlShortcutParser.DefaultControlShortcut);
-        _testHostManager.StatusChanged += status => BeginUi(() => SettingsTestComputerStatusText.Text = status);
+        _testHostManager.StatusChanged += status => BeginUi(() =>
+        {
+            SettingsTestComputerStatusText.Text = status;
+            if (_testRemoteControlSetupActive)
+                ShowTopNotification(status, TopNotificationKind.Info, autoDismiss: false);
+        });
         SettingsTestComputerNameText.Text = _testHostManager.TestComputerName;
 
         Microsoft.Win32.SystemEvents.SessionSwitch += (_, args) =>
@@ -455,7 +469,9 @@ public partial class MainWindow : Window
         _remoteHostSelectorView.Filter = item => item is DeviceDto host
             && host.IsApproved
             && !host.IsRevoked;
-        RemoteScreenHostSelector.ItemsSource = _remoteHostSelectorView;
+        _adminVm.AllDevices.CollectionChanged += (_, _) => SynchronizeRemoteHostChoices();
+        RemoteScreenHostSelector.ItemsSource = _remoteHostChoices;
+        SynchronizeRemoteHostChoices();
         OverviewOnlineDevicesList.ItemsSource = _adminVm.OnlineDevices;
         OverviewPendingList.ItemsSource = _adminVm.PendingApprovalDevices;
         InvitationsList.ItemsSource = _adminVm.SentInvitations;
@@ -464,7 +480,6 @@ public partial class MainWindow : Window
         UsersList.ItemsSource = _adminVm.FilteredUsers;
         OverviewInvitationsList.ItemsSource = _adminVm.OverviewRecentInvitations;
         SelectedUserHostsList.ItemsSource = _adminVm.SelectedAccountHosts;
-        ControllerCreditHistoryList.ItemsSource = _adminVm.CreditTransactions;
         SelectedAccountCreditHistoryList.ItemsSource = _adminVm.SelectedAccountCreditHistory;
         NotificationsList.ItemsSource = _adminVm.NotificationsView;
         AdminFundingAuditGrid.ItemsSource = _adminVm.AdminFundingAuditRows;
@@ -525,7 +540,7 @@ public partial class MainWindow : Window
                 _activeCameraWindow?.Close();
                 _activeCameraWindow = null;
                 UpdateCameraButtonState();
-                ActivityStatusText.Text = $"Camera access revoked: {UserFriendlyErrorMapper.ToFriendlyMessage(reason)}";
+                SetActivityStatus($"Camera access revoked: {UserFriendlyErrorMapper.ToFriendlyMessage(reason)}");
             }
         });
         _sessionClient.WebRtcDiagnosticsUpdated += snapshot => BeginUi(() => UpdateDiagnosticsHud(snapshot));
@@ -866,7 +881,6 @@ public partial class MainWindow : Window
                 OverviewOnlineDevicesList?.UnselectAll();
                 OverviewPendingList?.UnselectAll();
                 OverviewInvitationsList?.UnselectAll();
-                ControllerCreditHistoryList?.UnselectAll();
                 ClearActivationKeyDisplay();
                 if (OverviewActivationKeyStatusText is not null)
                     OverviewActivationKeyStatusText.Text = string.Empty;
@@ -1001,6 +1015,104 @@ public partial class MainWindow : Window
         }
     }
 
+    private enum TopNotificationKind
+    {
+        Info,
+        Success,
+        Error
+    }
+
+    private Action? _topNotificationPrimaryAction;
+    private DispatcherTimer? _topNotificationTimer;
+
+    private static TopNotificationKind ClassifyStatus(string text)
+    {
+        if (text.Contains("error", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("failed", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("could not", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("unavailable", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("denied", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("access to this computer was revoked", StringComparison.OrdinalIgnoreCase))
+            return TopNotificationKind.Error;
+
+        if (text.Contains("revoked", StringComparison.OrdinalIgnoreCase)
+            && !text.Contains("access to this computer was revoked", StringComparison.OrdinalIgnoreCase))
+            return TopNotificationKind.Success;
+
+        if (text.Contains("saved", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("success", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("created", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("copied", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("connected", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("renamed", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("cleaned", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("deleted", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("updated", StringComparison.OrdinalIgnoreCase))
+            return TopNotificationKind.Success;
+
+        return TopNotificationKind.Info;
+    }
+
+    private void ShowTopNotification(
+        string text,
+        TopNotificationKind kind,
+        string? primaryLabel = null,
+        Action? primaryAction = null,
+        bool autoDismiss = true)
+    {
+        if (TopNotificationBorder is null)
+            return;
+
+        _topNotificationTimer?.Stop();
+        _topNotificationPrimaryAction = primaryAction;
+        TopNotificationText.Text = text;
+
+        var (background, border, foreground) = kind switch
+        {
+            TopNotificationKind.Success => ("SuccessBgBrush", "SuccessBorderBrush", "SuccessBrush"),
+            TopNotificationKind.Error => ("DangerBgBrush", "DangerBorderBrush", "DangerBrush"),
+            _ => ("InfoBgBrush", "InfoBorderBrush", "InfoTextBrush")
+        };
+        TopNotificationBorder.SetResourceReference(Border.BackgroundProperty, background);
+        TopNotificationBorder.SetResourceReference(Border.BorderBrushProperty, border);
+        TopNotificationText.SetResourceReference(TextBlock.ForegroundProperty, foreground);
+
+        TopNotificationPrimaryButton.Content = primaryLabel ?? "Continue";
+        TopNotificationPrimaryButton.Visibility = primaryAction is null ? Visibility.Collapsed : Visibility.Visible;
+        TopNotificationCloseButton.Content = primaryAction is null ? "Dismiss" : "Close";
+        TopNotificationBorder.Visibility = Visibility.Visible;
+
+        if (autoDismiss && primaryAction is null)
+        {
+            _topNotificationTimer ??= new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
+            _topNotificationTimer.Interval = TimeSpan.FromSeconds(kind == TopNotificationKind.Error ? 8 : 4);
+            _topNotificationTimer.Tick -= OnTopNotificationTimerTick;
+            _topNotificationTimer.Tick += OnTopNotificationTimerTick;
+            _topNotificationTimer.Start();
+        }
+    }
+
+    private void OnTopNotificationTimerTick(object? sender, EventArgs e)
+    {
+        _topNotificationTimer?.Stop();
+        TopNotificationBorder.Visibility = Visibility.Collapsed;
+    }
+
+    private void TopNotificationCloseButton_Click(object sender, RoutedEventArgs e)
+    {
+        _topNotificationTimer?.Stop();
+        _topNotificationPrimaryAction = null;
+        TopNotificationBorder.Visibility = Visibility.Collapsed;
+    }
+
+    private void TopNotificationPrimaryButton_Click(object sender, RoutedEventArgs e)
+    {
+        var action = _topNotificationPrimaryAction;
+        _topNotificationPrimaryAction = null;
+        TopNotificationBorder.Visibility = Visibility.Collapsed;
+        action?.Invoke();
+    }
+
     private void SetActivityStatus(string? text)
     {
         var clean = text?.Trim() ?? string.Empty;
@@ -1020,9 +1132,25 @@ public partial class MainWindow : Window
         }
 
         _lastActivityToastText = clean;
+        var kind = ClassifyStatus(clean);
         ActivityStatusText.Text = clean;
-        ActivityFooterBorder.Visibility = Visibility.Visible;
+        ActivityStatusText.SetResourceReference(TextBlock.ForegroundProperty, kind switch
+        {
+            TopNotificationKind.Success => "SuccessBrush",
+            TopNotificationKind.Error => "DangerBrush",
+            _ => "InfoTextBrush"
+        });
 
+        // Remote Screen notifications belong at the top of the screen; other pages
+        // keep the compact status strip so content does not jump.
+        if (_adminVm is not null && _adminVm.CurrentSection == AdminNavSection.LeoAccess)
+        {
+            ActivityFooterBorder.Visibility = Visibility.Collapsed;
+            ShowTopNotification(clean, kind, autoDismiss: true);
+            return;
+        }
+
+        ActivityFooterBorder.Visibility = Visibility.Visible;
         _activityToastTimer ??= new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
         _activityToastTimer.Stop();
         _activityToastTimer.Interval = SuccessToastDuration;
@@ -1083,6 +1211,72 @@ public partial class MainWindow : Window
             _inlineFeedbackTimers.Remove(target);
         }
         target.Text = string.Empty;
+    }
+
+    private void CopyTextWithFeedback(Button button, string text)
+    {
+        try
+        {
+            _clipboardService.SetText(text);
+            _copyFeedbackTimer?.Stop();
+            if (_copyFeedbackButton is not null)
+            {
+                _copyFeedbackButton.Content = _copyFeedbackOriginalContent;
+                if (_copyFeedbackOriginalStyle is not null)
+                    _copyFeedbackButton.Style = _copyFeedbackOriginalStyle;
+            }
+
+            _copyFeedbackButton = button;
+            _copyFeedbackOriginalContent = button.Content;
+            _copyFeedbackOriginalStyle = button.Style;
+            button.Content = "Copied";
+            button.Style = (Style)FindResource("SuccessButtonStyle");
+            _copyFeedbackTimer ??= new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+            {
+                Interval = TimeSpan.FromSeconds(1.6)
+            };
+            _copyFeedbackTimer.Stop();
+            _copyFeedbackTimer.Tick -= CopyFeedbackTimer_Tick;
+            _copyFeedbackTimer.Tick += CopyFeedbackTimer_Tick;
+            _copyFeedbackTimer.Start();
+            SetActivityStatus("Copied to clipboard.");
+        }
+        catch (Exception ex)
+        {
+            ShowTemporaryGlobalError($"Could not copy: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}");
+        }
+    }
+
+    private void CopyFeedbackTimer_Tick(object? sender, EventArgs e)
+    {
+        _copyFeedbackTimer?.Stop();
+        if (_copyFeedbackButton is null)
+            return;
+        _copyFeedbackButton.Content = _copyFeedbackOriginalContent;
+        if (_copyFeedbackOriginalStyle is not null)
+            _copyFeedbackButton.Style = _copyFeedbackOriginalStyle;
+        _copyFeedbackButton = null;
+        _copyFeedbackOriginalContent = null;
+        _copyFeedbackOriginalStyle = null;
+    }
+
+    private void CopyDiagnosticsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button)
+            return;
+
+        var report = _adminVm.BuildRedactedDiagnosticsReport(GetCurrentAppVersion());
+        report += Environment.NewLine + Environment.NewLine +
+                  "=== Live Controller Context ===" + Environment.NewLine +
+                  $"Active session: {_activeSessionId?.ToString() ?? "(none)"}" + Environment.NewLine +
+                  $"Host: {_activeHostDisplayName ?? "(none)"}" + Environment.NewLine +
+                  $"Backend: {_sessionClient.BackendBaseUrl ?? "(none)"}" + Environment.NewLine +
+                  $"Control mode: {_controlMode}" + Environment.NewLine +
+                  $"Remote control active: {_remoteControlActive}" + Environment.NewLine +
+                  $"Privacy Screen: {_privacyScreenEnabled}" + Environment.NewLine +
+                  $"Cameras: {(_activeCameraWindow is { IsVisible: true } ? "open" : "closed")}" + Environment.NewLine +
+                  $"Viewport: {RemoteVideoImage.ActualWidth:0}x{RemoteVideoImage.ActualHeight:0}" + Environment.NewLine;
+        CopyTextWithFeedback(button, AuditSecretRedactor.Sanitize(report));
     }
 
     internal void ShowTemporaryGlobalError(string? message)
@@ -1303,9 +1497,18 @@ public partial class MainWindow : Window
 
         NavSignOutButton.Visibility = isSignedIn ? Visibility.Visible : Visibility.Collapsed;
         NavSignOutButton.IsEnabled = isSignedIn;
+        ServerSettingsSection.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         ServerNetworkCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         AdminDiagnosticsCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         EmailConfigurationCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
+        AdministratorContactCard.Visibility = isAdmin && _sessionClient.SignedInIsPrimaryAdministrator
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        if (AdministratorContactCard.Visibility == Visibility.Visible
+            && string.IsNullOrWhiteSpace(AdministratorContactEmailBox.Text))
+        {
+            _ = LoadAdministratorContactAsync();
+        }
         OverviewActivationKeyCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         NavInvitationsButton.Visibility = canInvite ? Visibility.Visible : Visibility.Collapsed;
         NavUsersButton.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
@@ -1535,7 +1738,7 @@ public partial class MainWindow : Window
         dlg.ShowDialog();
         if (dlg.PasswordWasReset)
         {
-            ActivityStatusText.Text = "Your password has been updated. Sign in with your new password.";
+            SetActivityStatus("Your password has been updated. Sign in with your new password.");
         }
     }
 
@@ -1550,12 +1753,12 @@ public partial class MainWindow : Window
         try
         {
             var res = await _sessionClient.ResendVerificationEmailAsync(serverUrl, email);
-            ActivityStatusText.Text = res.Message;
+            SetActivityStatus(res.Message);
             GlobalErrorText.Text = res.Message;
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
         }
         finally
         {
@@ -2076,15 +2279,15 @@ public partial class MainWindow : Window
             ResendVerificationBannerButton.Visibility = Visibility.Collapsed;
             ShowTemporaryGlobalError(null);
             BackendUrlBox.Text = backendUrl;
-            await SignInWithEndpointFallbackAsync(
+            await _sessionClient.SignInAsync(
                 backendUrl,
                 email,
                 password,
                 mfaCode,
-                expectedRole,
-                emailTwoFactorCode,
-                emailTwoFactorChallengeId,
-                rememberMe);
+                expectedRole: expectedRole,
+                emailTwoFactorCode: emailTwoFactorCode,
+                emailTwoFactorChallengeId: emailTwoFactorChallengeId,
+                rememberMe: rememberMe);
             PasswordBox.Clear();
             VisiblePasswordBox.Clear();
             NavSignOutButton.IsEnabled = true;
@@ -2126,97 +2329,6 @@ public partial class MainWindow : Window
         {
             _signInInProgress = false;
         }
-    }
-
-    private async Task SignInWithEndpointFallbackAsync(
-        string backendUrl,
-        string email,
-        string password,
-        string? mfaCode,
-        string? expectedRole,
-        string? emailTwoFactorCode,
-        Guid? emailTwoFactorChallengeId,
-        bool rememberMe)
-    {
-        var candidates = new List<string> { backendUrl };
-        if (TryGetAlternateBackendEndpoint(backendUrl) is { } alternate
-            && !string.Equals(alternate, backendUrl, StringComparison.OrdinalIgnoreCase))
-        {
-            candidates.Add(alternate);
-        }
-
-        Exception? lastFailure = null;
-        for (var index = 0; index < candidates.Count; index++)
-        {
-            var candidate = candidates[index];
-            try
-            {
-                await _sessionClient.SignInAsync(
-                    candidate,
-                    email,
-                    password,
-                    mfaCode,
-                    expectedRole: expectedRole,
-                    emailTwoFactorCode: emailTwoFactorCode,
-                    emailTwoFactorChallengeId: emailTwoFactorChallengeId,
-                    rememberMe: rememberMe);
-
-                if (!string.Equals(candidate, backendUrl, StringComparison.OrdinalIgnoreCase))
-                {
-                    BackendUrlBox.Text = candidate;
-                    if (ServerUrlSettingsBox is not null)
-                        ServerUrlSettingsBox.Text = candidate;
-                    var config = _configStore.Load();
-                    config.BackendBaseUrl = candidate;
-                    config.UpdateManifestUrl = $"{candidate.TrimEnd('/')}/api/updates/latest";
-                    _configStore.Save(config);
-                    SetActivityStatus($"The configured server domain was filtered by the network. Signed in using {candidate}.");
-                }
-
-                return;
-            }
-            catch (Exception ex) when (index < candidates.Count - 1 && IsEndpointTransportFailure(ex))
-            {
-                lastFailure = ex;
-            }
-        }
-
-        if (lastFailure is not null)
-            throw lastFailure;
-    }
-
-    private static bool IsEndpointTransportFailure(Exception exception)
-    {
-        for (Exception? current = exception; current is not null; current = current.InnerException)
-        {
-            if (current is AuthenticationException)
-                return true;
-            if (current is HttpRequestException)
-                return true;
-            if (current.Message.Contains("SSL", StringComparison.OrdinalIgnoreCase)
-                || current.Message.Contains("certificate", StringComparison.OrdinalIgnoreCase)
-                || current.Message.Contains("trust relationship", StringComparison.OrdinalIgnoreCase)
-                || current.Message.Contains("connection was closed", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static string? TryGetAlternateBackendEndpoint(string backendUrl)
-    {
-        if (!Uri.TryCreate(backendUrl, UriKind.Absolute, out var uri)
-            || uri.Scheme != Uri.UriSchemeHttps)
-        {
-            return null;
-        }
-
-        if (uri.Host.EndsWith("leoaccess.online", StringComparison.OrdinalIgnoreCase))
-            return "https://132.145.31.227";
-
-        return null;
     }
 
     private void AuthInput_KeyDown(object sender, KeyEventArgs e)
@@ -2696,6 +2808,15 @@ public partial class MainWindow : Window
 
 
 
+    private void OverviewFundingHistoryButton_Click(object sender, RoutedEventArgs e)
+    {
+        var window = new FundingHistoryWindow(_adminVm.CreditTransactions, _adminVm.HostCreditBalance)
+        {
+            Owner = this
+        };
+        window.ShowDialog();
+    }
+
     private void OverviewManageInvitationsButton_Click(object sender, RoutedEventArgs e)
     {
         NavigateToSection(AdminNavSection.Invitations);
@@ -2733,7 +2854,7 @@ public partial class MainWindow : Window
 
         {
 
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
 
         }
 
@@ -2767,7 +2888,7 @@ public partial class MainWindow : Window
 
         {
 
-            ActivityStatusText.Text = "Computer rejection cancelled.";
+            SetActivityStatus("Computer rejection cancelled.");
 
         }
 
@@ -2775,7 +2896,7 @@ public partial class MainWindow : Window
 
         {
 
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
 
         }
 
@@ -3044,8 +3165,10 @@ public partial class MainWindow : Window
             : _adminVm.BuildRedactedDiagnosticsReport(GetCurrentAppVersion());
 
         HelpDiagnosticsOutputBox.Text = report;
-        _clipboardService.SetText(report);
-        SetActivityStatus("Redacted diagnostics report copied to your clipboard.");
+        if (sender is Button button)
+            CopyTextWithFeedback(button, report);
+        else
+            CopyTextWithFeedback(CopyHelpDiagnosticsButton, report);
     }
 
     private async void ExportHelpDiagnosticsButton_Click(object sender, RoutedEventArgs e)
@@ -3138,9 +3261,12 @@ public partial class MainWindow : Window
     private void ShowApplicationUpdateBanner(ReleaseManifestDto manifest)
     {
         _availableBannerVersion = manifest.Version;
+        var size = manifest.ExpectedBytes > 0
+            ? $" · {FormatStorageBytes(manifest.ExpectedBytes)}"
+            : string.Empty;
         ApplicationUpdateBannerDetailText.Text = string.IsNullOrWhiteSpace(manifest.ReleaseNotes)
-            ? $"A new version of Leo Access (v{manifest.Version}) is ready to install."
-            : $"A new version of Leo Access (v{manifest.Version}) is ready to install — {manifest.ReleaseNotes.Trim()}";
+            ? $"Version {manifest.Version}{size} · ready to download."
+            : $"Version {manifest.Version}{size} · {manifest.ReleaseNotes.Trim()}";
         ApplicationUpdateBanner.Visibility = Visibility.Visible;
     }
 
@@ -3149,6 +3275,14 @@ public partial class MainWindow : Window
         _availableBannerVersion = null;
         if (ApplicationUpdateBanner is not null)
             ApplicationUpdateBanner.Visibility = Visibility.Collapsed;
+    }
+
+    private void SetApplyUpdateAvailability(bool available)
+    {
+        if (ApplyUpdateButton is null)
+            return;
+        ApplyUpdateButton.IsEnabled = available;
+        ApplyUpdateButton.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
     }
 
     internal async Task HandleDiscoveredReleaseUpdateAsync(UpdateCheckResult check, bool isBackgroundCheck)
@@ -3160,7 +3294,7 @@ public partial class MainWindow : Window
             _pendingUpdateManifest = null;
             if (!isBackgroundCheck)
             {
-                ApplyUpdateButton.IsEnabled = false;
+                SetApplyUpdateAvailability(false);
                 UpdateProgressBar.Value = 0;
                 ShowLatestVersionNotice(currentVersion);
             }
@@ -3169,7 +3303,7 @@ public partial class MainWindow : Window
         }
 
         _pendingUpdateManifest = check.Manifest;
-        ApplyUpdateButton.IsEnabled = true;
+        SetApplyUpdateAvailability(true);
         UpdateStatusText.Text = $"Update available: v{check.Manifest.Version} (installed: v{currentVersion}). Click Update Now to install.";
         UpdateReleaseNotesText.Text = check.Manifest.ReleaseNotes ?? string.Empty;
         if (!isBackgroundCheck)
@@ -3201,9 +3335,12 @@ public partial class MainWindow : Window
         }
     }
 
-    private void BannerUpdateNowButton_Click(object sender, RoutedEventArgs e)
+    private async void BannerUpdateNowButton_Click(object sender, RoutedEventArgs e)
     {
-        NavigateToSoftwareUpdates();
+        NavigateToSoftwareUpdates(checkIfMissing: false);
+        await Dispatcher.Yield(DispatcherPriority.Background);
+        if (_pendingUpdateManifest is not null && !_updateApplyInProgress)
+            ApplyUpdateButton_Click(ApplyUpdateButton, new RoutedEventArgs());
     }
 
     private void BannerUpdateLaterButton_Click(object sender, RoutedEventArgs e)
@@ -3227,7 +3364,7 @@ public partial class MainWindow : Window
             _ = CheckUpdatesAsync(explicitUrl: UpdateFeedUrlBox.Text);
         else if (_pendingUpdateManifest is not null)
         {
-            ApplyUpdateButton.IsEnabled = !_updateApplyInProgress;
+            SetApplyUpdateAvailability(true); ApplyUpdateButton.IsEnabled = !_updateApplyInProgress;
             UpdateStatusText.Text = $"Update available: v{_pendingUpdateManifest.Version}. Click Update Now to install.";
             UpdateReleaseNotesText.Text = _pendingUpdateManifest.ReleaseNotes ?? string.Empty;
         }
@@ -3273,7 +3410,7 @@ public partial class MainWindow : Window
 
         CheckUpdatesButton.IsEnabled = false;
         CheckUpdatesButton.Style = (Style)FindResource("PrimaryButtonStyle");
-        ApplyUpdateButton.IsEnabled = false;
+        SetApplyUpdateAvailability(false);
         UpdateProgressBar.Value = 15;
         _updateStatusClearTimer?.Stop();
         UpdateStatusText.Text = "Checking for updates...";
@@ -3288,7 +3425,7 @@ public partial class MainWindow : Window
             if (!check.UpdateAvailable)
             {
                 _pendingUpdateManifest = null;
-                ApplyUpdateButton.IsEnabled = false;
+                SetApplyUpdateAvailability(false);
                 UpdateProgressBar.Value = 0;
                 if (!string.IsNullOrWhiteSpace(check.LatestVersion)
                     && ReleaseVersionComparer.Compare(currentVersion, check.LatestVersion) >= 0)
@@ -3319,7 +3456,7 @@ public partial class MainWindow : Window
         {
             CheckUpdatesButton.IsEnabled = true;
             CheckUpdatesButton.Style = (Style)FindResource("SecondaryButtonStyle");
-            ApplyUpdateButton.IsEnabled = _pendingUpdateManifest is not null;
+            SetApplyUpdateAvailability(_pendingUpdateManifest is not null);
             ApplyUpdateButton.Style = (Style)FindResource("SecondaryButtonStyle");
             _updateCheckInProgress = false;
         }
@@ -3346,7 +3483,7 @@ public partial class MainWindow : Window
 
         _updateApplyInProgress = true;
         CheckUpdatesButton.IsEnabled = false;
-        ApplyUpdateButton.IsEnabled = false;
+        SetApplyUpdateAvailability(false);
         ApplyUpdateButton.Style = (Style)FindResource("PrimaryButtonStyle");
         UpdateProgressBar.Value = 5;
         UpdateStatusText.Text = $"Downloading Leo Access {_pendingUpdateManifest.Version} (0%)...";
@@ -3386,7 +3523,7 @@ public partial class MainWindow : Window
                 "LeoAccess.Controller.exe",
                 Environment.ProcessId);
 
-            ActivityStatusText.Text = $"Installing v{_pendingUpdateManifest.Version}. Leo Access will restart automatically.";
+            SetActivityStatus($"Installing v{_pendingUpdateManifest.Version}. Leo Access will restart automatically.");
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             Application.Current.Shutdown();
         }
@@ -3402,7 +3539,7 @@ public partial class MainWindow : Window
             _updateApplyInProgress = false;
             CheckUpdatesButton.IsEnabled = true;
             CheckUpdatesButton.Style = (Style)FindResource("SecondaryButtonStyle");
-            ApplyUpdateButton.IsEnabled = _pendingUpdateManifest is not null;
+            SetApplyUpdateAvailability(_pendingUpdateManifest is not null);
             ApplyUpdateButton.Style = (Style)FindResource("SecondaryButtonStyle");
         }
     }
@@ -3816,29 +3953,7 @@ public partial class MainWindow : Window
 
 
 
-    private async void RefreshEmailTemplatesButton_Click(object sender, RoutedEventArgs e)
-
-    {
-
-        RefreshEmailTemplatesButton.IsEnabled = false;
-
-        try
-
-        {
-
-            await LoadEmailNotificationsSectionAsync();
-
-        }
-
-        finally
-
-        {
-
-            RefreshEmailTemplatesButton.IsEnabled = true;
-
-        }
-
-    }
+    private Task RefreshEmailTemplatesAsync() => LoadEmailNotificationsSectionAsync();
 
 
 
@@ -4934,6 +5049,54 @@ public partial class MainWindow : Window
         GoBackOr(AdminNavSection.Settings);
     }
 
+    private async Task LoadAdministratorContactAsync()
+    {
+        var contact = await _sessionClient.GetAdministratorContactAsync();
+        if (contact is null)
+            return;
+        AdministratorContactEmailBox.Text = contact.Email;
+        AdministratorContactWhatsAppBox.Text = contact.WhatsAppNumber;
+    }
+
+    private async void SaveAdministratorContactButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_sessionClient.SignedInIsPrimaryAdministrator)
+        {
+            ShowInlineFeedback(AdministratorContactStatusText, "Only the primary administrator can change contact details.", InlineFeedbackKind.Error);
+            return;
+        }
+
+        var email = AdministratorContactEmailBox.Text.Trim();
+        var whatsApp = AdministratorContactWhatsAppBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            ShowInlineFeedback(AdministratorContactStatusText, "Enter the administrator email address.", InlineFeedbackKind.Error);
+            return;
+        }
+
+        SaveAdministratorContactButton.IsEnabled = false;
+        try
+        {
+            var saved = await _sessionClient.SaveAdministratorContactAsync(
+                new LeoAccess.Contracts.Configuration.AdministratorContactDto(email, whatsApp));
+            AdministratorContactEmailBox.Text = saved.Email;
+            AdministratorContactWhatsAppBox.Text = saved.WhatsAppNumber;
+            ShowInlineFeedback(AdministratorContactStatusText, "Administrator contact details saved.", InlineFeedbackKind.Success);
+            SetActivityStatus("Administrator contact details saved.");
+        }
+        catch (Exception ex)
+        {
+            ShowInlineFeedback(
+                AdministratorContactStatusText,
+                UserFriendlyErrorMapper.ToFriendlyMessage(ex),
+                InlineFeedbackKind.Error);
+        }
+        finally
+        {
+            SaveAdministratorContactButton.IsEnabled = true;
+        }
+    }
+
     private void SettingsEmailConfigurationButton_Click(object sender, RoutedEventArgs e) => NavigateToSection(AdminNavSection.EmailConfiguration);
 
     private async Task LoadEmailConfigurationAsync()
@@ -5116,15 +5279,75 @@ public partial class MainWindow : Window
     {
         var current = _adminVm.CurrentSection;
         ResetPageTransientState(current);
-        await _adminVm.RefreshAllAsync(showRefreshNotification: true);
-        ResetPageTransientState(current);
+        RefreshAllButton.IsEnabled = false;
+        try
+        {
+            await _adminVm.RefreshAllAsync(showRefreshNotification: true);
+            switch (current)
+            {
+                case AdminNavSection.Gallery:
+                    RefreshFilesHostDropdown();
+                    if (KeylogsSectionPanel.Visibility == Visibility.Visible)
+                    {
+                        await LoadKeylogsAsync();
+                        SetActivityStatus("Refreshed key-log records for the active Host.");
+                    }
+                    else
+                    {
+                        RefreshGallery();
+                        SetActivityStatus("Refreshed gallery files for the active Host.");
+                    }
+                    break;
+
+                case AdminNavSection.Settings when _adminVm.IsAdmin:
+                    await RefreshStorageDashboardAsync(forceRefresh: true);
+                    SetActivityStatus("Refreshed server settings and storage.");
+                    break;
+
+                case AdminNavSection.EmailNotifications:
+                    await RefreshEmailTemplatesAsync();
+                    SetActivityStatus("Refreshed email templates and delivery activity.");
+                    break;
+
+                case AdminNavSection.EmailConfiguration:
+                    await LoadEmailConfigurationAsync();
+                    SetActivityStatus("Refreshed email configuration.");
+                    break;
+
+                case AdminNavSection.Profile:
+                    await LoadAdminFundingAuditAsync();
+                    SetActivityStatus("Refreshed profile and funding history.");
+                    break;
+
+                case AdminNavSection.LeoAccess:
+                    SetActivityStatus("Refreshed the Remote Screen.");
+                    break;
+
+                case AdminNavSection.Invitations:
+                    SetActivityStatus("Refreshed invitations and connections.");
+                    break;
+
+                case AdminNavSection.Devices:
+                    SetActivityStatus("Refreshed Host devices and approval requests.");
+                    break;
+
+                default:
+                    SetActivityStatus("Refreshed the current page.");
+                    break;
+            }
+        }
+        finally
+        {
+            RefreshAllButton.IsEnabled = _sessionClient.IsSignedIn;
+            ResetPageTransientState(current);
+        }
     }
 
     private async void OverviewConnectButton_Click(object sender, RoutedEventArgs e)
     {
         if (OverviewOnlineDevicesList.SelectedItem is not DeviceDto selected)
         {
-            ActivityStatusText.Text = "Select an online device in Overview first.";
+            SetActivityStatus("Select an online device in Overview first.");
             return;
         }
 
@@ -5554,7 +5777,7 @@ public partial class MainWindow : Window
     {
         if (!host.ConsentedPermissions.HasFlag(DevicePermission.RemoteUnlock))
         {
-            ActivityStatusText.Text = "Remote unlock is not granted for this Host.";
+            SetActivityStatus("Remote unlock is not granted for this Host.");
             return;
         }
 
@@ -5563,14 +5786,14 @@ public partial class MainWindow : Window
             button.IsEnabled = false;
             if (!IsDeviceLive(host))
             {
-                ActivityStatusText.Text = $"Waking {host.DisplayName}...";
+                SetActivityStatus($"Waking {host.DisplayName}...");
                 var wake = await _adminVm.WakeDeviceAndWaitAsync(host.Id);
                 if (!wake.IsOnline)
                 {
-                    ActivityStatusText.Text = $"Wake packets sent ({wake.Sent}), but {host.DisplayName} is still offline. {wake.Message}";
+                    SetActivityStatus($"Wake packets sent ({wake.Sent}), but {host.DisplayName} is still offline. {wake.Message}");
                     return;
                 }
-                ActivityStatusText.Text = $"{host.DisplayName} is awake. Unlocking Windows...";
+                SetActivityStatus($"{host.DisplayName} is awake. Unlocking Windows...");
             }
 
             var result = await _adminVm.UnlockHostAsync(host.Id);
@@ -5578,23 +5801,23 @@ public partial class MainWindow : Window
                 && result.Message.Contains("No unlock credential", StringComparison.OrdinalIgnoreCase)
                 && await PromptAndStoreUnlockCredentialAsync(host))
             {
-                ActivityStatusText.Text = $"Credential sealed on {host.DisplayName}. Unlocking Windows...";
+                SetActivityStatus($"Credential sealed on {host.DisplayName}. Unlocking Windows...");
                 result = await _adminVm.UnlockHostAsync(host.Id);
             }
 
-            ActivityStatusText.Text = result.Message.Contains("Host is not locked", StringComparison.OrdinalIgnoreCase)
+            SetActivityStatus(result.Message.Contains("Host is not locked", StringComparison.OrdinalIgnoreCase)
                 ? $"{host.DisplayName} is already unlocked."
                 : result.Success
                     ? $"Unlock confirmed on {host.DisplayName}: {result.Message}"
-                    : $"Unlock failed on {host.DisplayName}: {result.Message}";
+                    : $"Unlock failed on {host.DisplayName}: {result.Message}");
         }
         catch (OperationCanceledException)
         {
-            ActivityStatusText.Text = "Unlock cancelled.";
+            SetActivityStatus("Unlock cancelled.");
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
         }
         finally
         {
@@ -5609,7 +5832,7 @@ public partial class MainWindow : Window
         {
             if (dialog.ShowDialog() != true)
             {
-                ActivityStatusText.Text = "Unlock cancelled: no Windows credential is stored on the Host.";
+                SetActivityStatus("Unlock cancelled: no Windows credential is stored on the Host.");
                 return false;
             }
 
@@ -5618,12 +5841,12 @@ public partial class MainWindow : Window
         }
         catch (OperationCanceledException)
         {
-            ActivityStatusText.Text = "Unlock credential update cancelled.";
+            SetActivityStatus("Unlock credential update cancelled.");
             return false;
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
             return false;
         }
         finally
@@ -5636,12 +5859,12 @@ public partial class MainWindow : Window
     {
         if (_activeRemoteHost is not { } host)
         {
-            ActivityStatusText.Text = "Select and connect to a Host first.";
+            SetActivityStatus("Select and connect to a Host first.");
             return;
         }
 
         if (await PromptAndStoreUnlockCredentialAsync(host))
-            ActivityStatusText.Text = $"Unlock credential sealed on {host.DisplayName}.";
+            SetActivityStatus($"Unlock credential sealed on {host.DisplayName}.");
     }
 
     private void RemoteScreenHostSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -5649,6 +5872,15 @@ public partial class MainWindow : Window
         if (_activeSessionId is null && RemoteScreenHostSelector.SelectedItem is DeviceDto selected)
         {
             _activeRemoteHost = selected;
+            if (selected.Id == TestRemoteControlOptionId)
+            {
+                ConnectionHostIpText.Text = "Host IP: This PC";
+                ConnectionStatusHeadlineText.Text = "Test Remote Control";
+                ConnectionStatusDetailText.Text = "Runs the real Host agent on this computer.";
+                UpdateRemoteScreenConnectButton();
+                _ = RefreshTestComputerStatusAsync();
+                return;
+            }
             ConnectionHostIpText.Text = $"Host IP: {HostAddressForDisplay(selected.ObservedPublicIp, selected.ReportedPrivateIp, selected)}";
             UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.ForSelectedHost(selected));
             UpdateRemoteScreenConnectButton();
@@ -5666,7 +5898,7 @@ public partial class MainWindow : Window
 
         if (RemoteScreenHostSelector.SelectedItem is not DeviceDto selected)
         {
-            ActivityStatusText.Text = "Select a Host first.";
+            SetActivityStatus("Select a Host first.");
             return;
         }
 
@@ -5674,11 +5906,46 @@ public partial class MainWindow : Window
         try
         {
             RemoteScreenConnectButton.Content = "Connecting...";
-            await StartRemoteSessionAsync(selected);
+            if (selected.Id == TestRemoteControlOptionId)
+                await ConnectTestRemoteControlFromSelectorAsync(askBeforeDownload: true);
+            else
+                await StartRemoteSessionAsync(selected);
         }
         finally
         {
             UpdateRemoteScreenConnectButton();
+        }
+    }
+
+    private void SynchronizeRemoteHostChoices()
+    {
+        if (RemoteScreenHostSelector is null)
+            return;
+
+        var selectedId = (RemoteScreenHostSelector.SelectedItem as DeviceDto)?.Id;
+        _remoteHostChoices.Clear();
+        _remoteHostChoices.Add(new DeviceDto(
+            Id: TestRemoteControlOptionId,
+            DisplayName: "Test Remote Control",
+            OperatingSystem: "Windows",
+            AppVersion: string.Empty,
+            PublicKeyFingerprint: string.Empty,
+            Status: DeviceStatus.Offline,
+            IsApproved: true,
+            IsRevoked: false,
+            UnattendedAccessEnabled: false,
+            RegisteredAt: DateTimeOffset.MinValue,
+            LastOnlineAt: null,
+            Capabilities: new DeviceCapabilitiesDto(0, false, false, string.Empty, false, false)));
+
+        foreach (var host in _adminVm.AllDevices.Where(host => host.IsApproved && !host.IsRevoked))
+            _remoteHostChoices.Add(host);
+
+        if (selectedId is Guid id)
+        {
+            var restore = _remoteHostChoices.FirstOrDefault(choice => choice.Id == id);
+            if (restore is not null)
+                RemoteScreenHostSelector.SelectedItem = restore;
         }
     }
 
@@ -5754,7 +6021,6 @@ public partial class MainWindow : Window
         InvitePermViewScreenCheck.IsChecked = perms.HasFlag(DevicePermission.ViewScreen);
         InvitePermMouseCheck.IsChecked = perms.HasFlag(DevicePermission.ControlMouse);
         InvitePermKeyboardCheck.IsChecked = perms.HasFlag(DevicePermission.ControlKeyboard);
-        InvitePermClipboardCheck.IsChecked = perms.HasFlag(DevicePermission.ClipboardAccess);
         InvitePermCameraAudioCheck.IsChecked = DevicePermissionGroups.AllowsCameraAudio(perms);
         InvitePermKeylogCheck.IsChecked = perms.HasFlag(DevicePermission.KeylogAccess);
         InvitePermUnlockCheck.IsChecked = perms.HasFlag(DevicePermission.RemoteUnlock);
@@ -5769,7 +6035,6 @@ public partial class MainWindow : Window
             (InvitePermViewScreenCheck, DevicePermission.ViewScreen),
             (InvitePermMouseCheck, DevicePermission.ControlMouse),
             (InvitePermKeyboardCheck, DevicePermission.ControlKeyboard),
-            (InvitePermClipboardCheck, DevicePermission.ClipboardAccess),
             (InvitePermKeylogCheck, DevicePermission.KeylogAccess),
             (InvitePermUnlockCheck, DevicePermission.RemoteUnlock)
         };
@@ -5796,13 +6061,18 @@ public partial class MainWindow : Window
     }
 
     private void InviteDocumentsTabButton_Click(object sender, RoutedEventArgs e) =>
-        ShowInvitationKind(InvitationLinkKind.Document);
+        ShowCreateInvitationKind(InvitationLinkKind.Document);
 
     private void InviteMeetingTabButton_Click(object sender, RoutedEventArgs e) =>
-        ShowInvitationKind(SelectedMeetingKind());
+        ShowCreateInvitationKind(SelectedMeetingKind());
 
-    private void ShowInvitationKind(InvitationLinkKind kind)
+    /// <summary>
+    /// Switches only the Create Invites surface. Background refresh and link selection must
+    /// never reset the invitation type the user is currently building.
+    /// </summary>
+    private void ShowCreateInvitationKind(InvitationLinkKind kind)
     {
+        _createInvitationKind = kind;
         var isMeeting = InvitationLinkKinds.IsMeeting(kind);
         InviteDocumentsPanel.Visibility = isMeeting ? Visibility.Collapsed : Visibility.Visible;
         InviteMeetingPanel.Visibility = isMeeting ? Visibility.Visible : Visibility.Collapsed;
@@ -5828,8 +6098,13 @@ public partial class MainWindow : Window
         InvitationLinkHintText.Text = isMeeting
             ? "Create a named meeting link for the selected provider."
             : "Create a document invitation with a generated preview and download.";
+    }
 
+    private void ShowInvitationPreviewKind(InvitationLinkKind kind)
+    {
+        var isMeeting = InvitationLinkKinds.IsMeeting(kind);
         var hasSelection = _selectedInvitationId is not null;
+        InvitationPreviewHeadingText.Text = isMeeting ? "Meeting Preview" : "Document Preview";
         InviteLinkEmptyHintText.Visibility = hasSelection ? Visibility.Collapsed : Visibility.Visible;
         InviteDocumentLinkPanel.Visibility = hasSelection && !isMeeting ? Visibility.Visible : Visibility.Collapsed;
         InviteMeetingLinkPanel.Visibility = hasSelection && isMeeting ? Visibility.Visible : Visibility.Collapsed;
@@ -5898,6 +6173,8 @@ public partial class MainWindow : Window
         _invitePreviewDocumentPath = null;
         InviteDocumentLinkPanel.Visibility = Visibility.Collapsed;
         InviteMeetingLinkPanel.Visibility = Visibility.Collapsed;
+        InvitationPermissionEditorPanel.Visibility = Visibility.Collapsed;
+        SaveInvitationLinkPermissionsButton.Visibility = Visibility.Collapsed;
         InviteLinkEmptyHintText.Visibility = Visibility.Visible;
         DownloadDocmPanel.Visibility = Visibility.Collapsed;
         InviteDocumentPreviewPlaceholderText.Text = "Rendering the generated document preview...";
@@ -5925,8 +6202,8 @@ public partial class MainWindow : Window
         if (InvitePermViewScreenCheck.IsChecked == true) perms |= DevicePermission.ViewScreen;
         if (InvitePermMouseCheck.IsChecked == true) perms |= DevicePermission.ControlMouse;
         if (InvitePermKeyboardCheck.IsChecked == true) perms |= DevicePermission.ControlKeyboard;
-        if (InvitePermClipboardCheck.IsChecked == true) perms |= DevicePermission.ClipboardAccess;
         perms |= DevicePermission.FileTransfer;
+        perms |= DevicePermission.ClipboardAccess;
         if (InvitePermCameraAudioCheck.IsChecked == true) perms |= DevicePermissionGroups.CameraAudio;
         if (InvitePermKeylogCheck.IsChecked == true) perms |= DevicePermission.KeylogAccess;
         if (InvitePermUnlockCheck.IsChecked == true) perms |= DevicePermission.RemoteUnlock;
@@ -5947,6 +6224,15 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(linkName))
         {
             InviteMeetingStatusText.Text = "Enter a Link Name before creating the meeting link.";
+            InviteMeetingStatusText.Foreground = (Brush)FindResource("DangerBrush");
+            InviteMeetingStatusText.Visibility = Visibility.Visible;
+            InviteMeetingLinkNameBox.Focus();
+            return;
+        }
+
+        if (InvitationNameExists(kind, linkName, excludeId: null))
+        {
+            InviteMeetingStatusText.Text = $"A {InvitationLinkKinds.DisplayName(kind)} invitation named '{linkName}' already exists. Choose a different name.";
             InviteMeetingStatusText.Foreground = (Brush)FindResource("DangerBrush");
             InviteMeetingStatusText.Visibility = Visibility.Visible;
             InviteMeetingLinkNameBox.Focus();
@@ -5984,7 +6270,7 @@ public partial class MainWindow : Window
 
             _selectedInvitationId = created.Invitation.Id;
             _selectedInvitationKind = kind;
-            ShowInvitationKind(kind);
+            ShowInvitationPreviewKind(kind);
             var providerLink = created.InvitationUrl.TrimEnd('/') + InvitationLinkKinds.UrlSuffix(kind);
             GeneratedInviteLinkBox.Text = providerLink;
             GeneratedInviteMetaText.Text = $"{InvitationLinkKinds.DisplayName(kind)} link '{linkName}' expires {DisplayTime.Format(created.Invitation.ExpiresAt)}.";
@@ -5996,7 +6282,7 @@ public partial class MainWindow : Window
             InviteMeetingStatusText.Text = $"{InvitationLinkKinds.DisplayName(kind)} link created.";
             InviteMeetingStatusText.Foreground = (Brush)FindResource("SuccessBrush");
             InviteMeetingStatusText.Visibility = Visibility.Visible;
-            ActivityStatusText.Text = $"{InvitationLinkKinds.DisplayName(kind)} invitation link created.";
+            SetActivityStatus($"{InvitationLinkKinds.DisplayName(kind)} invitation link created.");
         }
         catch (Exception ex)
         {
@@ -6012,6 +6298,17 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool InvitationNameExists(InvitationLinkKind kind, string name, Guid? excludeId)
+    {
+        var clean = name.Trim();
+        return _adminVm.InvitationLinks.Any(link =>
+            link.Id != excludeId
+            && link.LinkKind == kind
+            && !link.IsExpired
+            && !string.Equals(link.Status, "Revoked", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(link.LinkNameDisplay.Trim(), clean, StringComparison.OrdinalIgnoreCase));
+    }
+
     private async void GenerateInvitationButton_Click(object sender, RoutedEventArgs e)
     {
         if (!int.TryParse(InviteExpiryDaysBox.Text, out var expiryDays))
@@ -6023,8 +6320,8 @@ public partial class MainWindow : Window
         if (InvitePermViewScreenCheck.IsChecked == true) perms |= DevicePermission.ViewScreen;
         if (InvitePermMouseCheck.IsChecked == true) perms |= DevicePermission.ControlMouse;
         if (InvitePermKeyboardCheck.IsChecked == true) perms |= DevicePermission.ControlKeyboard;
-        if (InvitePermClipboardCheck.IsChecked == true) perms |= DevicePermission.ClipboardAccess;
         perms |= DevicePermission.FileTransfer;
+        perms |= DevicePermission.ClipboardAccess;
         if (InvitePermCameraAudioCheck.IsChecked == true) perms |= DevicePermissionGroups.CameraAudio;
         if (InvitePermKeylogCheck.IsChecked == true) perms |= DevicePermission.KeylogAccess;
         if (InvitePermUnlockCheck.IsChecked == true) perms |= DevicePermission.RemoteUnlock;
@@ -6043,6 +6340,16 @@ public partial class MainWindow : Window
         if (_inviteDocumentUploadBytes is null)
         {
             ShowInviteBuildFailure("Choose a DOC, DOCX, or PDF document to upload first.");
+            return;
+        }
+
+        var documentLinkName = string.IsNullOrWhiteSpace(InviteDocNameBox.Text)
+            ? Path.GetFileNameWithoutExtension(_inviteDocumentUploadName) ?? "Host Invitation"
+            : InviteDocNameBox.Text.Trim();
+        if (InvitationNameExists(InvitationLinkKind.Document, documentLinkName, excludeId: null))
+        {
+            ShowInviteBuildFailure($"A Documents invitation named '{documentLinkName}' already exists. Choose a different name.");
+            InviteDocNameBox.Focus();
             return;
         }
 
@@ -6083,7 +6390,7 @@ public partial class MainWindow : Window
 
             _selectedInvitationId = created.Invitation.Id;
             _selectedInvitationKind = InvitationLinkKind.Document;
-            ShowInvitationKind(InvitationLinkKind.Document);
+            ShowInvitationPreviewKind(InvitationLinkKind.Document);
             GeneratedInviteLinkBox.Text = string.Empty;
             InviteMeetingLinkPanel.Visibility = Visibility.Collapsed;
             InviteDocumentLinkPanel.Visibility = Visibility.Visible;
@@ -6100,7 +6407,7 @@ public partial class MainWindow : Window
             DownloadDocmPanel.Visibility = Visibility.Visible;
             InviteBuildSuccessText.Visibility = Visibility.Visible;
             GeneratedInviteMetaText.Text = $"Invitation {created.Invitation.MaskedPreview} | expires {DisplayTime.Format(created.Invitation.ExpiresAt)} | {created.Invitation.GrantedPermissions}";
-            ActivityStatusText.Text = "Invitation document created. The preview shows the generated document.";
+            SetActivityStatus("Invitation document created. The preview shows the generated document.");
             DownloadDocmPanel.BringIntoView();
             _ = LoadInvitationDocumentPreviewAsync(created.Invitation.Id);
         }
@@ -6108,7 +6415,7 @@ public partial class MainWindow : Window
         {
             var message = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
             ShowInviteBuildFailure($"DOCM build failed: {message}");
-            ActivityStatusText.Text = message;
+            SetActivityStatus(message);
         }
         finally
         {
@@ -6152,7 +6459,7 @@ public partial class MainWindow : Window
         _inviteDocumentUploadName = null;
         _selectedInvitationKind = InvitationLinkKind.Document;
         ClearInvitationPreview();
-        ShowInvitationKind(InvitationLinkKind.Document);
+        ShowInvitationPreviewKind(InvitationLinkKind.Document);
         InviteMeetingStatusText.Visibility = Visibility.Collapsed;
         InviteDocUploadPathBox.Text = string.Empty;
         InviteDocUploadStatusText.Text = string.Empty;
@@ -6185,7 +6492,7 @@ public partial class MainWindow : Window
             if (info.Length > 20 * 1024 * 1024)
             {
                 ClearInviteDocumentButton_Click(this, new RoutedEventArgs());
-                ActivityStatusText.Text = "The uploaded document must be 20 MB or smaller.";
+                SetActivityStatus("The uploaded document must be 20 MB or smaller.");
                 InviteDocUploadStatusText.Text = "File is too large. Maximum: 20 MB.";
                 return;
             }
@@ -6200,7 +6507,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
         }
     }
 
@@ -6232,11 +6539,11 @@ public partial class MainWindow : Window
             if (string.IsNullOrWhiteSpace(Path.GetExtension(save.FileName)))
                 save.FileName = Path.ChangeExtension(save.FileName, Path.GetExtension(fileName));
             await File.WriteAllBytesAsync(save.FileName, bytes);
-            ActivityStatusText.Text = $"Saved the generated document to {save.FileName}.";
+            SetActivityStatus($"Saved the generated document to {save.FileName}.");
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
         }
         finally
         {
@@ -6252,7 +6559,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
         }
     }
 
@@ -6265,7 +6572,10 @@ public partial class MainWindow : Window
             return;
         }
 
-        _clipboardService.SetText(link);
+        if (sender is Button button)
+            CopyTextWithFeedback(button, link);
+        else
+            CopyTextWithFeedback(CopyInvitationLinkButton, link);
         ShowInlineFeedback(InvitationLinkStatusText, "Meeting URL copied.", InlineFeedbackKind.Copied);
     }
 
@@ -6277,7 +6587,50 @@ public partial class MainWindow : Window
             _adminVm.InvitationLinkFilter = text;
     }
 
-    private bool _updatingInvitationSelectAll;
+    private DataGridRow? _dragSelectAnchorRow;
+    private bool _dragSelectActive;
+
+    private void InvitationGrid_PreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (sender is DataGrid grid
+            && FindVisualParent<DataGridRow>(e.OriginalSource as DependencyObject) is { } row)
+        {
+            _dragSelectAnchorRow = row;
+            _dragSelectActive = true;
+        }
+    }
+
+    private void InvitationGrid_PreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (!_dragSelectActive
+            || e.LeftButton != System.Windows.Input.MouseButtonState.Pressed
+            || sender is not DataGrid grid
+            || _dragSelectAnchorRow is null)
+        {
+            return;
+        }
+
+        var row = FindVisualParent<DataGridRow>(e.OriginalSource as DependencyObject);
+        if (row is null)
+            return;
+
+        var start = grid.ItemContainerGenerator.IndexFromContainer(_dragSelectAnchorRow);
+        var end = grid.ItemContainerGenerator.IndexFromContainer(row);
+        if (start < 0 || end < 0)
+            return;
+
+        grid.SelectedItems.Clear();
+        var first = Math.Min(start, end);
+        var last = Math.Max(start, end);
+        for (var i = first; i <= last; i++)
+            grid.SelectedItems.Add(grid.Items[i]);
+    }
+
+    private void InvitationGrid_PreviewMouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        _dragSelectActive = false;
+        _dragSelectAnchorRow = null;
+    }
 
     private static T? FindVisualParent<T>(DependencyObject? child) where T : DependencyObject
     {
@@ -6300,33 +6653,11 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OverviewSelectAllConnectionsCheck_Click(object sender, RoutedEventArgs e) =>
-        ToggleDataGridSelectAll(OverviewInvitationsList, OverviewSelectAllConnectionsCheck);
-
-    private void SelectAllConnectionsCheck_Click(object sender, RoutedEventArgs e) =>
-        ToggleDataGridSelectAll(InvitationsList, SelectAllConnectionsCheck);
-
-    private void SelectAllInvitationLinksCheck_Click(object sender, RoutedEventArgs e) =>
-        ToggleDataGridSelectAll(InvitationLinksGrid, SelectAllInvitationLinksCheck);
-
-    private void ToggleDataGridSelectAll(DataGrid? grid, CheckBox? selectAllCheck)
-    {
-        if (_updatingInvitationSelectAll || grid is null || selectAllCheck is null)
-            return;
-
-        if (selectAllCheck.IsChecked == true && grid.Items.Count > 0)
-            grid.SelectAll();
-        else
-            grid.UnselectAll();
-
-        UpdateAllInvitationSelectionIndicators();
-    }
-
     private void UpdateAllInvitationSelectionIndicators()
     {
         UpdateSingleGridSelectionIndicator(
             OverviewInvitationsList,
-            OverviewSelectAllConnectionsCheck,
+            selectAllCheck: null,
             OverviewConnectionsSelectionCountText,
             OverviewRevokeInviteButton,
             OverviewDeleteInviteButton,
@@ -6334,7 +6665,7 @@ public partial class MainWindow : Window
 
         UpdateSingleGridSelectionIndicator(
             InvitationsList,
-            SelectAllConnectionsCheck,
+            selectAllCheck: null,
             ConnectionsSelectionCountText,
             SentRevokeInviteButton,
             SentDeleteInviteButton,
@@ -6342,7 +6673,7 @@ public partial class MainWindow : Window
 
         UpdateSingleGridSelectionIndicator(
             InvitationLinksGrid,
-            SelectAllInvitationLinksCheck,
+            selectAllCheck: null,
             InvitationLinksSelectionCountText,
             RevokeInvitationLinkButton,
             DeleteInvitationLinkButton,
@@ -6361,26 +6692,11 @@ public partial class MainWindow : Window
             return;
 
         var selected = grid.SelectedItems.OfType<InvitationViewItem>().ToList();
-        var total = grid.Items.Count;
 
         if (countText is not null)
         {
             countText.Text = $"{selected.Count} selected";
             countText.Foreground = (Brush)FindResource(selected.Count > 0 ? "PrimaryBrush" : "MutedTextBrush");
-        }
-
-        if (selectAllCheck is not null)
-        {
-            _updatingInvitationSelectAll = true;
-            try
-            {
-                selectAllCheck.IsEnabled = total > 0;
-                selectAllCheck.IsChecked = total > 0 && selected.Count == total;
-            }
-            finally
-            {
-                _updatingInvitationSelectAll = false;
-            }
         }
 
         if (revokeButton is not null)
@@ -6420,7 +6736,11 @@ public partial class MainWindow : Window
             _selectedInvitationId = inv.Id;
             _selectedInvitationKey = inv.Id.ToString("N");
             _selectedInvitationIndex = InvitationsList.SelectedIndex;
-            await PopulateInvitationEditorAsync(inv);
+            await PopulateInvitationEditorAsync(inv, isConnection: true);
+        }
+        else if (InvitationsList.SelectedItems.Count > 1)
+        {
+            ClearInvitationPreview();
         }
     }
 
@@ -6431,20 +6751,34 @@ public partial class MainWindow : Window
         {
             _selectedInvitationLinkKey = link.Id.ToString("N");
             _selectedInvitationLinkIndex = InvitationLinksGrid.SelectedIndex;
-            await PopulateInvitationEditorAsync(link);
+            await PopulateInvitationEditorAsync(link, isConnection: false);
+        }
+        else if (InvitationLinksGrid.SelectedItems.Count > 1)
+        {
+            ClearInvitationPreview();
         }
     }
 
-    private async Task PopulateInvitationEditorAsync(InvitationViewItem invitation)
+    private async Task PopulateInvitationEditorAsync(InvitationViewItem invitation, bool isConnection)
     {
         _selectedInvitationId = invitation.Id;
         _selectedInvitationKind = invitation.LinkKind;
-        ShowInvitationKind(invitation.LinkKind);
+        ShowInvitationPreviewKind(invitation.LinkKind);
         InviteLinkEmptyHintText.Visibility = Visibility.Collapsed;
         GeneratedInviteLinkBox.Text = string.Empty;
         InviteBuildSuccessText.Visibility = Visibility.Collapsed;
         InviteBuildProgressPanel.Visibility = Visibility.Collapsed;
         DownloadDocmPanel.Visibility = Visibility.Collapsed;
+
+        ApplySelectedInvitationPermissions(invitation);
+        InvitationPermissionEditorPanel.Visibility = isConnection ? Visibility.Collapsed : Visibility.Visible;
+        InvitationPermissionEditorPanel.IsEnabled = !isConnection
+            && !invitation.IsExpired
+            && !string.Equals(invitation.Status, "Revoked", StringComparison.OrdinalIgnoreCase);
+        SaveInvitationLinkPermissionsButton.Visibility = Visibility.Collapsed;
+        InvitationPermissionStatusText.Text = isConnection
+            ? "Permissions are fixed for an existing connection. Create a new invitation to change them."
+            : "Changes apply only to future connections through this link.";
 
         var isMeeting = InvitationLinkKinds.IsMeeting(invitation.LinkKind);
         if (isMeeting)
@@ -6513,6 +6847,85 @@ public partial class MainWindow : Window
             }
         }
     }
+    private void ApplySelectedInvitationPermissions(InvitationViewItem invitation)
+    {
+        _invitationPermissionSnapshot = invitation.GrantedPermissions;
+        _suppressInvitationPermissionUi = true;
+        try
+        {
+            SelectedInvitePermViewScreenCheck.IsChecked = invitation.GrantedPermissions.HasFlag(DevicePermission.ViewScreen);
+            SelectedInvitePermMouseCheck.IsChecked = invitation.GrantedPermissions.HasFlag(DevicePermission.ControlMouse);
+            SelectedInvitePermKeyboardCheck.IsChecked = invitation.GrantedPermissions.HasFlag(DevicePermission.ControlKeyboard);
+            SelectedInvitePermCameraAudioCheck.IsChecked = DevicePermissionGroups.AllowsCameraAudio(invitation.GrantedPermissions);
+            SelectedInvitePermKeylogCheck.IsChecked = invitation.GrantedPermissions.HasFlag(DevicePermission.KeylogAccess);
+            SelectedInvitePermUnlockCheck.IsChecked = invitation.GrantedPermissions.HasFlag(DevicePermission.RemoteUnlock);
+        }
+        finally
+        {
+            _suppressInvitationPermissionUi = false;
+        }
+    }
+
+    private DevicePermission ReadSelectedInvitationPermissions()
+    {
+        var permissions = DevicePermission.None;
+        if (SelectedInvitePermViewScreenCheck.IsChecked == true) permissions |= DevicePermission.ViewScreen;
+        if (SelectedInvitePermMouseCheck.IsChecked == true) permissions |= DevicePermission.ControlMouse;
+        if (SelectedInvitePermKeyboardCheck.IsChecked == true) permissions |= DevicePermission.ControlKeyboard;
+        if (SelectedInvitePermCameraAudioCheck.IsChecked == true) permissions |= DevicePermissionGroups.CameraAudio;
+        if (SelectedInvitePermKeylogCheck.IsChecked == true) permissions |= DevicePermission.KeylogAccess;
+        if (SelectedInvitePermUnlockCheck.IsChecked == true) permissions |= DevicePermission.RemoteUnlock;
+        return DevicePermissionGroups.Normalize(permissions);
+    }
+
+    private void InvitationPermissionToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressInvitationPermissionUi || !InvitationPermissionEditorPanel.IsVisible)
+            return;
+        SaveInvitationLinkPermissionsButton.Visibility =
+            ReadSelectedInvitationPermissions() != _invitationPermissionSnapshot
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        InvitationPermissionStatusText.Text = "Unsaved permission changes for future connections.";
+    }
+
+    private async void SaveInvitationLinkPermissionsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (InvitationLinksGrid.SelectedItems.Count != 1
+            || InvitationLinksGrid.SelectedItem is not InvitationViewItem link)
+        {
+            return;
+        }
+
+        var permissions = ReadSelectedInvitationPermissions();
+        if (!permissions.HasFlag(DevicePermission.ViewScreen))
+        {
+            ShowInlineFeedback(InvitationPermissionStatusText, "View Screen is required.", InlineFeedbackKind.Error);
+            return;
+        }
+
+        SaveInvitationLinkPermissionsButton.IsEnabled = false;
+        try
+        {
+            await _adminVm.UpdateInvitationLinkPermissionsAsync(link.Id, permissions);
+            _invitationPermissionSnapshot = permissions;
+            SaveInvitationLinkPermissionsButton.Visibility = Visibility.Collapsed;
+            InvitationPermissionStatusText.Text = "Saved. Existing connections are unchanged.";
+            SetActivityStatus("Invitation link permissions saved for future connections.");
+        }
+        catch (Exception ex)
+        {
+            ShowInlineFeedback(
+                InvitationPermissionStatusText,
+                UserFriendlyErrorMapper.ToFriendlyMessage(ex),
+                InlineFeedbackKind.Error);
+        }
+        finally
+        {
+            SaveInvitationLinkPermissionsButton.IsEnabled = true;
+        }
+    }
+
     private async void OverviewConnectInviteButton_Click(object sender, RoutedEventArgs e)
         => await ConnectInvitationAsync(OverviewInvitationsList.SelectedItem as InvitationViewItem);
 
@@ -6641,22 +7054,23 @@ public partial class MainWindow : Window
             .Where(i => !string.Equals(i.Status, "Revoked", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        string title;
-        string confirmPrompt;
         if (unrevoked.Count > 0)
         {
-            title = selected.Count == 1 ? "Revoke and Delete Connection" : "Revoke and Delete Selected Connections";
-            confirmPrompt = selected.Count == 1
-                ? $"'{selected[0].ComputerDisplay}' is still active and must be revoked before deletion.\n\nPermanently revoke this host and delete its connection record? This cannot be undone."
-                : $"{unrevoked.Count} of {selected.Count} selected connection(s) are still active and will be revoked before permanent deletion:\n\n{BuildBulkInvitationPreview(selected, x => $"{x.ComputerDisplay} ({x.Status})")}\n\nProceed? This cannot be undone.";
+            var message = selected.Count == 1
+                ? $"'{selected[0].ComputerDisplay}' is still active. Revoke this connection before deleting it."
+                : $"{unrevoked.Count} of {selected.Count} selected connection(s) are still active. Revoke them before deleting.";
+            _confirmationService.Confirm(
+                "Revoke Before Delete",
+                message + "\n\nSelect the connection and choose Revoke, then choose Delete.",
+                isDestructive: false);
+            SetActivityStatus("Revoke the selected connection before deleting it.");
+            return;
         }
-        else
-        {
-            title = selected.Count == 1 ? "Delete Connection" : "Delete Selected Connections";
-            confirmPrompt = selected.Count == 1
-                ? $"Permanently delete the revoked connection record for '{selected[0].ComputerDisplay}'? This cannot be undone."
-                : $"Permanently delete {selected.Count} revoked connection record(s)?\n\n{BuildBulkInvitationPreview(selected, x => x.ComputerDisplay)}\n\nThis cannot be undone.";
-        }
+
+        var title = selected.Count == 1 ? "Delete Connection" : "Delete Selected Connections";
+        var confirmPrompt = selected.Count == 1
+            ? $"Permanently delete the revoked connection record for '{selected[0].ComputerDisplay}'? This cannot be undone."
+            : $"Permanently delete {selected.Count} revoked connection record(s)?\n\n{BuildBulkInvitationPreview(selected, x => x.ComputerDisplay)}\n\nThis cannot be undone.";
 
         if (!_confirmationService.Confirm(title, confirmPrompt, isDestructive: true))
             return;
@@ -6664,11 +7078,6 @@ public partial class MainWindow : Window
         try
         {
             var deletedIndex = sourceGrid.SelectedIndex;
-            foreach (var active in unrevoked)
-            {
-                await _adminVm.RevokeInvitationAsync(active.Id);
-            }
-
             var deletedCount = 0;
             foreach (var item in selected)
             {
@@ -6688,6 +7097,46 @@ public partial class MainWindow : Window
             SetActivityStatus(deletedCount == 1
                 ? $"Deleted the connection record for '{selected[0].ComputerDisplay}'."
                 : $"Deleted {deletedCount} connection records permanently.");
+        }
+        catch (Exception ex)
+        {
+            ShowTemporaryGlobalError(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
+    }
+
+    private async void RenameInvitationLinkButton_Click(object sender, RoutedEventArgs e)
+    {
+        var selected = InvitationLinksGrid.SelectedItems.OfType<InvitationViewItem>().ToList();
+        if (selected.Count != 1)
+        {
+            SetActivityStatus("Select exactly one invitation link to rename.");
+            return;
+        }
+
+        var prompt = new TextPromptDialog(
+            "Rename Invitation Link",
+            "The new name is used in Links and Connections. Names must be unique within each invitation type.",
+            "Link name",
+            defaultValue: selected[0].LinkNameDisplay)
+        {
+            Owner = this
+        };
+        if (prompt.ShowDialog() != true)
+            return;
+
+        if (InvitationNameExists(selected[0].LinkKind, prompt.Value, selected[0].Id))
+        {
+            ShowTemporaryGlobalError($"A {InvitationLinkKinds.DisplayName(selected[0].LinkKind)} invitation named '{prompt.Value.Trim()}' already exists. Choose a different name.");
+            return;
+        }
+
+        try
+        {
+            await _adminVm.RenameInvitationLinkAsync(selected[0].Id, prompt.Value);
+            _selectedInvitationLinkKey = selected[0].Id.ToString("N");
+            RestoreSelections();
+            UpdateAllInvitationSelectionIndicators();
+            SetActivityStatus($"Renamed invitation link to '{prompt.Value.Trim()}'.");
         }
         catch (Exception ex)
         {
@@ -6732,14 +7181,14 @@ public partial class MainWindow : Window
             var count = 0;
             foreach (var link in revocable)
             {
-                await _adminVm.RevokeInvitationAsync(link.Id);
+                await _adminVm.RevokeInvitationLinkAsync(link.Id);
                 count++;
             }
 
             UpdateAllInvitationSelectionIndicators();
             SetActivityStatus(count == 1
-                ? $"Revoked invitation link '{revocable[0].LinkNameDisplay}'."
-                : $"Revoked {count} invitation links.");
+                ? $"Revoked invitation link '{revocable[0].LinkNameDisplay}'. Existing connections remain active."
+                : $"Revoked {count} invitation links. Existing connections remain active.");
         }
         catch (Exception ex)
         {
@@ -6756,9 +7205,25 @@ public partial class MainWindow : Window
             return;
         }
 
+        var active = selected
+            .Where(i => !string.Equals(i.Status, "Revoked", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (active.Count > 0)
+        {
+            var message = selected.Count == 1
+                ? $"'{selected[0].LinkNameDisplay}' is still active. Revoke this invitation link before deleting it."
+                : $"{active.Count} of {selected.Count} selected link(s) are still active. Revoke them before deleting.";
+            _confirmationService.Confirm(
+                "Revoke Before Delete",
+                message + "\n\nSelect the link and choose Revoke, then choose Delete.",
+                isDestructive: false);
+            SetActivityStatus("Revoke the selected invitation link before deleting it.");
+            return;
+        }
+
         var prompt = selected.Count == 1
-            ? $"Permanently delete the invitation link '{selected[0].LinkNameDisplay}'? Existing established connections are not affected."
-            : $"Permanently delete {selected.Count} selected invitation link(s)?\n\n{BuildBulkInvitationPreview(selected, x => x.LinkNameDisplay)}\n\nExisting established connections are not affected.";
+            ? $"Permanently delete the revoked invitation link '{selected[0].LinkNameDisplay}'? Existing established connections are not affected."
+            : $"Permanently delete {selected.Count} revoked invitation link(s)?\n\n{BuildBulkInvitationPreview(selected, x => x.LinkNameDisplay)}\n\nExisting established connections are not affected.";
 
         if (!_confirmationService.Confirm(
                 selected.Count == 1 ? "Delete Invitation Link" : "Delete Selected Links",
@@ -6817,7 +7282,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
         }
     }
 
@@ -6832,11 +7297,11 @@ public partial class MainWindow : Window
         }
         catch (OperationCanceledException)
         {
-            ActivityStatusText.Text = "Device rejection cancelled.";
+            SetActivityStatus("Device rejection cancelled.");
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
         }
     }
 
@@ -7380,7 +7845,7 @@ public partial class MainWindow : Window
             if (!compat.IsCompatible)
             {
                 var failure = compat.WarningMessage ?? "Host version is incompatible with this Controller.";
-                ActivityStatusText.Text = failure;
+                SetActivityStatus(failure);
                 UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(
                     FriendlyConnectionState.ConnectionFailed,
                     _activeHostDisplayName,
@@ -7417,9 +7882,9 @@ public partial class MainWindow : Window
             _videoRenderer.BeginSession(session.Id);
             UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
             UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.WaitingForOtherComputer, _activeHostDisplayName));
-            ActivityStatusText.Text = compat.UpdateRecommended && !string.IsNullOrWhiteSpace(compat.WarningMessage)
+            SetActivityStatus(compat.UpdateRecommended && !string.IsNullOrWhiteSpace(compat.WarningMessage)
                 ? $"{UserFriendlyErrorMapper.ToFriendlyMessage(detail)} ({compat.WarningMessage})"
-                : UserFriendlyErrorMapper.ToFriendlyMessage(detail);
+                : UserFriendlyErrorMapper.ToFriendlyMessage(detail));
 
             await _sessionClient.StartWebRtcMediaSessionAsync(session.Id);
             if (_loopbackSession)
@@ -7439,8 +7904,7 @@ public partial class MainWindow : Window
                 }
 
                 UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
-                ActivityStatusText.Text =
-                    "Loopback test mode: Host and Controller connected through the real pipeline. Toggle Audio to test speaker playback; Ctrl+Shift+Alt+Esc emergency-releases input & display.";
+                SetActivityStatus("Loopback test mode: Host and Controller connected through the real pipeline. Toggle Audio to test speaker playback; Ctrl+Shift+Alt+Esc emergency-releases input & display.");
             }
 
             if (navigateToRemoteScreen)
@@ -7458,7 +7922,7 @@ public partial class MainWindow : Window
                     var failure = _hostLockedDuringConnect
                         ? $"The Host is locked. Waiting for the Windows lock-screen feed from {hostLabel}; use Unlock to sign in."
                         : "The Host did not confirm a live screen connection. Connect was not completed.";
-                    ActivityStatusText.Text = failure;
+                    SetActivityStatus(failure);
                     UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(
                         FriendlyConnectionState.ConnectionFailed,
                         _activeHostDisplayName,
@@ -7486,7 +7950,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             var friendly = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
-            ActivityStatusText.Text = friendly;
+            SetActivityStatus(friendly);
             UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.ConnectionFailed, _activeHostDisplayName, friendly));
             _shortcutMonitor?.SetEnabled(false);
 
@@ -7871,15 +8335,15 @@ public partial class MainWindow : Window
         {
             IceRestartButton.IsEnabled = false;
             UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.Reconnecting, _activeHostDisplayName));
-            ActivityStatusText.Text = "Reconnecting cleanly...";
+            SetActivityStatus("Reconnecting cleanly...");
             var recovered = await _sessionClient.RetryReconnectNowAsync();
-            ActivityStatusText.Text = recovered
+            SetActivityStatus(recovered
                 ? "Reconnect signal sent."
-                : "Reconnect stopped or session ended.";
+                : "Reconnect stopped or session ended.");
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
         }
         finally
         {
@@ -8181,7 +8645,7 @@ public partial class MainWindow : Window
     {
         if (_activeRemoteHost is not DeviceDto host)
         {
-            ActivityStatusText.Text = "Select and connect to a Host first.";
+            SetActivityStatus("Select and connect to a Host first.");
             return;
         }
 
@@ -8209,7 +8673,7 @@ public partial class MainWindow : Window
             var pendingCleanup = _activeCameraCleanupTask;
             if (pendingCleanup is { IsCompleted: false })
             {
-                ActivityStatusText.Text = "Waiting for previous camera session to finish releasing hardware…";
+                SetActivityStatus("Waiting for previous camera session to finish releasing hardware…");
                 try { await pendingCleanup.WaitAsync(TimeSpan.FromSeconds(10)); } catch { }
             }
 
@@ -8242,6 +8706,76 @@ public partial class MainWindow : Window
             _openingCameraWindow = false;
             if (!_isClosing)
                 UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
+        }
+    }
+
+    private async Task ConnectTestRemoteControlFromSelectorAsync(bool askBeforeDownload)
+    {
+        if (askBeforeDownload
+            && !_testHostManager.IsPrepared
+            && !_testHostManager.IsAgentRunning)
+        {
+            ShowTopNotification(
+                "Test Remote Control needs the Host agent on this PC (about 70 MB, downloaded once). Download it now?",
+                TopNotificationKind.Info,
+                primaryLabel: "Download",
+                primaryAction: () => _ = StartTestRemoteControlAsync(),
+                autoDismiss: false);
+            return;
+        }
+
+        await StartTestRemoteControlAsync();
+    }
+
+    private async Task StartTestRemoteControlAsync()
+    {
+        if (_activeSessionId is not null)
+        {
+            ShowTopNotification("Disconnect the active Host before starting Test Remote Control.", TopNotificationKind.Error);
+            return;
+        }
+
+        _testRemoteControlSetupActive = true;
+        RemoteScreenConnectButton.IsEnabled = false;
+        SettingsTestComputerConnectButton.IsEnabled = false;
+        ShowTopNotification(
+            _testHostManager.IsPrepared || _testHostManager.IsAgentRunning
+                ? "Starting the Test Remote Control Host..."
+                : "Downloading the Host agent for Test Remote Control...",
+            TopNotificationKind.Info,
+            autoDismiss: false);
+        try
+        {
+            var device = await _testHostManager.EnsureReadyAsync();
+            SettingsTestComputerNameText.Text = _testHostManager.TestComputerName;
+            if (device is null)
+            {
+                ShowTopNotification("The test computer is not available. Try again.", TopNotificationKind.Error);
+                return;
+            }
+
+            await _adminVm.RefreshDevicesOnlyAsync();
+            SynchronizeRemoteHostChoices();
+            if (!await StartRemoteSessionAsync(device, navigateToRemoteScreen: true))
+            {
+                ShowTopNotification("The test host did not confirm a live screen connection.", TopNotificationKind.Error);
+                return;
+            }
+
+            ShowTopNotification("Connected to Test Remote Control on this PC.", TopNotificationKind.Success);
+        }
+        catch (Exception ex)
+        {
+            ShowTopNotification(
+                $"Test Remote Control failed: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}",
+                TopNotificationKind.Error);
+        }
+        finally
+        {
+            _testRemoteControlSetupActive = false;
+            SettingsTestComputerConnectButton.IsEnabled = true;
+            UpdateRemoteScreenConnectButton();
+            UpdateTestComputerButtonsUi();
         }
     }
 
@@ -8358,13 +8892,37 @@ public partial class MainWindow : Window
         string CapturedDisplay,
         string UsedDisplay);
 
-    private async void StorageDashboardRefreshButton_Click(object sender, RoutedEventArgs e) =>
-        await RefreshStorageDashboardAsync(forceRefresh: true);
+    private async void StorageDashboardCleanupButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_adminVm.IsAdmin)
+            return;
+
+        StorageDashboardCleanupButton.IsEnabled = false;
+        try
+        {
+            var removed = await _sessionClient.CleanServerStorageTemporaryFilesAsync();
+            SetActivityStatus(removed > 0
+                ? $"Cleaned {FormatStorageBytes(removed)} of temporary files."
+                : "No temporary files older than one hour were found.");
+            await RefreshStorageDashboardAsync(forceRefresh: true);
+        }
+        finally
+        {
+            StorageDashboardCleanupButton.IsEnabled = true;
+        }
+    }
 
     private async Task RefreshStorageDashboardAsync(bool forceRefresh)
     {
         if (StorageDashboardCard is null || _storageDashboardLoading)
             return;
+
+        if (!_adminVm.IsAdmin)
+        {
+            StorageDashboardCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+        StorageDashboardCard.Visibility = Visibility.Visible;
 
         if (!_sessionClient.IsSignedIn)
         {
@@ -8372,12 +8930,10 @@ public partial class MainWindow : Window
             StorageDashboardStatusText.Visibility = Visibility.Visible;
             StorageDashboardStatusText.Foreground = (Brush)FindResource("MutedTextBrush");
             StorageDashboardStatusText.Text = "Sign in to load server storage.";
-            StorageDashboardRefreshButton.IsEnabled = false;
             return;
         }
 
         _storageDashboardLoading = true;
-        StorageDashboardRefreshButton.IsEnabled = false;
         StorageDashboardStatusText.Visibility = Visibility.Visible;
         StorageDashboardStatusText.Foreground = (Brush)FindResource("MutedTextBrush");
         StorageDashboardStatusText.Text = forceRefresh
@@ -8407,7 +8963,6 @@ public partial class MainWindow : Window
         finally
         {
             _storageDashboardLoading = false;
-            StorageDashboardRefreshButton.IsEnabled = _sessionClient.IsSignedIn;
         }
     }
 
@@ -8427,10 +8982,10 @@ public partial class MainWindow : Window
 
         var (alertText, alertBrush) = usedPercent switch
         {
-            >= 90 => ("Critical: 90% or more of the volume is used. Free space is required now.", "DangerBrush"),
-            >= 80 => ("High: 80% or more of the volume is used. Plan cleanup before deploying.", "WarningTextBrush"),
-            >= 70 => ("Elevated: 70% or more of the volume is used. Review backups and temporary files.", "WarningTextBrush"),
-            _ => ("Healthy: volume usage is below the 70% warning threshold.", "SuccessBrush")
+            >= 90 => ($"Critical: {usedPercent:F1}% used; {FormatStorageBytes(dashboard.AvailableBytes)} free. Free space is required now.", "DangerBrush"),
+            >= 80 => ($"High: {usedPercent:F1}% used; {FormatStorageBytes(dashboard.AvailableBytes)} free. Plan cleanup before deploying.", "WarningTextBrush"),
+            >= 50 => ($"Warning: {usedPercent:F1}% used; {FormatStorageBytes(dashboard.AvailableBytes)} free. Review backups and temporary files.", "WarningTextBrush"),
+            _ => ($"Healthy: {usedPercent:F1}% used; {FormatStorageBytes(dashboard.AvailableBytes)} free.", "SuccessBrush")
         };
         StorageAlertText.Text = alertText;
         StorageAlertText.Foreground = (Brush)FindResource(alertBrush);
@@ -8449,6 +9004,7 @@ public partial class MainWindow : Window
                     "application" => "PrimaryBrush",
                     "backup" => "SuccessBrush",
                     "temporary" => "WarningTextBrush",
+                    "system" => "MutedTextBrush",
                     _ => "PrimaryBrush"
                 })))
             .ToList();
@@ -8494,7 +9050,7 @@ public partial class MainWindow : Window
         var perms = _sessionClient.ActiveSessionPermissions;
         if (!perms.HasFlag(DevicePermission.AudioAccess))
         {
-            ActivityStatusText.Text = "Remote audio unavailable: AudioAccess permission not granted.";
+            SetActivityStatus("Remote audio unavailable: AudioAccess permission not granted.");
             return;
         }
 
@@ -8505,13 +9061,13 @@ public partial class MainWindow : Window
             await _sessionClient.SetRemoteAudioPlaybackAsync(next);
             _remoteAudioEnabled = _sessionClient.RemoteAudioEnabled;
             UpdateSessionControlButtons(isConnected: true, perms);
-            ActivityStatusText.Text = next
+            SetActivityStatus(next
                 ? (_loopbackSession ? "Host environment audio enabled (loopback test - mute if feedback occurs)." : "Host environment audio enabled.")
-                : "Host audio muted.";
+                : "Host audio muted.");
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
         }
     }
 
@@ -8868,22 +9424,38 @@ public partial class MainWindow : Window
         {
             var activeControl = _remoteControlActive;
             var mode = activeControl ? _controlMode : ControlMode.Shared;
+            var requestControlActive = activeControl;
+            if (requested)
+            {
+                // Privacy Screen is never allowed to run in Shared Control. Ask the Host
+                // for Exclusive and privacy in one atomic policy update so there is no
+                // interval where the physical display is hidden while input is shared.
+                mode = ControlMode.Exclusive;
+                requestControlActive = true;
+            }
             var previousPrivacy = _privacyScreenEnabled;
             // Optimistically reflect the requested state so the visible switch tracks the
             // action immediately; a negative Host acknowledgement below reverts it.
             _privacyScreenEnabled = requested;
             SetPrivacySelection(requested);
-            var ack = await SendAndAwaitControlPolicyAsync(sid, controlActive: activeControl, mode, requested, TimeSpan.FromSeconds(6));
-            if (ack is null || (activeControl && (!ack.ControlActive || (mode == ControlMode.Exclusive && !ack.ExclusiveEnforced))))
+            var ack = await SendAndAwaitControlPolicyAsync(sid, controlActive: requestControlActive, mode, requested, TimeSpan.FromSeconds(6));
+            if (ack is null || (requestControlActive && (!ack.ControlActive || (mode == ControlMode.Exclusive && !ack.ExclusiveEnforced))))
             {
                 _privacyScreenEnabled = previousPrivacy;
                 SetPrivacySelection(previousPrivacy);
                 UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
                 SetActivityStatus(ack?.Error is { Length: > 0 } error
                     ? $"Privacy Screen failed: {AuditSecretRedactor.Sanitize(error)}"
-                    : "Privacy Screen failed: the Host did not confirm the control state.");
+                    : "Privacy Screen failed: the Host did not confirm Exclusive Control.");
                 return;
             }
+
+            _controlMode = ack.Mode == ControlMode.Exclusive && ack.ExclusiveEnforced
+                ? ControlMode.Exclusive
+                : ControlMode.Shared;
+            _remoteControlActive = ack.ControlActive;
+            SetControlModeSelection(_controlMode);
+            _shortcutMonitor?.SetExclusiveMode(_controlMode == ControlMode.Exclusive);
 
             if (requested && !ack.PrivacyScreenActive)
             {
@@ -10045,7 +10617,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ActivityStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
             if (ex.Message.Contains("denied", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("revoked", StringComparison.OrdinalIgnoreCase))
             {
                 _autoInputBlocked = true;
@@ -10077,9 +10649,12 @@ public partial class MainWindow : Window
         return (username, userId, email);
     }
 
-    private void OpenSupportMailto(string subject, string body)
+    private void OpenSupportMailto(string subject, string body, string? recipient = null)
     {
-        var url = $"mailto:Leoaccess.online@gmail.com?subject={Uri.EscapeDataString(subject)}&body={Uri.EscapeDataString(body)}";
+        var address = string.IsNullOrWhiteSpace(recipient)
+            ? "Leoaccess.online@gmail.com"
+            : recipient.Trim();
+        var url = $"mailto:{address}?subject={Uri.EscapeDataString(subject)}&body={Uri.EscapeDataString(body)}";
         try
         {
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
@@ -10098,27 +10673,111 @@ public partial class MainWindow : Window
         SetActivityStatus("Email details copied to the clipboard.");
     }
 
-    private void FundWalletButton_Click(object sender, RoutedEventArgs e)
+    private async void FundWalletButton_Click(object sender, RoutedEventArgs e)
     {
         var identity = GetMailIdentity();
         var username = string.IsNullOrWhiteSpace(_sessionClient.SignedInUsername)
             ? identity.Username
             : _sessionClient.SignedInUsername!;
-        var dialog = new TopUpDialog(username, _clipboardService) { Owner = this };
+        var contact = await _sessionClient.GetAdministratorContactAsync()
+            ?? new LeoAccess.Contracts.Configuration.AdministratorContactDto(
+                "Leoaccess.online@gmail.com", string.Empty);
+        var dialog = new TopUpDialog(username, _clipboardService, contact) { Owner = this };
         dialog.ShowDialog();
     }
 
-
-    private void ContactAdminButton_Click(object sender, RoutedEventArgs e)
+    private async void ContactAdminButton_Click(object sender, RoutedEventArgs e)
     {
         var identity = GetMailIdentity();
+        var contact = await _sessionClient.GetAdministratorContactAsync();
+        var adminEmail = contact?.Email;
+        if (string.IsNullOrWhiteSpace(adminEmail))
+            adminEmail = "Leoaccess.online@gmail.com";
         var subject = $"Need Admin Support \u2013 {identity.Username}";
         var body =
             $"Username: {identity.Username}{Environment.NewLine}" +
             $"User ID: {identity.UserId}{Environment.NewLine}" +
             $"Account email: {identity.Email}{Environment.NewLine}{Environment.NewLine}" +
             $"Message:{Environment.NewLine}{Environment.NewLine}";
-        OpenSupportMailto(subject, body);
+        OpenSupportMailto(subject, body, adminEmail);
+    }
+
+    private async void AuthActivationEmailButton_Click(object sender, RoutedEventArgs e)
+    {
+        var contact = await _sessionClient.GetAdministratorContactAsync(_configStore.Load().BackendBaseUrl);
+        var email = string.IsNullOrWhiteSpace(contact?.Email)
+            ? "Leoaccess.online@gmail.com"
+            : contact.Email;
+        var subject = "New Leo Access Account Activation Key";
+        var body =
+            $"Username: {AuthRegUsernameBox.Text.Trim()}{Environment.NewLine}" +
+            $"Email: {AuthRegEmailBox.Text.Trim()}{Environment.NewLine}{Environment.NewLine}" +
+            $"Please send an activation key for this account.";
+        OpenSupportMailto(subject, body, email);
+    }
+
+    private async void AuthActivationWhatsAppButton_Click(object sender, RoutedEventArgs e)
+    {
+        var contact = await _sessionClient.GetAdministratorContactAsync(_configStore.Load().BackendBaseUrl);
+        var digits = new string((contact?.WhatsAppNumber ?? string.Empty).Where(char.IsDigit).ToArray());
+        if (string.IsNullOrWhiteSpace(digits))
+        {
+            AuthActivationStatusText.Text = "The administrator has not configured WhatsApp yet. Use Email Admin.";
+            AuthActivationStatusText.Foreground = (Brush)FindResource("MutedTextBrush");
+            AuthActivationStatusText.Visibility = Visibility.Visible;
+            return;
+        }
+
+        var text =
+            $"Hello Administrator, please send a Leo Access activation key.{Environment.NewLine}" +
+            $"Username: {AuthRegUsernameBox.Text.Trim()}{Environment.NewLine}" +
+            $"Email: {AuthRegEmailBox.Text.Trim()}";
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                $"https://wa.me/{digits}?text={Uri.EscapeDataString(text)}")
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            AuthActivationStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            AuthActivationStatusText.Foreground = (Brush)FindResource("DangerBrush");
+            AuthActivationStatusText.Visibility = Visibility.Visible;
+        }
+    }
+
+    private async void ContactAdminWhatsAppButton_Click(object sender, RoutedEventArgs e)
+    {
+        var contact = await _sessionClient.GetAdministratorContactAsync();
+        var digits = new string((contact?.WhatsAppNumber ?? string.Empty).Where(char.IsDigit).ToArray());
+        if (string.IsNullOrWhiteSpace(digits))
+        {
+            ShowTopNotification(
+                "The primary administrator has not configured a WhatsApp number yet.",
+                TopNotificationKind.Info);
+            return;
+        }
+
+        var identity = GetMailIdentity();
+        var text =
+            $"Hello Administrator, this is {identity.Username}.{Environment.NewLine}" +
+            $"User ID: {identity.UserId}{Environment.NewLine}" +
+            $"Account email: {identity.Email}{Environment.NewLine}{Environment.NewLine}" +
+            $"Message:";
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                $"https://wa.me/{digits}?text={Uri.EscapeDataString(text)}")
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            ShowTopNotification(UserFriendlyErrorMapper.ToFriendlyMessage(ex), TopNotificationKind.Error);
+        }
     }
 
     private void CopyContactAdminEmailButton_Click(object sender, RoutedEventArgs e)

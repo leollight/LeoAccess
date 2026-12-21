@@ -1,4 +1,4 @@
-# UI and Audit Remediation - 20 December 2026 (`1.1.10.0` / Agent `1.3.33`, deployed)
+﻿# UI and Audit Remediation - 20 December 2026 (`1.1.10.0` / Agent `1.3.33`, deployed)
 
 Full dispositions and test evidence are in `docs/AuditRemediation-2026-12-19.md`; the production storage/Coturn/backup plan is in `docs/AuditRemediation-ProductionPlan.md`.
 
@@ -6,11 +6,36 @@ Full dispositions and test evidence are in `docs/AuditRemediation-2026-12-19.md`
 
 **Controller UI:** multi-select and bulk actions for connections and invitation links; manual-only refresh notices; plain-language connection states; compact remote layout and aligned branding; floating camera with maximize/restore; consistent microphone visuals; Host Device filters, columns and last-seen; DD/MM/YYYY dates; host-filtered Files and Encrypt action; color-coded Server Storage dashboard; rounded search fields. Details: `docs/UiUsabilityImprovements-2026-12-20.md`.
 
-**Tests:** backend 169 passed / 4 real-Postgres skips; Windows integration 216 passed / 3 external skips; security 72; contracts 50; combined 507 passed / 7 skipped / 0 failed. GitHub Actions CI run `50688368248` passed at `ef761ee`; the WebDashboard typecheck, tests and dependency audit also pass. Local Node.js/npm remain unavailable.
+**Tests:** backend 171 passed / 4 real-Postgres skips; Windows integration 222 passed / 3 external skips; security 88; contracts 50; combined 531 passed / 7 skipped / 0 failed. GitHub Actions CI run `50688368248` passed at `ef761ee`; the WebDashboard typecheck, tests and dependency audit also pass. Local Node.js/npm remain unavailable.
 
 **Production deployment (20 December 2026):** backend `1.1.10.0` is live on `linux-arm64` at `https://connect.leoaccess.online`; Controller/Host `1.1.10.0` and Agent `1.3.33` are published in the download feed. The live update ZIP was downloaded and matched its published SHA-256. See `docs/Deployment-2026-12-20-1.1.10.0.md`.
 
 **Remaining approval-gated work:** production disk cleanup, encrypted off-site PostgreSQL backups, permission hardening, Coturn consolidation/certificate renewal, swap/journald limits, code signing and the real two-computer/TURN/WOL acceptance matrix. The deployed `1.1.10.0` / Agent `1.3.33` packages remain development-unsigned.
+
+## UI and usability refresh in the working tree (pending deployment)
+
+**Pending release version:** Controller/backend `1.1.11.0`, per-user Host Agent `1.3.34`.
+**Local verification:** 542 passed / 7 skipped / 0 failed; Release and Debug solution builds 0 warnings / 0 errors.
+
+- Camera window now uses a single custom top bar with two window controls and no duplicate floating toolbar.
+- Detached viewers expose Shared/Exclusive and Privacy Screen at the top centre and Close Full Screen at the top right.
+- Copy actions show green Copied feedback; Remote Screen notifications moved to the top with success/error/info colours.
+- Settings starts with Profile, groups administrator-only Server settings, and moves Test Remote Control into the Remote Screen dropdown with download/update prompts and progress.
+- Update notifications show version/size and start the download immediately with live size, percentage, speed and time remaining.
+- Invitation and connection lists use standard row selection; links can be renamed; duplicate names are rejected case-insensitively; Delete requires prior revocation.
+- Invitation links can be revoked without affecting active connections; connection revocation disconnects and triggers the Host's authorised uninstall cleanup.
+- Invitation previews switch between Document and Meeting, the selected creation type survives refreshes, and permissions can be edited only for future connections through a link.
+- Overview funding history opens in a separate window. Top Up and Contact Administrator use Email Admin and WhatsApp from primary-administrator settings.
+- Storage categories include Operating system & other, Usage History is hidden, temporary cleanup is available, and 50%-usage alerts plus all storage APIs are administrator-only.
+- Main Refresh now refreshes the active page; section-level Refresh/Reload buttons were removed.
+
+Details: `docs/UiUsabilityImprovements-2026-12-21.md`.
+
+## Security corrections in the working tree (pending deployment)
+
+- Server migration now uses a dedicated ECDSA P-256/SHA-256 key with pinned public keys in Controller and Host, `KeyId` and algorithm identification, expiry/replay checks, and strict HTTPS/unsafe-target rejection. Legacy non-empty HMAC migration instructions are rejected.
+- Controller configuration now performs a one-time exact-value migration of the legacy `https://132.145.31.227` endpoint and update feed, preserving custom endpoints and remembered DPAPI credentials/sessions.
+- The obsolete alternate-IP sign-in fallback and its retry scaffolding have been removed.
 
 ---
 

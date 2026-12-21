@@ -1,58 +1,84 @@
 using System.Diagnostics;
 using System.Windows;
-using System.Windows.Threading;
-using LeoAccess.Contracts.Authentication;
+using System.Windows.Media;
+using LeoAccess.Contracts.Configuration;
 using LeoAccess.Controller.Services;
 
 namespace LeoAccess.Controller.Dialogs;
 
 public partial class TopUpDialog : Window
 {
-    private const string AdminEmail = "Leoaccess.online@gmail.com";
     private readonly string _username;
-    private readonly IClipboardService _clipboard;
+    private readonly AdministratorContactDto _contact;
 
-    public TopUpDialog(string username, IClipboardService clipboard)
+    public TopUpDialog(string username, IClipboardService clipboard, AdministratorContactDto contact)
     {
+        _ = clipboard;
+        _username = string.IsNullOrWhiteSpace(username) ? "Leo Access user" : username.Trim();
+        _contact = contact;
         InitializeComponent();
-        _username = string.IsNullOrWhiteSpace(username) ? "User" : AccountIdentity.DisplayUsername(username);
-        _clipboard = clipboard;
-        TopUpIntroText.Text = $"Send a top-up request for {_username}. This does not credit the account automatically.";
-        TopUpSubjectText.Text = $"{_username} Requesting Top Up";
+        TopUpIntroText.Text =
+            $"Request Leon from your administrator. Email Admin or WhatsApp opens a prepared message for {_username}.";
+        TopUpSubjectText.Text = BuildSubject();
+        AdminContactEmailText.Text = string.IsNullOrWhiteSpace(_contact.Email)
+            ? "Not configured"
+            : _contact.Email;
+        WhatsAppAdminTopUpButton.IsEnabled = !string.IsNullOrWhiteSpace(_contact.WhatsAppNumber);
+        WhatsAppAdminTopUpButton.ToolTip = WhatsAppAdminTopUpButton.IsEnabled
+            ? $"Open WhatsApp for {_contact.WhatsAppNumber}"
+            : "The primary administrator has not configured a WhatsApp number.";
     }
 
-    private void TopUpBackButton_Click(object sender, RoutedEventArgs e) => Close();
+    private string BuildSubject() => $"{_username.ToUpperInvariant()} Requesting Top Up";
 
-    private void ContactAdminTopUpButton_Click(object sender, RoutedEventArgs e)
+    private string BuildBody() =>
+        $"Username: {_username}{Environment.NewLine}{Environment.NewLine}Requested Leon amount:{Environment.NewLine}";
+
+    private void EmailAdminTopUpButton_Click(object sender, RoutedEventArgs e)
     {
-        var subject = $"{_username} Requesting Top Up";
-        var body = $"Username: {_username}{Environment.NewLine}{Environment.NewLine}Requested Leon amount:{Environment.NewLine}";
-        var url = $"mailto:{AdminEmail}?subject={Uri.EscapeDataString(subject)}&body={Uri.EscapeDataString(body)}";
+        if (string.IsNullOrWhiteSpace(_contact.Email))
+        {
+            ShowStatus("The administrator email address is not configured.", isError: true);
+            return;
+        }
+
+        var url = $"mailto:{_contact.Email}?subject={Uri.EscapeDataString(BuildSubject())}&body={Uri.EscapeDataString(BuildBody())}";
         try
         {
             Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            ShowStatus("Opened Email Admin.", isError: false);
         }
         catch (Exception ex)
         {
-            TopUpStatusText.Foreground = (System.Windows.Media.Brush)FindResource("DangerBrush");
-            TopUpStatusText.Text = $"Could not open the mail application: {ex.Message}";
-            TopUpStatusText.Visibility = Visibility.Visible;
+            ShowStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex), isError: true);
         }
     }
 
-    private void CopyAdminEmailButton_Click(object sender, RoutedEventArgs e)
+    private void WhatsAppAdminTopUpButton_Click(object sender, RoutedEventArgs e)
     {
-        _clipboard.SetText(AdminEmail);
-        TopUpStatusText.Foreground = (System.Windows.Media.Brush)FindResource("SuccessBrush");
-        TopUpStatusText.Text = "Copied.";
-        TopUpStatusText.Visibility = Visibility.Visible;
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
-        timer.Tick += (_, _) =>
+        var digits = new string((_contact.WhatsAppNumber ?? string.Empty).Where(char.IsDigit).ToArray());
+        if (string.IsNullOrWhiteSpace(digits))
         {
-            timer.Stop();
-            TopUpStatusText.Text = string.Empty;
-            TopUpStatusText.Visibility = Visibility.Collapsed;
-        };
-        timer.Start();
+            ShowStatus("The administrator WhatsApp number is not configured.", isError: true);
+            return;
+        }
+
+        var url = $"https://wa.me/{digits}?text={Uri.EscapeDataString(BuildBody())}";
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            ShowStatus("Opened WhatsApp.", isError: false);
+        }
+        catch (Exception ex)
+        {
+            ShowStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex), isError: true);
+        }
+    }
+
+    private void ShowStatus(string message, bool isError)
+    {
+        TopUpStatusText.Text = message;
+        TopUpStatusText.Foreground = (Brush)FindResource(isError ? "DangerBrush" : "SuccessBrush");
+        TopUpStatusText.Visibility = Visibility.Visible;
     }
 }

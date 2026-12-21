@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Net.Http.Json;
 using System.Runtime.InteropServices;
@@ -769,6 +770,7 @@ public sealed class ReleaseUpdateService
         var buffer = new byte[81920];
         long downloaded = 0;
         var lastReportedPercent = -1;
+        var stopwatch = Stopwatch.StartNew();
         int read;
         while ((read = await source.ReadAsync(buffer, cancellationToken)) > 0)
         {
@@ -782,10 +784,18 @@ public sealed class ReleaseUpdateService
                 if (rawPercent != lastReportedPercent)
                 {
                     lastReportedPercent = rawPercent;
+                    var seconds = Math.Max(0.1, stopwatch.Elapsed.TotalSeconds);
+                    var bytesPerSecond = downloaded / seconds;
+                    var speedMb = bytesPerSecond / (1024d * 1024d);
+                    var remainingSeconds = bytesPerSecond > 0
+                        ? (long)Math.Ceiling(Math.Max(0L, totalBytes - downloaded) / bytesPerSecond)
+                        : 0L;
                     progress?.Report(new UpdateProgressInfo(
                         "Downloading",
                         mappedPercent,
-                        $"Downloading Leo Access {version} ({rawPercent}%)..."));
+                        $"Downloading Leo Access {version}{Environment.NewLine}" +
+                        $"{FormatMegabytes(downloaded)} / {FormatMegabytes(totalBytes)}  ({rawPercent}%){Environment.NewLine}" +
+                        $"Download speed: {speedMb:F1} MB/s  ·  Time remaining: {remainingSeconds} sec"));
                 }
             }
         }
@@ -798,6 +808,9 @@ public sealed class ReleaseUpdateService
                 $"Downloaded Leo Access {version} (100%). Verifying..."));
         }
     }
+
+    private static string FormatMegabytes(long bytes) =>
+        $"{bytes / (1024d * 1024d):0.0} MB";
 
     private static void ExtractZipSafely(string zipPath, string destinationDir)
     {

@@ -246,23 +246,23 @@ public sealed class StageBCameraLifecycleTests
                 enter.Invoke(camWindow, null);
                 Assert.True(camWindow.IsFloatingPreview);
                 Assert.True(camWindow.Topmost);
-                Assert.Equal(WindowStyle.ToolWindow, camWindow.WindowStyle);
+                Assert.Equal(WindowStyle.None, camWindow.WindowStyle);
                 Assert.Equal(Visibility.Collapsed, ((FrameworkElement)camWindow.FindName("HeaderPanel")!).Visibility);
-                Assert.Equal(Visibility.Collapsed, ((FrameworkElement)camWindow.FindName("CameraToolbarPanel")!).Visibility);
+                Assert.Equal(Visibility.Visible, ((FrameworkElement)camWindow.FindName("CameraToolbarPanel")!).Visibility);
                 var floatingToolbar = (FrameworkElement)camWindow.FindName("FloatingToolbarPanel")!;
-                Assert.Equal(Visibility.Visible, floatingToolbar.Visibility);
-                foreach (var name in new[] { "FloatingPhotoButton", "FloatingVideoButton", "FloatingGalleryButton", "FloatingSpeakerButton", "FloatingMicrophoneButton" })
+                Assert.Equal(Visibility.Collapsed, floatingToolbar.Visibility);
+                foreach (var name in new[] { "PhotoModeButton", "VideoModeButton", "GalleryModeButton", "SpeakerButton", "MicrophoneButton", "CameraMaximizeButton", "CameraCloseButton" })
                 {
                     var button = (System.Windows.Controls.Button)camWindow.FindName(name)!;
                     Assert.Equal(Visibility.Visible, button.Visibility);
-                    Assert.True(button.IsEnabled);
                 }
+                Assert.Equal(Visibility.Collapsed, ((System.Windows.Controls.Button)camWindow.FindName("CameraMinimizeButton")!).Visibility);
 
                 camWindow.RestoreToMainWindow();
                 Assert.False(camWindow.IsFloatingPreview);
                 Assert.False(camWindow.Topmost);
-                Assert.Equal(WindowStyle.SingleBorderWindow, camWindow.WindowStyle);
-                Assert.Equal(Visibility.Visible, ((FrameworkElement)camWindow.FindName("HeaderPanel")!).Visibility);
+                Assert.Equal(WindowStyle.None, camWindow.WindowStyle);
+                Assert.Equal(Visibility.Collapsed, ((FrameworkElement)camWindow.FindName("HeaderPanel")!).Visibility);
                 Assert.Equal(Visibility.Visible, ((FrameworkElement)camWindow.FindName("CameraToolbarPanel")!).Visibility);
                 Assert.Equal(Visibility.Collapsed, ((FrameworkElement)camWindow.FindName("FloatingToolbarPanel")!).Visibility);
                 Assert.Equal(1080, camWindow.Width);

@@ -596,7 +596,7 @@ public sealed class MasterSpecVerificationTests
         Assert.Equal(originalUrl, staged.CurrentBackendBaseUrl);
         Assert.Equal("https://rdp-next.example.com", staged.ReplacementBackendBaseUrl);
 
-        // 3. Commit cutover -> active endpoint switches, ConfigVersion increments, HMAC-SHA256 signed config distributed via /api/config/runtime
+        // 3. Commit cutover -> active endpoint switches, ConfigVersion increments, ECDSA-signed config distributed via /api/config/runtime
         var commitRes = await admin.PostAsJsonAsync("/api/server-migration/commit",
             new CommitOrRollbackMigrationRequestDto("Verified healthy on new VPS"), WebJson);
         Assert.Equal(HttpStatusCode.OK, commitRes.StatusCode);
@@ -613,10 +613,19 @@ public sealed class MasterSpecVerificationTests
 
         using (var scope = factory.Services.CreateScope())
         {
-            var signingKey = scope.ServiceProvider.GetRequiredService<LoadedSigningKey>().Value;
-            Assert.True(ServerMigrationService.VerifySignedConfig(runtime.ServerMigration, signingKey));
+            var signingKey = scope.ServiceProvider.GetRequiredService<ServerMigrationSigningKey>();
+            Assert.True(signingKey.IsAvailable);
+            var verifier = new ServerMigrationSignatureVerifier(
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [signingKey.KeyId] = signingKey.PublicKeyBase64
+                });
+
+            var verified = verifier.Verify(runtime.ServerMigration, DateTimeOffset.UtcNow);
+            Assert.True(verified.IsValid, verified.Error);
+
             var tampered = runtime.ServerMigration with { ActiveBackendBaseUrl = "https://evil.attacker.example" };
-            Assert.False(ServerMigrationService.VerifySignedConfig(tampered, signingKey));
+            Assert.False(verifier.Verify(tampered, DateTimeOffset.UtcNow).IsValid);
         }
 
         // 4. Rollback restores original URL cleanly and increments ConfigVersion again

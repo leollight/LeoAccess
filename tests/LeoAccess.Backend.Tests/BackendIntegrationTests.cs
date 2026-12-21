@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Hosting;
@@ -63,6 +64,8 @@ public sealed class BackendTestFactory : WebApplicationFactory<Program>
     private readonly string? _publicBaseUrl;
     private readonly string _environmentName;
     private readonly string? _hostPackageDirectory;
+    private readonly string _serverMigrationSigningKeyPath =
+        Path.Combine(Path.GetTempPath(), $"leo-test-migration-{Guid.NewGuid():N}.pem");
 
     public InMemoryTestEmailSender EmailCapture { get; } = new();
 
@@ -86,6 +89,12 @@ public sealed class BackendTestFactory : WebApplicationFactory<Program>
         _publicBaseUrl = publicBaseUrl;
         _environmentName = environmentName;
         _hostPackageDirectory = hostPackageDirectory;
+
+        using var migrationKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        File.WriteAllText(
+            _serverMigrationSigningKeyPath,
+            migrationKey.ExportPkcs8PrivateKeyPem(),
+            new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -97,6 +106,7 @@ public sealed class BackendTestFactory : WebApplicationFactory<Program>
             {
                 ["Testing:UseInMemoryDatabase"] = "true",
                 ["Security:SessionSecret"] = "test-signing-key-with-more-than-32-characters-0123456789",
+                ["Security:ServerMigrationSigningKeyPath"] = _serverMigrationSigningKeyPath,
                 ["Security:AuthRateLimitPermitCount"] = _authRateLimitPermitCount.ToString(),
                 ["Security:RequireEmailVerification"] = _requireEmailVerification.ToString(),
                 ["Security:EnforceTwoFactorOnLogin"] = _enforceTwoFactorOnLogin.ToString(),

@@ -198,7 +198,7 @@ public sealed class HostControlPolicyTests
             Assert.NotEqual(0, exStyle & 0x00000020); // WS_EX_TRANSPARENT
             Assert.True(GetLayeredWindowAttributes(hwnd, out _, out var alpha, out var flags));
             Assert.Equal(2u, flags & 2u); // LWA_ALPHA
-            Assert.Equal(246, alpha);
+            Assert.Equal(255, alpha); // fully opaque freeze-frame overlay
 
             await controller.DisableAsync();
             Assert.False(controller.IsActive);

@@ -356,11 +356,15 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                     || _permissions.HasFlag(DevicePermission.ControlKeyboard);
                 if (state.PrivacyScreenEnabled)
                 {
+                    if (!exclusiveEnforced)
+                    {
+                        error = AppendError(error, "Host Privacy Screen requires Exclusive Control, which could not be established.");
+                    }
                     if (!hasInputPermission)
                     {
                         error = AppendError(error, "Host Privacy Screen is unavailable: remote control permission is missing.");
                     }
-                    else
+                    if (exclusiveEnforced && hasInputPermission)
                     {
                         var result = await _privacyScreen!.EnableAsync();
                         privacyActive = result.Active;

@@ -177,6 +177,7 @@ public sealed class HostWorker : BackgroundService
     private readonly IHostSessionSupervisor _sessionSupervisor;
     private readonly IHostPipeClientVerifier _pipeVerifier;
     private readonly IHostApplicationLifetime? _lifetime;
+    private readonly IServerMigrationSignatureVerifier _serverMigrationVerifier;
 
     private string? _accessToken;
     private DateTimeOffset _tokenExpiresAt;
@@ -251,7 +252,8 @@ public sealed class HostWorker : BackgroundService
         HostWorkerOptions? options,
         IHostSessionSupervisor? sessionSupervisor = null,
         IHostPipeClientVerifier? pipeVerifier = null,
-        IHostApplicationLifetime? lifetime = null)
+        IHostApplicationLifetime? lifetime = null,
+        IServerMigrationSignatureVerifier? serverMigrationVerifier = null)
     {
         _logger = logger;
         _config = config;
@@ -262,6 +264,7 @@ public sealed class HostWorker : BackgroundService
         _sessionSupervisor = sessionSupervisor ?? new WindowsSessionAgentSupervisor();
         _pipeVerifier = pipeVerifier ?? new WindowsPipeClientVerifier();
         _lifetime = lifetime;
+        _serverMigrationVerifier = serverMigrationVerifier ?? ServerMigrationSignatureVerifier.Default;
         _networkAddressChangedHandler = (_, _) => HandleOsNetworkAddressChanged();
         NetworkChange.NetworkAddressChanged += _networkAddressChangedHandler;
         if (OperatingSystem.IsWindows())
@@ -733,18 +736,26 @@ public sealed class HostWorker : BackgroundService
         CancellationToken ct)
     {
         var migration = runtimeConfig?.ServerMigration;
-        if (migration is null
-            || !string.Equals(migration.MigrationStatus, "Active", StringComparison.OrdinalIgnoreCase)
-            || string.IsNullOrWhiteSpace(migration.ActiveBackendBaseUrl)
-            || string.IsNullOrWhiteSpace(migration.SignatureBase64))
+        if (migration is null)
+            return false;
+
+        if (!ServerMigrationApplyPolicy.TryValidate(
+                migration,
+                _serverMigrationVerifier,
+                DateTimeOffset.UtcNow,
+                _config.LastAppliedConfigVersion,
+                allowHttpLoopback: false,
+                out var targetUrl,
+                out var validationError))
         {
+            _logger.LogWarning(
+                "Rejected server migration v{Version}: {Error}. Current server remains '{Current}'.",
+                migration.ConfigVersion,
+                validationError,
+                _config.BackendBaseUrl);
             return false;
         }
 
-        if (migration.ConfigVersion <= _config.LastAppliedConfigVersion)
-            return false;
-
-        var targetUrl = migration.ActiveBackendBaseUrl.Trim().TrimEnd('/');
         if (string.Equals(targetUrl, _config.BackendBaseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
         {
             _config.LastAppliedConfigVersion = migration.ConfigVersion;
@@ -752,16 +763,9 @@ public sealed class HostWorker : BackgroundService
             return false;
         }
 
-        if (!Uri.TryCreate(targetUrl, UriKind.Absolute, out var targetUri)
-            || (!string.Equals(targetUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
-                && !(string.Equals(targetUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && targetUri.IsLoopback)))
-        {
-            _logger.LogWarning("Rejected server migration target '{TargetUrl}': unsupported URL scheme.", targetUrl);
-            return false;
-        }
-
         try
         {
+            var targetUri = new Uri(targetUrl, UriKind.Absolute);
             var probeClient = _httpClientFactory.CreateClient();
             probeClient.Timeout = TimeSpan.FromSeconds(8);
             using var healthRes = await probeClient.GetAsync(new Uri(targetUri, "/api/health"), ct);

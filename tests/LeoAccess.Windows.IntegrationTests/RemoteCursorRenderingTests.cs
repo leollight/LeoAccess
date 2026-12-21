@@ -330,17 +330,22 @@ public sealed class RemoteCursorRenderingTests
 
                 var sent = (System.Windows.Controls.DataGrid)GetField(window, "InvitationsList")!;
                 Assert.Equal(
-                    ["Computer", "Name", "Type", "Status"],
+                    ["Host", "Type", "Name", "Status"],
                     sent.Columns.Select(c => c.Header?.ToString()).Where(h => !string.IsNullOrWhiteSpace(h)));
                 var recent = (System.Windows.Controls.DataGrid)GetField(window, "OverviewInvitationsList")!;
                 Assert.Equal(
-                    ["Computer", "Name", "Type", "Status"],
+                    ["Host", "Type", "Name", "Status"],
                     recent.Columns.Select(c => c.Header?.ToString()).Where(h => !string.IsNullOrWhiteSpace(h)));
                 var accounts = (System.Windows.Controls.DataGrid)GetField(window, "UsersList")!;
                 Assert.DoesNotContain(accounts.Columns, column => string.Equals(column.Header?.ToString(), "Last Seen", StringComparison.Ordinal));
 
                 Assert.NotNull(window.FindName("StorageDashboardCard"));
                 Assert.NotNull(window.FindName("StorageUsedProgressBar"));
+                Assert.Contains(
+                    window.RemoteScreenHostSelector.Items.OfType<LeoAccess.Contracts.Devices.DeviceDto>(),
+                    host => host.DisplayName == "Test Remote Control");
+                Assert.NotNull(window.FindName("InvitationPermissionEditorPanel"));
+                Assert.NotNull(window.FindName("OverviewFundingHistoryButton"));
                 Assert.NotNull(window.FindName("StorageCategoriesList"));
 
                 var provider = (System.Windows.Controls.ComboBox)GetField(window, "InviteMeetingProviderCombo")!;

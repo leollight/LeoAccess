@@ -515,8 +515,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public string PendingApprovalBannerText => PendingDevicesCount switch
     {
         <= 0 => string.Empty,
-        1 => "A new computer is waiting for approval.",
-        _ => $"{PendingDevicesCount} new computers are waiting for approval."
+        1 => "A new computer is awaiting approval.",
+        _ => $"{PendingDevicesCount} new computers are awaiting approval."
     };
 
     public bool IsLoading { get => _isLoading; private set => SetField(ref _isLoading, value); }
@@ -1598,10 +1598,33 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         StatusBannerText = "Invitation link permanently deleted.";
     }
 
+    public async Task RevokeInvitationLinkAsync(Guid tokenId, CancellationToken ct = default)
+    {
+        EnsureCanInviteRole();
+        var updated = await _sessionClient.RevokeOneLinkInvitationAsync(tokenId, linkOnly: true, ct);
+        lock (_collectionSync)
+        {
+            for (var i = 0; i < _allTokens.Count; i++)
+            {
+                if (_allTokens[i].Id == tokenId)
+                {
+                    _allTokens[i] = _allTokens[i] with { Revoked = true };
+                    break;
+                }
+            }
+            var idx = _allInvitationSummaries.FindIndex(x => x.Id == tokenId);
+            if (idx >= 0) _allInvitationSummaries[idx] = updated;
+            else _allInvitationSummaries.Insert(0, updated);
+            ApplyInvitationFilters();
+            RaiseDashboardCountProperties();
+        }
+        StatusBannerText = "Invitation link revoked. Existing connections remain active.";
+    }
+
     public async Task RevokeInvitationAsync(Guid tokenId, CancellationToken ct = default)
     {
         EnsureCanInviteRole();
-        var updated = await _sessionClient.RevokeOneLinkInvitationAsync(tokenId, ct);
+        var updated = await _sessionClient.RevokeOneLinkInvitationAsync(tokenId, linkOnly: false, ct);
         lock (_collectionSync)
         {
             for (var i = 0; i < _allTokens.Count; i++)
@@ -1619,6 +1642,36 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             RaiseDashboardCountProperties();
         }
         StatusBannerText = "Invitation cancelled cleanly. It can no longer be opened or used.";
+    }
+
+    public async Task RenameInvitationLinkAsync(Guid invitationId, string linkName, CancellationToken ct = default)
+    {
+        EnsureCanInviteRole();
+        var updated = await _sessionClient.RenameInvitationLinkAsync(invitationId, linkName, ct);
+        lock (_collectionSync)
+        {
+            var idx = _allInvitationSummaries.FindIndex(x => x.Id == invitationId);
+            if (idx >= 0) _allInvitationSummaries[idx] = updated;
+            else _allInvitationSummaries.Insert(0, updated);
+            ApplyInvitationFilters();
+        }
+        StatusBannerText = $"Renamed invitation link to '{linkName.Trim()}'.";
+    }
+
+    public async Task UpdateInvitationLinkPermissionsAsync(
+        Guid invitationId,
+        DevicePermission permissions,
+        CancellationToken ct = default)
+    {
+        EnsureCanInviteRole();
+        var updated = await _sessionClient.UpdateInvitationLinkPermissionsAsync(invitationId, permissions, ct);
+        lock (_collectionSync)
+        {
+            var idx = _allInvitationSummaries.FindIndex(x => x.Id == invitationId);
+            if (idx >= 0) _allInvitationSummaries[idx] = updated;
+            ApplyInvitationFilters();
+        }
+        StatusBannerText = "Invitation permissions saved for future connections.";
     }
 
     public Task<DeviceDto> ApprovePendingQueueItemAsync(DeviceDto pending, CancellationToken ct = default)
@@ -3262,7 +3315,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         sb.AppendLine($"Trust Status         : {(IsSignedIn ? CurrentControllerTrustStatus.ToString() : "SignedOut")}");
         sb.AppendLine($"Live Connection      : {HubStatusText}");
         sb.AppendLine($"Server Health        : {AuditSecretRedactor.Sanitize(BackendHealthSummary)}");
-        sb.AppendLine($"Known Computers      : {TotalDevicesCount} total ({OnlineDevicesCount} online, {OfflineDevicesCount} offline, {PendingDevicesCount} waiting for approval)");
+        sb.AppendLine($"Known Computers      : {TotalDevicesCount} total ({OnlineDevicesCount} online, {OfflineDevicesCount} offline, {PendingDevicesCount} awaiting approval)");
         sb.AppendLine($"Active Sessions      : {ActiveSessionsCount}");
         sb.AppendLine($"Media Capabilities   : {LeoAccess.Media.MediaPipelineCapabilities.Current.StatusNote}");
         if (!string.IsNullOrWhiteSpace(ErrorMessage))

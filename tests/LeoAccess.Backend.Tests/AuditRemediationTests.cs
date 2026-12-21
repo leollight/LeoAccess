@@ -202,14 +202,7 @@ public sealed class AuditRemediationTests
         await using var factory = new BackendTestFactory(turnConfigured: false);
         using var client = factory.CreateClient();
         using var response = await client.GetAsync("/api/health/storage");
-        response.EnsureSuccessStatusCode();
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        var root = doc.RootElement;
-        Assert.True(root.GetProperty("totalBytes").GetInt64() > 0);
-        Assert.True(root.GetProperty("freeBytes").GetInt64() >= 0);
-        Assert.Contains(root.GetProperty("status").GetString(), new[] { "ok", "warning", "critical", "unknown" });
-        Assert.InRange(root.GetProperty("warningFreePercent").GetInt32(), 1, 99);
-        Assert.InRange(root.GetProperty("criticalFreePercent").GetInt32(), 1, 99);
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Fact]
@@ -231,6 +224,8 @@ public sealed class AuditRemediationTests
     }
 
     [Theory]
+    [InlineData("https://132.145.31.227")]
+    [InlineData("https://rdp-next.example.com/evil")]
     [InlineData("https://127.0.0.1")]
     [InlineData("https://169.254.169.254")]
     [InlineData("https://10.0.0.5")]

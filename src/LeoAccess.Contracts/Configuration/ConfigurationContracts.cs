@@ -5,6 +5,10 @@ using LeoAccess.Contracts.Sessions;
 
 namespace LeoAccess.Contracts.Configuration;
 
+public sealed record AdministratorContactDto(string Email, string WhatsAppNumber);
+
+public sealed record UpdateAdministratorContactRequestDto(string Email, string WhatsAppNumber);
+
 public sealed record TurnEndpointDto(
     string Host,
     int Port,
@@ -27,7 +31,10 @@ public sealed record SignedServerConfigDto(
     string MigrationStatus,
     long ConfigVersion,
     DateTimeOffset IssuedAtUtc,
-    string SignatureBase64);
+    string SignatureBase64,
+    string SignatureAlgorithm = "",
+    string KeyId = "",
+    DateTimeOffset? ExpiresAtUtc = null);
 
 public sealed record ServerMigrationStatusDto(
     string CurrentBackendBaseUrl,

@@ -1,19 +1,18 @@
 using System.Net;
 using System.Net.Sockets;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using LeoAccess.Backend.Configuration;
 using LeoAccess.Contracts.Configuration;
 using LeoAccess.Infrastructure.Persistence;
+using LeoAccess.Security;
 
 namespace LeoAccess.Backend.Services;
 
 public sealed class ServerMigrationService
 {
     private readonly ApplicationDbContext _db;
-    private readonly LoadedSigningKey _signingKey;
+    private readonly ServerMigrationSigningKey _signingKey;
     private readonly IEffectiveRelayService _relayService;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IHostEnvironment _environment;
@@ -21,7 +20,7 @@ public sealed class ServerMigrationService
 
     public ServerMigrationService(
         ApplicationDbContext db,
-        LoadedSigningKey signingKey,
+        ServerMigrationSigningKey signingKey,
         IEffectiveRelayService relayService,
         IHttpClientFactory httpClientFactory,
         IHostEnvironment environment,
@@ -35,109 +34,16 @@ public sealed class ServerMigrationService
         _notifier = notifier;
     }
 
-    public static bool TryValidateEndpointUrl(string? rawUrl, bool allowHttpLoopback, out string normalizedUrl, out string error)
-    {
-        normalizedUrl = string.Empty;
-        error = string.Empty;
+    public static bool TryValidateEndpointUrl(string? rawUrl, bool allowHttpLoopback, out string normalizedUrl, out string error) =>
+        ServerMigrationTargetPolicy.TryValidate(
+            rawUrl,
+            allowHttpLoopback,
+            requireDnsHostName: true,
+            out normalizedUrl,
+            out error);
 
-        if (string.IsNullOrWhiteSpace(rawUrl))
-        {
-            error = "A replacement server URL is required.";
-            return false;
-        }
-
-        if (!Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out var uri))
-        {
-            error = "Replacement server URL is not a valid absolute URL.";
-            return false;
-        }
-
-        if (!string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
-        {
-            error = "Server URL must contain only scheme, host, and optional port (no credentials, query, or fragment).";
-            return false;
-        }
-
-        if (uri.Scheme == Uri.UriSchemeHttps)
-        {
-            if (!allowHttpLoopback && IsDisallowedTargetHost(uri))
-            {
-                error = "Replacement server URL must not target loopback, private, link-local, reserved, or cloud-metadata addresses.";
-                return false;
-            }
-
-            normalizedUrl = uri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
-            return true;
-        }
-
-        if (allowHttpLoopback && uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)
-        {
-            normalizedUrl = uri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
-            return true;
-        }
-
-        error = "Replacement server URL must use HTTPS (HTTP is permitted only for loopback development testing).";
-        return false;
-    }
-
-    public static bool IsDisallowedTargetHost(Uri uri)
-    {
-        var host = uri.IdnHost.Trim().TrimEnd('.').ToLowerInvariant();
-        if (host is "localhost" or "metadata" or "metadata.google.internal" or "instance-data"
-            || host.EndsWith(".localhost", StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        if (IPAddress.TryParse(host, out var literal))
-            return IsPrivateOrReserved(literal);
-
-        return false;
-    }
-
-    public static bool IsPrivateOrReserved(IPAddress address)
-    {
-        if (address.IsIPv4MappedToIPv6)
-            address = address.MapToIPv4();
-
-        if (IPAddress.IsLoopback(address)
-            || address.Equals(IPAddress.Any)
-            || address.Equals(IPAddress.IPv6Any)
-            || address.Equals(IPAddress.Broadcast))
-        {
-            return true;
-        }
-
-        if (address.AddressFamily == AddressFamily.InterNetworkV6)
-        {
-            if (address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast)
-                return true;
-            if (address.Equals(IPAddress.IPv6Loopback))
-                return true;
-            var v6 = address.GetAddressBytes();
-            // IPv6 unique-local fc00::/7 and the deprecated site-local fec0::/10.
-            if ((v6[0] & 0xFE) == 0xFC || (v6[0] == 0xFE && (v6[1] & 0xC0) == 0xC0))
-                return true;
-        }
-
-        var bytes = address.GetAddressBytes();
-        if (address.AddressFamily != AddressFamily.InterNetwork || bytes.Length != 4)
-            return false;
-
-        return bytes[0] switch
-        {
-            0 => true,
-            10 => true,
-            100 when bytes[1] is >= 64 and <= 127 => true,
-            127 => true,
-            169 when bytes[1] == 254 => true,
-            172 when bytes[1] is >= 16 and <= 31 => true,
-            192 when bytes[1] == 168 => true,
-            224 => true,
-            240 => true,
-            _ => false
-        };
-    }
+    public static bool IsPrivateOrReserved(IPAddress address) =>
+        ServerMigrationTargetPolicy.IsPrivateOrReserved(address);
 
     public static async Task<bool> IsPublicHostAsync(string host, CancellationToken ct) =>
         (await ResolvePublicAddressesAsync(host, ct)).Count > 0;
@@ -160,45 +66,6 @@ public sealed class ServerMigrationService
         }
     }
 
-    public static string ComputeCanonicalPayload(
-        string activeBackendBaseUrl,
-        string? replacementBackendBaseUrl,
-        string migrationStatus,
-        long configVersion,
-        DateTimeOffset issuedAtUtc) =>
-        $"{activeBackendBaseUrl.Trim().TrimEnd('/')}|{replacementBackendBaseUrl?.Trim().TrimEnd('/') ?? string.Empty}|{migrationStatus.Trim()}|{configVersion}|{issuedAtUtc.ToUnixTimeSeconds()}";
-
-    public static string SignPayload(string canonicalPayload, string secretKey)
-    {
-        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes($"LeoAccess.ServerMigration.v1:{secretKey}"));
-        var mac = hmac.ComputeHash(Encoding.UTF8.GetBytes(canonicalPayload));
-        return Convert.ToBase64String(mac);
-    }
-
-    public static bool VerifySignedConfig(SignedServerConfigDto config, string secretKey)
-    {
-        if (config is null || string.IsNullOrWhiteSpace(config.SignatureBase64))
-            return false;
-
-        var canonical = ComputeCanonicalPayload(
-            config.ActiveBackendBaseUrl,
-            config.ReplacementBackendBaseUrl,
-            config.MigrationStatus,
-            config.ConfigVersion,
-            config.IssuedAtUtc);
-        var expected = SignPayload(canonical, secretKey);
-        try
-        {
-            var a = Convert.FromBase64String(expected);
-            var b = Convert.FromBase64String(config.SignatureBase64);
-            return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     public async Task<SignedServerConfigDto> BuildSignedConfigAsync(string fallbackRequestOrigin, CancellationToken ct = default)
     {
         var setting = await _db.DeploymentSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Id == 1, ct);
@@ -211,9 +78,33 @@ public sealed class ServerMigrationService
         var version = setting?.ConfigVersion > 0 ? setting.ConfigVersion : 1L;
         var issuedAt = DateTimeOffset.UtcNow;
 
-        var canonical = ComputeCanonicalPayload(activeUrl, replacementUrl, status, version, issuedAt);
-        var sig = SignPayload(canonical, _signingKey.Value);
-        return new SignedServerConfigDto(activeUrl, replacementUrl, status, version, issuedAt, sig);
+        if (!_signingKey.IsAvailable)
+        {
+            return new SignedServerConfigDto(
+                activeUrl,
+                replacementUrl,
+                status,
+                version,
+                issuedAt,
+                SignatureBase64: string.Empty,
+                SignatureAlgorithm: string.Empty,
+                KeyId: string.Empty,
+                ExpiresAtUtc: null);
+        }
+
+        var expiresAt = issuedAt.AddMinutes(5);
+        var unsigned = new SignedServerConfigDto(
+            activeUrl,
+            replacementUrl,
+            status,
+            version,
+            issuedAt,
+            SignatureBase64: string.Empty,
+            SignatureAlgorithm: ServerMigrationSignatureAlgorithms.EcdsaP256Sha256,
+            KeyId: _signingKey.KeyId,
+            ExpiresAtUtc: expiresAt);
+
+        return unsigned with { SignatureBase64 = _signingKey.Sign(unsigned) };
     }
 
     public async Task<ServerMigrationStatusDto> GetStatusAsync(string fallbackRequestOrigin, CancellationToken ct = default)
@@ -375,8 +266,18 @@ public sealed class ServerMigrationService
             return (StatusCodes.Status409Conflict, "Stage a validated replacement server URL before activating migration.", null);
         }
 
+        if (!TryValidateEndpointUrl(
+                setting.ReplacementBackendBaseUrl,
+                allowHttpLoopback: _environment.IsDevelopment(),
+                out var normalizedReplacement,
+                out var replacementError))
+        {
+            return (StatusCodes.Status400BadRequest, replacementError, null);
+        }
+
         var oldUrl = setting.BackendBaseUrl;
-        var newUrl = setting.ReplacementBackendBaseUrl.TrimEnd('/');
+        var newUrl = normalizedReplacement;
+        setting.ReplacementBackendBaseUrl = normalizedReplacement;
         setting.PreviousBackendBaseUrl = oldUrl;
         setting.BackendBaseUrl = newUrl;
         setting.MigrationStatus = "Active";

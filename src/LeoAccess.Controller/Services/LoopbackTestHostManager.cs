@@ -49,6 +49,16 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
     public long LastAgentBytes => Interlocked.Read(ref _lastAgentBytes);
     public bool IsAgentRunning => _agent is { HasExited: false };
 
+    public bool IsPrepared
+    {
+        get
+        {
+            var exe = Path.Combine(_payloadDir, "LeoAccess.Host.Agent.exe");
+            var configPath = Path.Combine(_agentRoot, "agent-config.json");
+            return File.Exists(exe) && TryReadDeviceId(configPath) is not null;
+        }
+    }
+
     public async Task<DeviceDto?> EnsureReadyAsync(CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct);
@@ -348,9 +358,33 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
         var url = $"{_session.BackendBaseUrl.TrimEnd('/')}/install/{Uri.EscapeDataString(rawToken)}";
         using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();
+        var totalBytes = response.Content.Headers.ContentLength ?? 0;
+        long downloadedBytes = 0;
+        var lastPercent = -1;
         await using (var output = File.Create(destination))
         await using (var input = await response.Content.ReadAsStreamAsync(ct))
-            await input.CopyToAsync(output, ct);
+        {
+            var buffer = new byte[81920];
+            int read;
+            while ((read = await input.ReadAsync(buffer, ct)) > 0)
+            {
+                await output.WriteAsync(buffer.AsMemory(0, read), ct);
+                downloadedBytes += read;
+                if (totalBytes > 0)
+                {
+                    var percent = (int)Math.Clamp(downloadedBytes * 100L / totalBytes, 0, 100);
+                    if (percent != lastPercent)
+                    {
+                        lastPercent = percent;
+                        Status($"Downloading the test Host agent: {downloadedBytes / (1024d * 1024d):0.0} MB / {totalBytes / (1024d * 1024d):0.0} MB ({percent}%).");
+                    }
+                }
+                else
+                {
+                    Status($"Downloading the test Host agent: {downloadedBytes / (1024d * 1024d):0.0} MB.");
+                }
+            }
+        }
 
         var length = new FileInfo(destination).Length;
         if (length < 1_000_000)

@@ -5340,6 +5340,9 @@ public partial class MainWindow : Window
         {
             RefreshAllButton.IsEnabled = _sessionClient.IsSignedIn;
             ResetPageTransientState(current);
+            // A refresh must not dismiss an update the user has not closed.
+            if (_availableBannerVersion is not null && _pendingUpdateManifest is not null)
+                ApplicationUpdateBanner.Visibility = Visibility.Visible;
         }
     }
 

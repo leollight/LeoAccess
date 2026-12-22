@@ -137,6 +137,7 @@ public partial class MainWindow : Window
     private bool _openingCameraWindow;
     private bool _testRemoteControlSetupActive;
     private bool _serverSettingsPageOpen;
+    private bool _serverMigrationPageOpen;
     private readonly LoopbackTestHostManager _testHostManager;
     private readonly LocalFileProtection _fileProtection = new();
     private readonly LocalGalleryService _galleryService;
@@ -241,6 +242,7 @@ public partial class MainWindow : Window
         KeyboardNavigation.SetTabNavigation(ViewportBorder, KeyboardNavigationMode.None);
         KeyboardNavigation.SetDirectionalNavigation(ViewportBorder, KeyboardNavigationMode.None);
         ViewportBorder.LostMouseCapture += ViewportBorder_LostMouseCapture;
+        AttachShortcutBoxDragSwap();
 
         AddHandler(UIElement.PreviewMouseDownEvent, new MouseButtonEventHandler(OnGlobalPreviewMouseDownForActivationKey), true);
 
@@ -369,6 +371,7 @@ public partial class MainWindow : Window
                 try { await _sessionClient.TerminateSessionAsync(closingSessionId).WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
             }
             await _testHostManager.DisposeAsync();
+            LockFilesForSessionEnd();
             _fileProtection.LockAll();
             _fileProtection.Dispose();
             _videoRenderer.Dispose();
@@ -490,7 +493,6 @@ public partial class MainWindow : Window
         UsersList.ItemsSource = _adminVm.FilteredUsers;
         OverviewInvitationsList.ItemsSource = _adminVm.OverviewRecentInvitations;
         SelectedUserHostsList.ItemsSource = _adminVm.SelectedAccountHosts;
-        SelectedAccountCreditHistoryList.ItemsSource = _adminVm.SelectedAccountCreditHistory;
         NotificationsList.ItemsSource = _adminVm.NotificationsView;
         AdminFundingAuditGrid.ItemsSource = _adminVm.AdminFundingAuditRows;
         AccountPermissionEditor.ClearTarget("Select an account from the Accounts list to manage global permissions.");
@@ -646,6 +648,7 @@ public partial class MainWindow : Window
                 UserFriendlyErrorMapper.ToFriendlyMessage(reason)));
             ResetDiagnosticsHud($"Session ended ({reason})");
             PreviewMetaText.Text = "Session ended.";
+            LockFilesForSessionEnd();
             SyncChromeFromViewModel();
         });
 
@@ -796,8 +799,17 @@ public partial class MainWindow : Window
         else if (section is AdminNavSection.Users or AdminNavSection.EmailNotifications or AdminNavSection.EmailConfiguration && !_adminVm.IsAdmin)
             section = AdminNavSection.Overview;
 
+        if (section == AdminNavSection.Gallery && !EnsureFilesUnlocked())
+        {
+            SetActivityStatus("Files are locked. Enter the four-digit PIN to open them.");
+            section = AdminNavSection.Overview;
+        }
+
         if (section == AdminNavSection.Settings)
+        {
             _serverSettingsPageOpen = false;
+            _serverMigrationPageOpen = false;
+        }
 
         var currentSection = _adminVm.CurrentSection;
         if (!fromHistory && _adminVm.IsSignedIn && currentSection != section)
@@ -851,6 +863,7 @@ public partial class MainWindow : Window
         if (section != AdminNavSection.Settings && SettingsPageHeadingText is not null)
         {
             _serverSettingsPageOpen = false;
+            _serverMigrationPageOpen = false;
             SettingsPageHeadingText.Text = "Settings";
             if (SettingsHomePanel is not null)
                 SettingsHomePanel.Visibility = Visibility.Visible;
@@ -861,6 +874,20 @@ public partial class MainWindow : Window
         }
         if (section == AdminNavSection.Settings)
         {
+            SyncFileEncryptionUi();
+            if (!_serverSettingsPageOpen && !_serverMigrationPageOpen)
+            {
+                if (SettingsHomePanel is not null)
+                    SettingsHomePanel.Visibility = Visibility.Visible;
+                if (ServerSettingsSection is not null)
+                    ServerSettingsSection.Visibility = Visibility.Collapsed;
+                if (ServerMigrationSection is not null)
+                    ServerMigrationSection.Visibility = Visibility.Collapsed;
+                if (AdminDiagnosticsCard is not null)
+                    AdminDiagnosticsCard.Visibility = _adminVm.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
+                if (EmailConfigurationCard is not null)
+                    EmailConfigurationCard.Visibility = _adminVm.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
+            }
             _ = RefreshTestComputerStatusAsync();
             _ = RefreshStorageDashboardAsync(forceRefresh: false);
         }
@@ -1555,6 +1582,7 @@ public partial class MainWindow : Window
         var isAdmin = _adminVm.IsAdmin;
         var canInvite = _adminVm.CanManageInvitations;
         var isSignedIn = _adminVm.IsSignedIn;
+        SyncFileEncryptionUi();
 
         var selfUser = _sessionClient.SignedInUserId is Guid selfId
             ? _adminVm.AllUsers.FirstOrDefault(u => u.Id == selfId)
@@ -1614,10 +1642,14 @@ public partial class MainWindow : Window
         NavSignOutButton.Visibility = isSignedIn ? Visibility.Visible : Visibility.Collapsed;
         NavSignOutButton.IsEnabled = isSignedIn;
         ServerSettingsSection.Visibility = isAdmin && _serverSettingsPageOpen ? Visibility.Visible : Visibility.Collapsed;
-        SettingsHomePanel.Visibility = !isAdmin || !_serverSettingsPageOpen ? Visibility.Visible : Visibility.Collapsed;
+        ServerMigrationSection.Visibility = isAdmin && _serverMigrationPageOpen ? Visibility.Visible : Visibility.Collapsed;
+        SettingsHomePanel.Visibility = !isAdmin || (!_serverSettingsPageOpen && !_serverMigrationPageOpen)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         ServerNetworkCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
-        AdminDiagnosticsCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
-        EmailConfigurationCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
+        var settingsSubpageOpen = _serverSettingsPageOpen || _serverMigrationPageOpen;
+        AdminDiagnosticsCard.Visibility = isAdmin && !settingsSubpageOpen ? Visibility.Visible : Visibility.Collapsed;
+        EmailConfigurationCard.Visibility = isAdmin && !settingsSubpageOpen ? Visibility.Visible : Visibility.Collapsed;
         AdministratorContactCard.Visibility = isAdmin && _sessionClient.SignedInIsPrimaryAdministrator
             ? Visibility.Visible
             : Visibility.Collapsed;
@@ -1653,8 +1685,8 @@ public partial class MainWindow : Window
         HostCreditBadgeBorder.Visibility = showControllerCredits ? Visibility.Visible : Visibility.Collapsed;
         HostCreditBadgeText.Text = _adminVm.HostCreditBalanceSummary;
         ControllerCreditWalletCard.Visibility = showControllerCredits ? Visibility.Visible : Visibility.Collapsed;
-        ControllerWalletBalanceText.Text = $"Leon Balance: \u264C {_adminVm.HostCreditBalance}";
-        ControllerWalletHintText.Text = "Use Top Up to request Leon from Administrator.";
+        ControllerWalletAmountText.Text = $"\u264C {_adminVm.HostCreditBalance}";
+        ControllerWalletHintText.Text = string.Empty;
         var unread = _adminVm.UnreadNotificationCount;
         NotificationBadgeBorder.Visibility = unread > 0 ? Visibility.Visible : Visibility.Collapsed;
         NotificationBadgeText.Text = unread > 99 ? "99+" : unread.ToString();
@@ -1778,8 +1810,7 @@ public partial class MainWindow : Window
     {
         if (e.OriginalSource is not DependencyObject source)
             return;
-        if (FindVisualParent<DataGridRow>(source) is not null
-            || FindVisualParent<DataGrid>(source) is not null
+        if (FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
             || FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source) is not null
             || FindVisualParent<System.Windows.Controls.Primitives.TextBoxBase>(source) is not null
             || FindVisualParent<ComboBox>(source) is not null
@@ -1788,20 +1819,40 @@ public partial class MainWindow : Window
             return;
         }
 
+        // A click inside one list keeps that list's highlight, while any other list is an
+        // unrelated surface and clears its selection.
+        var clickedGrid = FindVisualParent<DataGrid>(source);
+        var clickedList = FindVisualParent<ListBox>(source);
+        if (clickedGrid is not null || clickedList is not null)
+        {
+            ClearSelectionsExcept(clickedGrid, clickedList);
+            return;
+        }
+
         // Clicking any non-control surface (including inside the same section tile)
         // clears list selections. Buttons and inputs retain the selection they act on.
-        DevicesList?.UnselectAll();
-        OverviewPendingList?.UnselectAll();
-        OverviewOnlineDevicesList?.UnselectAll();
-        OverviewInvitationsList?.UnselectAll();
-        InvitationsList?.UnselectAll();
-        InvitationLinksGrid?.UnselectAll();
-        UsersList?.UnselectAll();
-        SelectedUserHostsList?.UnselectAll();
-        GalleryItemsList?.UnselectAll();
-        KeylogGrid?.UnselectAll();
-        NotificationsList?.UnselectAll();
-        AdminFundingAuditGrid?.UnselectAll();
+        ClearSelectionsExcept(null, null);
+    }
+
+    private void ClearSelectionsExcept(DataGrid? keepGrid, ListBox? keepList)
+    {
+        foreach (var grid in new[]
+                 {
+                     DevicesList, OverviewPendingList, OverviewOnlineDevicesList,
+                     OverviewInvitationsList, InvitationsList, InvitationLinksGrid,
+                     UsersList, SelectedUserHostsList, GalleryItemsList, KeylogGrid,
+                     AdminFundingAuditGrid, EmailDeliveriesList
+                 })
+        {
+            if (grid is not null && !ReferenceEquals(grid, keepGrid))
+                grid.UnselectAll();
+        }
+
+        foreach (var list in new[] { NotificationsList, EmailTemplatesList, EmailTemplateVariablesList })
+        {
+            if (list is not null && !ReferenceEquals(list, keepList))
+                list.UnselectAll();
+        }
     }
 
     private void RestoreSelections()
@@ -2826,6 +2877,87 @@ public partial class MainWindow : Window
 
     private void CameraToggleShortcutBox_PreviewKeyDown(object sender, KeyEventArgs e) =>
         RecordShortcut(CameraToggleShortcutBox, e);
+
+    private TextBox? _shortcutDragSource;
+    private Point _shortcutDragStartPoint;
+
+    private void AttachShortcutBoxDragSwap()
+    {
+        foreach (var box in new[]
+                 {
+                     ControlModeShortcutBox, ExitFullScreenShortcutBox, PrivacyModeShortcutBox,
+                     AudioToggleShortcutBox, MicrophoneToggleShortcutBox, CameraToggleShortcutBox
+                 })
+        {
+            box.AllowDrop = true;
+            box.PreviewMouseLeftButtonDown += ShortcutBox_PreviewMouseLeftButtonDown;
+            box.PreviewMouseMove += ShortcutBox_PreviewMouseMove;
+            box.PreviewMouseLeftButtonUp += ShortcutBox_PreviewMouseLeftButtonUp;
+            box.DragOver += ShortcutBox_DragOver;
+            box.Drop += ShortcutBox_Drop;
+        }
+    }
+
+    private void ShortcutBox_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not TextBox box)
+            return;
+        _shortcutDragSource = box;
+        _shortcutDragStartPoint = e.GetPosition(this);
+    }
+
+    private void ShortcutBox_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (_shortcutDragSource is null
+            || !ReferenceEquals(sender, _shortcutDragSource)
+            || e.LeftButton != MouseButtonState.Pressed)
+        {
+            return;
+        }
+
+        var position = e.GetPosition(this);
+        if (Math.Abs(position.X - _shortcutDragStartPoint.X) < SystemParameters.MinimumHorizontalDragDistance
+            && Math.Abs(position.Y - _shortcutDragStartPoint.Y) < SystemParameters.MinimumVerticalDragDistance)
+        {
+            return;
+        }
+
+        var source = _shortcutDragSource;
+        _shortcutDragSource = null;
+        e.Handled = true;
+        try
+        {
+            DragDrop.DoDragDrop(source, new DataObject(typeof(TextBox), source), DragDropEffects.Move);
+        }
+        catch
+        {
+            // Drag cancellation must leave the existing shortcut unchanged.
+        }
+        source.Focus();
+    }
+
+    private void ShortcutBox_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e) =>
+        _shortcutDragSource = null;
+
+    private void ShortcutBox_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(typeof(TextBox)) ? DragDropEffects.Move : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void ShortcutBox_Drop(object sender, DragEventArgs e)
+    {
+        if (sender is TextBox target
+            && e.Data.GetData(typeof(TextBox)) is TextBox source
+            && !ReferenceEquals(source, target))
+        {
+            (source.Text, target.Text) = (target.Text, source.Text);
+            ShortcutSettingsStatusText.Foreground = (Brush)FindResource("SuccessBrush");
+            ShortcutSettingsStatusText.Text =
+                "Shortcuts swapped. Select Save Shortcuts to apply the change.";
+        }
+        e.Handled = true;
+    }
 
     private void RecordShortcut(TextBox box, KeyEventArgs e)
     {
@@ -4668,9 +4800,200 @@ public partial class MainWindow : Window
 
     private void GalleryOpenFolderButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_fileProtection.IsGlobalEnabled)
+        {
+            if (!EnsureFilesUnlocked())
+                return;
+            var unlocked = _galleryService.DecryptAllFiles();
+            var unlockedKeylogs = _localKeylogs.DecryptAllExisting(_galleryService.AccountCode);
+            if (unlocked.Failed + unlockedKeylogs.Failed > 0)
+            {
+                GalleryStatusText.Text = $"{unlocked.Message} {unlockedKeylogs.Message}";
+                GalleryStatusText.Foreground = (Brush)FindResource("DangerBrush");
+                return;
+            }
+        }
         var folder = _galleryService.OpenFolder(null);
         Directory.CreateDirectory(folder);
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder) { UseShellExecute = true });
+    }
+
+    private bool _suppressFileEncryptionUi;
+
+    private void LockFilesForSessionEnd()
+    {
+        if (_fileProtection.IsGlobalEnabled)
+        {
+            try
+            {
+                _galleryService.ProtectAllExistingFiles();
+                _localKeylogs.ProtectAllExisting(_galleryService.AccountCode);
+            }
+            catch
+            {
+                // Best effort: the PIN still gates the in-app Files view next session.
+            }
+        }
+        _fileProtection.LockGlobal();
+        SyncFileEncryptionUi();
+    }
+
+    private void SyncFileEncryptionUi()
+    {
+        if (FileEncryptionToggle is null)
+            return;
+        _suppressFileEncryptionUi = true;
+        try
+        {
+            var configured = _fileProtection.IsGlobalConfigured;
+            var enabled = _fileProtection.IsGlobalEnabled;
+            var unlocked = _fileProtection.IsGlobalUnlocked;
+            FileEncryptionToggle.IsChecked = enabled;
+            FileEncryptionSetPinButton.Content = configured ? "Change PIN" : "Set PIN / Enable";
+            FileEncryptionStatusText.Text = !configured
+                ? "File encryption is off. Enter a four-digit PIN to enable it."
+                : enabled
+                    ? unlocked
+                        ? "File encryption is on. Files are unlocked for this session."
+                        : "File encryption is on. The four-digit PIN is required before Files or the external folder can be opened."
+                    : "File encryption is off. Saved files are stored unencrypted.";
+        }
+        finally
+        {
+            _suppressFileEncryptionUi = false;
+        }
+    }
+
+    private void FileEncryptionToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressFileEncryptionUi)
+            return;
+        if (FileEncryptionToggle.IsChecked == true)
+        {
+            if (!_fileProtection.IsGlobalConfigured)
+            {
+                FileEncryptionStatusText.Text = "Enter a four-digit PIN, then select Set PIN / Enable.";
+                SyncFileEncryptionUi();
+                return;
+            }
+            var enabled = _fileProtection.EnableGlobalEncryption();
+            if (!enabled.Success)
+            {
+                ShowInlineFeedback(FileEncryptionStatusText, enabled.Error ?? "Could not enable file encryption.", InlineFeedbackKind.Error);
+                SyncFileEncryptionUi();
+                return;
+            }
+            var protectedFiles = _galleryService.ProtectAllExistingFiles();
+            var protectedKeylogs = _localKeylogs.ProtectAllExisting(_galleryService.AccountCode);
+            FileEncryptionStatusText.Text =
+                $"{enabled.Message} {protectedFiles.Message} {protectedKeylogs.Message}";
+        }
+        else
+        {
+            if (_fileProtection.IsGlobalEnabled)
+            {
+                if (!EnsureFilesUnlockedForDecryption())
+                {
+                    SyncFileEncryptionUi();
+                    return;
+                }
+                var decrypted = _galleryService.DecryptAllFiles();
+                var decryptedKeylogs = _localKeylogs.DecryptAllExisting(_galleryService.AccountCode);
+                if (decrypted.Failed + decryptedKeylogs.Failed > 0)
+                {
+                    ShowInlineFeedback(FileEncryptionStatusText,
+                        $"File encryption stays on because {decrypted.Failed + decryptedKeylogs.Failed} file(s) could not be decrypted.",
+                        InlineFeedbackKind.Error);
+                    SyncFileEncryptionUi();
+                    return;
+                }
+            }
+            var disabled = _fileProtection.DisableGlobalEncryption();
+            _fileProtection.LockGlobal();
+            FileEncryptionStatusText.Text = disabled.Success
+                ? "File encryption disabled. Saved files are now stored unencrypted."
+                : disabled.Error ?? "Could not disable file encryption.";
+        }
+        SyncFileEncryptionUi();
+        RefreshGallery();
+    }
+
+    private bool EnsureFilesUnlockedForDecryption()
+    {
+        if (_fileProtection.IsGlobalUnlocked)
+            return true;
+        var dialog = new PinPromptDialog(
+            "Enter the four-digit PIN to decrypt all saved files before turning File Encryption off.")
+        {
+            Owner = this
+        };
+        if (dialog.ShowDialog() != true)
+            return false;
+        var result = _fileProtection.UnlockGlobal(dialog.Pin);
+        if (!result.Success)
+        {
+            ShowInlineFeedback(FileEncryptionStatusText, result.Error ?? "The PIN is incorrect.", InlineFeedbackKind.Error);
+            return false;
+        }
+        SyncFileEncryptionUi();
+        return true;
+    }
+
+    private void FileEncryptionSetPinButton_Click(object sender, RoutedEventArgs e)
+    {
+        var pin = FileEncryptionPinBox.Password;
+        if (pin.Length != 4 || !pin.All(char.IsAsciiDigit))
+        {
+            ShowInlineFeedback(FileEncryptionStatusText, "Enter exactly four digits for the PIN.", InlineFeedbackKind.Error);
+            return;
+        }
+        var result = _fileProtection.SetGlobalPin(pin);
+        FileEncryptionPinBox.Clear();
+        if (!result.Success)
+        {
+            ShowInlineFeedback(FileEncryptionStatusText, result.Error ?? "Could not set the PIN.", InlineFeedbackKind.Error);
+            return;
+        }
+        var protectedFiles = _galleryService.ProtectAllExistingFiles();
+        var protectedKeylogs = _localKeylogs.ProtectAllExisting(_galleryService.AccountCode);
+        SyncFileEncryptionUi();
+        ShowInlineFeedback(FileEncryptionStatusText,
+            $"{result.Message} {protectedFiles.Message} {protectedKeylogs.Message}", InlineFeedbackKind.Success);
+        RefreshGallery();
+    }
+
+    private void FileEncryptionUnlockFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_fileProtection.IsGlobalEnabled)
+        {
+            FileEncryptionStatusText.Text = "Enable File Encryption and set a PIN first.";
+            return;
+        }
+        if (!EnsureFilesUnlockedForDecryption())
+            return;
+        var result = _galleryService.DecryptAllFiles();
+        var keylogs = _localKeylogs.DecryptAllExisting(_galleryService.AccountCode);
+        FileEncryptionStatusText.Text = $"{result.Message} {keylogs.Message}";
+        FileEncryptionStatusText.Foreground = (Brush)FindResource(
+            result.Failed + keylogs.Failed > 0 ? "DangerBrush" : "SuccessBrush");
+        RefreshGallery();
+    }
+
+    private bool EnsureFilesUnlocked()
+    {
+        if (!_fileProtection.IsGlobalEnabled || _fileProtection.IsGlobalUnlocked)
+            return true;
+        var dialog = new PinPromptDialog("Files are encrypted. Enter the four-digit PIN to display them.") { Owner = this };
+        if (dialog.ShowDialog() != true)
+            return false;
+        var result = _fileProtection.UnlockGlobal(dialog.Pin);
+        if (!result.Success)
+        {
+            ShowTopNotification(result.Error ?? "The PIN is incorrect.", TopNotificationKind.Error);
+            return false;
+        }
+        SyncFileEncryptionUi();
+        return true;
     }
 
     private void GalleryFileProtectionButton_Click(object sender, RoutedEventArgs e)
@@ -4944,6 +5267,8 @@ public partial class MainWindow : Window
     private void ShowFilesSection(bool showKeylogs, DeviceDto? preferredHost = null, bool preserveCurrentHostFilter = false)
     {
         if (FilesView is null)
+            return;
+        if (!EnsureFilesUnlocked())
             return;
         FilesView.Visibility = Visibility.Visible;
         GallerySectionPanel.Visibility = showKeylogs ? Visibility.Collapsed : Visibility.Visible;
@@ -5463,6 +5788,7 @@ public partial class MainWindow : Window
         _lastHostCursor = null;
         HideRemoteCursor();
         StopEmailChangePolling();
+        LockFilesForSessionEnd();
         _fileProtection.LockAll();
         await _sessionClient.SignOutAsync();
         _adminVm.NotifyAuthChanged();
@@ -5592,7 +5918,13 @@ public partial class MainWindow : Window
     {
         if (DevicesList is null)
             return;
-        if (FindVisualParent<DataGridRow>(e.OriginalSource as DependencyObject) is null)
+        var source = e.OriginalSource as DependencyObject;
+        if (FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
+            || FindVisualParent<System.Windows.Controls.Primitives.DataGridColumnHeader>(source) is not null)
+        {
+            return;
+        }
+        if (FindVisualParent<DataGridRow>(source) is null)
         {
             _selectedDeviceId = null;
             _selectedDeviceIndex = -1;
@@ -5669,27 +6001,18 @@ public partial class MainWindow : Window
             ?? _adminVm.AllDevices.FirstOrDefault(x => x.Id == selected.Id)
             ?? selected;
 
-        var grants = _adminVm.PermissionViews.Where(p => p.DeviceId == d.Id).ToList();
-        var grantSummary = grants.Count == 0
-            ? "No explicit per-user grants loaded"
-            : string.Join("; ", grants.Select(g => $"{AccountIdentity.DisplayEmail(g.UserEmail)}: {g.PermissionSummary} (Unattended={g.AllowUnattendedAccess})"));
-
         SelectedDeviceDetailsText.Text =
             $"Display Name      : {d.DisplayName}\n" +
             $"Device ID         : {d.Id}\n" +
             $"State             : {d.ConciseStateDisplay} (Approved={d.IsApproved}, Revoked={d.IsRevoked})\n" +
             $"User Activity     : {d.ActivityDisplay} (updated {DisplayTime.FormatOr(d.ActivityUpdatedAt, "never")})\n" +
             $"Public IP         : {d.ObservedPublicIp ?? "(unavailable)"}\n" +
-            $"Host Consent      : {ControllerAdminViewModel.FormatPermissionsShort(d.ConsentedPermissions)}\n" +
-            $"Capabilities      : {DescribeCapabilities(d.ConsentedPermissions)}\n" +
             $"Operating System  : {d.OperatingSystem} (App v{d.AppVersion})\n" +
-            $"Owner             : {d.OwnerEmailDisplay}\n" +
             $"Registered        : {DisplayTime.Format(d.RegisteredAt)}\n" +
             $"Last Connected    : {DisplayTime.FormatOr(d.LastConnectedAt)}\n" +
             $"Last Disconnected : {DisplayTime.FormatOr(d.LastDisconnectedAt)}\n" +
             $"Last Seen         : {d.LastSeenColumnDisplay}\n" +
-            $"Fingerprint       : {d.PublicKeyFingerprint}\n" +
-            $"Grants            : {grantSummary}";
+            $"Fingerprint       : {d.PublicKeyFingerprint}";
 
         var pendingApproval = !d.IsApproved && !d.IsRevoked;
         HostDetailsScroll.Visibility = Visibility.Visible;
@@ -5906,6 +6229,7 @@ public partial class MainWindow : Window
         finally
         {
             _hostConnectionBusy = false;
+            LockFilesForSessionEnd();
             UpdateHostConnectionButton(DevicesList?.SelectedItem as DeviceDto);
         }
     }
@@ -6279,8 +6603,8 @@ public partial class MainWindow : Window
         };
         perms = DevicePermissionGroups.Normalize(perms);
         InvitePermViewScreenCheck.IsChecked = perms.HasFlag(DevicePermission.ViewScreen);
-        InvitePermMouseCheck.IsChecked = perms.HasFlag(DevicePermission.ControlMouse);
-        InvitePermKeyboardCheck.IsChecked = perms.HasFlag(DevicePermission.ControlKeyboard);
+        InvitePermKeyboardMouseCheck.IsChecked =
+            (perms & DevicePermissionGroups.InputControl) == DevicePermissionGroups.InputControl;
         InvitePermCameraAudioCheck.IsChecked = DevicePermissionGroups.AllowsCameraAudio(perms);
         InvitePermKeylogCheck.IsChecked = perms.HasFlag(DevicePermission.KeylogAccess);
         InvitePermUnlockCheck.IsChecked = perms.HasFlag(DevicePermission.RemoteUnlock);
@@ -6334,8 +6658,7 @@ public partial class MainWindow : Window
         var checkboxes = new (CheckBox Box, DevicePermission Permission)[]
         {
             (InvitePermViewScreenCheck, DevicePermission.ViewScreen),
-            (InvitePermMouseCheck, DevicePermission.ControlMouse),
-            (InvitePermKeyboardCheck, DevicePermission.ControlKeyboard),
+            (InvitePermKeyboardMouseCheck, DevicePermissionGroups.InputControl),
             (InvitePermKeylogCheck, DevicePermission.KeylogAccess),
             (InvitePermUnlockCheck, DevicePermission.RemoteUnlock)
         };
@@ -6560,8 +6883,7 @@ public partial class MainWindow : Window
     {
         var perms = DevicePermission.None;
         if (InvitePermViewScreenCheck.IsChecked == true) perms |= DevicePermission.ViewScreen;
-        if (InvitePermMouseCheck.IsChecked == true) perms |= DevicePermission.ControlMouse;
-        if (InvitePermKeyboardCheck.IsChecked == true) perms |= DevicePermission.ControlKeyboard;
+        if (InvitePermKeyboardMouseCheck.IsChecked == true) perms |= DevicePermissionGroups.InputControl;
         perms |= DevicePermission.FileTransfer;
         perms |= DevicePermission.ClipboardAccess;
         if (InvitePermCameraAudioCheck.IsChecked == true) perms |= DevicePermissionGroups.CameraAudio;
@@ -6605,7 +6927,7 @@ public partial class MainWindow : Window
 
         if (_adminVm.HasExhaustedHostCredits)
         {
-            InviteMeetingStatusText.Text = "Your Leon balance is zero. Use Top Up to request more credits before creating an invitation.";
+            InviteMeetingStatusText.Text = "Your Leon balance is zero. Top up your Leon balance before creating an invitation.";
             InviteMeetingStatusText.Foreground = (Brush)FindResource("DangerBrush");
             InviteMeetingStatusText.Visibility = Visibility.Visible;
             return;
@@ -6678,8 +7000,7 @@ public partial class MainWindow : Window
 
         var perms = DevicePermission.None;
         if (InvitePermViewScreenCheck.IsChecked == true) perms |= DevicePermission.ViewScreen;
-        if (InvitePermMouseCheck.IsChecked == true) perms |= DevicePermission.ControlMouse;
-        if (InvitePermKeyboardCheck.IsChecked == true) perms |= DevicePermission.ControlKeyboard;
+        if (InvitePermKeyboardMouseCheck.IsChecked == true) perms |= DevicePermissionGroups.InputControl;
         perms |= DevicePermission.FileTransfer;
         perms |= DevicePermission.ClipboardAccess;
         if (InvitePermCameraAudioCheck.IsChecked == true) perms |= DevicePermissionGroups.CameraAudio;
@@ -6693,7 +7014,7 @@ public partial class MainWindow : Window
 
         if (_adminVm.HasExhaustedHostCredits)
         {
-            ShowInviteBuildFailure("Your Leon balance is zero. Use Top Up to request more credits before building an invitation.");
+            ShowInviteBuildFailure("Your Leon balance is zero. Top up your Leon balance before building an invitation.");
             return;
         }
 
@@ -6949,15 +7270,25 @@ public partial class MainWindow : Window
 
     private DataGridRow? _dragSelectAnchorRow;
     private bool _dragSelectActive;
+    private Point _dragSelectStartPoint;
 
     private void InvitationGrid_PreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         if (sender is not DataGrid grid)
             return;
-        if (FindVisualParent<DataGridRow>(e.OriginalSource as DependencyObject) is { } row)
+        var source = e.OriginalSource as DependencyObject;
+        if (FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
+            || FindVisualParent<System.Windows.Controls.Primitives.DataGridColumnHeader>(source) is not null
+            || FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source) is not null
+            || FindVisualParent<CheckBox>(source) is not null)
+        {
+            return;
+        }
+        if (FindVisualParent<DataGridRow>(source) is { } row)
         {
             _dragSelectAnchorRow = row;
             _dragSelectActive = true;
+            _dragSelectStartPoint = e.GetPosition(grid);
             return;
         }
 
@@ -6973,6 +7304,15 @@ public partial class MainWindow : Window
             || e.LeftButton != System.Windows.Input.MouseButtonState.Pressed
             || sender is not DataGrid grid
             || _dragSelectAnchorRow is null)
+        {
+            return;
+        }
+
+        var offset = e.GetPosition(grid) - _dragSelectStartPoint;
+        // Multi-select starts only after a deliberate vertical drag, so a click or a
+        // horizontal gesture over a row never selects neighbouring rows.
+        if (Math.Abs(offset.Y) < SystemParameters.MinimumVerticalDragDistance
+            || Math.Abs(offset.Y) < Math.Abs(offset.X))
         {
             return;
         }
@@ -7286,8 +7626,8 @@ public partial class MainWindow : Window
         try
         {
             InvitePermViewScreenCheck.IsChecked = invitation.GrantedPermissions.HasFlag(DevicePermission.ViewScreen);
-            InvitePermMouseCheck.IsChecked = invitation.GrantedPermissions.HasFlag(DevicePermission.ControlMouse);
-            InvitePermKeyboardCheck.IsChecked = invitation.GrantedPermissions.HasFlag(DevicePermission.ControlKeyboard);
+            InvitePermKeyboardMouseCheck.IsChecked =
+                (invitation.GrantedPermissions & DevicePermissionGroups.InputControl) == DevicePermissionGroups.InputControl;
             InvitePermCameraAudioCheck.IsChecked = DevicePermissionGroups.AllowsCameraAudio(invitation.GrantedPermissions);
             InvitePermKeylogCheck.IsChecked = invitation.GrantedPermissions.HasFlag(DevicePermission.KeylogAccess);
             InvitePermUnlockCheck.IsChecked = invitation.GrantedPermissions.HasFlag(DevicePermission.RemoteUnlock);
@@ -7296,14 +7636,16 @@ public partial class MainWindow : Window
         {
             _suppressInvitationPermissionUi = previousSuppress;
         }
+        SyncInviteBundleToPermissions();
     }
 
     private DevicePermission ReadSelectedInvitationPermissions()
     {
+        if (!InvitationPermissionControlsReady)
+            return DevicePermission.None;
         var permissions = DevicePermission.None;
         if (InvitePermViewScreenCheck.IsChecked == true) permissions |= DevicePermission.ViewScreen;
-        if (InvitePermMouseCheck.IsChecked == true) permissions |= DevicePermission.ControlMouse;
-        if (InvitePermKeyboardCheck.IsChecked == true) permissions |= DevicePermission.ControlKeyboard;
+        if (InvitePermKeyboardMouseCheck.IsChecked == true) permissions |= DevicePermissionGroups.InputControl;
         if (InvitePermCameraAudioCheck.IsChecked == true) permissions |= DevicePermissionGroups.CameraAudio;
         if (InvitePermKeylogCheck.IsChecked == true) permissions |= DevicePermission.KeylogAccess;
         if (InvitePermUnlockCheck.IsChecked == true) permissions |= DevicePermission.RemoteUnlock;
@@ -7337,13 +7679,49 @@ public partial class MainWindow : Window
 
     private void InvitationPermissionToggle_Changed(object sender, RoutedEventArgs e)
     {
-        if (_suppressInvitationPermissionUi || _selectedInvitationIsConnection || _selectedInvitationId is null)
+        if (_suppressInvitationPermissionUi || !InvitationPermissionControlsReady)
             return;
-        SaveInvitationLinkPermissionsButton.Visibility =
-            ReadSelectedInvitationPermissions() != _invitationPermissionSnapshot
-                ? Visibility.Visible
-                : Visibility.Collapsed;
-        InvitationPermissionStatusText.Text = "Unsaved permission changes for future connections.";
+        if (_selectedInvitationId is not null && !_selectedInvitationIsConnection)
+        {
+            SaveInvitationLinkPermissionsButton.Visibility =
+                ReadSelectedInvitationPermissions() != _invitationPermissionSnapshot
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            InvitationPermissionStatusText.Text = "Unsaved permission changes for future connections.";
+        }
+        SyncInviteBundleToPermissions();
+    }
+
+    private bool InvitationPermissionControlsReady =>
+        InviteBundleCombo is not null
+        && InvitePermViewScreenCheck is not null
+        && InvitePermKeyboardMouseCheck is not null
+        && InvitePermCameraAudioCheck is not null
+        && InvitePermKeylogCheck is not null
+        && InvitePermUnlockCheck is not null;
+
+    private void SyncInviteBundleToPermissions()
+    {
+        if (!InvitationPermissionControlsReady)
+            return;
+        var level = ConnectionAccessPolicy.RequestedLevel(ReadSelectedInvitationPermissions());
+        var index = level switch
+        {
+            ConnectionAccessLevel.FullAccess => 0,
+            ConnectionAccessLevel.StandardControl => 1,
+            _ => 2
+        };
+        if (InviteBundleCombo.SelectedIndex == index)
+            return;
+        _suppressInvitationPermissionUi = true;
+        try
+        {
+            InviteBundleCombo.SelectedIndex = index;
+        }
+        finally
+        {
+            _suppressInvitationPermissionUi = false;
+        }
     }
 
     private async void SaveInvitationLinkPermissionsButton_Click(object sender, RoutedEventArgs e)
@@ -7788,8 +8166,7 @@ public partial class MainWindow : Window
             _adminVm.SelectedAccountCreditHistory.Clear();
             SelectedUserHostsList.ItemsSource = null;
             SelectedHostDetailsText.Text = "Select a Host to inspect its details.";
-            AccountCreditHistoryCard.Visibility = Visibility.Collapsed;
-            LoadAccountPermissionEditor(null);
+                LoadAccountPermissionEditor(null);
             return;
         }
 
@@ -7799,7 +8176,7 @@ public partial class MainWindow : Window
         _selectedUserIndex = UsersList.SelectedIndex;
         UserActionStatusText.Text = string.Empty;
         _pendingFundingIdempotencyKey = null;
-        FundAmountBox.Text = "1";
+        FundAmountBox.Text = "5";
 
         AccountUsernameText.Text = AccountIdentity.DisplayUsername(u.Username);
         AccountEmailText.Text = u.EmailDisplay;
@@ -7812,7 +8189,6 @@ public partial class MainWindow : Window
         AccountLeonBalanceText.Text = $"\u264C {u.HostCreditBalance}";
         LoadAccountPermissionEditor(u);
         AccountWalletCard.Visibility = Visibility.Visible;
-        AccountCreditHistoryCard.Visibility = AppRoles.IsAdministrator(u.Role) ? Visibility.Collapsed : Visibility.Visible;
 
         var suspended = u.IsDisabled;
         AccountStatusText.Text = suspended ? "SUSPENDED" : "ACTIVE";
@@ -7843,7 +8219,6 @@ public partial class MainWindow : Window
             AccountLeonBalanceText.Text = $"\u264C {acct.HostCreditBalance}";
             LoadAccountPermissionEditor(acct);
             AccountWalletCard.Visibility = Visibility.Visible;
-            AccountCreditHistoryCard.Visibility = AppRoles.IsAdministrator(acct.Role) ? Visibility.Collapsed : Visibility.Visible;
             ApplyAccountPresence(detail.IsOnline, detail.LastOnlineAt);
             SelectedUserHostsList.ItemsSource = _adminVm.SelectedAccountHosts;
             SelectedHostDetailsText.Text = detail.Hosts.Count == 0
@@ -8222,7 +8597,7 @@ public partial class MainWindow : Window
 
         HostPermissionEditor.ShowTarget(
             device.DisplayName,
-            $"Host-specific permissions for {device.DisplayName}. Owner: {owner?.EmailDisplay ?? device.OwnerEmailDisplay}. Changes apply to this Host only.",
+            "Changes to these permissions apply to this Host only.",
             permissions,
             globalCeiling,
             allowUnattended: grant?.AllowUnattendedAccess ?? device.ConsentedUnattendedAccess,
@@ -11424,9 +11799,11 @@ public partial class MainWindow : Window
             ShowTemporaryGlobalError("Select an account first.");
             return;
         }
-        if (!int.TryParse(FundAmountBox.Text.Trim(), out var qty) || qty is < 1 or > 30)
+        if (!int.TryParse(FundAmountBox.Text.Trim(), out var qty)
+            || qty is < 5 or > 100
+            || qty % 5 != 0)
         {
-            ShowTemporaryGlobalError("Enter a Leon amount between 1 and 30.");
+            ShowTemporaryGlobalError("Enter a Leon amount in increments of 5, from 5 to 100.");
             return;
         }
 
@@ -11445,7 +11822,7 @@ public partial class MainWindow : Window
         {
             var result = await _adminVm.IssueHostCreditsAsync(u.Id, qty, reason, _pendingFundingIdempotencyKey);
             _pendingFundingIdempotencyKey = null;
-            FundAmountBox.Text = "1";
+            FundAmountBox.Text = "5";
             UserActionStatusText.Text = result.EmailNotificationSent
                 ? $"Funded {AccountIdentity.DisplayUsername(u.Username)}: +{qty} Leon. New balance \u264C {result.NewBalance}. Confirmation email delivered."
                 : $"Funded {AccountIdentity.DisplayUsername(u.Username)}: +{qty} Leon. New balance \u264C {result.NewBalance}. Email delivery was not confirmed.";
@@ -11623,37 +12000,52 @@ public partial class MainWindow : Window
         if (!_adminVm.IsAdmin)
             return;
         _serverSettingsPageOpen = true;
+        _serverMigrationPageOpen = false;
         SettingsPageHeadingText.Text = "Server";
         SettingsHomePanel.Visibility = Visibility.Collapsed;
         ServerMigrationSection.Visibility = Visibility.Collapsed;
         ServerSettingsSection.Visibility = Visibility.Visible;
+        AdminDiagnosticsCard.Visibility = Visibility.Collapsed;
+        EmailConfigurationCard.Visibility = Visibility.Collapsed;
         _ = RefreshStorageDashboardAsync(forceRefresh: true);
     }
 
     private void ServerSettingsBackButton_Click(object sender, RoutedEventArgs e)
     {
         _serverSettingsPageOpen = false;
+        _serverMigrationPageOpen = false;
         SettingsPageHeadingText.Text = "Settings";
         ServerMigrationSection.Visibility = Visibility.Collapsed;
         ServerSettingsSection.Visibility = Visibility.Collapsed;
         SettingsHomePanel.Visibility = Visibility.Visible;
+        AdminDiagnosticsCard.Visibility = _adminVm.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
+        EmailConfigurationCard.Visibility = _adminVm.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OpenServerMigrationButton_Click(object sender, RoutedEventArgs e)
     {
         if (!_adminVm.IsAdmin)
             return;
+        _serverSettingsPageOpen = false;
+        _serverMigrationPageOpen = true;
         SettingsPageHeadingText.Text = "Server Migration";
         ServerSettingsSection.Visibility = Visibility.Collapsed;
         ServerMigrationSection.Visibility = Visibility.Visible;
+        AdminDiagnosticsCard.Visibility = Visibility.Collapsed;
+        EmailConfigurationCard.Visibility = Visibility.Collapsed;
         SyncChromeFromViewModel();
     }
 
     private void ServerMigrationBackButton_Click(object sender, RoutedEventArgs e)
     {
+        _serverSettingsPageOpen = true;
+        _serverMigrationPageOpen = false;
         SettingsPageHeadingText.Text = "Server";
+        SettingsHomePanel.Visibility = Visibility.Collapsed;
         ServerMigrationSection.Visibility = Visibility.Collapsed;
         ServerSettingsSection.Visibility = Visibility.Visible;
+        AdminDiagnosticsCard.Visibility = Visibility.Collapsed;
+        EmailConfigurationCard.Visibility = Visibility.Collapsed;
     }
 
     private void EvaluatePortableInstallPrompt()

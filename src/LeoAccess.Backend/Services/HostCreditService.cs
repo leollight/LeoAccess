@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using LeoAccess.Contracts.Authentication;
@@ -181,8 +181,8 @@ public sealed class HostCreditService
         string? idempotencyKey = null,
         CancellationToken ct = default)
     {
-        if (credits is <= 0 or > 30)
-            return (StatusCodes.Status400BadRequest, "Leon amount must be between 1 and 30.", null);
+        if (credits is < 5 or > 100 || credits % 5 != 0)
+            return (StatusCodes.Status400BadRequest, "Leon amount must be in increments of 5, from 5 to 100.", null);
 
         var cleanReason = string.IsNullOrWhiteSpace(reason) ? "Administrator Leon allocation" : reason.Trim();
         if (cleanReason.Length > 512)

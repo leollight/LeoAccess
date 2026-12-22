@@ -574,8 +574,11 @@
                                         <Button x:Name="FundWalletButton" Content="TOP UP" Style="{StaticResource GoldButtonStyle}" Click="FundWalletButton_Click"/>
                                     </StackPanel>
                                     <StackPanel VerticalAlignment="Center">
-                                        <TextBlock x:Name="ControllerWalletBalanceText" Text="Leon Balance: &#x264C; 0" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource LeonGoldBrush}"/>
-                                        <TextBlock x:Name="ControllerWalletHintText" Text="Use Top Up to request Leon from Administrator." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="Leon Balance:" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                            <TextBlock x:Name="ControllerWalletAmountText" Text="&#x264C; 0" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource LeonGoldBrush}" Margin="5,0,0,0"/>
+                                        </StackPanel>
+                                        <TextBlock x:Name="ControllerWalletHintText" Text="" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </DockPanel>
                                 <Button x:Name="OverviewFundingHistoryButton" Content="Leon History →" HorizontalAlignment="Left" Margin="0,10,0,2" Padding="0" Background="Transparent" BorderThickness="0" Cursor="Hand" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryBrush}" ToolTip="Open Leon History" Click="OverviewFundingHistoryButton_Click"/>
@@ -657,10 +660,10 @@
                                     </StackPanel>
                                 </DockPanel>
                                 <controls:CenteredDataGrid x:Name="OverviewInvitationsList" Height="155" Style="{StaticResource AppDataGridStyle}"
-                                                           SelectionMode="Single" SelectionUnit="FullRow"
+                                                           SelectionMode="Extended" SelectionUnit="FullRow"
                                                            PreviewMouseLeftButtonDown="InvitationGrid_PreviewMouseLeftButtonDown"
-                                                           
-                                                           
+                                                           PreviewMouseMove="InvitationGrid_PreviewMouseMove"
+                                                           PreviewMouseLeftButtonUp="InvitationGrid_PreviewMouseLeftButtonUp"
                                                            SelectionChanged="OverviewInvitationsList_SelectionChanged">
                                     <DataGrid.Columns>
                                         <controls:CenteredTextColumn Header="Host" Binding="{Binding ComputerDisplay}" Width="1.8*"/>
@@ -876,7 +879,6 @@
                                     <TextBox x:Name="GallerySearchBox" Style="{StaticResource ModernSearchBoxStyle}" Width="240" Margin="0,0,8,0"
                                              Tag="Search file name, host, or date..."
                                              TextChanged="GallerySearchBox_TextChanged" ToolTip="Search file name, host or date"/>
-                                    <Button x:Name="GalleryFileProtectionButton" Content="Encrypt" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="GalleryFileProtectionButton_Click" ToolTip="Set a PIN and encrypt this Host's saved files at rest"/>
                                     <Button Content="Open Folder" Style="{StaticResource SecondaryButtonStyle}" Click="GalleryOpenFolderButton_Click"/>
                                 </StackPanel>
                                 <TextBlock Text="Gallery" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
@@ -894,7 +896,6 @@
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
                                     <controls:CenteredTextColumn Header="Type" Binding="{Binding MediaType}" Width="0.8*"/>
-                                    <controls:CenteredTextColumn Header="Storage" Binding="{Binding ProtectionDisplay}" Width="0.9*"/>
                                     <controls:CenteredTextColumn Header="File" Binding="{Binding FileName}" Width="2.2*"/>
                                     <controls:CenteredTextColumn Header="Host" Binding="{Binding HostName}" Width="1.3*"/>
                                     <controls:CenteredTextColumn Header="Date" Binding="{Binding DisplayDate}" Width="1.1*"/>
@@ -1126,8 +1127,7 @@
                                         </ComboBox>
                                         <WrapPanel Margin="0,0,0,8">
                                             <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermViewScreenCheck" Checked="InvitationPermissionToggle_Changed" Unchecked="InvitationPermissionToggle_Changed" Content="View Screen" IsChecked="True" Margin="0,0,12,4"/>
-                                            <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermMouseCheck" Checked="InvitationPermissionToggle_Changed" Unchecked="InvitationPermissionToggle_Changed" Content="Mouse" IsChecked="True" Margin="0,0,12,4"/>
-                                            <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermKeyboardCheck" Checked="InvitationPermissionToggle_Changed" Unchecked="InvitationPermissionToggle_Changed" Content="Keyboard" IsChecked="True" Margin="0,0,12,4"/>
+                                            <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermKeyboardMouseCheck" Checked="InvitationPermissionToggle_Changed" Unchecked="InvitationPermissionToggle_Changed" Content="Keyboard &amp; Mouse" IsChecked="True" Margin="0,0,12,4"/>
                                             <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermCameraAudioCheck" Checked="InvitationPermissionToggle_Changed" Unchecked="InvitationPermissionToggle_Changed" Content="Camera &amp; Audio" IsChecked="True" Margin="0,0,12,4"/>
                                             <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermKeylogCheck" Checked="InvitationPermissionToggle_Changed" Unchecked="InvitationPermissionToggle_Changed" Content="Keylogger" IsChecked="True" Margin="0,0,12,4" ToolTip="Capture typed text with the focused window"/>
                                             <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="InvitePermUnlockCheck" Checked="InvitationPermissionToggle_Changed" Unchecked="InvitationPermissionToggle_Changed" Content="Remote Unlock" IsChecked="True" Margin="0,0,12,4" ToolTip="Inject the DPAPI-sealed credential into the lock screen"/>
@@ -1214,10 +1214,10 @@
                                     </StackPanel>
                                 </DockPanel>
                                 <controls:CenteredDataGrid x:Name="InvitationLinksGrid" Height="170" Style="{StaticResource AppDataGridStyle}"
-                                                           SelectionMode="Single" SelectionUnit="FullRow"
+                                                           SelectionMode="Extended" SelectionUnit="FullRow"
                                                            PreviewMouseLeftButtonDown="InvitationGrid_PreviewMouseLeftButtonDown"
-                                                           
-                                                           
+                                                           PreviewMouseMove="InvitationGrid_PreviewMouseMove"
+                                                           PreviewMouseLeftButtonUp="InvitationGrid_PreviewMouseLeftButtonUp"
                                                            SelectionChanged="InvitationLinksGrid_SelectionChanged">
                                     <DataGrid.Columns>
                                         <controls:CenteredTextColumn Header="Name" Binding="{Binding LinkNameDisplay}" Width="2*"/>
@@ -1244,10 +1244,10 @@
                                     </StackPanel>
                                 </DockPanel>
                                 <controls:CenteredDataGrid x:Name="InvitationsList" Height="190" Style="{StaticResource AppDataGridStyle}"
-                                                           SelectionMode="Single" SelectionUnit="FullRow"
+                                                           SelectionMode="Extended" SelectionUnit="FullRow"
                                                            PreviewMouseLeftButtonDown="InvitationGrid_PreviewMouseLeftButtonDown"
-                                                           
-                                                           
+                                                           PreviewMouseMove="InvitationGrid_PreviewMouseMove"
+                                                           PreviewMouseLeftButtonUp="InvitationGrid_PreviewMouseLeftButtonUp"
                                                            SelectionChanged="SentInvitationsList_SelectionChanged">
                                     <DataGrid.Columns>
                                         <controls:CenteredTextColumn Header="Host" Binding="{Binding ComputerDisplay}" Width="1.8*"/>
@@ -1363,7 +1363,7 @@
                                         <DockPanel>
                                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                                 <Button x:Name="AccountLeonHistoryButton" Content="Leon History →" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Margin="0,0,8,0" Click="AccountLeonHistoryButton_Click" ToolTip="Open this account's Credits and Debits"/>
-                                                <TextBox x:Name="FundAmountBox" Width="70" Height="34" Text="1" Margin="0,0,6,0" ToolTip="Leon amount (1-30)"/>
+                                                <TextBox x:Name="FundAmountBox" Width="70" Height="34" Text="5" Margin="0,0,6,0" ToolTip="Leon amount in increments of 5, from 5 to 100"/>
                                                 <Button x:Name="FundAccountButton" Content="ISSUE LEON" Style="{StaticResource GoldButtonStyle}" Click="IssueCreditsButton_Click"/>
                                             </StackPanel>
                                             <StackPanel>
@@ -1373,40 +1373,7 @@
                                         </DockPanel>
                                     </Border>
 
-                                    <Border x:Name="AccountCreditHistoryCard" Style="{StaticResource SectionCardStyle}" Margin="0,0,0,10" Visibility="Collapsed">
-                                        <StackPanel>
-                                            <TextBlock Text="Leon History" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
-                                            <controls:CenteredDataGrid x:Name="SelectedAccountCreditHistoryList" Height="150" Style="{StaticResource AppDataGridStyle}">
-                                                <DataGrid.Columns>
-                                                    <controls:CenteredTextColumn Header="Time" Binding="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
-                                                    <controls:CenteredTextColumn Header="Amount" Binding="{Binding AmountDisplay}" Width="*"/>
-                                                    <controls:CenteredTextColumn Header="Balance" Binding="{Binding BalanceDisplay}" Width="*">
-                                                        <controls:CenteredTextColumn.ElementStyle>
-                                                            <Style TargetType="TextBlock">
-                                                                <Setter Property="Foreground" Value="{DynamicResource LeonGoldBrush}"/>
-                                                                <Setter Property="FontWeight" Value="Bold"/>
-                                                                <Setter Property="TextAlignment" Value="Center"/>
-                                                                <Setter Property="TextWrapping" Value="Wrap"/>
-                                                            </Style>
-                                                        </controls:CenteredTextColumn.ElementStyle>
-                                                    </controls:CenteredTextColumn>
-                                                    <controls:CenteredTextColumn Header="Reference" Binding="{Binding ReferenceDisplay}" Width="1.1*"/>
-                                                    <DataGridTemplateColumn Header="Host" Width="1.2*">
-                                                        <DataGridTemplateColumn.CellTemplate>
-                                                            <DataTemplate>
-                                                                <StackPanel HorizontalAlignment="Center">
-                                                                    <TextBlock Text="{Binding HostDisplay}" HorizontalAlignment="Center"/>
-                                                                    <TextBlock Text="{Binding QueryDisplay}" Foreground="#DC2626" FontWeight="Bold" Cursor="Hand"
-                                                                               HorizontalAlignment="Center" Tag="{Binding}" MouseLeftButtonUp="AccountCreditQuery_Click"/>
-                                                                </StackPanel>
-                                                            </DataTemplate>
-                                                        </DataGridTemplateColumn.CellTemplate>
-                                                    </DataGridTemplateColumn>
-                                                    <controls:CenteredTextColumn Header="Admin" Binding="{Binding AdminDisplay}" Width="1.3*"/>
-                                                </DataGrid.Columns>
-                                            </controls:CenteredDataGrid>
-                                        </StackPanel>
-                                    </Border>
+
 
                                     <Border Style="{StaticResource SectionCardStyle}" Margin="0,0,0,10">
                                         <StackPanel>
@@ -1696,6 +1663,20 @@
                             </StackPanel>
                         </Border>
 
+                        <Border x:Name="FileEncryptionCard" Style="{StaticResource SectionCardStyle}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="File Encryption" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
+                                <TextBlock Text="Protect saved Files with a four-digit PIN. The PIN is required once per session and before external folder access." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                <CheckBox x:Name="FileEncryptionToggle" Style="{StaticResource ToggleSwitchStyle}" Content="Enable File Encryption" Checked="FileEncryptionToggle_Changed" Unchecked="FileEncryptionToggle_Changed"/>
+                                <StackPanel x:Name="FileEncryptionPinPanel" Orientation="Horizontal" Margin="0,10,0,0">
+                                    <PasswordBox x:Name="FileEncryptionPinBox" Width="120" Height="34" MaxLength="4" PasswordChar="●" Margin="0,0,8,0" ToolTip="Four-digit PIN"/>
+                                    <Button x:Name="FileEncryptionSetPinButton" Content="Set PIN / Enable" Style="{StaticResource PrimaryButtonStyle}" Padding="12,5" Margin="0,0,8,0" Click="FileEncryptionSetPinButton_Click"/>
+                                    <Button x:Name="FileEncryptionUnlockFolderButton" Content="Unlock Files Folder" Style="{StaticResource SecondaryButtonStyle}" Padding="12,5" Click="FileEncryptionUnlockFolderButton_Click"/>
+                                </StackPanel>
+                                <TextBlock x:Name="FileEncryptionStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                            </StackPanel>
+                        </Border>
+
                         <Border x:Name="ShortcutSettingsCard" Style="{StaticResource SectionCardStyle}" Margin="0,0,0,12">
                             <StackPanel>
                                 <TextBlock Text="Keyboard Shortcuts" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
@@ -1922,7 +1903,7 @@
                                 <StackPanel>
                                     <TextBlock x:Name="MigrationCurrentStatusText" FontFamily="Consolas" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10" Text="Loading active server migration configuration..."/>
                                     <TextBlock Text="Replacement Server URL" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                    <TextBox x:Name="MigrationTargetUrlBox" MaxWidth="360" HorizontalAlignment="Left" Margin="0,3,0,10" Height="34" ToolTip="https://new-server.example.com"/>
+                                    <TextBox x:Name="MigrationTargetUrlBox" Width="560" MaxWidth="560" HorizontalAlignment="Left" Margin="0,3,0,10" Height="34" ToolTip="https://new-server.example.com"/>
                                     <WrapPanel Margin="0,0,0,8">
                                         <Button x:Name="MigrationTestButton" Content="Test Replacement Server" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,6" Click="MigrationTestButton_Click"/>
                                         <Button x:Name="MigrationRollbackButton" Content="Rollback to Previous Server" Style="{StaticResource DangerButtonStyle}" Margin="0,0,0,6" Click="MigrationRollbackButton_Click"/>
@@ -2110,9 +2091,9 @@
                                     <TextBlock Text="Change Email Address" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
                                     <TextBlock Text="A verification link will be sent to your new address before the change takes effect." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <TextBlock Text="New Email Address" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}"/>
-                                    <TextBox x:Name="ProfileNewEmailBox" MaxWidth="360" HorizontalAlignment="Left" Margin="0,4,0,10" Height="34"/>
+                                    <TextBox x:Name="ProfileNewEmailBox" Width="560" MaxWidth="560" HorizontalAlignment="Left" Margin="0,4,0,10" Height="34"/>
                                     <TextBlock Text="Current Password" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}"/>
-                                    <PasswordBox x:Name="ProfileEmailPasswordBox" MaxWidth="360" HorizontalAlignment="Left" Margin="0,4,0,12" Height="34"/>
+                                    <PasswordBox x:Name="ProfileEmailPasswordBox" Width="560" MaxWidth="560" HorizontalAlignment="Left" Margin="0,4,0,12" Height="34"/>
                                     <StackPanel Orientation="Horizontal">
                                         <Button x:Name="ProfileRequestEmailChangeButton" Content="Send Verification Link" Style="{StaticResource PrimaryButtonStyle}" Click="ProfileRequestEmailChangeButton_Click"/>
                                         <TextBlock x:Name="ProfileEmailStatusText" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="11.5" Visibility="Collapsed" TextWrapping="Wrap"/>
@@ -2126,27 +2107,14 @@
                             <StackPanel>
                                 <TextBlock Text="Change Password" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
                                 <TextBlock Text="After changing your password you will be signed out and asked to sign in again." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,12"/>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="12"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="12"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0">
-                                        <TextBlock Text="Current Password" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}"/>
-                                        <PasswordBox x:Name="ProfileCurrentPasswordBox" MaxWidth="360" HorizontalAlignment="Left" Margin="0,4,0,0" Height="34"/>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2">
-                                        <TextBlock Text="New Password" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}"/>
-                                        <PasswordBox x:Name="ProfileNewPasswordBox" MaxWidth="360" HorizontalAlignment="Left" Margin="0,4,0,0" Height="34"/>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="4">
-                                        <TextBlock Text="Confirm New Password" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}"/>
-                                        <PasswordBox x:Name="ProfileConfirmPasswordBox" MaxWidth="360" HorizontalAlignment="Left" Margin="0,4,0,0" Height="34"/>
-                                    </StackPanel>
-                                </Grid>
+                                <StackPanel>
+                                    <TextBlock Text="Current Password" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}"/>
+                                    <PasswordBox x:Name="ProfileCurrentPasswordBox" Width="560" MaxWidth="560" HorizontalAlignment="Left" Margin="0,4,0,10" Height="34"/>
+                                    <TextBlock Text="New Password" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}"/>
+                                    <PasswordBox x:Name="ProfileNewPasswordBox" Width="560" MaxWidth="560" HorizontalAlignment="Left" Margin="0,4,0,10" Height="34"/>
+                                    <TextBlock Text="Confirm New Password" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}"/>
+                                    <PasswordBox x:Name="ProfileConfirmPasswordBox" Width="560" MaxWidth="560" HorizontalAlignment="Left" Margin="0,4,0,0" Height="34"/>
+                                </StackPanel>
                                 <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                                     <Button x:Name="ProfileChangePasswordButton" Content="Update Password" Style="{StaticResource PrimaryButtonStyle}" Click="ProfileChangePasswordButton_Click"/>
                                     <Button x:Name="ProfileForgotPasswordButton" Content="Forgot Password?" Style="{StaticResource SecondaryButtonStyle}" Margin="8,0,0,0" Click="ProfileForgotPasswordButton_Click"/>
@@ -2158,10 +2126,15 @@
 
                         <Border x:Name="AdministratorContactCard" Visibility="Collapsed" Style="{StaticResource SectionCardStyle}" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="Administrator Contact" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
-                                <TextBox x:Name="AdministratorContactEmailBox" MaxWidth="360" HorizontalAlignment="Left" Margin="0,3,0,2" Height="34" ToolTip="Administrator email address used by Email Admin"/>
+                                <TextBlock Text="Administrator Contact" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
+                                <TextBlock Text="📧 Email Address" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,2"/>
+                                <TextBox x:Name="AdministratorContactEmailBox" Width="420" MaxWidth="420" HorizontalAlignment="Left" Margin="0,0,0,2" Height="34" ToolTip="Administrator email address used by Email Admin"/>
                                 <TextBlock x:Name="AdministratorContactEmailErrorText" Visibility="Collapsed" FontSize="10.5" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" Margin="0,0,0,6"/>
-                                <TextBox x:Name="AdministratorContactWhatsAppBox" MaxWidth="360" HorizontalAlignment="Left" Margin="0,0,0,2" Height="34" ToolTip="WhatsApp number including country code"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                                    <TextBlock Text="💬" FontFamily="Segoe UI Emoji" FontSize="14" Foreground="#16A34A" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <TextBlock Text="WhatsApp" FontSize="11" Foreground="#16A34A" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <TextBox x:Name="AdministratorContactWhatsAppBox" Width="420" MaxWidth="420" HorizontalAlignment="Left" Margin="0,0,0,2" Height="34" ToolTip="WhatsApp number including country code"/>
                                 <TextBlock x:Name="AdministratorContactWhatsAppErrorText" Visibility="Collapsed" FontSize="10.5" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" Margin="0,0,0,6"/>
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="SaveAdministratorContactButton" Content="Save Contact Details" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,10,0" Click="SaveAdministratorContactButton_Click"/>

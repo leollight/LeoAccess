@@ -32,7 +32,7 @@ public static partial class UserFriendlyErrorMapper
                 "activation_key_exhausted" => "That activation key has already been used. Ask an Administrator for a new key.",
                 "activation_key_email_mismatch" => "That activation key is assigned to a different email address.",
                 "activation_key_role_invalid" => "That activation key cannot provision this account type.",
-                "insufficient_leon" => "Your Leon balance is empty. Use Top Up to request more Leon from Administrator before connecting.",
+                "insufficient_leon" => "Your Leon balance is empty. Top up your Leon balance before connecting.",
                 "weak_password" => "Choose at least 8 characters with uppercase, lowercase, a number and a special symbol.",
                 "account_already_active" => "This account is already active. You can sign in now.",
                 "account_locked" => "This account is temporarily locked due to too many failed sign-in attempts. Wait a few minutes or reset your password.",

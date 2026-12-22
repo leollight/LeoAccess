@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -47,12 +47,14 @@ public sealed class UserAccountManagementTests
             "managed.user@example.com", "ManagedPass#2026!"), WebJson);
         login.EnsureSuccessStatusCode();
 
-        // Server-side 1..30 credit limit.
+        // Server-side 5..100 credit limit in increments of five.
         Assert.Equal(HttpStatusCode.BadRequest,
             (await admin.PostAsJsonAsync($"/api/users/{user.Id}/credits", new IssueHostCreditsRequestDto(0, "zero"), WebJson)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest,
-            (await admin.PostAsJsonAsync($"/api/users/{user.Id}/credits", new IssueHostCreditsRequestDto(31, "too many"), WebJson)).StatusCode);
-        var funded = await admin.PostAsJsonAsync($"/api/users/{user.Id}/credits", new IssueHostCreditsRequestDto(30, "maximum funding"), WebJson);
+            (await admin.PostAsJsonAsync($"/api/users/{user.Id}/credits", new IssueHostCreditsRequestDto(31, "not a multiple of five"), WebJson)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await admin.PostAsJsonAsync($"/api/users/{user.Id}/credits", new IssueHostCreditsRequestDto(105, "above maximum"), WebJson)).StatusCode);
+        var funded = await admin.PostAsJsonAsync($"/api/users/{user.Id}/credits", new IssueHostCreditsRequestDto(100, "maximum funding"), WebJson);
         Assert.Equal(HttpStatusCode.OK, funded.StatusCode);
         var accountDetail = await admin.GetFromJsonAsync<ControllerAccountDetailDto>($"/api/users/{user.Id}/details", WebJson);
         Assert.NotNull(accountDetail);
@@ -60,8 +62,8 @@ public sealed class UserAccountManagementTests
             t.TransactionType == HostCreditTransactionType.AdminIssuance
             && string.Equals(t.AdminUsername, adminAuth.Username, StringComparison.OrdinalIgnoreCase));
         var issued = (await funded.Content.ReadFromJsonAsync<IssueHostCreditsResponseDto>(WebJson))!;
-        Assert.Equal(30, issued.CreditsIssued);
-        Assert.Equal(33, issued.NewBalance);
+        Assert.Equal(100, issued.CreditsIssued);
+        Assert.Equal(103, issued.NewBalance);
 
         // Suspend: access blocked, records preserved, notification email emitted.
         factory.EmailCapture.Clear();

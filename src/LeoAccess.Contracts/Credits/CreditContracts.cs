@@ -37,7 +37,14 @@ public sealed record HostCreditTransactionDto(
     public string ReferenceDisplay => string.IsNullOrWhiteSpace(Reference) ? "-" : Reference;
 
     [JsonIgnore]
-    public string HostDisplay => string.IsNullOrWhiteSpace(HostDisplayName) ? "-" : HostDisplayName;
+    public string HostDisplay => string.IsNullOrWhiteSpace(HostDisplayName)
+        ? "-"
+        : AccountIdentity.DisplayUsername(HostDisplayName);
+
+    [JsonIgnore]
+    public string AdminNameDisplay => string.IsNullOrWhiteSpace(AdminUsername ?? ActorEmail)
+        ? "SYSTEM"
+        : AccountIdentity.DisplayUsername(AdminUsername ?? ActorEmail);
 
     [JsonIgnore]
     public string QueryDisplay => IsQueried ? "QUERIED" : string.Empty;

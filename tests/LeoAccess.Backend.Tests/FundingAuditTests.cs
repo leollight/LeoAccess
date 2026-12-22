@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -46,7 +46,7 @@ public sealed class FundingAuditTests
 
         var issue = await admin.PostAsJsonAsync(
             $"/api/users/{user.Id}/credits",
-            new IssueHostCreditsRequestDto(7, "Administrator top-up"),
+            new IssueHostCreditsRequestDto(10, "Administrator top-up"),
             WebJson);
         issue.EnsureSuccessStatusCode();
 
@@ -55,10 +55,10 @@ public sealed class FundingAuditTests
         Assert.NotNull(history);
         var row = Assert.Single(history!);
         Assert.Equal("funded@leoaccess.local", row.Email);
-        Assert.Equal(7, row.Amount);
+        Assert.Equal(10, row.Amount);
         Assert.Equal("FUNDED", row.UsernameDisplay);
         Assert.Equal("Funded@leoaccess.local", row.EmailDisplay);
-        Assert.Equal("7 Leon", row.AmountDisplay);
+        Assert.Equal("10 Leon", row.AmountDisplay);
         Assert.NotEqual(default, row.CreatedAt);
 
         using var userClient = factory.CreateClient();
@@ -136,7 +136,7 @@ public sealed class FundingAuditTests
 
         var issue = await secondaryClient.PostAsJsonAsync(
             $"/api/users/{target.Id}/credits",
-            new IssueHostCreditsRequestDto(2, "Secondary administrator funding"),
+            new IssueHostCreditsRequestDto(5, "Secondary administrator funding"),
             WebJson);
         issue.EnsureSuccessStatusCode();
 
@@ -169,7 +169,7 @@ public sealed class FundingAuditTests
 
         var issue = await admin.PostAsJsonAsync(
             $"/api/users/{user.Id}/credits",
-            new IssueHostCreditsRequestDto(7, "Funding to reverse"),
+            new IssueHostCreditsRequestDto(10, "Funding to reverse"),
             WebJson);
         issue.EnsureSuccessStatusCode();
 
@@ -185,16 +185,16 @@ public sealed class FundingAuditTests
 
         var history = (await admin.GetFromJsonAsync<List<AdminFundingAuditDto>>(
             "/api/users/funding-history", WebJson))!;
-        var original = Assert.Single(history, row => row.Id != Guid.Empty && row.Amount == 7);
+        var original = Assert.Single(history, row => row.Id != Guid.Empty && row.Amount == 10);
 
         var reverse = await admin.PostAsync($"/api/users/funding-history/{original.Id}/reverse", null);
         reverse.EnsureSuccessStatusCode();
         var reversal = (await reverse.Content.ReadFromJsonAsync<HostCreditTransactionDto>(WebJson))!;
-        Assert.Equal(-7, reversal.Delta);
-        Assert.Equal(-7, reversal.BalanceAfter);
+        Assert.Equal(-10, reversal.Delta);
+        Assert.Equal(-10, reversal.BalanceAfter);
 
         var detail = (await admin.GetFromJsonAsync<ControllerAccountDetailDto>($"/api/users/{user.Id}/details", WebJson))!;
-        Assert.Equal(-7, detail.HostCreditBalance);
+        Assert.Equal(-10, detail.HostCreditBalance);
 
         var after = (await admin.GetFromJsonAsync<List<AdminFundingAuditDto>>(
             "/api/users/funding-history", WebJson))!;

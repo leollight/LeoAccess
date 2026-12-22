@@ -38,8 +38,7 @@
                        Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,4"/>
             <TextBlock Text="SCREEN &amp; INPUT" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource PrimaryBrush}" Margin="0,6,0,2"/>
             <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermViewScreenCheck" Content="View screen" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
-            <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermControlMouseCheck" Content="Control mouse" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
-            <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermControlKeyboardCheck" Content="Control keyboard" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
+            <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermKeyboardMouseCheck" Content="Mouse &amp; Keyboard Inputs" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
 
             <TextBlock Text="MEDIA &amp; CAPTURE" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource PrimaryBrush}" Margin="0,8,0,2"/>
             <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermCameraAudioCheck" Content="Camera &amp; Audio" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>

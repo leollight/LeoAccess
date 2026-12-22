@@ -38,18 +38,8 @@
                             <controls:CenteredTextColumn Header="Time" Binding="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.25*"/>
                             <controls:CenteredTextColumn Header="Amount" Binding="{Binding AmountDisplay}" Width="*"/>
                             <controls:CenteredTextColumn Header="Balance" Binding="{Binding BalanceDisplay}" Width="*"/>
+                            <controls:CenteredTextColumn Header="Admin" Binding="{Binding AdminNameDisplay}" Width="1.2*"/>
                             <controls:CenteredTextColumn Header="Reference" Binding="{Binding ReferenceDisplay}" Width="1.1*"/>
-                            <DataGridTemplateColumn Header="Host" Width="1.2*">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <StackPanel HorizontalAlignment="Center">
-                                            <TextBlock Text="{Binding HostDisplay}" HorizontalAlignment="Center"/>
-                                            <TextBlock Text="{Binding QueryDisplay}" Foreground="#DC2626" FontWeight="Bold" Cursor="Hand"
-                                                       HorizontalAlignment="Center" Tag="{Binding}" MouseLeftButtonUp="QueryDisplay_Click"/>
-                                        </StackPanel>
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
                         </DataGrid.Columns>
                     </controls:CenteredDataGrid>
                 </DockPanel>

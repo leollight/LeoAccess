@@ -55,6 +55,8 @@ public sealed class LocalFileProtection : IDisposable
     private readonly Dictionary<string, byte[]> _unlocked = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _userLocked = new(StringComparer.OrdinalIgnoreCase);
     private string _accountCode = string.Empty;
+    private byte[]? _globalKey;
+    private bool _globalUnlocked;
 
     public LocalFileProtection(string? root = null)
     {
@@ -99,9 +101,252 @@ public sealed class LocalFileProtection : IDisposable
             _accountCode = normalized;
             ClearUnlockedLocked();
             _userLocked.Clear();
+            if (_globalKey is not null)
+                CryptographicOperations.ZeroMemory(_globalKey);
+            _globalKey = null;
+            _globalUnlocked = false;
             ClearOpenTempLocked();
         }
     }
+
+    public bool IsGlobalEnabled
+    {
+        get { lock (_sync) return LoadGlobalState()?.Enabled == true; }
+    }
+
+    public bool IsGlobalConfigured
+    {
+        get { lock (_sync) return LoadGlobalState() is not null; }
+    }
+
+    public bool IsGlobalUnlocked
+    {
+        get { lock (_sync) return _globalUnlocked && _globalKey is not null; }
+    }
+
+    public FileProtectionResult SetGlobalPin(string pin)
+    {
+        if (!IsFourDigitPin(pin))
+            return FileProtectionResult.Fail("Enter exactly four digits for the file-encryption PIN.");
+
+        lock (_sync)
+        {
+            var accountError = EnsureAccount();
+            if (accountError is not null)
+                return FileProtectionResult.Fail(accountError);
+
+            var state = LoadGlobalState() ?? new VaultState { HostName = "ACCOUNT" };
+            byte[] key;
+            if (_globalKey is not null)
+            {
+                key = _globalKey;
+            }
+            else if (!string.IsNullOrWhiteSpace(state.DpapiWrappedKey))
+            {
+                try
+                {
+                    key = ProtectedData.Unprotect(
+                        Convert.FromBase64String(state.DpapiWrappedKey),
+                        DpapiEntropy,
+                        DataProtectionScope.CurrentUser);
+                }
+                catch
+                {
+                    return FileProtectionResult.Fail(
+                        "Unlock the current files before changing the four-digit PIN.");
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(state.PinWrappedKey))
+            {
+                return FileProtectionResult.Fail(
+                    "Unlock the current files with the existing PIN before changing it.");
+            }
+            else
+            {
+                key = RandomNumberGenerator.GetBytes(MasterKeySize);
+            }
+
+            var salt = RandomNumberGenerator.GetBytes(SaltSize);
+            state.Salt = Convert.ToBase64String(salt);
+            state.Iterations = PinWrapIterations;
+            state.PinWrappedKey = Convert.ToBase64String(WrapMasterKey(key, pin, salt, PinWrapIterations));
+            state.DpapiWrappedKey = Convert.ToBase64String(
+                ProtectedData.Protect(key, DpapiEntropy, DataProtectionScope.CurrentUser));
+            state.Enabled = true;
+            state.UpdatedUtc = DateTimeOffset.UtcNow;
+            SaveGlobalState(state);
+            if (_globalKey is not null && !ReferenceEquals(_globalKey, key))
+                CryptographicOperations.ZeroMemory(_globalKey);
+            _globalKey = key;
+            _globalUnlocked = true;
+            return FileProtectionResult.Ok("File encryption enabled for all files in this account.");
+        }
+    }
+
+    public FileProtectionResult EnableGlobalEncryption()
+    {
+        lock (_sync)
+        {
+            var state = LoadGlobalState();
+            if (state is null)
+                return FileProtectionResult.Fail("Set a four-digit PIN before enabling file encryption.");
+            state.Enabled = true;
+            state.UpdatedUtc = DateTimeOffset.UtcNow;
+            SaveGlobalState(state);
+            return FileProtectionResult.Ok("File encryption enabled.");
+        }
+    }
+
+    public FileProtectionResult DisableGlobalEncryption()
+    {
+        lock (_sync)
+        {
+            var state = LoadGlobalState();
+            if (state is null)
+                return FileProtectionResult.Ok("File encryption is disabled.");
+            state.Enabled = false;
+            state.UpdatedUtc = DateTimeOffset.UtcNow;
+            SaveGlobalState(state);
+            return FileProtectionResult.Ok("File encryption disabled.");
+        }
+    }
+
+    public FileProtectionResult UnlockGlobal(string pin)
+    {
+        lock (_sync)
+        {
+            var accountError = EnsureAccount();
+            if (accountError is not null)
+                return FileProtectionResult.Fail(accountError);
+            var state = LoadGlobalState();
+            if (state is null)
+                return FileProtectionResult.Fail("File encryption is not configured.");
+            if (!TryUnwrapMasterKey(state, pin, out var key))
+                return FileProtectionResult.Fail("The PIN is incorrect.");
+            if (_globalKey is not null)
+                CryptographicOperations.ZeroMemory(_globalKey);
+            _globalKey = key;
+            _globalUnlocked = true;
+            state.DpapiWrappedKey = Convert.ToBase64String(
+                ProtectedData.Protect(key, DpapiEntropy, DataProtectionScope.CurrentUser));
+            state.UpdatedUtc = DateTimeOffset.UtcNow;
+            SaveGlobalState(state);
+            return FileProtectionResult.Ok("Files unlocked for this session.");
+        }
+    }
+
+    public void LockGlobal()
+    {
+        lock (_sync)
+        {
+            _globalUnlocked = false;
+            if (_globalKey is not null)
+                CryptographicOperations.ZeroMemory(_globalKey);
+            _globalKey = null;
+            ClearOpenTempLocked();
+        }
+    }
+
+    public string ProtectFileGlobal(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            throw new ArgumentException("A file path is required.", nameof(path));
+        lock (_sync)
+        {
+            EnsureAccountOrThrow();
+            var fullPath = Path.GetFullPath(path);
+            if (!File.Exists(fullPath))
+                throw new FileNotFoundException("The file to protect no longer exists.", fullPath);
+            if (IsProtectedPath(fullPath))
+                return fullPath;
+            var key = RequireGlobalKeyForWrite();
+            var plaintext = File.ReadAllBytes(fullPath);
+            var target = fullPath + ProtectedExtension;
+            var temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllBytes(temp, EncryptBytes(key, plaintext, BuildGlobalAssociatedData()));
+                File.Move(temp, target, overwrite: true);
+                try { File.Delete(fullPath); }
+                catch
+                {
+                    try { File.Delete(target); } catch { }
+                    throw;
+                }
+            }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            }
+            return target;
+        }
+    }
+
+    public byte[] ReadAllBytesGlobal(string path)
+    {
+        lock (_sync)
+        {
+            EnsureAccountOrThrow();
+            if (!_globalUnlocked || _globalKey is null)
+                throw new InvalidOperationException("Files are locked. Enter the four-digit PIN to unlock them.");
+            return DecryptBytes(_globalKey, File.ReadAllBytes(path), BuildGlobalAssociatedData());
+        }
+    }
+
+    private byte[] RequireGlobalKeyForWrite()
+    {
+        if (_globalKey is not null)
+            return _globalKey;
+        var state = LoadGlobalState()
+            ?? throw new InvalidOperationException("File encryption is not configured.");
+        if (string.IsNullOrWhiteSpace(state.DpapiWrappedKey))
+            throw new InvalidOperationException("Enter the file-encryption PIN before saving protected files.");
+        try
+        {
+            _globalKey = ProtectedData.Unprotect(
+                Convert.FromBase64String(state.DpapiWrappedKey),
+                DpapiEntropy,
+                DataProtectionScope.CurrentUser);
+            return _globalKey;
+        }
+        catch
+        {
+            throw new InvalidOperationException("Enter the file-encryption PIN before saving protected files.");
+        }
+    }
+
+    private byte[] BuildGlobalAssociatedData() =>
+        SHA256.HashData(Encoding.UTF8.GetBytes($"LeoAccess.FileVault|{_accountCode}|GLOBAL"));
+
+    private VaultState? LoadGlobalState()
+    {
+        try
+        {
+            var path = GlobalVaultPath();
+            return File.Exists(path)
+                ? JsonSerializer.Deserialize<VaultState>(File.ReadAllText(path))
+                : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void SaveGlobalState(VaultState state)
+    {
+        var path = GlobalVaultPath();
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp = path + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(state, new JsonSerializerOptions { WriteIndented = true }));
+        File.Move(temp, path, overwrite: true);
+    }
+
+    private string GlobalVaultPath() =>
+        Path.Combine(_root, LocalHostStorage.NormalizeAccount(_accountCode), "account-vault.json");
+
+    private static bool IsFourDigitPin(string pin) =>
+        pin.Length == 4 && pin.All(char.IsAsciiDigit);
 
     public FileProtectionStatus GetStatus(Guid hostId, string hostName)
     {
@@ -256,6 +501,9 @@ public sealed class LocalFileProtection : IDisposable
         if (string.IsNullOrWhiteSpace(path))
             throw new ArgumentException("A file path is required.", nameof(path));
 
+        if (IsGlobalEnabled)
+            return ProtectFileGlobal(path);
+
         lock (_sync)
         {
             EnsureAccountOrThrow();
@@ -304,8 +552,22 @@ public sealed class LocalFileProtection : IDisposable
         lock (_sync)
         {
             EnsureAccountOrThrow();
-            var key = RequireKey(hostId, hostName);
             var payload = File.ReadAllBytes(path);
+            if (_globalKey is not null && _globalUnlocked)
+            {
+                try
+                {
+                    var globalPlaintext = DecryptBytes(_globalKey, payload, BuildGlobalAssociatedData());
+                    if (auditAccess)
+                        WriteAudit(hostId, hostName, "Read", "Success", DisplayNameForPath(path), "Account-wide vault.");
+                    return globalPlaintext;
+                }
+                catch (CryptographicException)
+                {
+                    // Older per-Host vault: fall through to the Host key.
+                }
+            }
+            var key = RequireKey(hostId, hostName);
             var plaintext = DecryptBytes(key, payload, BuildAssociatedData(hostId, hostName));
             if (auditAccess)
                 WriteAudit(hostId, hostName, "Read", "Success", DisplayNameForPath(path), null);
@@ -608,7 +870,11 @@ public sealed class LocalFileProtection : IDisposable
         }
     }
 
-    public void Dispose() => LockAll();
+    public void Dispose()
+    {
+        LockAll();
+        LockGlobal();
+    }
 
     private static bool IsValidPin(string pin) =>
         !string.IsNullOrWhiteSpace(pin)
@@ -624,6 +890,7 @@ public sealed class LocalFileProtection : IDisposable
         public int Iterations { get; set; } = PinWrapIterations;
         public string PinWrappedKey { get; set; } = string.Empty;
         public string DpapiWrappedKey { get; set; } = string.Empty;
+        public bool Enabled { get; set; } = true;
         public DateTimeOffset CreatedUtc { get; set; } = DateTimeOffset.UtcNow;
         public DateTimeOffset UpdatedUtc { get; set; } = DateTimeOffset.UtcNow;
     }

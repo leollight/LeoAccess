@@ -395,6 +395,65 @@ public sealed class HostControlPolicyTests
     }
 
     [Fact]
+    public void GlobalFileEncryption_RequiresPin_ProtectsExistingFiles_AndDecryptsForFolderAccess()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"leo-global-vault-{Guid.NewGuid():N}");
+        var account = "G" + Guid.NewGuid().ToString("N")[..6].ToUpperInvariant();
+        var host = Guid.NewGuid();
+        const string hostName = "Global Vault Host";
+        try
+        {
+            byte[] jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x11, 0x22, 0x33, 0xFF, 0xD9];
+            var protection = new LeoAccess.Controller.Services.LocalFileProtection(root);
+            protection.SetAccount(account);
+            var gallery = new LeoAccess.Controller.Services.LocalGalleryService(account, fileProtection: protection);
+
+            var plain = gallery.SavePhoto(host, hostName, jpeg);
+            Assert.False(plain.IsProtected);
+
+            var enabled = protection.SetGlobalPin("1234");
+            Assert.True(enabled.Success, enabled.Error);
+            Assert.True(protection.IsGlobalConfigured);
+            Assert.True(protection.IsGlobalEnabled);
+            Assert.True(protection.IsGlobalUnlocked);
+
+            var migration = gallery.ProtectAllExistingFiles();
+            Assert.Equal(1, migration.Protected);
+            var listed = Assert.Single(gallery.List(host, hostName));
+            Assert.True(listed.IsProtected);
+            Assert.EndsWith(
+                LeoAccess.Controller.Services.LocalFileProtection.ProtectedExtension,
+                listed.FilePath,
+                StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(jpeg, File.ReadAllBytes(gallery.PrepareForOpen(listed)));
+
+            // A fresh instance starts locked; the PIN, not DPAPI, unlocks this session.
+            var reloaded = new LeoAccess.Controller.Services.LocalFileProtection(root);
+            reloaded.SetAccount(account);
+            Assert.True(reloaded.IsGlobalEnabled);
+            Assert.False(reloaded.IsGlobalUnlocked);
+            Assert.False(reloaded.UnlockGlobal("0000").Success);
+            Assert.Throws<InvalidOperationException>(() => reloaded.ReadAllBytesGlobal(listed.FilePath));
+            var unlocked = reloaded.UnlockGlobal("1234");
+            Assert.True(unlocked.Success, unlocked.Error);
+            Assert.Equal(jpeg, reloaded.ReadAllBytesGlobal(listed.FilePath));
+
+            // Opening the external folder decrypts every file after the successful PIN entry.
+            var reopened = new LeoAccess.Controller.Services.LocalGalleryService(account, fileProtection: reloaded);
+            var decrypted = reopened.DecryptAllFiles();
+            Assert.Equal(1, decrypted.Protected);
+            Assert.Equal(0, decrypted.Failed);
+            var plainItem = Assert.Single(reopened.List(host, hostName));
+            Assert.False(plainItem.IsProtected);
+            Assert.Equal(jpeg, File.ReadAllBytes(plainItem.FilePath));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
     public void ControllerConfig_PersistsDeliberateExclusiveMode()
     {
         var temp = Path.Combine(Path.GetTempPath(), $"leoaccess-mode-{Guid.NewGuid():N}.json");

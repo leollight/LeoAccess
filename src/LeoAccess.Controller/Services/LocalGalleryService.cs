@@ -385,6 +385,121 @@ public sealed class LocalGalleryService
     /// Encrypts every existing plaintext gallery file for one Host. The index switches to the
     /// protected path atomically per file; failures leave the original file and record intact.
     /// </summary>
+    public ProtectExistingFilesResult UnlockAllFiles(string pin)
+    {
+        EnsureAccountScope();
+        if (_fileProtection is null)
+            return new ProtectExistingFilesResult(0, 0, 0, "File encryption is not available.");
+        var unlocked = _fileProtection.UnlockGlobal(pin);
+        if (!unlocked.Success)
+            return new ProtectExistingFilesResult(0, 0, 0, unlocked.Error ?? "Could not unlock files.");
+        return DecryptAllFiles();
+    }
+
+    public ProtectExistingFilesResult ProtectAllExistingFiles()
+    {
+        EnsureAccountScope();
+        if (_fileProtection is null)
+            return new ProtectExistingFilesResult(0, 0, 0, "File encryption is not available.");
+        if (!_fileProtection.IsGlobalEnabled)
+            return new ProtectExistingFilesResult(0, 0, 0, "Enable File Encryption before protecting existing files.");
+
+        List<GalleryRecord> targets;
+        lock (_sync)
+        {
+            targets = _records
+                .Where(r => string.Equals(r.AccountCode, _accountCode, StringComparison.OrdinalIgnoreCase)
+                            && !_fileProtection.IsProtectedPath(r.FilePath)
+                            && File.Exists(r.FilePath))
+                .ToList();
+        }
+
+        var protectedCount = 0;
+        var failed = 0;
+        foreach (var record in targets)
+        {
+            try
+            {
+                var protectedPath = _fileProtection.ProtectFileGlobal(record.FilePath);
+                lock (_sync)
+                {
+                    record.DisplayName = DisplayNameOf(protectedPath, record);
+                    record.FilePath = protectedPath;
+                }
+                protectedCount++;
+            }
+            catch
+            {
+                failed++;
+            }
+        }
+
+        if (protectedCount > 0)
+        {
+            lock (_sync)
+                SaveIndex();
+        }
+        return new ProtectExistingFilesResult(
+            protectedCount,
+            0,
+            failed,
+            failed == 0
+                ? $"{protectedCount} file(s) encrypted."
+                : $"{protectedCount} file(s) encrypted; {failed} could not be encrypted.");
+    }
+
+    public ProtectExistingFilesResult DecryptAllFiles()
+    {
+        EnsureAccountScope();
+        if (_fileProtection is null)
+            return new ProtectExistingFilesResult(0, 0, 0, "File encryption is not available.");
+        if (!_fileProtection.IsGlobalUnlocked)
+            return new ProtectExistingFilesResult(0, 0, 0, "Enter the four-digit PIN before unlocking files.");
+
+        List<GalleryRecord> targets;
+        lock (_sync)
+        {
+            targets = _records
+                .Where(r => string.Equals(r.AccountCode, _accountCode, StringComparison.OrdinalIgnoreCase)
+                            && _fileProtection.IsProtectedPath(r.FilePath)
+                            && File.Exists(r.FilePath))
+                .ToList();
+        }
+
+        var opened = 0;
+        var failed = 0;
+        foreach (var record in targets)
+        {
+            try
+            {
+                var plaintext = _fileProtection.ReadAllBytes(record.HostId, record.HostName, record.FilePath);
+                var original = record.FilePath[..^LocalFileProtection.ProtectedExtension.Length];
+                File.WriteAllBytes(original, plaintext);
+                File.Delete(record.FilePath);
+                lock (_sync)
+                    record.FilePath = original;
+                opened++;
+            }
+            catch
+            {
+                failed++;
+            }
+        }
+
+        if (opened > 0)
+        {
+            lock (_sync)
+                SaveIndex();
+        }
+        return new ProtectExistingFilesResult(
+            opened,
+            0,
+            failed,
+            failed == 0
+                ? $"{opened} encrypted file(s) unlocked for external folder access."
+                : $"{opened} file(s) unlocked; {failed} failed.");
+    }
+
     public ProtectExistingFilesResult ProtectExistingFiles(Guid hostId, string hostName)
     {
         EnsureAccountScope();
@@ -470,9 +585,13 @@ public sealed class LocalGalleryService
 
     private string ProtectIfConfigured(Guid hostId, string hostName, string path)
     {
-        if (_fileProtection is null || !_fileProtection.GetStatus(hostId, hostName).Configured)
+        if (_fileProtection is null)
             return path;
-        return _fileProtection.ProtectFile(hostId, hostName, path);
+        if (_fileProtection.IsGlobalEnabled)
+            return _fileProtection.ProtectFileGlobal(path);
+        return _fileProtection.GetStatus(hostId, hostName).Configured
+            ? _fileProtection.ProtectFile(hostId, hostName, path)
+            : path;
     }
 
     private string DisplayNameOf(string path, GalleryRecord? record)

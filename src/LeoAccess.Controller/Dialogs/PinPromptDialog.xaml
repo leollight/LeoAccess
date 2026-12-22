@@ -1,0 +1,25 @@
+<Window x:Class="LeoAccess.Controller.Dialogs.PinPromptDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Unlock Files"
+        Icon="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access.ico"
+        Width="430" SizeToContent="Height" WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        Background="{DynamicResource AppBackgroundBrush}">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="../Styles/AdminTheme.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+    <StackPanel Margin="20">
+        <TextBlock Text="Unlock Files" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+        <TextBlock x:Name="MessageText" Text="Enter your four-digit file-encryption PIN." FontSize="12" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,4,0,12"/>
+        <PasswordBox x:Name="PinBox" Width="180" Height="34" MaxLength="4" PasswordChar="●" HorizontalAlignment="Left"/>
+        <TextBlock x:Name="ErrorText" Visibility="Collapsed" FontSize="11" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+            <Button Content="Cancel" IsCancel="True" Style="{StaticResource SecondaryButtonStyle}" Padding="14,6" Margin="0,0,8,0" Click="CancelButton_Click"/>
+            <Button Content="Unlock" IsDefault="True" Style="{StaticResource PrimaryButtonStyle}" Padding="14,6" Click="UnlockButton_Click"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

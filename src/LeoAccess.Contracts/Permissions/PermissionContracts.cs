@@ -34,6 +34,9 @@ public static class DevicePermissionGroups
     public const DevicePermission CameraAudio =
         DevicePermission.CameraAccess | DevicePermission.AudioAccess;
 
+    public const DevicePermission InputControl =
+        DevicePermission.ControlMouse | DevicePermission.ControlKeyboard;
+
     public static DevicePermission Normalize(DevicePermission permissions)
     {
         var media = permissions & CameraAudio;

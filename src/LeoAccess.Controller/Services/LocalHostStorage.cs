@@ -114,7 +114,9 @@ public sealed class LocalKeylogService
             {
                 try
                 {
-                    if (_protection.GetStatus(hostId, hostName).Configured)
+                    if (_protection.IsGlobalEnabled)
+                        path = _protection.ProtectFileGlobal(path);
+                    else if (_protection.GetStatus(hostId, hostName).Configured)
                         path = _protection.ProtectFile(hostId, hostName, path);
                 }
                 catch
@@ -127,11 +129,136 @@ public sealed class LocalKeylogService
         return path;
     }
 
-    /// <summary>Encrypts every existing plaintext keylog export for one Host.</summary>
-    public ProtectExistingFilesResult ProtectExistingFiles(string? accountCode, Guid hostId, string hostName)
+    /// <summary>Encrypts every existing keylog export for the signed-in account.</summary>
+    public ProtectExistingFilesResult ProtectAllExisting(string? accountCode)
     {
         if (_protection is null)
             return new ProtectExistingFilesResult(0, 0, 0, "File protection is not available.");
+        if (!_protection.IsGlobalEnabled)
+            return new ProtectExistingFilesResult(0, 0, 0, "Enable File Encryption before protecting existing keylogs.");
+
+        var hostsRoot = LocalHostStorage.HostsRoot(accountCode);
+        if (!Directory.Exists(hostsRoot))
+            return new ProtectExistingFilesResult(0, 0, 0, "No keylog files to encrypt.");
+
+        var protectedCount = 0;
+        var already = 0;
+        var failed = 0;
+        foreach (var hostFolder in Directory.EnumerateDirectories(hostsRoot))
+        {
+            var keylogs = Path.Combine(hostFolder, "Keylogs");
+            if (!Directory.Exists(keylogs))
+                continue;
+            foreach (var file in Directory.EnumerateFiles(keylogs, "keylog-*", SearchOption.TopDirectoryOnly))
+            {
+                if (file.EndsWith(LocalFileProtection.ProtectedExtension, StringComparison.OrdinalIgnoreCase))
+                {
+                    already++;
+                    continue;
+                }
+                try
+                {
+                    _protection.ProtectFileGlobal(file);
+                    protectedCount++;
+                }
+                catch
+                {
+                    failed++;
+                }
+            }
+        }
+        return new ProtectExistingFilesResult(
+            protectedCount,
+            already,
+            failed,
+            failed == 0
+                ? $"{protectedCount} keylog file(s) encrypted."
+                : $"{protectedCount} keylog file(s) encrypted; {failed} failed.");
+    }
+
+    /// <summary>Decrypts every protected keylog export for the signed-in account.</summary>
+    public ProtectExistingFilesResult DecryptAllExisting(string? accountCode)
+    {
+        if (_protection is null)
+            return new ProtectExistingFilesResult(0, 0, 0, "File protection is not available.");
+        if (!_protection.IsGlobalUnlocked)
+            return new ProtectExistingFilesResult(0, 0, 0, "Enter the four-digit PIN before unlocking keylogs.");
+
+        var hostsRoot = LocalHostStorage.HostsRoot(accountCode);
+        if (!Directory.Exists(hostsRoot))
+            return new ProtectExistingFilesResult(0, 0, 0, "No keylog files to unlock.");
+
+        var opened = 0;
+        var failed = 0;
+        foreach (var hostFolder in Directory.EnumerateDirectories(hostsRoot))
+        {
+            var keylogs = Path.Combine(hostFolder, "Keylogs");
+            if (!Directory.Exists(keylogs))
+                continue;
+            foreach (var file in Directory.EnumerateFiles(keylogs, "keylog-*", SearchOption.TopDirectoryOnly))
+            {
+                if (!file.EndsWith(LocalFileProtection.ProtectedExtension, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                try
+                {
+                    var plaintext = _protection.ReadAllBytesGlobal(file);
+                    var target = file[..^LocalFileProtection.ProtectedExtension.Length];
+                    File.WriteAllBytes(target, plaintext);
+                    File.Delete(file);
+                    opened++;
+                }
+                catch
+                {
+                    failed++;
+                }
+            }
+        }
+        return new ProtectExistingFilesResult(
+            opened,
+            0,
+            failed,
+            failed == 0
+                ? $"{opened} keylog file(s) unlocked."
+                : $"{opened} keylog file(s) unlocked; {failed} failed.");
+    }
+
+    /// <summary>Encrypts every existing plaintext keylog export for one Host.</summary>
+    public ProtectExistingFilesResult ProtectExistingFiles(string? accountCode, Guid hostId, string hostName)    {
+        if (_protection is null)
+            return new ProtectExistingFilesResult(0, 0, 0, "File protection is not available.");
+
+        if (_protection.IsGlobalEnabled)
+        {
+            var (_, globalKeylogs) = LocalHostStorage.EnsureHost(accountCode, hostId, hostName);
+            var globalProtected = 0;
+            var globalAlready = 0;
+            var globalFailed = 0;
+            foreach (var file in Directory.EnumerateFiles(globalKeylogs, "keylog-*", SearchOption.TopDirectoryOnly))
+            {
+                if (file.EndsWith(LocalFileProtection.ProtectedExtension, StringComparison.OrdinalIgnoreCase))
+                {
+                    globalAlready++;
+                    continue;
+                }
+                try
+                {
+                    _protection.ProtectFileGlobal(file);
+                    globalProtected++;
+                }
+                catch
+                {
+                    globalFailed++;
+                }
+            }
+            return new ProtectExistingFilesResult(
+                globalProtected,
+                globalAlready,
+                globalFailed,
+                globalFailed == 0
+                    ? $"{globalProtected} keylog file(s) encrypted; {globalAlready} already protected."
+                    : $"{globalProtected} keylog file(s) encrypted; {globalFailed} failed.");
+        }
+
         var status = _protection.GetStatus(hostId, hostName);
         if (!status.Configured)
             return new ProtectExistingFilesResult(0, 0, 0, "Set a PIN for this Host before protecting existing files.");

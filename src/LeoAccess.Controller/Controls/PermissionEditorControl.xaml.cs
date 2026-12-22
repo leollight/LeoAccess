@@ -124,8 +124,7 @@ public partial class PermissionEditorControl : UserControl
     private static readonly (string Name, DevicePermission Permission)[] CapabilityMap =
     [
         (nameof(PermViewScreenCheck), DevicePermission.ViewScreen),
-        (nameof(PermControlMouseCheck), DevicePermission.ControlMouse),
-        (nameof(PermControlKeyboardCheck), DevicePermission.ControlKeyboard),
+        (nameof(PermKeyboardMouseCheck), DevicePermissionGroups.InputControl),
         (nameof(PermKeylogAccessCheck), DevicePermission.KeylogAccess),
         (nameof(PermRemoteUnlockCheck), DevicePermission.RemoteUnlock)
     ];

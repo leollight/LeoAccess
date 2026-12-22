@@ -6997,6 +6997,7 @@ public partial class MainWindow : Window
             _selectedInvitationIsConnection = false;
             _selectedInvitationId = null;
             _selectedInvitationKey = null;
+            ClearInvitationComposerFields();
             ClearInvitationPreview();
         }
     }
@@ -7023,6 +7024,7 @@ public partial class MainWindow : Window
             _selectedInvitationIsConnection = false;
             _selectedInvitationId = null;
             _selectedInvitationLinkKey = null;
+            ClearInvitationComposerFields();
             ClearInvitationPreview();
         }
     }

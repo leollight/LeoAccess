@@ -110,7 +110,7 @@ public static class AccountIdentity
             ? "PRIMARY ADMINISTRATOR"
             : AppRoles.IsAdministrator(role)
                 ? "ADMINISTRATOR"
-                : "REGULARS";
+                : "REGULAR";
 }
 
 public sealed record AdminSetupRequestDto(

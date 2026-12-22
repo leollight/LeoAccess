@@ -73,7 +73,8 @@ public sealed class ContractTests
     [InlineData(DevicePermissionBundles.StandardControl, "Standard Control")]
     [InlineData(DevicePermission.ViewScreen, "View Only")]
     [InlineData(DevicePermission.None, "View Only")]
-    [InlineData(DevicePermission.ViewScreen | DevicePermission.ClipboardAccess, "Standard Control")]
+    [InlineData(DevicePermission.ViewScreen | DevicePermission.ClipboardAccess, "View Only")]
+    [InlineData(DevicePermissionBundles.StandardControl | DevicePermission.KeylogAccess | DevicePermission.RemoteUnlock, "Full Access")]
     public void DevicePermissionsDisplay_ShowsEffectivePresetOrMixed(DevicePermission effective, string expected)
     {
         var device = new DeviceDto(

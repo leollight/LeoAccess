@@ -165,17 +165,12 @@ public sealed record DeviceDto(
 
     private static string FormatPermissions(DevicePermission permissions)
     {
-        // Wake-on-LAN is now an implicit part of the merged Unlock action and has no
-        // user-facing toggle. Ignore the legacy bit when classifying a Host.
-        var visible = permissions & ~DevicePermission.WakeOnLan;
-        if (visible == (DevicePermissionBundles.FullStealth & ~DevicePermission.WakeOnLan)
-            || visible == (DevicePermissionBundles.All & ~DevicePermission.WakeOnLan))
-            return "Full Access";
-        if (visible == DevicePermissionBundles.StandardControl)
-            return "Standard Control";
-        if (visible == DevicePermission.ViewScreen || visible == DevicePermission.None)
-            return "View Only";
-        return "Standard Control";
+        // Classify from capabilities rather than exact bundle equality: an all-enabled
+        // Host includes legacy/implicit bits and must still read as Full Access.
+        var level = ConnectionAccessPolicy.RequestedLevel(permissions);
+        return level == ConnectionAccessLevel.None
+            ? "View Only"
+            : ConnectionAccessPolicy.DisplayName(level);
     }
 
     [JsonIgnore]

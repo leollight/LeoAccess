@@ -848,6 +848,17 @@ public partial class MainWindow : Window
         EmailNotificationsView.Visibility = section == AdminNavSection.EmailNotifications ? Visibility.Visible : Visibility.Collapsed;
         EmailConfigurationView.Visibility = section == AdminNavSection.EmailConfiguration ? Visibility.Visible : Visibility.Collapsed;
         SettingsView.Visibility = section == AdminNavSection.Settings ? Visibility.Visible : Visibility.Collapsed;
+        if (section != AdminNavSection.Settings && SettingsPageHeadingText is not null)
+        {
+            _serverSettingsPageOpen = false;
+            SettingsPageHeadingText.Text = "Settings";
+            if (SettingsHomePanel is not null)
+                SettingsHomePanel.Visibility = Visibility.Visible;
+            if (ServerMigrationSection is not null)
+                ServerMigrationSection.Visibility = Visibility.Collapsed;
+            if (ServerSettingsSection is not null)
+                ServerSettingsSection.Visibility = Visibility.Collapsed;
+        }
         if (section == AdminNavSection.Settings)
         {
             _ = RefreshTestComputerStatusAsync();
@@ -886,17 +897,20 @@ public partial class MainWindow : Window
             NavigateToSection(fallback, fromHistory: true);
     }
 
-    internal void ResetPageTransientState(AdminNavSection section)
+    internal void ResetPageTransientState(AdminNavSection section, bool clearSelections = true)
     {
         switch (section)
         {
             case AdminNavSection.Overview:
-                _selectedOverviewInvitationKey = null;
-                _selectedOverviewInvitationIndex = -1;
-                _selectedInvitationId = null;
-                OverviewOnlineDevicesList?.UnselectAll();
-                OverviewPendingList?.UnselectAll();
-                OverviewInvitationsList?.UnselectAll();
+                if (clearSelections)
+                {
+                    _selectedOverviewInvitationKey = null;
+                    _selectedOverviewInvitationIndex = -1;
+                    _selectedInvitationId = null;
+                    OverviewOnlineDevicesList?.UnselectAll();
+                    OverviewPendingList?.UnselectAll();
+                    OverviewInvitationsList?.UnselectAll();
+                }
                 ClearActivationKeyDisplay();
                 if (OverviewActivationKeyStatusText is not null)
                     OverviewActivationKeyStatusText.Text = string.Empty;
@@ -911,14 +925,19 @@ public partial class MainWindow : Window
                 break;
 
             case AdminNavSection.Devices:
-                _selectedDeviceId = null;
-                _selectedDeviceIndex = -1;
-                DevicesList?.UnselectAll();
-                RefreshSelectedDeviceDetails();
+                if (clearSelections)
+                {
+                    _selectedDeviceId = null;
+                    _selectedDeviceIndex = -1;
+                    DevicesList?.UnselectAll();
+                    RefreshSelectedDeviceDetails();
+                }
                 break;
 
             case AdminNavSection.Invitations:
-                if (GenerateInvitationButton?.IsEnabled != false && InviteBuildProgressPanel?.Visibility != Visibility.Visible)
+                if (clearSelections
+                    && GenerateInvitationButton?.IsEnabled != false
+                    && InviteBuildProgressPanel?.Visibility != Visibility.Visible)
                 {
                     ClearInvitationPreview();
                     _selectedInvitationId = null;
@@ -936,16 +955,19 @@ public partial class MainWindow : Window
                 break;
 
             case AdminNavSection.Users:
-                _selectedUserId = null;
-                UsersList?.UnselectAll();
-                SelectedUserHostsList?.UnselectAll();
-                if (AccountDetailsPanel is not null)
-                    AccountDetailsPanel.Visibility = Visibility.Collapsed;
-                if (AccountsEmptyText is not null)
-                    AccountsEmptyText.Visibility = Visibility.Visible;
-                if (UserActionStatusText is not null)
-                    UserActionStatusText.Text = string.Empty;
-                LoadAccountPermissionEditor(null);
+                if (clearSelections)
+                {
+                    _selectedUserId = null;
+                    UsersList?.UnselectAll();
+                    SelectedUserHostsList?.UnselectAll();
+                    if (AccountDetailsPanel is not null)
+                        AccountDetailsPanel.Visibility = Visibility.Collapsed;
+                    if (AccountsEmptyText is not null)
+                        AccountsEmptyText.Visibility = Visibility.Visible;
+                    if (UserActionStatusText is not null)
+                        UserActionStatusText.Text = string.Empty;
+                    LoadAccountPermissionEditor(null);
+                }
                 break;
 
             case AdminNavSection.EmailNotifications:
@@ -1469,6 +1491,19 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private void AccountLeonHistoryButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (UsersList.SelectedItem is not UserDto account)
+            return;
+        var window = new FundingHistoryWindow(
+            _adminVm.SelectedAccountCreditHistory,
+            account.HostCreditBalance)
+        {
+            Owner = this
+        };
+        window.ShowDialog();
+    }
+
     private void AdminFundingAuditGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         QueryFundingButton.IsEnabled = _adminVm.IsPrimaryAdministrator
@@ -1602,7 +1637,8 @@ public partial class MainWindow : Window
         FundingAuditDescriptionText.Text = _adminVm.IsPrimaryAdministrator
             ? "All administrator funding transactions, including the administrator and recipient account."
             : "Funding transactions performed by the administrator account.";
-        ServerMigrationCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
+        ServerSettingsTile.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
+        ServerMigrationSection.Visibility = isAdmin ? ServerMigrationSection.Visibility : Visibility.Collapsed;
         if (isAdmin && _adminVm.ServerMigrationStatus is { } mig)
         {
             MigrationCurrentStatusText.Text =
@@ -1736,6 +1772,36 @@ public partial class MainWindow : Window
             selector.SelectedIndex = Math.Clamp(fallbackIndex, 0, list.Count - 1);
         else if (list.Count == 0)
             selector.SelectedItem = null;
+    }
+
+    private void MainWindow_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is not DependencyObject source)
+            return;
+        if (FindVisualParent<DataGridRow>(source) is not null
+            || FindVisualParent<DataGrid>(source) is not null
+            || FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source) is not null
+            || FindVisualParent<System.Windows.Controls.Primitives.TextBoxBase>(source) is not null
+            || FindVisualParent<ComboBox>(source) is not null
+            || FindVisualParent<CheckBox>(source) is not null)
+        {
+            return;
+        }
+
+        // Clicking any non-control surface (including inside the same section tile)
+        // clears list selections. Buttons and inputs retain the selection they act on.
+        DevicesList?.UnselectAll();
+        OverviewPendingList?.UnselectAll();
+        OverviewOnlineDevicesList?.UnselectAll();
+        OverviewInvitationsList?.UnselectAll();
+        InvitationsList?.UnselectAll();
+        InvitationLinksGrid?.UnselectAll();
+        UsersList?.UnselectAll();
+        SelectedUserHostsList?.UnselectAll();
+        GalleryItemsList?.UnselectAll();
+        KeylogGrid?.UnselectAll();
+        NotificationsList?.UnselectAll();
+        AdminFundingAuditGrid?.UnselectAll();
     }
 
     private void RestoreSelections()
@@ -2900,6 +2966,53 @@ public partial class MainWindow : Window
     }
 
 
+
+    private void OverviewPendingList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var selected = OverviewPendingList.SelectedItem is DeviceDto;
+        OverviewApprovePendingButton.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+        OverviewRejectPendingButton.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void OverviewApprovePendingButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (OverviewPendingList.SelectedItem is not DeviceDto pending)
+            return;
+        try
+        {
+            await _adminVm.ApprovePendingQueueItemAsync(pending);
+            OverviewPendingList.UnselectAll();
+            OverviewApprovePendingButton.Visibility = Visibility.Collapsed;
+            OverviewRejectPendingButton.Visibility = Visibility.Collapsed;
+            SyncChromeFromViewModel();
+        }
+        catch (Exception ex)
+        {
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
+    }
+
+    private async void OverviewRejectPendingButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (OverviewPendingList.SelectedItem is not DeviceDto pending)
+            return;
+        try
+        {
+            await _adminVm.RejectPendingQueueItemAsync(pending);
+            OverviewPendingList.UnselectAll();
+            OverviewApprovePendingButton.Visibility = Visibility.Collapsed;
+            OverviewRejectPendingButton.Visibility = Visibility.Collapsed;
+            SyncChromeFromViewModel();
+        }
+        catch (OperationCanceledException)
+        {
+            SetActivityStatus("Computer rejection cancelled.");
+        }
+        catch (Exception ex)
+        {
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
+    }
 
     private async void ApproveSelectedHostButton_Click(object sender, RoutedEventArgs e)
     {
@@ -4477,25 +4590,6 @@ public partial class MainWindow : Window
 
     private void SettingsUserProfileButton_Click(object sender, RoutedEventArgs e) => NavigateToSection(AdminNavSection.Profile);
 
-    private void OpenServerSettingsButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (!_adminVm.IsAdmin)
-            return;
-        _serverSettingsPageOpen = true;
-        SettingsHomePanel.Visibility = Visibility.Collapsed;
-        ServerSettingsSection.Visibility = Visibility.Visible;
-        _ = RefreshStorageDashboardAsync(forceRefresh: true);
-    }
-
-    private void ServerSettingsBackButton_Click(object sender, RoutedEventArgs e)
-    {
-        _serverSettingsPageOpen = false;
-        ServerSettingsSection.Visibility = Visibility.Collapsed;
-        SettingsHomePanel.Visibility = Visibility.Visible;
-    }
-
-
-
     private void ProfileBackToSettingsButton_Click(object sender, RoutedEventArgs e)
     {
         if (!ConfirmDiscardProfileChanges())
@@ -4632,18 +4726,16 @@ public partial class MainWindow : Window
 
     private void GalleryItemsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (GalleryItemsList.SelectedItem is GalleryItem item)
+        var selected = GalleryItemsList.SelectedItems.OfType<GalleryItem>().ToList();
+        GallerySelectionText.Text = selected.Count switch
         {
-            GallerySelectionText.Text = $"Selected: {item.FileName}  ·  Host: {item.HostName}";
-            GalleryDeleteButton.IsEnabled = _sessionClient.IsSignedIn;
-            GalleryRenameButton.IsEnabled = _sessionClient.IsSignedIn;
-        }
-        else
-        {
-            GallerySelectionText.Text = "Select a gallery file to rename or delete.";
-            GalleryDeleteButton.IsEnabled = false;
-            GalleryRenameButton.IsEnabled = false;
-        }
+            0 => "Select one or more gallery files to delete.",
+            1 => $"Selected: {selected[0].FileName}  ·  Host: {selected[0].HostName}",
+            _ => $"{selected.Count} files selected."
+        };
+        GalleryDeleteButton.IsEnabled = _sessionClient.IsSignedIn && selected.Count > 0;
+        GalleryRenameButton.IsEnabled = _sessionClient.IsSignedIn && selected.Count == 1;
+        GalleryDeleteButton.Content = selected.Count > 1 ? $"Delete Selected ({selected.Count})" : "Delete File";
     }
 
     private void GalleryRenameButton_Click(object sender, RoutedEventArgs e)
@@ -4685,32 +4777,40 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (GalleryItemsList.SelectedItem is not GalleryItem item)
+        var items = GalleryItemsList.SelectedItems.OfType<GalleryItem>().ToList();
+        if (items.Count == 0)
         {
-            GalleryStatusText.Text = "Select a gallery file to delete.";
+            GalleryStatusText.Text = "Select one or more gallery files to delete.";
             return;
         }
 
+        var preview = items.Count == 1
+            ? $"File: {items[0].FileName}\nHost: {items[0].HostName}\nCaptured: {items[0].DisplayDate} {items[0].DisplayTime}"
+            : string.Join("\n", items.Take(8).Select(i => $"{i.FileName} — {i.HostName}")) +
+              (items.Count > 8 ? $"\n...and {items.Count - 8} more" : string.Empty);
         var confirmed = ConfirmDeleteDialog.Show(
             this,
-            "Delete Gallery File",
-            "This permanently deletes the selected file from LEO Access and removes it from its storage folder. This action cannot be undone.",
-            $"File: {item.FileName}\nHost: {item.HostName}\nCaptured: {item.DisplayDate} {item.DisplayTime}");
+            items.Count == 1 ? "Delete Gallery File" : "Delete Selected Gallery Files",
+            items.Count == 1
+                ? "This permanently deletes the selected file from LEO Access and removes it from its storage folder. This action cannot be undone."
+                : $"This permanently deletes {items.Count} selected files from LEO Access and removes them from their storage folders. This action cannot be undone.",
+            preview);
 
         if (!confirmed)
             return;
 
-        var deleteIndex = GalleryItemsList.SelectedIndex;
-        var result = _galleryService.Delete(item.FilePath);
-        if (result.Success)
+        var failures = new List<string>();
+        foreach (var item in items)
         {
-            GalleryStatusText.Text = result.Error ?? $"Deleted '{item.FileName}' permanently from storage.";
-            RefreshGallery(preferredGalleryIndex: deleteIndex);
+            var result = _galleryService.Delete(item.FilePath);
+            if (!result.Success)
+                failures.Add(result.Error ?? item.FileName);
         }
-        else
-        {
-            GalleryStatusText.Text = result.Error ?? $"Could not delete '{item.FileName}'.";
-        }
+
+        GalleryStatusText.Text = failures.Count == 0
+            ? $"Deleted {items.Count} file(s) permanently from storage."
+            : $"Deleted {items.Count - failures.Count} file(s); {failures.Count} failed: {string.Join("; ", failures.Take(3))}";
+        RefreshGallery();
     }
 
     private sealed record FilesHostChoice(Guid? HostId, string? HostName, string DisplayName);
@@ -4732,29 +4832,41 @@ public partial class MainWindow : Window
 
         var seenIds = new HashSet<Guid>();
         var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var localName = _testHostManager.TestComputerName;
+        string NormalizeHostName(string name) =>
+            IsLocalHostLabel(name) ? localName : name;
+        bool IsLocalHostLabel(string name) =>
+            name.Contains("TEST HOST", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("LOOPBACK", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, Environment.MachineName, StringComparison.OrdinalIgnoreCase)
+            || name.Contains(Environment.MachineName, StringComparison.OrdinalIgnoreCase);
 
         foreach (var device in _adminVm.AllDevices
-            .Where(d => !d.IsRevoked && d.Status != DeviceStatus.Revoked && d.IsApproved)
+            .Where(d => !d.IsRevoked && d.Status != DeviceStatus.Revoked && d.IsApproved && !IsThisMachine(d))
             .OrderBy(d => d.DisplayName, StringComparer.OrdinalIgnoreCase))
         {
+            var name = NormalizeHostName(device.DisplayName);
             seenIds.Add(device.Id);
-            seenNames.Add(device.DisplayName);
-            choices.Add(new FilesHostChoice(device.Id, device.DisplayName, device.DisplayName));
+            if (seenNames.Add(name))
+                choices.Add(new FilesHostChoice(device.Id, name, name));
         }
 
+        var needsLocalChoice = !seenNames.Contains(localName);
         try
         {
             foreach (var item in _galleryService.List(null, null))
             {
                 if (string.IsNullOrWhiteSpace(item.HostName))
                     continue;
+                var name = NormalizeHostName(item.HostName);
+                needsLocalChoice |= string.Equals(name, localName, StringComparison.OrdinalIgnoreCase);
                 if (item.HostId != Guid.Empty && seenIds.Contains(item.HostId))
                     continue;
-                if (!seenNames.Add(item.HostName))
+                if (!seenNames.Add(name))
                     continue;
                 if (item.HostId != Guid.Empty)
                     seenIds.Add(item.HostId);
-                choices.Add(new FilesHostChoice(item.HostId == Guid.Empty ? null : item.HostId, item.HostName, item.HostName));
+                choices.Add(new FilesHostChoice(item.HostId == Guid.Empty ? null : item.HostId, name, name));
             }
         }
         catch
@@ -4766,14 +4878,19 @@ public partial class MainWindow : Window
         {
             if (string.IsNullOrWhiteSpace(row.Host))
                 continue;
+            var name = NormalizeHostName(row.Host);
+            needsLocalChoice |= string.Equals(name, localName, StringComparison.OrdinalIgnoreCase);
             if (row.HostDeviceId != Guid.Empty && seenIds.Contains(row.HostDeviceId))
                 continue;
-            if (!seenNames.Add(row.Host))
+            if (!seenNames.Add(name))
                 continue;
             if (row.HostDeviceId != Guid.Empty)
                 seenIds.Add(row.HostDeviceId);
-            choices.Add(new FilesHostChoice(row.HostDeviceId == Guid.Empty ? null : row.HostDeviceId, row.Host, row.Host));
+            choices.Add(new FilesHostChoice(row.HostDeviceId == Guid.Empty ? null : row.HostDeviceId, name, name));
         }
+
+        if (needsLocalChoice)
+            choices.Add(new FilesHostChoice(null, localName, localName));
 
         FilesHostChoice selected = choices[0];
         if (targetId is Guid tid && tid != Guid.Empty)
@@ -4947,7 +5064,7 @@ public partial class MainWindow : Window
         LoginActivitySelectionText.Text = count switch
         {
             0 => "Select one or more key-log records to delete.",
-            1 => "1 key-log record selected.",
+            1 => "Key-log record selected.",
             _ => $"{count} key-log records selected."
         };
     }
@@ -5365,7 +5482,7 @@ public partial class MainWindow : Window
     private async void RefreshAllButton_Click(object sender, RoutedEventArgs e)
     {
         var current = _adminVm.CurrentSection;
-        ResetPageTransientState(current);
+        ResetPageTransientState(current, clearSelections: false);
         RefreshAllButton.IsEnabled = false;
         try
         {
@@ -5429,7 +5546,8 @@ public partial class MainWindow : Window
         finally
         {
             RefreshAllButton.IsEnabled = _sessionClient.IsSignedIn;
-            ResetPageTransientState(current);
+            ResetPageTransientState(current, clearSelections: false);
+            RestoreSelections();
             // A refresh must not dismiss an update the user has not closed.
             if (_availableBannerVersion is not null && _pendingUpdateManifest is not null)
                 ApplicationUpdateBanner.Visibility = Visibility.Visible;
@@ -5533,8 +5651,6 @@ public partial class MainWindow : Window
     {
         if (DevicesList.SelectedItem is not DeviceDto selected)
         {
-            _selectedDeviceId = null;
-            _selectedDeviceIndex = -1;
             SelectedDeviceDetailsText.Text = "Select a device to inspect identity, last-seen status, permissions, and lifecycle actions.";
             HostDetailsScroll.Visibility = Visibility.Collapsed;
             HostDetailsEmptyHint.Visibility = Visibility.Visible;
@@ -6053,29 +6169,30 @@ public partial class MainWindow : Window
         var selectedId = (RemoteScreenHostSelector.SelectedItem as DeviceDto)?.Id;
         _remoteHostChoices.Clear();
         var localName = _testHostManager.TestComputerName;
-        var hasRealLocalHost = _adminVm.AllDevices.Any(host =>
-            host.IsApproved
-            && !host.IsRevoked
-            && string.Equals(host.DisplayName, localName, StringComparison.OrdinalIgnoreCase));
-        if (!hasRealLocalHost)
-        {
-            _remoteHostChoices.Add(new DeviceDto(
-                Id: TestRemoteControlOptionId,
-                DisplayName: localName,
-                OperatingSystem: "Windows",
-                AppVersion: string.Empty,
-                PublicKeyFingerprint: string.Empty,
-                Status: DeviceStatus.Offline,
-                IsApproved: true,
-                IsRevoked: false,
-                UnattendedAccessEnabled: false,
-                RegisteredAt: DateTimeOffset.MinValue,
-                LastOnlineAt: null,
-                Capabilities: new DeviceCapabilitiesDto(0, false, false, string.Empty, false, false)));
-        }
+        _remoteHostChoices.Add(new DeviceDto(
+            Id: TestRemoteControlOptionId,
+            DisplayName: localName,
+            OperatingSystem: "Windows",
+            AppVersion: string.Empty,
+            PublicKeyFingerprint: string.Empty,
+            Status: DeviceStatus.Offline,
+            IsApproved: true,
+            IsRevoked: false,
+            UnattendedAccessEnabled: false,
+            RegisteredAt: DateTimeOffset.MinValue,
+            LastOnlineAt: null,
+            Capabilities: new DeviceCapabilitiesDto(0, false, false, string.Empty, false, false),
+            EffectivePermissions: DevicePermissionBundles.All));
 
-        foreach (var host in _adminVm.AllDevices.Where(host => host.IsApproved && !host.IsRevoked))
+        // The real locally-registered Host is represented by the single Local PC entry above;
+        // showing it again under its machine name creates duplicate local entries.
+        foreach (var host in _adminVm.AllDevices.Where(host =>
+                     host.IsApproved
+                     && !host.IsRevoked
+                     && !IsThisMachine(host)))
+        {
             _remoteHostChoices.Add(host);
+        }
 
         if (selectedId is Guid id)
         {
@@ -6270,9 +6387,17 @@ public partial class MainWindow : Window
             ClearInvitationPreview();
             ShowInvitationPreviewKind(kind);
         }
+        ApplyCreateInvitationKindUi(kind);
+    }
+
+    private void ApplyCreateInvitationKindUi(InvitationLinkKind kind)
+    {
+        _createInvitationKind = kind;
         var isMeeting = InvitationLinkKinds.IsMeeting(kind);
         InviteDocumentsPanel.Visibility = isMeeting ? Visibility.Collapsed : Visibility.Visible;
         InviteMeetingPanel.Visibility = isMeeting ? Visibility.Visible : Visibility.Collapsed;
+        GenerateInvitationButton.Visibility = isMeeting ? Visibility.Collapsed : Visibility.Visible;
+        CreateMeetingLinkButton.Visibility = isMeeting ? Visibility.Visible : Visibility.Collapsed;
         InviteDocumentsTabButton.Style = (Style)FindResource(isMeeting ? "SecondaryButtonStyle" : "PrimaryButtonStyle");
         InviteMeetingTabButton.Style = (Style)FindResource(isMeeting ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
         if (isMeeting)
@@ -6301,7 +6426,7 @@ public partial class MainWindow : Window
     {
         var isMeeting = InvitationLinkKinds.IsMeeting(kind);
         var hasSelection = _selectedInvitationId is not null;
-        InvitationPreviewHeadingText.Text = isMeeting ? "Meeting Preview" : "Document Preview";
+        InvitationPreviewHeadingText.Text = isMeeting ? "Meeting Link" : "Document Preview";
         InviteLinkEmptyHintText.Visibility = hasSelection ? Visibility.Collapsed : Visibility.Visible;
         InviteDocumentLinkPanel.Visibility = hasSelection && !isMeeting ? Visibility.Visible : Visibility.Collapsed;
         InviteMeetingLinkPanel.Visibility = hasSelection && isMeeting ? Visibility.Visible : Visibility.Collapsed;
@@ -6897,6 +7022,15 @@ public partial class MainWindow : Window
 
     private void UpdateAllInvitationSelectionIndicators()
     {
+        var linkSelectionCount = InvitationLinksGrid?.SelectedItems.Count ?? 0;
+        if (RenameInvitationLinkButton is not null)
+        {
+            RenameInvitationLinkButton.Visibility = linkSelectionCount > 0
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            RenameInvitationLinkButton.IsEnabled = linkSelectionCount == 1;
+        }
+
         UpdateSingleGridSelectionIndicator(
             OverviewInvitationsList,
             selectAllCheck: null,
@@ -7036,6 +7170,7 @@ public partial class MainWindow : Window
         {
         _selectedInvitationId = invitation.Id;
         _selectedInvitationKind = invitation.LinkKind;
+        ApplyCreateInvitationKindUi(invitation.LinkKind);
         ShowInvitationPreviewKind(invitation.LinkKind);
         InviteLinkEmptyHintText.Visibility = Visibility.Collapsed;
         GeneratedInviteLinkBox.Text = string.Empty;
@@ -7676,9 +7811,8 @@ public partial class MainWindow : Window
         AccountLastKnownIpText.Text = $"IP: {u.LastKnownIpDisplay}";
         AccountLeonBalanceText.Text = $"\u264C {u.HostCreditBalance}";
         LoadAccountPermissionEditor(u);
-        var administratorAccount = AppRoles.IsAdministrator(u.Role);
-        AccountWalletCard.Visibility = administratorAccount ? Visibility.Collapsed : Visibility.Visible;
-        AccountCreditHistoryCard.Visibility = administratorAccount ? Visibility.Collapsed : Visibility.Visible;
+        AccountWalletCard.Visibility = Visibility.Visible;
+        AccountCreditHistoryCard.Visibility = AppRoles.IsAdministrator(u.Role) ? Visibility.Collapsed : Visibility.Visible;
 
         var suspended = u.IsDisabled;
         AccountStatusText.Text = suspended ? "SUSPENDED" : "ACTIVE";
@@ -7708,9 +7842,8 @@ public partial class MainWindow : Window
             AccountLastKnownIpText.Text = $"IP: {acct.LastKnownIpDisplay}";
             AccountLeonBalanceText.Text = $"\u264C {acct.HostCreditBalance}";
             LoadAccountPermissionEditor(acct);
-            var accountIsAdmin = AppRoles.IsAdministrator(acct.Role);
-            AccountWalletCard.Visibility = accountIsAdmin ? Visibility.Collapsed : Visibility.Visible;
-            AccountCreditHistoryCard.Visibility = accountIsAdmin ? Visibility.Collapsed : Visibility.Visible;
+            AccountWalletCard.Visibility = Visibility.Visible;
+            AccountCreditHistoryCard.Visibility = AppRoles.IsAdministrator(acct.Role) ? Visibility.Collapsed : Visibility.Visible;
             ApplyAccountPresence(detail.IsOnline, detail.LastOnlineAt);
             SelectedUserHostsList.ItemsSource = _adminVm.SelectedAccountHosts;
             SelectedHostDetailsText.Text = detail.Hosts.Count == 0
@@ -8171,11 +8304,7 @@ public partial class MainWindow : Window
                 return false;
             }
 
-            var (session, detail) = await _sessionClient.ConnectToDeviceAsync(
-                selected,
-                unattended: selected.UnattendedAccessEnabled,
-                localTest: _loopbackSession,
-                localMachineHardwareId: _loopbackSession ? WindowsAclSecurity.GetHashedMachineHardwareId() : null);
+            var (session, detail) = await ConnectToDeviceWithUpdateRetryAsync(selected);
             ConnectionHostIpText.Text = $"Host IP: {HostAddressForDisplay(session.HostPublicIp, session.HostPrivateIp, selected)}";
             _overlayToolbarOffset = default;
             createdSessionId = session.Id;
@@ -8297,6 +8426,52 @@ public partial class MainWindow : Window
         finally
         {
             _connectGate.Release();
+        }
+    }
+
+    private async Task<(SessionDto Session, string RelayDetail)> ConnectToDeviceWithUpdateRetryAsync(DeviceDto selected)
+    {
+        const int attempts = 12;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await _sessionClient.ConnectToDeviceAsync(
+                    selected,
+                    unattended: selected.UnattendedAccessEnabled,
+                    localTest: _loopbackSession,
+                    localMachineHardwareId: _loopbackSession ? WindowsAclSecurity.GetHashedMachineHardwareId() : null);
+            }
+            catch (InvalidOperationException ex) when (attempt < attempts && IsHostUpdatingOrReconnecting(ex.Message))
+            {
+                SetActivityStatus($"{selected.DisplayName} is updating or reconnecting; retrying ({attempt}/{attempts - 1})...");
+                await Task.Delay(TimeSpan.FromSeconds(5));
+            }
+        }
+    }
+
+    private static bool IsHostUpdatingOrReconnecting(string? message) =>
+        !string.IsNullOrWhiteSpace(message)
+        && (message.Contains("offline", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("asleep", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("unreachable", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("restarting", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("reconnects automatically", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsThisMachine(DeviceDto device)
+    {
+        if (string.IsNullOrWhiteSpace(device.MachineHardwareId))
+            return false;
+        try
+        {
+            return string.Equals(
+                device.MachineHardwareId.Trim(),
+                WindowsAclSecurity.GetHashedMachineHardwareId(),
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -8461,8 +8636,11 @@ public partial class MainWindow : Window
             _remoteFloatingWindow = null;
             if (_activeCameraWindow is not null)
             {
-                _activeCameraWindow.SetFloating(false);
-                _activeCameraWindow.Topmost = false;
+                // The camera stays independently floating and topmost until explicitly closed,
+                // even after the main window is restored.
+                _activeCameraWindow.SetFloating(true);
+                _activeCameraWindow.Owner = null;
+                _activeCameraWindow.Topmost = true;
             }
         }
     }
@@ -9004,8 +9182,10 @@ public partial class MainWindow : Window
             if (_isClosing || _activeSessionId is null)
                 return;
 
-            var camera = new CameraWindow(_adminVm, host, enableLiveAudio: true, _galleryService) { Owner = this };
+            var camera = new CameraWindow(_adminVm, host, enableLiveAudio: true, _galleryService);
             camera.SetMainWindow(this);
+            camera.Owner = null;
+            camera.Topmost = true;
             camera.GalleryRequested += galleryHost =>
             {
                 camera.MinimizeToFloating();
@@ -9315,6 +9495,8 @@ public partial class MainWindow : Window
         StorageAlertText.Foreground = (Brush)FindResource(alertBrush);
         StorageUsedProgressBar.Foreground = (Brush)FindResource(alertBrush);
 
+        RenderStoragePie(usedPercent);
+
         StorageCategoriesList.ItemsSource = dashboard.Categories
             .Select(c => new StorageCategoryRow(
                 c.Label,
@@ -9342,6 +9524,86 @@ public partial class MainWindow : Window
                 DisplayTime.Format(p.CapturedAtUtc),
                 $"{p.UsedPercent:F1}% · {FormatStorageBytes(p.UsedBytes)} used"))
             .ToList();
+    }
+
+    private void RenderStoragePie(double usedPercent)
+    {
+        if (StoragePieCanvas is null)
+            return;
+        StoragePieCanvas.Children.Clear();
+        const double cx = 75, cy = 58, rx = 64, ry = 44;
+        var depth = 10.0;
+
+        // 3D side/shadow, then the free-space top surface.
+        StoragePieCanvas.Children.Add(new System.Windows.Shapes.Ellipse
+        {
+            Width = rx * 2,
+            Height = ry * 2,
+            Fill = new SolidColorBrush(Color.FromRgb(0x0B, 0x5A, 0x2E)),
+            Opacity = 0.75
+        });
+        Canvas.SetLeft(StoragePieCanvas.Children[^1], cx - rx);
+        Canvas.SetTop(StoragePieCanvas.Children[^1], cy - ry + depth);
+        StoragePieCanvas.Children.Add(new System.Windows.Shapes.Ellipse
+        {
+            Width = rx * 2,
+            Height = ry * 2,
+            Fill = new SolidColorBrush(Color.FromRgb(0x16, 0xA3, 0x4A))
+        });
+        Canvas.SetLeft(StoragePieCanvas.Children[^1], cx - rx);
+        Canvas.SetTop(StoragePieCanvas.Children[^1], cy - ry);
+
+        if (usedPercent >= 99.9)
+        {
+            StoragePieCanvas.Children.Add(new System.Windows.Shapes.Ellipse
+            {
+                Width = rx * 2,
+                Height = ry * 2,
+                Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26))
+            });
+            Canvas.SetLeft(StoragePieCanvas.Children[^1], cx - rx);
+            Canvas.SetTop(StoragePieCanvas.Children[^1], cy - ry);
+        }
+        else if (usedPercent > 0.1)
+        {
+            var geometry = new PathGeometry();
+            var figure = new PathFigure { StartPoint = new Point(cx, cy), IsClosed = true };
+            var angle = usedPercent * 3.6;
+            var start = -90.0;
+            var end = start + angle;
+            var startPoint = new Point(
+                cx + rx * Math.Cos(start * Math.PI / 180),
+                cy + ry * Math.Sin(start * Math.PI / 180));
+            var endPoint = new Point(
+                cx + rx * Math.Cos(end * Math.PI / 180),
+                cy + ry * Math.Sin(end * Math.PI / 180));
+            figure.Segments.Add(new LineSegment(startPoint, true));
+            figure.Segments.Add(new ArcSegment(
+                endPoint,
+                new Size(rx, ry),
+                0,
+                angle > 180,
+                SweepDirection.Clockwise,
+                true));
+            geometry.Figures.Add(figure);
+            var slice = new System.Windows.Shapes.Path
+            {
+                Data = geometry,
+                Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26))
+            };
+            StoragePieCanvas.Children.Add(slice);
+        }
+
+        var label = new TextBlock
+        {
+            Text = $"{usedPercent:F0}% used",
+            FontSize = 11,
+            FontWeight = FontWeights.Bold,
+            Foreground = new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A))
+        };
+        Canvas.SetLeft(label, 48);
+        Canvas.SetTop(label, 90);
+        StoragePieCanvas.Children.Add(label);
     }
 
     private static string FormatStorageBytes(long bytes)
@@ -11200,26 +11462,97 @@ public partial class MainWindow : Window
         }
     }
 
+    private void SetMigrationResult(string message, bool success)
+    {
+        MigrationResultText.Text = message;
+        MigrationResultText.Foreground = (Brush)FindResource(success ? "SuccessBrush" : "DangerBrush");
+    }
+
+    private async Task StageServerMigrationAsync(string url)
+    {
+        MigrationProgressBar.Visibility = Visibility.Visible;
+        MigrationTestButton.IsEnabled = false;
+        SetMigrationResult("Staging the signed replacement server configuration...", true);
+        try
+        {
+            var status = await _adminVm.StageServerMigrationAsync(url, "Administrator confirmed replacement server");
+            SetMigrationResult(
+                $"Staging succeeded. Replacement URL: {status.ReplacementBackendBaseUrl} (config v{status.ConfigVersion}). " +
+                "The active server stays live until cutover. Confirm activation when ready.",
+                true);
+
+            if (!_confirmationService.Confirm(
+                    "Activate Signed Cutover",
+                    "The replacement server is staged. Activate the signed cutover now?",
+                    isDestructive: false))
+            {
+                return;
+            }
+
+            var active = await _adminVm.CommitServerMigrationAsync("Administrator confirmed signed cutover");
+            SetMigrationResult(
+                $"Migration complete. Active endpoint: {active.CurrentBackendBaseUrl} (signed config v{active.ConfigVersion}). " +
+                "Use Back to Server to continue, or close this page.",
+                true);
+            SyncChromeFromViewModel();
+        }
+        catch (Exception ex)
+        {
+            SetMigrationResult(UserFriendlyErrorMapper.ToFriendlyMessage(ex), false);
+        }
+        finally
+        {
+            MigrationProgressBar.Visibility = Visibility.Collapsed;
+            MigrationTestButton.IsEnabled = true;
+        }
+    }
+
     private async void MigrationTestButton_Click(object sender, RoutedEventArgs e)
     {
         var url = MigrationTargetUrlBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(url))
         {
-            MigrationResultText.Text = "Enter a replacement HTTPS server URL first.";
+            SetMigrationResult("Enter a replacement HTTPS server URL first.", false);
             return;
         }
+
+        MigrationProgressBar.Visibility = Visibility.Visible;
         MigrationTestButton.IsEnabled = false;
+        SetMigrationResult("Testing the replacement server...", true);
         try
         {
             var res = await _adminVm.TestServerEndpointAsync(url);
-            MigrationResultText.Text = $"Reachable={res.Reachable}, Health={res.HealthOk}, AuthStatus={res.AuthStatusOk}, Version={res.RemoteVersion ?? "—"} — {res.Message}";
+            var ok = res.Reachable && res.HealthOk && res.AuthStatusOk;
+            if (!ok)
+            {
+                SetMigrationResult(
+                    $"Replacement server test failed. Reachable={res.Reachable}, Health={res.HealthOk}, Auth={res.AuthStatusOk}. {res.Message}",
+                    false);
+                return;
+            }
+
+            SetMigrationResult(
+                $"Replacement server is healthy (version {res.RemoteVersion ?? "unknown"}, authentication OK).",
+                true);
+            if (!_confirmationService.Confirm(
+                    "Stage Server Migration",
+                    "The replacement server passed the test. Proceed with staging the signed migration?",
+                    isDestructive: false))
+            {
+                return;
+            }
+
+            MigrationProgressBar.Visibility = Visibility.Visible;
+            MigrationTestButton.IsEnabled = false;
+            await StageServerMigrationAsync(url);
         }
         catch (Exception ex)
         {
-            MigrationResultText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            SetMigrationResult(UserFriendlyErrorMapper.ToFriendlyMessage(ex), false);
         }
         finally
         {
+            MigrationProgressBar.Visibility = Visibility.Collapsed;
             MigrationTestButton.IsEnabled = true;
         }
     }
@@ -11229,48 +11562,29 @@ public partial class MainWindow : Window
         var url = MigrationTargetUrlBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(url))
         {
-            MigrationResultText.Text = "Enter a replacement HTTPS server URL before staging.";
+            SetMigrationResult("Enter a replacement HTTPS server URL before staging.", false);
             return;
         }
-        MigrationStageButton.IsEnabled = false;
-        try
-        {
-            var status = await _adminVm.StageServerMigrationAsync(url, MigrationReasonBox.Text.Trim());
-            MigrationResultText.Text = $"Staged migration to {status.ReplacementBackendBaseUrl} (v{status.ConfigVersion}). Existing server stays active until you click Activate Signed Cutover.";
-            SyncChromeFromViewModel();
-        }
-        catch (Exception ex)
-        {
-            MigrationResultText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
-        }
-        finally
-        {
-            MigrationStageButton.IsEnabled = true;
-        }
+        await StageServerMigrationAsync(url);
     }
 
     private async void MigrationCommitButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!_confirmationService.Confirm(
-            "Activate Signed Server Migration",
-            "Activate the staged replacement server endpoint? Signed configuration updates will be distributed automatically to connected Users and Hosts.",
-            isDestructive: false))
-        {
-            return;
-        }
+        MigrationProgressBar.Visibility = Visibility.Visible;
         MigrationCommitButton.IsEnabled = false;
         try
         {
-            var status = await _adminVm.CommitServerMigrationAsync(MigrationReasonBox.Text.Trim());
-            MigrationResultText.Text = $"Active endpoint switched to {status.CurrentBackendBaseUrl} (signed config v{status.ConfigVersion}).";
+            var status = await _adminVm.CommitServerMigrationAsync("Administrator confirmed signed cutover");
+            SetMigrationResult($"Active endpoint switched to {status.CurrentBackendBaseUrl} (signed config v{status.ConfigVersion}).", true);
             SyncChromeFromViewModel();
         }
         catch (Exception ex)
         {
-            MigrationResultText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            SetMigrationResult(UserFriendlyErrorMapper.ToFriendlyMessage(ex), false);
         }
         finally
         {
+            MigrationProgressBar.Visibility = Visibility.Collapsed;
             MigrationCommitButton.IsEnabled = true;
         }
     }
@@ -11284,21 +11598,62 @@ public partial class MainWindow : Window
         {
             return;
         }
+
         MigrationRollbackButton.IsEnabled = false;
+        MigrationProgressBar.Visibility = Visibility.Visible;
         try
         {
-            var status = await _adminVm.RollbackServerMigrationAsync(MigrationReasonBox.Text.Trim());
-            MigrationResultText.Text = $"Rolled back to {status.CurrentBackendBaseUrl} (v{status.ConfigVersion}, Status={status.MigrationStatus}).";
+            var status = await _adminVm.RollbackServerMigrationAsync("Administrator confirmed rollback");
+            SetMigrationResult($"Rolled back to {status.CurrentBackendBaseUrl} (v{status.ConfigVersion}, Status={status.MigrationStatus}).", true);
             SyncChromeFromViewModel();
         }
         catch (Exception ex)
         {
-            MigrationResultText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            SetMigrationResult(UserFriendlyErrorMapper.ToFriendlyMessage(ex), false);
         }
         finally
         {
+            MigrationProgressBar.Visibility = Visibility.Collapsed;
             MigrationRollbackButton.IsEnabled = true;
         }
+    }
+
+    private void OpenServerSettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_adminVm.IsAdmin)
+            return;
+        _serverSettingsPageOpen = true;
+        SettingsPageHeadingText.Text = "Server";
+        SettingsHomePanel.Visibility = Visibility.Collapsed;
+        ServerMigrationSection.Visibility = Visibility.Collapsed;
+        ServerSettingsSection.Visibility = Visibility.Visible;
+        _ = RefreshStorageDashboardAsync(forceRefresh: true);
+    }
+
+    private void ServerSettingsBackButton_Click(object sender, RoutedEventArgs e)
+    {
+        _serverSettingsPageOpen = false;
+        SettingsPageHeadingText.Text = "Settings";
+        ServerMigrationSection.Visibility = Visibility.Collapsed;
+        ServerSettingsSection.Visibility = Visibility.Collapsed;
+        SettingsHomePanel.Visibility = Visibility.Visible;
+    }
+
+    private void OpenServerMigrationButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_adminVm.IsAdmin)
+            return;
+        SettingsPageHeadingText.Text = "Server Migration";
+        ServerSettingsSection.Visibility = Visibility.Collapsed;
+        ServerMigrationSection.Visibility = Visibility.Visible;
+        SyncChromeFromViewModel();
+    }
+
+    private void ServerMigrationBackButton_Click(object sender, RoutedEventArgs e)
+    {
+        SettingsPageHeadingText.Text = "Server";
+        ServerMigrationSection.Visibility = Visibility.Collapsed;
+        ServerSettingsSection.Visibility = Visibility.Visible;
     }
 
     private void EvaluatePortableInstallPrompt()

@@ -141,22 +141,22 @@ public sealed class Stage2PageNavigationAndRefreshResetTests
                 Assert.NotNull(win.DevicesList.SelectedItem);
                 Assert.Contains("STAGE2-PC", win.SelectedDeviceDetailsText.Text);
 
-                // Refresh clears the list selection and hides Computer Details.
+                // Refresh retains the selected row and its details indefinitely.
                 win.RefreshAllButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 await MultiEndpointTestHelpers.WaitUntilAsync(
                     () => win.AdminViewModel.StatusBannerText.StartsWith("Refreshed ", StringComparison.Ordinal),
                     TimeSpan.FromSeconds(15),
                     "Manual refresh did not complete.");
                 await Task.Delay(150);
-                Assert.Null(win.DevicesList.SelectedItem);
+                Assert.NotNull(win.DevicesList.SelectedItem);
                 Assert.Equal("STAGE2", win.DeviceSearchBox.Text);
-                Assert.Equal(Visibility.Collapsed, win.HostDetailsScroll.Visibility);
-                Assert.Equal(Visibility.Visible, win.HostDetailsEmptyHint.Visibility);
+                Assert.Contains("STAGE2-PC", win.SelectedDeviceDetailsText.Text);
+                Assert.Equal(Visibility.Visible, win.HostDetailsScroll.Visibility);
                 Assert.True(win.DevicesList.Items.Count > 0);
                 Assert.Equal(Visibility.Visible, win.ApplicationUpdateBanner.Visibility);
                 Assert.Equal(initialNotifCount, win.AdminViewModel.Notifications.Count);
 
-                // Navigation away and back also starts with no selection.
+                // Navigation away and back still clears selection.
                 win.DevicesList.SelectedIndex = 0;
                 Assert.NotNull(win.DevicesList.SelectedItem);
                 win.NavigateToSection(AdminNavSection.Overview);

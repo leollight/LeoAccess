@@ -24,6 +24,14 @@ public sealed class AccountIdentityFormattingTests
     }
 
     [Fact]
+    public void DisplayRole_UsesRegularSingularAndUppercaseAdministratorLabels()
+    {
+        Assert.Equal("REGULAR", AccountIdentity.DisplayRole("User"));
+        Assert.Equal("ADMINISTRATOR", AccountIdentity.DisplayRole("Administrator"));
+        Assert.Equal("PRIMARY ADMINISTRATOR", AccountIdentity.DisplayRole("Administrator", isPrimaryAdministrator: true));
+    }
+
+    [Fact]
     public void AccountCode_IsThreeDigitsAndTwoUppercaseLetters()
     {
         for (var i = 0; i < 100; i++)

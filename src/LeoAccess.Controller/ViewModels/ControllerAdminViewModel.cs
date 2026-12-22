@@ -2657,9 +2657,20 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         }
     }
 
+    private bool IsVisibleHostForCaller(DeviceDto device) =>
+        IsAdmin
+        || _sessionClient.SignedInUserId is not Guid callerId
+        || device.OwnerUserId == callerId
+        || device.OwnerUserId is null;
+
     private void ApplyDeviceFilters()
     {
         IEnumerable<DeviceDto> query = _allDevices;
+
+        // Regular accounts see their own Hosts (and legacy ownerless Hosts). Another user's
+        // machine on the same PC must not appear in their dropdowns or Online Computers.
+        if (!IsAdmin)
+            query = query.Where(IsVisibleHostForCaller);
 
         // Deleted/revoked Hosts are retained for audit but disappear from the normal Computers list.
         if (!string.Equals(DeviceStatusFilter, "Revoked", StringComparison.OrdinalIgnoreCase))
@@ -2706,14 +2717,19 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
         PendingApprovalDevices.Clear();
         var pendingItems = _allDevices
-            .Where(d => d.Status == DeviceStatus.PendingApproval && !d.IsRevoked)
+            .Where(d => d.Status == DeviceStatus.PendingApproval
+                        && !d.IsRevoked
+                        && IsVisibleHostForCaller(d))
             .Concat(_pendingInvitationRequests.Where(r => !r.IsRevoked))
             .OrderByDescending(d => d.RegisteredAt);
         foreach (var d in pendingItems)
             PendingApprovalDevices.Add(d);
 
         OnlineDevices.Clear();
-        foreach (var d in _allDevices.Where(d => d.IsCurrentlyOnline && d.IsApproved))
+        foreach (var d in _allDevices.Where(d =>
+                     d.IsCurrentlyOnline
+                     && d.IsApproved
+                     && IsVisibleHostForCaller(d)))
         {
             var isConnectedSession = _activeRemoteScreenDeviceId == d.Id;
             OnlineDevices.Add(d.IsConnectedOnRemoteScreen == isConnectedSession
@@ -3437,18 +3453,10 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
     public static string FormatPermissionsShort(DevicePermission perms)
     {
-        if (perms == DevicePermission.None
-            || perms == DevicePermission.ViewScreen)
-            return "View Only";
-        if (perms == DevicePermissionBundles.All
-            || perms == DevicePermissionBundles.FullStealth)
-            return "Full Access";
-        if (perms == DevicePermissionBundles.StandardControl
-            || perms == DevicePermissionBundles.StandardRemoteControl)
-            return "Standard Control";
-        if (perms == DevicePermissionBundles.ViewAndAudio)
-            return "View Only";
-        return "Standard Control";
+        var level = ConnectionAccessPolicy.RequestedLevel(perms);
+        return level == ConnectionAccessLevel.None
+            ? "View Only"
+            : ConnectionAccessPolicy.DisplayName(level);
     }
 
     public async Task<IReadOnlyList<EmailTemplateSummaryDto>> LoadEmailTemplatesAsync(CancellationToken ct = default)

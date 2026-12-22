@@ -912,6 +912,17 @@ public sealed class AuthController : ControllerBase
                      || u.AccountCode == upperIdentifier,
                 cancellationToken);
 
+        if (user is not null
+            && ((user.LockoutEnd is DateTimeOffset expiredLockout && expiredLockout <= now)
+                || (user.LockoutEnd is null && user.FailedLoginCount >= MaxFailedLoginAttempts)))
+        {
+            // Start a fresh five-attempt window after a previous lockout expires. Without
+            // this reset, a single new failure immediately re-locked the account because
+            // the old failure count was still at the threshold.
+            user.LockoutEnd = null;
+            user.FailedLoginCount = 0;
+        }
+
         if (user is not null && user.LockoutEnd is DateTimeOffset lockoutEnd && lockoutEnd > now)
         {
             _db.AuthenticationEvents.Add(new AuthenticationEventEntity

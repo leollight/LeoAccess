@@ -387,6 +387,7 @@
         <Setter Property="CanUserResizeColumns" Value="False"/>
         <Setter Property="CanUserResizeRows" Value="False"/>
         <Setter Property="CanUserSortColumns" Value="False"/>
+        <Setter Property="CanUserReorderColumns" Value="False"/>
         <Setter Property="HeadersVisibility" Value="Column"/>
         <Setter Property="GridLinesVisibility" Value="Horizontal"/>
         <Setter Property="HorizontalGridLinesBrush" Value="{DynamicResource CardBorderBrush}"/>
@@ -493,8 +494,20 @@
         <Setter Property="Effect" Value="{StaticResource CardGlow}"/>
     </Style>
 
+    <!-- Coloured brand strip across the top of section tiles. -->
+    <Style TargetType="Border" x:Key="SectionCardStyle" BasedOn="{StaticResource CardStyle}">
+        <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBrush}"/>
+    </Style>
+    <Style TargetType="Border" x:Key="CreditCardStyle" BasedOn="{StaticResource CardStyle}">
+        <Setter Property="BorderBrush" Value="{DynamicResource SuccessBrush}"/>
+    </Style>
+    <Style TargetType="Border" x:Key="DebitCardStyle" BasedOn="{StaticResource CardStyle}">
+        <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}"/>
+    </Style>
+
     <Style TargetType="TextBox">
-        <Setter Property="Padding" Value="9,6"/>
+        <Setter Property="MinHeight" Value="34"/>
+        <Setter Property="Padding" Value="9,4"/>
         <Setter Property="Background" Value="{DynamicResource InputBackgroundBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}"/>
@@ -609,7 +622,8 @@
     </Style>
 
     <Style TargetType="PasswordBox">
-        <Setter Property="Padding" Value="9,6"/>
+        <Setter Property="MinHeight" Value="34"/>
+        <Setter Property="Padding" Value="9,4"/>
         <Setter Property="Background" Value="{DynamicResource InputBackgroundBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}"/>

@@ -1,4 +1,4 @@
-using System.Net.Http.Headers;
+﻿using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Runtime.Versioning;
 using System.Text.Json;
@@ -144,7 +144,7 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Null(win.FindName("ToggleEmailTwoFactorButton"));
                     Assert.Null(win.FindName("RedeemCreditCodeBox"));
                     Assert.NotNull(win.FindName("FundWalletButton"));
-                    Assert.Equal(Visibility.Collapsed, win.ServerMigrationCard.Visibility);
+                    Assert.Equal(Visibility.Collapsed, win.ServerSettingsTile.Visibility);
 
                     // 7. Sign out hides dashboard immediately & restores Leo Access Auth screen
                     await win.SignOutProgrammaticallyAsync();
@@ -166,7 +166,7 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Equal(Visibility.Visible, win.EmailConfigurationView.Visibility);
                     Assert.Equal(Visibility.Collapsed, win.SettingsView.Visibility);
                     win.NavigateToSection(AdminNavSection.Settings);
-                    Assert.Equal(Visibility.Visible, win.ServerMigrationCard.Visibility);
+                    Assert.Equal(Visibility.Visible, win.ServerSettingsTile.Visibility);
 
                     // Stage 12: notification centre, single-filter Host Devices with visible actions,
                     // pending approvals under Host Devices, and no Connections page.

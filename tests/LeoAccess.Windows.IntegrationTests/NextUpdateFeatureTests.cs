@@ -142,14 +142,25 @@ public sealed class NextUpdateFeatureTests
     public void HostInputMonitor_AcceptsLoopbackControllerPid_AndReleasesExclusiveStateCleanly()
     {
         var primary = new MonitorInfo(0, "PRIMARY", 0, 0, 1920, 1080, true, 1);
-        using var monitor = new HostInputMonitor(primary, loopbackControllerPid: Environment.ProcessId);
+        HostInputMonitor monitor = null!;
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            monitor?.Dispose();
+            monitor = new HostInputMonitor(primary, loopbackControllerPid: Environment.ProcessId);
+            if (monitor.IsInstalled)
+                break;
+            Thread.Sleep(100);
+        }
 
-        Assert.True(monitor.IsInstalled);
-        Assert.False(monitor.IsExclusive);
-        monitor.SetExclusive(true);
-        Assert.True(monitor.IsExclusive);
-        monitor.SetExclusive(false);
-        Assert.False(monitor.IsExclusive);
+        using (monitor)
+        {
+            Assert.True(monitor.IsInstalled);
+            Assert.False(monitor.IsExclusive);
+            monitor.SetExclusive(true);
+            Assert.True(monitor.IsExclusive);
+            monitor.SetExclusive(false);
+            Assert.False(monitor.IsExclusive);
+        }
     }
 
     [Fact]

@@ -600,6 +600,21 @@ public sealed class BackendIntegrationTests
         var unlockRes = await client.PostAsync($"/api/users/{opAuth.UserId}/unlock", null);
         Assert.Equal(HttpStatusCode.OK, unlockRes.StatusCode);
 
+        // An expired lockout starts a fresh five-attempt window: one new failure must not
+        // immediately re-lock an account that still carries an old failure count.
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var operatorUser = await db.Users.SingleAsync(u => u.Id == opAuth.UserId);
+            operatorUser.LockoutEnd = DateTimeOffset.UtcNow.AddMinutes(-1);
+            operatorUser.FailedLoginCount = 5;
+            await db.SaveChangesAsync();
+        }
+
+        var oneNewFailure = await anon.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
+            "operator@leoaccess.local", "WrongPassword!", null));
+        Assert.Equal(HttpStatusCode.Unauthorized, oneNewFailure.StatusCode);
+
         var unlockedLogin = await anon.PostAsJsonAsync("/api/auth/login", new LoginRequestDto(
             "operator@leoaccess.local", "OperatorPass#2026", null));
         Assert.Equal(HttpStatusCode.OK, unlockedLogin.StatusCode);

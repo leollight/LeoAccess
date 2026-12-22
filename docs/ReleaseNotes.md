@@ -1,4 +1,41 @@
-﻿# Second Access, Leon and Account batch (`1.1.12.0` / Agent `1.3.34`, deployed 22 December 2026)
+﻿# Outstanding usability, host-update and account batch (`1.1.13.0` / Agent `1.3.34`, pending deployment)
+
+**Status:** code complete and verified locally; not yet deployed. Production remains backend/Controller/Host `1.1.12.0` with Agent `1.3.34`.
+**Local verification:** 544 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
+**Database migration:** none. The existing `20261222091827_Phase2PricingAndAccountCodes` schema is unchanged.
+
+## Remote Screen, camera and updates
+- The Settings shortcut list now shows the global Disconnect shortcut (`Ctrl+Alt+Shift+D`), including when the Remote Screen or detached viewer is minimised.
+- The camera window is detached from the main window, stays topmost and independently draggable, and remains visible when Leo Access is minimised or restored. It closes only when explicitly closed or the session ends.
+- Connection startup retries for up to a minute while a Host is updating, restarting or reconnecting, so an automatic Host update no longer turns into a failed connection.
+- Host updates continue to install automatically while idle; existing Host access and the approved device identity are preserved.
+- The exact bundle classifier now drives Host permission labels: any Camera/Keylog/Unlock/Full capability is Full Access, mouse/keyboard is Standard Control, and screen-only is View Only.
+
+## Approval, lists and invitations
+- Clicking a pending computer reveals Approve and Reject in the Awaiting Approval tile; approved/rejected rows disappear immediately.
+- Lists retain selection through refresh/actions, start unselected on navigation, and clear when clicking a non-control surface in the same section or tile.
+- Invitation, Host and account lists use single-click switching; Files lists retain multiple selection for bulk deletion.
+- Gallery and Key-Log lists support bulk deletion and show a count only when more than one row is selected. Selection capsules were removed and column headings remain fixed/read-only.
+- Create Invites is now one section at the top of the page, ordered type → document/meeting → name → expiry → permissions → Create Invites. The Build Host Invitation heading, duplicate card and standalone Rename button are gone; Rename appears only with a selected link.
+- Document/meeting links switch the Create Invites mode automatically; meeting previews show only Meeting URL and Copy.
+
+## Host/account separation and layout
+- Local PC uses the signed-in username, exposes a single Local PC entry, hides the duplicate machine/test/loopback names under Files, and reports Full Access when all permissions are enabled.
+- Regular accounts only see their own/ownerless Hosts in Host, Online and Pending lists; another Windows user signing into the same PC does not become a visible test Host.
+- Section cards use coloured top strips, including green/red Credits and Debits tiles in Leon History. Input heights/padding were restored to prevent clipped text while keeping rounded corners.
+- Server is a separate administrator-only tile after Software Updates. Server is the page heading with Back to Settings at top right. Administrator Contact moved to Profile. The role label is REGULAR.
+
+## Server storage, migration and accounts
+- Server storage shows a 3D used/free pie chart (red/green) alongside the existing metrics.
+- Server Migration opens a separate page with only Test Replacement Server and Rollback to Previous Server. The reason field and button numbering are removed.
+- A successful test asks to stage, shows staging progress, then explains and asks for cutover confirmation; the final result returns to the Server Migration page.
+- Successful sign-in resets stale failure counts; an expired or stale lockout starts a fresh five-attempt window so one incorrect password no longer immediately re-locks the account.
+- WhatsApp buttons carry a message icon before the label and remain green.
+- Opening a user account shows the balance and Issue Leon controls plus a clickable Leon History page with separate Credits and Debits tiles.
+
+---
+
+# Second Access, Leon and Account batch (`1.1.12.0` / Agent `1.3.34`, deployed 22 December 2026)
 
 **Status:** deployed. Production backend `1.1.12.0` is live on `linux-arm64`; Controller/Host `1.1.12.0` and Agent `1.3.34` are published in the download feed. Migration `20261222091827_Phase2PricingAndAccountCodes` is applied; health reports `ready=true`, `databaseReady=true`.
 **Local verification:** 542 passed / 7 skipped / 0 failed; Debug and Release solution builds 0 warnings / 0 errors.

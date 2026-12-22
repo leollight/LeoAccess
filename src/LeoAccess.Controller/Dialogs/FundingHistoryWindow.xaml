@@ -29,7 +29,7 @@
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
-            <Border Grid.Column="0" Style="{StaticResource CardStyle}" Padding="10" Margin="0,0,6,0">
+            <Border Grid.Column="0" Style="{StaticResource CreditCardStyle}" Padding="10" Margin="0,0,6,0">
                 <DockPanel>
                     <TextBlock DockPanel.Dock="Top" Text="Credits" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
                     <TextBlock x:Name="CreditsEmptyText" DockPanel.Dock="Top" Visibility="Collapsed" Text="No credit transactions yet." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,6"/>
@@ -55,7 +55,7 @@
                 </DockPanel>
             </Border>
 
-            <Border Grid.Column="1" Style="{StaticResource CardStyle}" Padding="10" Margin="6,0,0,0">
+            <Border Grid.Column="1" Style="{StaticResource DebitCardStyle}" Padding="10" Margin="6,0,0,0">
                 <DockPanel>
                     <TextBlock DockPanel.Dock="Top" Text="Debits" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
                     <TextBlock x:Name="DebitsEmptyText" DockPanel.Dock="Top" Visibility="Collapsed" Text="No debit transactions yet." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,6"/>

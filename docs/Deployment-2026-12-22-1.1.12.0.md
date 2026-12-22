@@ -1,58 +1,74 @@
-# Deployment Plan - `1.1.12.0` / Agent `1.3.34` (pending approval)
+# Deployment Record - 22 December 2026 (`1.1.12.0` / Agent `1.3.34`)
 
-**Status:** not deployed. Production remains `1.1.11.0` / Agent `1.3.34` until this plan is approved.
-**Scope:** second Access/Leon/account batch. Host Agent binaries are unchanged; Controller/backend move to `1.1.12.0`.
+## Result
 
-## Required database migration
+Production is live on `https://connect.leoaccess.online`:
 
-Migration: `20261222091827_Phase2PricingAndAccountCodes`.
+- Backend: `1.1.12.0` (`linux-arm64`, framework-dependent on .NET 10)
+- Controller package: `1.1.12.0` (`win-x64`, development-unsigned)
+- Host package and installer: `1.1.12.0` (`win-x64`)
+- Per-user Host Agent: `1.3.34` (`win-x64`)
+- Database: `leoaccess_prod`, `databaseReady=true`
+- Migration: `20261222091827_Phase2PricingAndAccountCodes` applied
+- Account codes: zero invalid rows; exactly one `001AB` for the primary administrator
 
-1. Take an encrypted PostgreSQL backup and verify restore.
-2. Run `dotnet ef database update` before starting the new backend.
-3. The migration:
-   - drops and recreates the permanent AccountCode trigger while rewriting codes;
-   - assigns `001AB` to the primary administrator;
-   - rewrites every other existing 7-character AccountCode to a unique five-character code (`^[0-9]{3}[A-Z]{2}$`);
-   - adds session `AccessLevel`, `LeonCharged`, `LeonReference` and `IsLocalTest`;
-   - adds credit transaction references and their index;
-   - adds administrator contact email/WhatsApp storage to `deployment_settings`.
-4. Validate after migration:
-   ```sql
-   SELECT "Username", "AccountCode" FROM users ORDER BY "CreatedAt";
-   SELECT count(*) FROM users WHERE "AccountCode" !~ '^[0-9]{3}[A-Z]{2}$';
-   ```
-   The second query must return `0`; exactly one row should be `001AB`.
+## Source and verification
 
-The migration was applied, rolled back and applied again against a disposable PostgreSQL 17 database seeded with three 7-character accounts. The backfill produced `001AB`, `101AA` and `102AA`; the permanent-code trigger still rejected a later AccountCode update.
+- Application commit: `c1cbdca`
+- Branch: `antigravity-remote-fixes`
+- Full local suite before packaging: 542 passed / 7 skipped / 0 failed
+- Debug and Release solution builds: 0 warnings / 0 errors
+- Migration tested against a disposable PostgreSQL 17 database before deployment: applied, rolled back, re-applied with seeded seven-character accounts; `001AB` and unique five-character codes were produced and the permanent-code trigger remained enforced.
+- External health: `status=ok`, `ready=true`, `databaseReady=true`, version `1.1.12.0`
+- External Controller update and setup downloads returned HTTP 200.
+- Downloaded bytes matched the published SHA-256 values below.
+- No backend error/exception entries were logged after the deploy switch.
 
-## Pre-deployment gates
+## Published files
 
-- [ ] Encrypted backup completed and restore checked.
-- [ ] Migration approved by the owner (existing AccountCodes are replaced).
-- [ ] Production backend environment keeps `Relay__PublicBaseUrl=https://connect.leoaccess.online`.
-- [ ] Release build and test evidence recorded (542 passed / 7 skipped / 0 failed; Debug/Release 0 warnings/0 errors).
-- [ ] Package hashes recorded after publishing Controller/backend `1.1.12.0`.
+- Controller update ZIP: 84,674,740 bytes,
+  SHA-256 `7126c4ad05d0a8e52b8d0054c56980aa23340dea0031dcef563b9e6e79700f58`
+- Controller setup ZIP: 152,206,257 bytes,
+  SHA-256 `366afbd529954b91b94daba0f74b6cf6bbd72518182a5aa54d5f3c65709d0db3`
+- Host installer: 152,694,990 bytes,
+  SHA-256 `6d424dcd58d4a3bedd7231263371dca1029c0bddac1a9bf2926dc620c2438b26`
+- Host Agent ZIP: 73,319,388 bytes,
+  SHA-256 `c65fbb6841b8566888d108ede1877f8923d991a6249974b045113353d1f6fb58`
 
-## Deployment sequence
+The package files on the server were re-hashed and matched the published release
+manifest. The update, setup, Host manifest and Host Agent manifest endpoints returned HTTP 200.
 
-1. Stop the backend service.
-2. Apply the EF migration.
-3. Deploy the `1.1.12.0` backend and Controller packages; keep Agent `1.3.34`.
-4. Start the backend and verify `/api/health` reports `status=ok`, `ready=true`, `databaseReady=true`.
-5. Verify the Controller update feed serves `1.1.12.0`, the update ZIP SHA-256 matches, and the setup hash is recorded.
-6. Sign in with username, email and Account ID; confirm the primary administrator sees `001AB` and `PRIMARY ADMINISTRATOR`.
-7. Confirm a 5-Leon account is limited to View Only and a 15-Leon account can select Full Access.
-8. Confirm a successful connection creates a debit with host/reference/amount/balance; cancel a failed attempt and confirm no debit.
-9. Confirm Local PC connects free and Shared-Only with no Exclusive/Privacy controls.
+## Backups and rollback
 
-## Rollback
+Before the switch:
 
-- Application rollback: stop backend, deploy the previous `1.1.11.0` backend/Controller package, keep Agent `1.3.34`.
-- Database rollback: `dotnet ef database update 20261216024719_StageCHostInvitationRequests` restores the 7-character AccountCode column, pads current five-character codes with `X`, restores the old check constraint and trigger, and drops the new session/credit/settings columns. This loses new session pricing/reference data and should be used only after restoring the encrypted backup if historical values matter.
-- Restore the encrypted backup if the down migration is not acceptable.
+- Database: `/var/backups/leoaccess/leoaccess_prod-pre-1112-20261222T113616Z.dump`
+  (7,350,426 bytes plus `.sha256`)
+- Previous full application tree: `/opt/leoaccess/app-pre-1112-20261222T113616Z`
+- Previous package directories: `ControllerPackage.bak-1112-20261222T113616Z`,
+  `HostInstaller.bak-1112-20261222T113616Z`, `Releases.bak-1112-20261222T113616Z`
+  inside `/opt/leoaccess/app/App_Data`
 
-## Known limitations
+Rollback:
 
-- Privacy Mode hardware-cursor/third-party capture isolation still needs the documented two-computer physical test.
-- No code-signing certificate; packages remain development-unsigned and rely on SHA-256 manifests.
-- WhatsApp delivery still depends on the configured number and the installed app/browser; Email Admin depends on the configured SMTP service.
+```bash
+sudo systemctl stop leoaccess-backend
+sudo mv /opt/leoaccess/app /opt/leoaccess/app-failed-1.1.12.0
+sudo mv /opt/leoaccess/app-pre-1112-20261222T113616Z /opt/leoaccess/app
+sudo systemctl reset-failed leoaccess-backend
+sudo systemctl start leoaccess-backend
+```
+
+Because the migration rewrites AccountCodes and adds schema columns, a full
+database rollback requires restoring the dump above while the backend is stopped.
+Application-only rollback is suitable only for a quick service recovery; old binaries
+must not create new accounts while the five-character constraint is active.
+
+## Notes
+
+- `Relay__PublicBaseUrl=https://connect.leoaccess.online` remains set in
+  `/etc/leoaccess/leoaccess.env`.
+- Packages remain development-unsigned. SHA-256 manifests and byte counts are the
+  integrity mechanism until a code-signing certificate is available.
+- Privacy Mode still needs the documented physical two-computer acceptance test for
+  hardware-cursor and third-party capture-path isolation.

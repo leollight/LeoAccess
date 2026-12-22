@@ -1,8 +1,8 @@
-﻿# Second Access, Leon and Account batch (`1.1.12.0` / Agent `1.3.34`, working tree, pending deployment)
+﻿# Second Access, Leon and Account batch (`1.1.12.0` / Agent `1.3.34`, deployed 22 December 2026)
 
-**Status:** code complete and verified locally; not yet deployed. Production remains `1.1.11.0` / Agent `1.3.34`.
+**Status:** deployed. Production backend `1.1.12.0` is live on `linux-arm64`; Controller/Host `1.1.12.0` and Agent `1.3.34` are published in the download feed. Migration `20261222091827_Phase2PricingAndAccountCodes` is applied; health reports `ready=true`, `databaseReady=true`.
 **Local verification:** 542 passed / 7 skipped / 0 failed; Debug and Release solution builds 0 warnings / 0 errors.
-**Deployment plan:** `docs/Deployment-2026-12-22-1.1.12.0.md`.
+**Deployment record:** `docs/Deployment-2026-12-22-1.1.12.0.md`.
 **Database migration required:** `20261222091827_Phase2PricingAndAccountCodes`. It adds session access/Leon fields, local-test exemption, credit references, administrator-contact storage, and rewrites every existing 7-character AccountCode to the new five-character format. The primary administrator receives `001AB`. Apply only after an encrypted database backup and review. The migration was applied, rolled back and re-applied against PostgreSQL 17 with seeded 7-character accounts; `001AB` and unique five-character codes were produced and the permanent-code trigger remained enforced.
 
 ## Approval, lists and invitations

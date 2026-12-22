@@ -1,6 +1,7 @@
-﻿# Outstanding usability, host-update and account batch (`1.1.13.0` / Agent `1.3.34`, pending deployment)
+﻿# Outstanding usability, host-update and account batch (`1.1.13.0` / Agent `1.3.34`, deployed 22 December 2026)
 
-**Status:** code complete and verified locally; not yet deployed. Production remains backend/Controller/Host `1.1.12.0` with Agent `1.3.34`.
+**Status:** deployed. Production backend/Controller are `1.1.13.0`; Host package remains `1.1.12.0` and Agent `1.3.34` so existing Hosts were not restarted. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
+**Deployment record:** `docs/Deployment-2026-12-22-1.1.13.0.md`.
 **Local verification:** 544 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
 **Database migration:** none. The existing `20261222091827_Phase2PricingAndAccountCodes` schema is unchanged.
 

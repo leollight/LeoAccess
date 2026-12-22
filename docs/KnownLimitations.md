@@ -1,6 +1,6 @@
 ﻿# Known Limitations & Environment Prerequisites (`1.1.10.0 / Agent 1.3.33 + audit remediation branch`)
 
-0b. **Outstanding fixes batch `1.1.13.0` (`PENDING DEPLOYMENT`):** no database migration is required. Local suite: 544 passed / 7 skipped / 0 failed; Debug/Release 0 warnings / 0 errors. Production remains `1.1.12.0` until deployment. Host Agent remains `1.3.34`; the Host package can stay unchanged to avoid restarting existing Hosts. The camera/Privacy Mode physical two-computer check remains pending.
+0b. **Outstanding fixes batch `1.1.13.0` (`DEPLOYED 22 DEC 2026`):** production backend/Controller are `1.1.13.0`; Host package remains `1.1.12.0` and Agent `1.3.34`, so existing Hosts were not restarted. No database migration was required. Local suite: 544 passed / 7 skipped / 0 failed; Debug/Release 0 warnings / 0 errors. The camera/Privacy Mode physical two-computer check remains pending.
 
 0a. **Second Access/Leon batch `1.1.12.0` (`DEPLOYED 22 DEC 2026`):** production now runs backend/Controller/Host `1.1.12.0` with Agent `1.3.34`. Migration `20261222091827_Phase2PricingAndAccountCodes` is applied. Existing 7-character AccountCodes were rewritten to unique five-character codes and the primary administrator became `001AB`; the migration had been tested up/down/up against PostgreSQL 17 with seeded accounts. Local suite: 542 passed / 7 skipped / 0 failed; Debug/Release builds 0 warnings / 0 errors. External health reports `ready=true` and `databaseReady=true`.
 

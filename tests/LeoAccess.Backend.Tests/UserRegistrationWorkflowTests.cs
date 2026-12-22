@@ -139,7 +139,7 @@ public sealed class UserRegistrationWorkflowTests
         {
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var activated = await db.Users.SingleAsync(u => u.Email == "new.user@example.com");
-            Assert.Equal(1, activated.HostCreditBalance);
+            Assert.Equal(3, activated.HostCreditBalance);
             Assert.NotNull(activated.ActivatedAt);
         }
 

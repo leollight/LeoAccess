@@ -266,11 +266,11 @@ public sealed class RemoteCursorRenderingTests
                 Assert.Null(window.FindName("DisconnectSessionButton"));
 
                 Assert.Equal("Exclusive Control", exclusiveItem.Content);
-                Assert.Equal("Privacy Screen", privacy.Content);
-                // Test Remote Control loopback sessions now enable Exclusive Control and Privacy Screen
-                // end-to-end while keeping Disconnect visible.
-                Assert.True(exclusiveItem.IsEnabled);
-                Assert.True(privacy.IsEnabled);
+                Assert.Equal("Privacy Mode", privacy.Content);
+                // Local PC sessions use Shared Control only; Exclusive Control and Privacy Mode
+                // are disabled while Disconnect stays visible.
+                Assert.False(exclusiveItem.IsEnabled);
+                Assert.False(privacy.IsEnabled);
                 Assert.Equal(Visibility.Visible, disconnect.Visibility);
                 Assert.True(disconnect.IsEnabled);
 
@@ -343,8 +343,12 @@ public sealed class RemoteCursorRenderingTests
                 Assert.NotNull(window.FindName("StorageUsedProgressBar"));
                 Assert.Contains(
                     window.RemoteScreenHostSelector.Items.OfType<LeoAccess.Contracts.Devices.DeviceDto>(),
-                    host => host.DisplayName == "Test Remote Control");
-                Assert.NotNull(window.FindName("InvitationPermissionEditorPanel"));
+                    host => host.DisplayName == Environment.MachineName.ToUpperInvariant());
+                Assert.DoesNotContain(
+                    window.RemoteScreenHostSelector.Items.OfType<LeoAccess.Contracts.Devices.DeviceDto>(),
+                    host => host.DisplayName.Contains("Test Remote Control", StringComparison.OrdinalIgnoreCase));
+                Assert.Null(window.FindName("InvitationPermissionEditorPanel"));
+                Assert.NotNull(window.FindName("InvitationLinkEditSavePanel"));
                 Assert.NotNull(window.FindName("OverviewFundingHistoryButton"));
                 Assert.NotNull(window.FindName("StorageCategoriesList"));
 

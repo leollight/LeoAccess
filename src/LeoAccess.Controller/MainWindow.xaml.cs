@@ -136,6 +136,7 @@ public partial class MainWindow : Window
     private Task? _activeCameraCleanupTask;
     private bool _openingCameraWindow;
     private bool _testRemoteControlSetupActive;
+    private bool _serverSettingsPageOpen;
     private readonly LoopbackTestHostManager _testHostManager;
     private readonly LocalFileProtection _fileProtection = new();
     private readonly LocalGalleryService _galleryService;
@@ -179,7 +180,10 @@ public partial class MainWindow : Window
     private object? _copyFeedbackOriginalContent;
     private Style? _copyFeedbackOriginalStyle;
     private DevicePermission _invitationPermissionSnapshot;
+    private string _invitationNameSnapshot = string.Empty;
+    private string _invitationExpirySnapshot = string.Empty;
     private bool _suppressInvitationPermissionUi;
+    private bool _selectedInvitationIsConnection;
     private string? _lastSuccessfulServerTestUrl;
     private bool _updateCheckInProgress;
     private bool _updateApplyInProgress;
@@ -255,6 +259,8 @@ public partial class MainWindow : Window
         _shortcutMonitor = new RemoteShortcutMonitor(initialConfig.ControlModeShortcut);
         _shortcutMonitor.ToggleModeRequested += () => BeginUi(() => _ = ToggleControlModeAsync(fromShortcut: true));
         _shortcutMonitor.EmergencyReleaseRequested += HandleEmergencyReleaseOffUi;
+        _shortcutMonitor.DisconnectRequested += () =>
+            BeginUi(() => _ = DisconnectActiveSessionAsync());
         _shortcutMonitor.RemoteKeyCaptured += (vk, down) =>
             BeginUi(() => _ = SendOverlayKeyAsync(KeyInterop.KeyFromVirtualKey(vk), down));
         _adminVm = new ControllerAdminViewModel(_sessionClient, _clipboardService, _confirmationService, _stepUpPrompt, BeginUi);
@@ -477,9 +483,10 @@ public partial class MainWindow : Window
         SynchronizeRemoteHostChoices();
         OverviewOnlineDevicesList.ItemsSource = _adminVm.OnlineDevices;
         OverviewPendingList.ItemsSource = _adminVm.PendingApprovalDevices;
+        HostDetailsScroll.Visibility = Visibility.Collapsed;
+        HostDetailsEmptyHint.Visibility = Visibility.Visible;
         InvitationsList.ItemsSource = _adminVm.SentInvitations;
         InvitationLinksGrid.ItemsSource = _adminVm.InvitationLinks;
-        PendingDevicesQueueList.ItemsSource = _adminVm.PendingApprovalDevices;
         UsersList.ItemsSource = _adminVm.FilteredUsers;
         OverviewInvitationsList.ItemsSource = _adminVm.OverviewRecentInvitations;
         SelectedUserHostsList.ItemsSource = _adminVm.SelectedAccountHosts;
@@ -649,7 +656,7 @@ public partial class MainWindow : Window
             if (_sessionClient.ActiveSessionId is not Guid activeId || diag.SessionId != activeId || diag.SessionId != _activeSessionId)
                 return;
             PreviewMetaText.Text = string.IsNullOrWhiteSpace(diag.LastError)
-                ? "Connected | live desktop"
+                ? string.Empty
                 : "Connected | screen capture warning";
         });
 
@@ -789,6 +796,9 @@ public partial class MainWindow : Window
         else if (section is AdminNavSection.Users or AdminNavSection.EmailNotifications or AdminNavSection.EmailConfiguration && !_adminVm.IsAdmin)
             section = AdminNavSection.Overview;
 
+        if (section == AdminNavSection.Settings)
+            _serverSettingsPageOpen = false;
+
         var currentSection = _adminVm.CurrentSection;
         if (!fromHistory && _adminVm.IsSignedIn && currentSection != section)
         {
@@ -881,6 +891,9 @@ public partial class MainWindow : Window
         switch (section)
         {
             case AdminNavSection.Overview:
+                _selectedOverviewInvitationKey = null;
+                _selectedOverviewInvitationIndex = -1;
+                _selectedInvitationId = null;
                 OverviewOnlineDevicesList?.UnselectAll();
                 OverviewPendingList?.UnselectAll();
                 OverviewInvitationsList?.UnselectAll();
@@ -898,7 +911,9 @@ public partial class MainWindow : Window
                 break;
 
             case AdminNavSection.Devices:
-                RestoreDeviceSelection();
+                _selectedDeviceId = null;
+                _selectedDeviceIndex = -1;
+                DevicesList?.UnselectAll();
                 RefreshSelectedDeviceDetails();
                 break;
 
@@ -906,6 +921,10 @@ public partial class MainWindow : Window
                 if (GenerateInvitationButton?.IsEnabled != false && InviteBuildProgressPanel?.Visibility != Visibility.Visible)
                 {
                     ClearInvitationPreview();
+                    _selectedInvitationId = null;
+                    _selectedInvitationKey = null;
+                    _selectedInvitationLinkKey = null;
+                    _selectedInvitationIsConnection = false;
                     InvitationsList?.UnselectAll();
                     InvitationLinksGrid?.UnselectAll();
                     ClearInlineFeedback(InvitationLinkStatusText);
@@ -1276,7 +1295,7 @@ public partial class MainWindow : Window
                   $"Backend: {_sessionClient.BackendBaseUrl ?? "(none)"}" + Environment.NewLine +
                   $"Control mode: {_controlMode}" + Environment.NewLine +
                   $"Remote control active: {_remoteControlActive}" + Environment.NewLine +
-                  $"Privacy Screen: {_privacyScreenEnabled}" + Environment.NewLine +
+                  $"Privacy Mode: {_privacyScreenEnabled}" + Environment.NewLine +
                   $"Cameras: {(_activeCameraWindow is { IsVisible: true } ? "open" : "closed")}" + Environment.NewLine +
                   $"Viewport: {RemoteVideoImage.ActualWidth:0}x{RemoteVideoImage.ActualHeight:0}" + Environment.NewLine;
         CopyTextWithFeedback(button, AuditSecretRedactor.Sanitize(report));
@@ -1356,10 +1375,17 @@ public partial class MainWindow : Window
             accountId = self.AccountId;
         }
         ProfileSummaryAccountIdText.Text = string.IsNullOrWhiteSpace(accountId) ? "-" : accountId;
-        ProfileSummaryRoleText.Text = _sessionClient.SignedInIsPrimaryAdministrator
-            ? "PRIMARY ADMINISTRATOR"
-            : (string.IsNullOrWhiteSpace(role) ? "Signed Out" : $"Role: {role}");
-        ProfileRoleReadOnlyBox.Text = role;
+        var roleDisplay = string.IsNullOrWhiteSpace(role)
+            ? "SIGNED OUT"
+            : AccountIdentity.DisplayRole(role, _sessionClient.SignedInIsPrimaryAdministrator);
+        HeaderRoleCapsuleText.Text = roleDisplay;
+        HeaderRoleCapsuleBorder.Background = new SolidColorBrush(RoleCapsuleColor(roleDisplay));
+
+        ProfileSummaryRoleText.Text = roleDisplay;
+        ProfileSummaryRoleBorder.Background = new SolidColorBrush(RoleCapsuleColor(roleDisplay));
+        ProfileRoleReadOnlyBox.Text = string.IsNullOrWhiteSpace(role)
+            ? string.Empty
+            : AccountIdentity.DisplayRole(role, _sessionClient.SignedInIsPrimaryAdministrator);
         if (ProfileUsernameBox is not null
             && (string.IsNullOrWhiteSpace(ProfileUsernameBox.Text)
                 || !string.Equals(ProfileUsernameBox.Text, username, StringComparison.OrdinalIgnoreCase)))
@@ -1376,6 +1402,7 @@ public partial class MainWindow : Window
         try
         {
             await _adminVm.LoadAdminFundingAuditAsync();
+            ApplyAdminFundingAuditFilter();
             AdminFundingAuditStatusText.Text = _adminVm.AdminFundingAuditRows.Count == 0
                 ? "No administrator funding operations have been recorded yet."
                 : $"{_adminVm.AdminFundingAuditRows.Count} funding operation(s) loaded from persistent transaction records.";
@@ -1390,6 +1417,57 @@ public partial class MainWindow : Window
 
     private async void RefreshFundingAuditButton_Click(object sender, RoutedEventArgs e)
         => await LoadAdminFundingAuditAsync();
+
+    private void FundingAuditFilter_Changed(object sender, RoutedEventArgs e)
+        => ApplyAdminFundingAuditFilter();
+
+    private void FundingAuditFilter_Changed(object sender, SelectionChangedEventArgs e)
+        => ApplyAdminFundingAuditFilter();
+
+    private void ApplyAdminFundingAuditFilter()
+    {
+        if (AdminFundingAuditGrid is null)
+            return;
+        IEnumerable<AdminFundingAuditDto> query = _adminVm.AdminFundingAuditRows;
+        var status = (FundingAuditStatusFilterCombo?.SelectedItem as ComboBoxItem)?.Content as string;
+        query = status switch
+        {
+            "Completed" => query.Where(r => !r.IsReversed),
+            "Reversed" => query.Where(r => r.IsReversed),
+            _ => query
+        };
+
+        var term = FundingAuditSearchBox?.Text.Trim();
+        if (!string.IsNullOrWhiteSpace(term))
+        {
+            query = query.Where(r =>
+                r.ReferenceDisplay.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || r.RecipientDisplay.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || r.EmailDisplay.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || r.AdminDisplay.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || r.AmountDisplay.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || r.DateDisplay.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || r.TimeDisplay.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || r.StatusDisplay.Contains(term, StringComparison.OrdinalIgnoreCase));
+        }
+
+        AdminFundingAuditGrid.ItemsSource = query.ToList();
+    }
+
+    private void AccountCreditQuery_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (sender is not TextBlock { Tag: HostCreditTransactionDto row })
+            return;
+        var detail =
+            $"Host: {row.HostDisplay}\n" +
+            $"Amount: {row.AmountDisplay}\n" +
+            $"Balance after: {row.BalanceDisplay}\n" +
+            $"Reference: {row.ReferenceDisplay}\n" +
+            $"Admin: {row.AdminDisplay}\n" +
+            $"Date: {DisplayTime.Format(row.CreatedAt)}";
+        new LeoAccess.Controller.Dialogs.LeonQueryPopupWindow(detail) { Owner = this }.ShowDialog();
+        e.Handled = true;
+    }
 
     private void AdminFundingAuditGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -1500,7 +1578,8 @@ public partial class MainWindow : Window
 
         NavSignOutButton.Visibility = isSignedIn ? Visibility.Visible : Visibility.Collapsed;
         NavSignOutButton.IsEnabled = isSignedIn;
-        ServerSettingsSection.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
+        ServerSettingsSection.Visibility = isAdmin && _serverSettingsPageOpen ? Visibility.Visible : Visibility.Collapsed;
+        SettingsHomePanel.Visibility = !isAdmin || !_serverSettingsPageOpen ? Visibility.Visible : Visibility.Collapsed;
         ServerNetworkCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         AdminDiagnosticsCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         EmailConfigurationCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
@@ -1522,7 +1601,7 @@ public partial class MainWindow : Window
             : Visibility.Collapsed;
         FundingAuditDescriptionText.Text = _adminVm.IsPrimaryAdministrator
             ? "All administrator funding transactions, including the administrator and recipient account."
-            : "Funding transactions performed by your administrator account.";
+            : "Funding transactions performed by the administrator account.";
         ServerMigrationCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
         if (isAdmin && _adminVm.ServerMigrationStatus is { } mig)
         {
@@ -1539,11 +1618,27 @@ public partial class MainWindow : Window
         HostCreditBadgeText.Text = _adminVm.HostCreditBalanceSummary;
         ControllerCreditWalletCard.Visibility = showControllerCredits ? Visibility.Visible : Visibility.Collapsed;
         ControllerWalletBalanceText.Text = $"Leon Balance: \u264C {_adminVm.HostCreditBalance}";
-        ControllerWalletHintText.Text = "Use Top Up to request Leon from your Administrator.";
+        ControllerWalletHintText.Text = "Use Top Up to request Leon from Administrator.";
         var unread = _adminVm.UnreadNotificationCount;
         NotificationBadgeBorder.Visibility = unread > 0 ? Visibility.Visible : Visibility.Collapsed;
         NotificationBadgeText.Text = unread > 99 ? "99+" : unread.ToString();
-        InviteZeroCreditBanner.Visibility = _adminVm.HasExhaustedHostCredits ? Visibility.Visible : Visibility.Collapsed;
+        var inviteBalance = _adminVm.HostCreditBalance;
+        var inviteTier = _adminVm.IsAdmin
+            ? ConnectionAccessLevel.FullAccess
+            : ConnectionAccessPolicy.AffordableLevel(inviteBalance);
+        InviteZeroCreditBanner.Visibility = !isAdmin && inviteTier != ConnectionAccessLevel.FullAccess
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        InviteZeroCreditBannerText.Text = inviteTier switch
+        {
+            ConnectionAccessLevel.None =>
+                "Low balance. A minimum of 5 Leon is required to connect, please Top Up.",
+            ConnectionAccessLevel.ViewOnly =>
+                "View Only (5 Leon). Standard Control requires 10 Leon and Full Access requires 15 Leon.",
+            ConnectionAccessLevel.StandardControl =>
+                "Standard Control (10 Leon). Full Access requires 15 Leon.",
+            _ => string.Empty
+        };
         GenerateInvitationButton.IsEnabled = canInvite;
         if (InviteAutoApproveCheck is not null)
         {
@@ -1589,15 +1684,6 @@ public partial class MainWindow : Window
             OverviewStatusTitleText.Text = string.Empty;
             OverviewHealthSummaryText.Text = string.Empty;
         }
-
-        var hasPending = _adminVm.HasPendingApprovals;
-        PendingApprovalBanner.Visibility = hasPending ? Visibility.Visible : Visibility.Collapsed;
-        PendingApprovalBannerText.Text = hasPending ? _adminVm.PendingApprovalBannerText : string.Empty;
-        PendingApprovalDeviceNameText.Text = _adminVm.FirstPendingDevice is { } pendingDev
-            ? $"({pendingDev.DisplayName} — {pendingDev.OperatingSystem})"
-            : string.Empty;
-        BannerApprovePendingButton.IsEnabled = canInvite && hasPending;
-        BannerRejectPendingButton.IsEnabled = canInvite && hasPending;
 
         DevicesEmptyText.Text = _adminVm.DevicesEmptyMessage;
 
@@ -1846,13 +1932,13 @@ public partial class MainWindow : Window
         AuthActivationSubtitleText.Visibility = Visibility.Collapsed;
         AuthAlreadyHaveAccountButton.Visibility = Visibility.Collapsed;
         AuthPortalHeadingText.Text = "Activate Account";
-        AuthPortalSubtitleText.Text = "Your email is verified. Enter your Administrator-issued activation key.";
+        AuthPortalSubtitleText.Text = "Your email is verified. Enter Administrator-issued activation key.";
         SignInFormPanel.Visibility = Visibility.Collapsed;
         AuthActivationPanel.Visibility = Visibility.Visible;
         AuthRegFormPanel.Visibility = Visibility.Collapsed;
         AuthVerificationPanel.Visibility = Visibility.Collapsed;
         AuthActivationKeyPanel.Visibility = Visibility.Visible;
-        AuthActivationStatusText.Text = "Email verified. Enter your Administrator-issued activation key.";
+        AuthActivationStatusText.Text = "Email verified. Enter Administrator-issued activation key.";
         AuthActivationStatusText.Visibility = Visibility.Visible;
         AuthRegKeyBox.Focus();
     }
@@ -2524,7 +2610,11 @@ public partial class MainWindow : Window
             ProfileCurrentPasswordBox.Clear();
             ProfileNewPasswordBox.Clear();
             ProfileConfirmPasswordBox.Clear();
-            ShowInlineFeedback(ProfilePasswordStatusText, res.Message ?? "Password updated successfully.", InlineFeedbackKind.Success);
+            var message = "Password updated successfully. Sign in again with your new password.";
+            await SignOutProgrammaticallyAsync();
+            AuthPortalHeadingText.Text = "User Sign-In";
+            AuthPortalSubtitleText.Text = message;
+            SetActivityStatus(message);
         }
         catch (Exception ex)
         {
@@ -2539,6 +2629,19 @@ public partial class MainWindow : Window
         {
             ProfileChangePasswordButton.IsEnabled = true;
         }
+    }
+
+    private static Color RoleCapsuleColor(string? roleDisplay) => roleDisplay switch
+    {
+        "PRIMARY ADMINISTRATOR" => Color.FromRgb(0xC8, 0x9B, 0x2C),
+        "ADMINISTRATOR" => Color.FromRgb(0x0E, 0x9F, 0x76),
+        _ => Color.FromRgb(0x1D, 0x4E, 0xD8)
+    };
+
+    private void ApplyAccountRoleCapsule(string? roleDisplay)
+    {
+        AccountRoleText.Text = roleDisplay ?? string.Empty;
+        AccountRoleCapsuleBorder.Background = new SolidColorBrush(RoleCapsuleColor(roleDisplay));
     }
 
     internal static string GetCurrentAppVersion()
@@ -2798,18 +2901,45 @@ public partial class MainWindow : Window
 
 
 
-    private void ManagePendingApprovalsButton_Click(object sender, RoutedEventArgs e)
-
+    private async void ApproveSelectedHostButton_Click(object sender, RoutedEventArgs e)
     {
-
-        NavigateToSection(AdminNavSection.Devices);
-
-        Dispatcher.BeginInvoke(() => PendingApprovalsSection.BringIntoView(), System.Windows.Threading.DispatcherPriority.Background);
-
+        if (DevicesList.SelectedItem is not DeviceDto pending)
+            return;
+        try
+        {
+            await _adminVm.ApprovePendingQueueItemAsync(pending);
+            _selectedDeviceId = null;
+            DevicesList.UnselectAll();
+            SyncChromeFromViewModel();
+            RefreshSelectedDeviceDetails();
+        }
+        catch (Exception ex)
+        {
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
     }
 
-
-
+    private async void RejectSelectedHostButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DevicesList.SelectedItem is not DeviceDto pending)
+            return;
+        try
+        {
+            await _adminVm.RejectPendingQueueItemAsync(pending);
+            _selectedDeviceId = null;
+            DevicesList.UnselectAll();
+            SyncChromeFromViewModel();
+            RefreshSelectedDeviceDetails();
+        }
+        catch (OperationCanceledException)
+        {
+            SetActivityStatus("Computer rejection cancelled.");
+        }
+        catch (Exception ex)
+        {
+            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
+        }
+    }
 
     private void OverviewFundingHistoryButton_Click(object sender, RoutedEventArgs e)
     {
@@ -2829,83 +2959,6 @@ public partial class MainWindow : Window
             InvitationsList.Focus();
         }, DispatcherPriority.Background);
     }
-
-    private async void BannerApprovePendingButton_Click(object sender, RoutedEventArgs e)
-
-    {
-
-        if (_adminVm.FirstPendingDevice is not { } pending)
-
-            return;
-
-
-
-        try
-
-        {
-
-            // A pending row can be either a new Host or a repeat invitation on an already-approved
-            // Host. The queue-item helper routes to the correct endpoint; calling ApproveDevice
-            // directly would half-resolve repeat invitations and leave the row stuck on screen.
-            await _adminVm.ApprovePendingQueueItemAsync(pending);
-
-            SyncChromeFromViewModel();
-
-        }
-
-        catch (Exception ex)
-
-        {
-
-            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
-
-        }
-
-    }
-
-
-
-    private async void BannerRejectPendingButton_Click(object sender, RoutedEventArgs e)
-
-    {
-
-        if (_adminVm.FirstPendingDevice is not { } pending)
-
-            return;
-
-
-
-        try
-
-        {
-
-            // Route repeat invitations through the invitation-request reject endpoint so the
-            // existing approved Host and its active sessions are preserved.
-            await _adminVm.RejectPendingQueueItemAsync(pending);
-
-            SyncChromeFromViewModel();
-
-        }
-
-        catch (OperationCanceledException)
-
-        {
-
-            SetActivityStatus("Computer rejection cancelled.");
-
-        }
-
-        catch (Exception ex)
-
-        {
-
-            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
-
-        }
-
-    }
-
-
 
     private async void RunHelpDiagnosticsButton_Click(object sender, RoutedEventArgs e)
         => await ExecuteDiagnosticsRunAsync();
@@ -3414,7 +3467,7 @@ public partial class MainWindow : Window
         CheckUpdatesButton.IsEnabled = false;
         CheckUpdatesButton.Style = (Style)FindResource("PrimaryButtonStyle");
         SetApplyUpdateAvailability(false);
-        UpdateProgressBar.Value = 15;
+        UpdateProgressBar.Value = 0;
         _updateStatusClearTimer?.Stop();
         UpdateStatusText.Text = "Checking for updates...";
 
@@ -3488,7 +3541,7 @@ public partial class MainWindow : Window
         CheckUpdatesButton.IsEnabled = false;
         SetApplyUpdateAvailability(false);
         ApplyUpdateButton.Style = (Style)FindResource("PrimaryButtonStyle");
-        UpdateProgressBar.Value = 5;
+        UpdateProgressBar.Value = 0;
         UpdateStatusText.Text = $"Downloading Leo Access {_pendingUpdateManifest.Version} (0%)...";
 
         try
@@ -3498,7 +3551,7 @@ public partial class MainWindow : Window
             var service = new ReleaseUpdateService(http, allowInsecureLoopbackForTesting: allowLoopback);
             var progress = new Progress<UpdateProgressInfo>(p =>
             {
-                UpdateProgressBar.Value = p.PercentComplete;
+                UpdateProgressBar.Value = p.PercentComplete >= 100 ? 100 : p.PercentComplete > 0 ? 50 : 0;
                 UpdateStatusText.Text = p.PlainEnglishMessage;
             });
 
@@ -3517,7 +3570,7 @@ public partial class MainWindow : Window
                 return;
             }
 
-            UpdateProgressBar.Value = 98;
+            UpdateProgressBar.Value = 100;
             UpdateStatusText.Text = $"Installing v{_pendingUpdateManifest.Version} and restarting Leo Access...";
             UpdateLauncher.Launch(
                 staged.PayloadDirectory,
@@ -4424,6 +4477,23 @@ public partial class MainWindow : Window
 
     private void SettingsUserProfileButton_Click(object sender, RoutedEventArgs e) => NavigateToSection(AdminNavSection.Profile);
 
+    private void OpenServerSettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_adminVm.IsAdmin)
+            return;
+        _serverSettingsPageOpen = true;
+        SettingsHomePanel.Visibility = Visibility.Collapsed;
+        ServerSettingsSection.Visibility = Visibility.Visible;
+        _ = RefreshStorageDashboardAsync(forceRefresh: true);
+    }
+
+    private void ServerSettingsBackButton_Click(object sender, RoutedEventArgs e)
+    {
+        _serverSettingsPageOpen = false;
+        ServerSettingsSection.Visibility = Visibility.Collapsed;
+        SettingsHomePanel.Visibility = Visibility.Visible;
+    }
+
 
 
     private void ProfileBackToSettingsButton_Click(object sender, RoutedEventArgs e)
@@ -5071,11 +5141,25 @@ public partial class MainWindow : Window
 
         var email = AdministratorContactEmailBox.Text.Trim();
         var whatsApp = AdministratorContactWhatsAppBox.Text.Trim();
-        if (string.IsNullOrWhiteSpace(email))
+        AdministratorContactEmailErrorText.Visibility = Visibility.Collapsed;
+        AdministratorContactWhatsAppErrorText.Visibility = Visibility.Collapsed;
+        var valid = true;
+        if (string.IsNullOrWhiteSpace(email) || !PasswordPolicyValidator.IsValidEmailFormat(email))
         {
-            ShowInlineFeedback(AdministratorContactStatusText, "Enter the administrator email address.", InlineFeedbackKind.Error);
-            return;
+            AdministratorContactEmailErrorText.Text = "Enter a valid administrator email address.";
+            AdministratorContactEmailErrorText.Visibility = Visibility.Visible;
+            valid = false;
         }
+        var digits = new string(whatsApp.Where(char.IsDigit).ToArray());
+        if (digits.Length is > 0 and (< 7 or > 15))
+        {
+            AdministratorContactWhatsAppErrorText.Text = "Enter a valid WhatsApp number including the country code.";
+            AdministratorContactWhatsAppErrorText.Visibility = Visibility.Visible;
+            valid = false;
+        }
+        if (!valid)
+            return;
+        whatsApp = digits;
 
         SaveAdministratorContactButton.IsEnabled = false;
         try
@@ -5285,6 +5369,9 @@ public partial class MainWindow : Window
         RefreshAllButton.IsEnabled = false;
         try
         {
+            var controlConnected = await _sessionClient.ReconnectForRefreshAsync();
+            if (!controlConnected && _adminVm.IsDisconnected)
+                SetActivityStatus("Internet is available but the Leo Access backend is not reachable yet. Retrying...");
             await _adminVm.RefreshAllAsync(showRefreshNotification: true);
             switch (current)
             {
@@ -5383,6 +5470,18 @@ public partial class MainWindow : Window
             isOnline ? "SuccessBrush" : "MutedTextBrush");
     }
 
+    private void DevicesList_PreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (DevicesList is null)
+            return;
+        if (FindVisualParent<DataGridRow>(e.OriginalSource as DependencyObject) is null)
+        {
+            _selectedDeviceId = null;
+            _selectedDeviceIndex = -1;
+            DevicesList.UnselectAll();
+        }
+    }
+
     private void DevicesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (DevicesList.SelectedItem is DeviceDto selected)
@@ -5434,7 +5533,13 @@ public partial class MainWindow : Window
     {
         if (DevicesList.SelectedItem is not DeviceDto selected)
         {
+            _selectedDeviceId = null;
+            _selectedDeviceIndex = -1;
             SelectedDeviceDetailsText.Text = "Select a device to inspect identity, last-seen status, permissions, and lifecycle actions.";
+            HostDetailsScroll.Visibility = Visibility.Collapsed;
+            HostDetailsEmptyHint.Visibility = Visibility.Visible;
+            ApproveSelectedHostButton.Visibility = Visibility.Collapsed;
+            RejectSelectedHostButton.Visibility = Visibility.Collapsed;
             LoadHostPermissionEditor(null);
             HostFilesGalleryButton.IsEnabled = false;
             HostFilesKeylogsButton.IsEnabled = false;
@@ -5470,6 +5575,13 @@ public partial class MainWindow : Window
             $"Fingerprint       : {d.PublicKeyFingerprint}\n" +
             $"Grants            : {grantSummary}";
 
+        var pendingApproval = !d.IsApproved && !d.IsRevoked;
+        HostDetailsScroll.Visibility = Visibility.Visible;
+        HostDetailsEmptyHint.Visibility = Visibility.Collapsed;
+        ApproveSelectedHostButton.Visibility = pendingApproval && _adminVm.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
+        RejectSelectedHostButton.Visibility = pendingApproval && _adminVm.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
+        HostLifecycleActionsPanel.Visibility = pendingApproval ? Visibility.Collapsed : Visibility.Visible;
+        HostApprovedActionsPanel.Visibility = pendingApproval ? Visibility.Collapsed : Visibility.Visible;
         IssueReEnrolButton.IsEnabled = d.IsApproved && !d.IsRevoked && HasCapability(d, DevicePermission.RemoteUnlock);
         LoadHostPermissionEditor(d);
         HostFilesGalleryButton.IsEnabled = d.IsApproved && !d.IsRevoked;
@@ -5880,13 +5992,23 @@ public partial class MainWindow : Window
             _activeRemoteHost = selected;
             if (selected.Id == TestRemoteControlOptionId)
             {
+                _controlMode = ControlMode.Shared;
+                SetControlModeSelection(ControlMode.Shared);
+                _privacyScreenEnabled = false;
+                SetPrivacySelection(false);
                 ConnectionHostIpText.Text = "Host IP: This PC";
-                ConnectionStatusHeadlineText.Text = "Test Remote Control";
+                ConnectionStatusHeadlineText.Text = "Local PC";
                 ConnectionStatusDetailText.Text = "Runs the real Host agent on this computer.";
+                UpdateSessionControlButtons(isConnected: false, _sessionClient.ActiveSessionPermissions);
                 UpdateRemoteScreenConnectButton();
                 _ = RefreshTestComputerStatusAsync();
                 return;
             }
+            _controlMode = _preferredControlMode;
+            SetControlModeSelection(_controlMode);
+            _privacyScreenEnabled = _preferredPrivacyScreenEnabled;
+            SetPrivacySelection(_privacyScreenEnabled);
+            UpdateSessionControlButtons(isConnected: false, _sessionClient.ActiveSessionPermissions);
             ConnectionHostIpText.Text = $"Host IP: {HostAddressForDisplay(selected.ObservedPublicIp, selected.ReportedPrivateIp, selected)}";
             UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.ForSelectedHost(selected));
             UpdateRemoteScreenConnectButton();
@@ -5930,19 +6052,27 @@ public partial class MainWindow : Window
 
         var selectedId = (RemoteScreenHostSelector.SelectedItem as DeviceDto)?.Id;
         _remoteHostChoices.Clear();
-        _remoteHostChoices.Add(new DeviceDto(
-            Id: TestRemoteControlOptionId,
-            DisplayName: "Test Remote Control",
-            OperatingSystem: "Windows",
-            AppVersion: string.Empty,
-            PublicKeyFingerprint: string.Empty,
-            Status: DeviceStatus.Offline,
-            IsApproved: true,
-            IsRevoked: false,
-            UnattendedAccessEnabled: false,
-            RegisteredAt: DateTimeOffset.MinValue,
-            LastOnlineAt: null,
-            Capabilities: new DeviceCapabilitiesDto(0, false, false, string.Empty, false, false)));
+        var localName = _testHostManager.TestComputerName;
+        var hasRealLocalHost = _adminVm.AllDevices.Any(host =>
+            host.IsApproved
+            && !host.IsRevoked
+            && string.Equals(host.DisplayName, localName, StringComparison.OrdinalIgnoreCase));
+        if (!hasRealLocalHost)
+        {
+            _remoteHostChoices.Add(new DeviceDto(
+                Id: TestRemoteControlOptionId,
+                DisplayName: localName,
+                OperatingSystem: "Windows",
+                AppVersion: string.Empty,
+                PublicKeyFingerprint: string.Empty,
+                Status: DeviceStatus.Offline,
+                IsApproved: true,
+                IsRevoked: false,
+                UnattendedAccessEnabled: false,
+                RegisteredAt: DateTimeOffset.MinValue,
+                LastOnlineAt: null,
+                Capabilities: new DeviceCapabilitiesDto(0, false, false, string.Empty, false, false)));
+        }
 
         foreach (var host in _adminVm.AllDevices.Where(host => host.IsApproved && !host.IsRevoked))
             _remoteHostChoices.Add(host);
@@ -5986,7 +6116,14 @@ public partial class MainWindow : Window
         var connected = _activeSessionId is not null;
         RemoteScreenConnectButton.Content = connected ? "Disconnect" : "Connect";
         RemoteScreenConnectButton.Style = (Style)FindResource(connected ? "DangerButtonStyle" : "SuccessButtonStyle");
-        RemoteScreenConnectButton.IsEnabled = connected || RemoteScreenHostSelector.SelectedItem is DeviceDto;
+        var selectedHost = RemoteScreenHostSelector.SelectedItem as DeviceDto;
+        var localTest = selectedHost?.Id == TestRemoteControlOptionId;
+        var hasBalance = _adminVm.IsAdmin || _adminVm.HostCreditBalance >= ConnectionAccessPolicy.ViewOnlyCost;
+        var canConnect = connected || (selectedHost is not null && (localTest || hasBalance));
+        RemoteScreenConnectButton.IsEnabled = canConnect;
+        RemoteScreenConnectButton.ToolTip = !connected && selectedHost is not null && !localTest && !hasBalance
+            ? ConnectionAccessPolicy.RequiredBalanceMessage(ConnectionAccessLevel.ViewOnly)
+            : null;
         RemoteScreenHostSelector.IsEnabled = !connected && !_hostConnectionBusy;
     }
 
@@ -6013,7 +6150,7 @@ public partial class MainWindow : Window
 
     private void InviteBundleCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (InvitePermViewScreenCheck is null)
+        if (InvitePermViewScreenCheck is null || _suppressInvitationPermissionUi)
             return;
         var tag = (InviteBundleCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "FullStealth";
         var perms = tag switch
@@ -6035,7 +6172,48 @@ public partial class MainWindow : Window
 
     private void ApplyInvitePermissionCeiling(DevicePermission ceiling)
     {
-        _invitePermissionCeiling = DevicePermissionGroups.Normalize(ceiling);
+        var tier = _adminVm.IsAdmin
+            ? ConnectionAccessLevel.FullAccess
+            : ConnectionAccessPolicy.AffordableLevel(_adminVm.HostCreditBalance);
+        var tierPermissions = tier switch
+        {
+            ConnectionAccessLevel.FullAccess => DevicePermissionBundles.FullStealth,
+            ConnectionAccessLevel.StandardControl => ConnectionAccessPolicy.StandardControlPermissions,
+            _ => DevicePermission.ViewScreen
+        };
+        _invitePermissionCeiling = DevicePermissionGroups.Normalize(ceiling & tierPermissions);
+
+        var bundleCombo = InviteBundleCombo;
+        if (bundleCombo is null || InvitePermViewScreenCheck is null)
+            return;
+
+        var selectedTag = (bundleCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+        if (!_suppressInvitationPermissionUi
+            && (selectedTag == "FullStealth" && (int)tier < (int)ConnectionAccessLevel.FullAccess
+                || selectedTag == "StandardControl" && (int)tier < (int)ConnectionAccessLevel.StandardControl))
+        {
+            _suppressInvitationPermissionUi = true;
+            try
+            {
+                bundleCombo.SelectedIndex = (int)tier >= (int)ConnectionAccessLevel.StandardControl ? 1 : 2;
+            }
+            finally
+            {
+                _suppressInvitationPermissionUi = false;
+            }
+        }
+
+        foreach (var item in bundleCombo.Items.OfType<ComboBoxItem>())
+        {
+            var tag = item.Tag as string;
+            item.IsEnabled = tag switch
+            {
+                "FullStealth" => tier == ConnectionAccessLevel.FullAccess,
+                "StandardControl" => (int)tier >= (int)ConnectionAccessLevel.StandardControl,
+                _ => true
+            };
+        }
+
         var checkboxes = new (CheckBox Box, DevicePermission Permission)[]
         {
             (InvitePermViewScreenCheck, DevicePermission.ViewScreen),
@@ -6078,7 +6256,20 @@ public partial class MainWindow : Window
     /// </summary>
     private void ShowCreateInvitationKind(InvitationLinkKind kind)
     {
+        var changed = _createInvitationKind != kind;
         _createInvitationKind = kind;
+        if (changed)
+        {
+            _selectedInvitationId = null;
+            _selectedInvitationIsConnection = false;
+            InviteDocNameBox.Text = string.Empty;
+            InviteMeetingLinkNameBox.Text = string.Empty;
+            InviteDocUploadPathBox.Text = string.Empty;
+            GeneratedInviteMetaText.Text = string.Empty;
+            GeneratedInviteLinkBox.Text = string.Empty;
+            ClearInvitationPreview();
+            ShowInvitationPreviewKind(kind);
+        }
         var isMeeting = InvitationLinkKinds.IsMeeting(kind);
         InviteDocumentsPanel.Visibility = isMeeting ? Visibility.Collapsed : Visibility.Visible;
         InviteMeetingPanel.Visibility = isMeeting ? Visibility.Visible : Visibility.Collapsed;
@@ -6173,13 +6364,35 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ClearInvitationComposerFields()
+    {
+        _suppressInvitationPermissionUi = true;
+        try
+        {
+            InviteDocNameBox.Text = string.Empty;
+            InviteMeetingLinkNameBox.Text = string.Empty;
+            InviteDocUploadPathBox.Text = string.Empty;
+            InviteExpiryDaysBox.Text = "7";
+            GeneratedInviteLinkBox.Text = string.Empty;
+            GeneratedInviteMetaText.Text = string.Empty;
+            InviteDocUploadStatusText.Text = string.Empty;
+            InviteMeetingStatusText.Visibility = Visibility.Collapsed;
+        }
+        finally
+        {
+            _suppressInvitationPermissionUi = false;
+        }
+        _invitationNameSnapshot = string.Empty;
+        _invitationExpirySnapshot = "7";
+    }
+
     private void ClearInvitationPreview()
     {
         _selectedInvitationId = null;
         _invitePreviewDocumentPath = null;
         InviteDocumentLinkPanel.Visibility = Visibility.Collapsed;
         InviteMeetingLinkPanel.Visibility = Visibility.Collapsed;
-        InvitationPermissionEditorPanel.Visibility = Visibility.Collapsed;
+        InvitationLinkEditSavePanel.Visibility = Visibility.Collapsed;
         SaveInvitationLinkPermissionsButton.Visibility = Visibility.Collapsed;
         InviteLinkEmptyHintText.Visibility = Visibility.Visible;
         DownloadDocmPanel.Visibility = Visibility.Collapsed;
@@ -6189,6 +6402,22 @@ public partial class MainWindow : Window
             InviteDocumentPreviewWebView.CoreWebView2.Navigate("about:blank");
         GeneratedInviteLinkBox.Text = string.Empty;
         GeneratedInviteMetaText.Text = string.Empty;
+        _invitationNameSnapshot = string.Empty;
+        _invitationExpirySnapshot = string.Empty;
+        _suppressInvitationPermissionUi = true;
+        try
+        {
+            InviteDocNameBox.IsReadOnly = false;
+            InviteMeetingLinkNameBox.IsReadOnly = false;
+            InviteExpiryDaysBox.IsReadOnly = false;
+            InviteMeetingProviderCombo.IsEnabled = true;
+            ChooseInviteDocumentButton.IsEnabled = true;
+            ClearInviteDocumentButton.IsEnabled = true;
+        }
+        finally
+        {
+            _suppressInvitationPermissionUi = false;
+        }
     }
 
     private InvitationLinkKind SelectedMeetingKind()
@@ -6598,12 +6827,19 @@ public partial class MainWindow : Window
 
     private void InvitationGrid_PreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
-        if (sender is DataGrid grid
-            && FindVisualParent<DataGridRow>(e.OriginalSource as DependencyObject) is { } row)
+        if (sender is not DataGrid grid)
+            return;
+        if (FindVisualParent<DataGridRow>(e.OriginalSource as DependencyObject) is { } row)
         {
             _dragSelectAnchorRow = row;
             _dragSelectActive = true;
+            return;
         }
+
+        // Clicking the empty area of a list clears any selection, preview and actions.
+        _dragSelectActive = false;
+        _dragSelectAnchorRow = null;
+        grid.UnselectAll();
     }
 
     private void InvitationGrid_PreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
@@ -6701,24 +6937,28 @@ public partial class MainWindow : Window
 
         if (countText is not null)
         {
-            countText.Text = $"{selected.Count} selected";
-            countText.Foreground = (Brush)FindResource(selected.Count > 0 ? "PrimaryBrush" : "MutedTextBrush");
+            countText.Visibility = selected.Count >= 2 ? Visibility.Visible : Visibility.Collapsed;
+            countText.Text = selected.Count >= 2 ? $"{selected.Count} selected" : string.Empty;
+            countText.Foreground = (Brush)FindResource("PrimaryBrush");
         }
 
         if (revokeButton is not null)
         {
-            var revocableCount = selected.Count(i => !string.Equals(i.Status, "Revoked", StringComparison.OrdinalIgnoreCase));
+            var revocableCount = selected.Count(i => !string.Equals(i.Status, "Revoked", StringComparison.OrdinalIgnoreCase) && !i.IsExpired);
+            revokeButton.Visibility = selected.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             revokeButton.Content = selected.Count > 1 ? $"Revoke ({revocableCount})" : "Revoke";
             revokeButton.IsEnabled = selected.Count == 0 || revocableCount > 0;
         }
 
         if (deleteButton is not null)
         {
+            deleteButton.Visibility = selected.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             deleteButton.Content = selected.Count > 1 ? $"Delete ({selected.Count})" : "Delete";
         }
 
         if (connectButton is not null)
         {
+            connectButton.Visibility = selected.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             connectButton.IsEnabled = selected.Count <= 1;
         }
     }
@@ -6740,12 +6980,23 @@ public partial class MainWindow : Window
         if (InvitationsList.SelectedItems.Count == 1 && InvitationsList.SelectedItem is InvitationViewItem inv)
         {
             _selectedInvitationId = inv.Id;
+            _selectedInvitationIsConnection = true;
             _selectedInvitationKey = inv.Id.ToString("N");
             _selectedInvitationIndex = InvitationsList.SelectedIndex;
             await PopulateInvitationEditorAsync(inv, isConnection: true);
         }
         else if (InvitationsList.SelectedItems.Count > 1)
         {
+            _selectedInvitationIsConnection = false;
+            _selectedInvitationId = null;
+            ClearInvitationComposerFields();
+            ClearInvitationPreview();
+        }
+        else
+        {
+            _selectedInvitationIsConnection = false;
+            _selectedInvitationId = null;
+            _selectedInvitationKey = null;
             ClearInvitationPreview();
         }
     }
@@ -6755,18 +7006,32 @@ public partial class MainWindow : Window
         UpdateAllInvitationSelectionIndicators();
         if (InvitationLinksGrid.SelectedItems.Count == 1 && InvitationLinksGrid.SelectedItem is InvitationViewItem link)
         {
+            _selectedInvitationIsConnection = false;
             _selectedInvitationLinkKey = link.Id.ToString("N");
             _selectedInvitationLinkIndex = InvitationLinksGrid.SelectedIndex;
             await PopulateInvitationEditorAsync(link, isConnection: false);
         }
         else if (InvitationLinksGrid.SelectedItems.Count > 1)
         {
+            _selectedInvitationIsConnection = false;
+            _selectedInvitationId = null;
+            ClearInvitationComposerFields();
+            ClearInvitationPreview();
+        }
+        else
+        {
+            _selectedInvitationIsConnection = false;
+            _selectedInvitationId = null;
+            _selectedInvitationLinkKey = null;
             ClearInvitationPreview();
         }
     }
 
     private async Task PopulateInvitationEditorAsync(InvitationViewItem invitation, bool isConnection)
     {
+        _suppressInvitationPermissionUi = true;
+        try
+        {
         _selectedInvitationId = invitation.Id;
         _selectedInvitationKind = invitation.LinkKind;
         ShowInvitationPreviewKind(invitation.LinkKind);
@@ -6777,8 +7042,11 @@ public partial class MainWindow : Window
         DownloadDocmPanel.Visibility = Visibility.Collapsed;
 
         ApplySelectedInvitationPermissions(invitation);
-        InvitationPermissionEditorPanel.Visibility = isConnection ? Visibility.Collapsed : Visibility.Visible;
-        InvitationPermissionEditorPanel.IsEnabled = !isConnection
+        var expiryDays = Math.Max(1, (int)Math.Ceiling((invitation.ExpiresAt - DateTimeOffset.UtcNow).TotalDays));
+        InviteExpiryDaysBox.Text = expiryDays.ToString();
+        _invitationExpirySnapshot = expiryDays.ToString();
+        InvitationLinkEditSavePanel.Visibility = isConnection ? Visibility.Collapsed : Visibility.Visible;
+        InvitationLinkEditSavePanel.IsEnabled = !isConnection
             && !invitation.IsExpired
             && !string.Equals(invitation.Status, "Revoked", StringComparison.OrdinalIgnoreCase);
         SaveInvitationLinkPermissionsButton.Visibility = Visibility.Collapsed;
@@ -6790,6 +7058,7 @@ public partial class MainWindow : Window
         if (isMeeting)
         {
             InviteMeetingLinkNameBox.Text = invitation.LinkNameDisplay;
+            _invitationNameSnapshot = InviteMeetingLinkNameBox.Text;
             InviteMeetingStatusText.Text = $"{invitation.LinkTypeDisplay} link. Editing preserves this type.";
             InviteMeetingStatusText.Foreground = (Brush)FindResource("MutedTextBrush");
             InviteMeetingStatusText.Visibility = Visibility.Visible;
@@ -6802,17 +7071,36 @@ public partial class MainWindow : Window
             InviteDocNameBox.Text = invitation.HasDocument
                 ? invitation.DocumentNameDisplay
                 : invitation.LinkNameDisplay;
+            _invitationNameSnapshot = InviteDocNameBox.Text;
             InviteMeetingStatusText.Visibility = Visibility.Collapsed;
             InviteMeetingLinkPanel.Visibility = Visibility.Collapsed;
             InviteDocumentLinkPanel.Visibility = Visibility.Visible;
         }
 
+        // An existing invitation keeps its document/provider fixed. Only a link's name,
+        // permissions and expiry can be edited for future connections.
+        InviteDocNameBox.IsReadOnly = isConnection;
+        InviteMeetingLinkNameBox.IsReadOnly = isConnection;
+        InviteExpiryDaysBox.IsReadOnly = isConnection;
+        InviteMeetingProviderCombo.IsEnabled = false;
+        ChooseInviteDocumentButton.IsEnabled = false;
+        ClearInviteDocumentButton.IsEnabled = false;
+        SaveInvitationLinkPermissionsButton.Visibility = Visibility.Collapsed;
+        }
+        finally
+        {
+            _suppressInvitationPermissionUi = false;
+        }
+
         try
         {
             var saved = await _adminVm.GetInvitationLinkAsync(invitation.Id);
-            GeneratedInviteMetaText.Text = invitation.IsExpired || string.Equals(invitation.Status, "Revoked", StringComparison.OrdinalIgnoreCase)
-                ? "This invitation has expired or been revoked and cannot be used for a new connection."
-                : $"{InvitationLinkKinds.DisplayName(saved.LinkKind)} link '{invitation.LinkNameDisplay}' expires {DisplayTime.Format(saved.ExpiresAt)} - {invitation.BundleSummary}";
+            GeneratedInviteMetaText.Text =
+                string.Equals(invitation.Status, "Revoked", StringComparison.OrdinalIgnoreCase)
+                    ? "Invitation has been revoked."
+                    : invitation.IsExpired
+                        ? "Invitation has expired."
+                        : $"{InvitationLinkKinds.DisplayName(saved.LinkKind)} link '{invitation.LinkNameDisplay}' expires {DisplayTime.Format(saved.ExpiresAt)} - {invitation.BundleSummary}";
 
             if (InvitationLinkKinds.IsMeeting(saved.LinkKind))
             {
@@ -6844,7 +7132,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             GeneratedInviteMetaText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
-            if (!isMeeting && invitation.HasDocument)
+            if (!InvitationLinkKinds.IsMeeting(invitation.LinkKind) && invitation.HasDocument)
             {
                 InviteDocumentLinkPanel.Visibility = Visibility.Visible;
                 DownloadDocmPanel.Visibility = Visibility.Visible;
@@ -6856,37 +7144,63 @@ public partial class MainWindow : Window
     private void ApplySelectedInvitationPermissions(InvitationViewItem invitation)
     {
         _invitationPermissionSnapshot = invitation.GrantedPermissions;
+        var previousSuppress = _suppressInvitationPermissionUi;
         _suppressInvitationPermissionUi = true;
         try
         {
-            SelectedInvitePermViewScreenCheck.IsChecked = invitation.GrantedPermissions.HasFlag(DevicePermission.ViewScreen);
-            SelectedInvitePermMouseCheck.IsChecked = invitation.GrantedPermissions.HasFlag(DevicePermission.ControlMouse);
-            SelectedInvitePermKeyboardCheck.IsChecked = invitation.GrantedPermissions.HasFlag(DevicePermission.ControlKeyboard);
-            SelectedInvitePermCameraAudioCheck.IsChecked = DevicePermissionGroups.AllowsCameraAudio(invitation.GrantedPermissions);
-            SelectedInvitePermKeylogCheck.IsChecked = invitation.GrantedPermissions.HasFlag(DevicePermission.KeylogAccess);
-            SelectedInvitePermUnlockCheck.IsChecked = invitation.GrantedPermissions.HasFlag(DevicePermission.RemoteUnlock);
+            InvitePermViewScreenCheck.IsChecked = invitation.GrantedPermissions.HasFlag(DevicePermission.ViewScreen);
+            InvitePermMouseCheck.IsChecked = invitation.GrantedPermissions.HasFlag(DevicePermission.ControlMouse);
+            InvitePermKeyboardCheck.IsChecked = invitation.GrantedPermissions.HasFlag(DevicePermission.ControlKeyboard);
+            InvitePermCameraAudioCheck.IsChecked = DevicePermissionGroups.AllowsCameraAudio(invitation.GrantedPermissions);
+            InvitePermKeylogCheck.IsChecked = invitation.GrantedPermissions.HasFlag(DevicePermission.KeylogAccess);
+            InvitePermUnlockCheck.IsChecked = invitation.GrantedPermissions.HasFlag(DevicePermission.RemoteUnlock);
         }
         finally
         {
-            _suppressInvitationPermissionUi = false;
+            _suppressInvitationPermissionUi = previousSuppress;
         }
     }
 
     private DevicePermission ReadSelectedInvitationPermissions()
     {
         var permissions = DevicePermission.None;
-        if (SelectedInvitePermViewScreenCheck.IsChecked == true) permissions |= DevicePermission.ViewScreen;
-        if (SelectedInvitePermMouseCheck.IsChecked == true) permissions |= DevicePermission.ControlMouse;
-        if (SelectedInvitePermKeyboardCheck.IsChecked == true) permissions |= DevicePermission.ControlKeyboard;
-        if (SelectedInvitePermCameraAudioCheck.IsChecked == true) permissions |= DevicePermissionGroups.CameraAudio;
-        if (SelectedInvitePermKeylogCheck.IsChecked == true) permissions |= DevicePermission.KeylogAccess;
-        if (SelectedInvitePermUnlockCheck.IsChecked == true) permissions |= DevicePermission.RemoteUnlock;
+        if (InvitePermViewScreenCheck.IsChecked == true) permissions |= DevicePermission.ViewScreen;
+        if (InvitePermMouseCheck.IsChecked == true) permissions |= DevicePermission.ControlMouse;
+        if (InvitePermKeyboardCheck.IsChecked == true) permissions |= DevicePermission.ControlKeyboard;
+        if (InvitePermCameraAudioCheck.IsChecked == true) permissions |= DevicePermissionGroups.CameraAudio;
+        if (InvitePermKeylogCheck.IsChecked == true) permissions |= DevicePermission.KeylogAccess;
+        if (InvitePermUnlockCheck.IsChecked == true) permissions |= DevicePermission.RemoteUnlock;
         return DevicePermissionGroups.Normalize(permissions);
+    }
+
+    private void InvitationEditField_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressInvitationPermissionUi
+            || _selectedInvitationId is null
+            || _selectedInvitationIsConnection)
+        {
+            return;
+        }
+        var currentName = InvitationLinkKinds.IsMeeting(_selectedInvitationKind)
+            ? InviteMeetingLinkNameBox.Text.Trim()
+            : InviteDocNameBox.Text.Trim();
+        var expiryChanged = !string.Equals(
+            InviteExpiryDaysBox.Text.Trim(),
+            _invitationExpirySnapshot,
+            StringComparison.Ordinal);
+        var nameChanged = !string.Equals(currentName, _invitationNameSnapshot, StringComparison.Ordinal);
+        SaveInvitationLinkPermissionsButton.Visibility =
+            nameChanged || expiryChanged || ReadSelectedInvitationPermissions() != _invitationPermissionSnapshot
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        InvitationPermissionStatusText.Text = SaveInvitationLinkPermissionsButton.Visibility == Visibility.Visible
+            ? "Unsaved invitation changes for future connections."
+            : "Changes apply only to future connections through this link.";
     }
 
     private void InvitationPermissionToggle_Changed(object sender, RoutedEventArgs e)
     {
-        if (_suppressInvitationPermissionUi || !InvitationPermissionEditorPanel.IsVisible)
+        if (_suppressInvitationPermissionUi || _selectedInvitationIsConnection || _selectedInvitationId is null)
             return;
         SaveInvitationLinkPermissionsButton.Visibility =
             ReadSelectedInvitationPermissions() != _invitationPermissionSnapshot
@@ -6910,14 +7224,35 @@ public partial class MainWindow : Window
             return;
         }
 
+        var linkName = InvitationLinkKinds.IsMeeting(link.LinkKind)
+            ? InviteMeetingLinkNameBox.Text.Trim()
+            : InviteDocNameBox.Text.Trim();
+        if (!string.IsNullOrWhiteSpace(linkName)
+            && InvitationNameExists(link.LinkKind, linkName, link.Id))
+        {
+            ShowInlineFeedback(InvitationPermissionStatusText, $"An invitation named '{linkName}' already exists.", InlineFeedbackKind.Error);
+            return;
+        }
+
+        if (!int.TryParse(InviteExpiryDaysBox.Text, out var expiryDays))
+            expiryDays = 7;
+        expiryDays = Math.Clamp(expiryDays, 1, 365);
+        var expiresAt = DateTimeOffset.UtcNow.AddDays(expiryDays);
+
         SaveInvitationLinkPermissionsButton.IsEnabled = false;
         try
         {
-            await _adminVm.UpdateInvitationLinkPermissionsAsync(link.Id, permissions);
+            await _adminVm.UpdateInvitationLinkAsync(
+                link.Id,
+                string.IsNullOrWhiteSpace(linkName) ? null : linkName,
+                permissions,
+                expiresAt);
             _invitationPermissionSnapshot = permissions;
+            _invitationNameSnapshot = linkName;
+            _invitationExpirySnapshot = InviteExpiryDaysBox.Text.Trim();
             SaveInvitationLinkPermissionsButton.Visibility = Visibility.Collapsed;
             InvitationPermissionStatusText.Text = "Saved. Existing connections are unchanged.";
-            SetActivityStatus("Invitation link permissions saved for future connections.");
+            SetActivityStatus("Invitation link changes saved for future connections.");
         }
         catch (Exception ex)
         {
@@ -7160,12 +7495,12 @@ public partial class MainWindow : Window
         }
 
         var revocable = selected
-            .Where(i => !string.Equals(i.Status, "Revoked", StringComparison.OrdinalIgnoreCase))
+            .Where(i => !string.Equals(i.Status, "Revoked", StringComparison.OrdinalIgnoreCase) && !i.IsExpired)
             .ToList();
         if (revocable.Count == 0)
         {
             SetActivityStatus(selected.Count == 1
-                ? "This link has already been revoked."
+                ? (selected[0].IsExpired ? "Expired links can only be renamed or deleted." : "This link has already been revoked.")
                 : "All selected links have already been revoked.");
             return;
         }
@@ -7212,7 +7547,7 @@ public partial class MainWindow : Window
         }
 
         var active = selected
-            .Where(i => !string.Equals(i.Status, "Revoked", StringComparison.OrdinalIgnoreCase))
+            .Where(i => !string.Equals(i.Status, "Revoked", StringComparison.OrdinalIgnoreCase) && !i.IsExpired)
             .ToList();
         if (active.Count > 0)
         {
@@ -7277,40 +7612,6 @@ public partial class MainWindow : Window
     }
 
 
-    private async void ApprovePendingQueueButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (PendingDevicesQueueList.SelectedItem is not DeviceDto pending)
-            return;
-
-        try
-        {
-            await _adminVm.ApprovePendingQueueItemAsync(pending);
-        }
-        catch (Exception ex)
-        {
-            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
-        }
-    }
-
-    private async void RejectPendingQueueButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (PendingDevicesQueueList.SelectedItem is not DeviceDto pending)
-            return;
-
-        try
-        {
-            await _adminVm.RejectPendingQueueItemAsync(pending);
-        }
-        catch (OperationCanceledException)
-        {
-            SetActivityStatus("Device rejection cancelled.");
-        }
-        catch (Exception ex)
-        {
-            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
-        }
-    }
-
     private void UserSearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (_adminVm is not null)
@@ -7366,7 +7667,7 @@ public partial class MainWindow : Window
         AccountUsernameText.Text = AccountIdentity.DisplayUsername(u.Username);
         AccountEmailText.Text = u.EmailDisplay;
         AccountIdText.Text = u.AccountId;
-        AccountRoleText.Text = u.RoleDisplay;
+        ApplyAccountRoleCapsule(u.RoleDisplay);
         AccountMemberSinceText.Text = DisplayTime.Format(u.CreatedAt);
         AccountPresenceStatusText.Text = "Status: loading...";
         AccountPresenceStatusText.Foreground = (Brush)FindResource("MutedTextBrush");
@@ -7401,7 +7702,7 @@ public partial class MainWindow : Window
             var acct = detail.Account;
             AccountUsernameText.Text = AccountIdentity.DisplayUsername(acct.Username);
             AccountEmailText.Text = acct.EmailDisplay;
-            AccountRoleText.Text = acct.RoleDisplay;
+            ApplyAccountRoleCapsule(acct.RoleDisplay);
             AccountLastKnownIpText.Text = $"IP: {acct.LastKnownIpDisplay}";
             AccountLeonBalanceText.Text = $"\u264C {acct.HostCreditBalance}";
             LoadAccountPermissionEditor(acct);
@@ -7830,6 +8131,15 @@ public partial class MainWindow : Window
             SyncRemoteScreenHostSelection(selected);
             ConnectionHostIpText.Text = $"Host IP: {HostAddressForDisplay(selected.ObservedPublicIp, selected.ReportedPrivateIp, selected)}";
             _loopbackSession = IsLoopbackHost(selected);
+            if (_loopbackSession)
+            {
+                _controlMode = ControlMode.Shared;
+                _privacyScreenEnabled = false;
+                _preferredControlMode = ControlMode.Shared;
+                _preferredPrivacyScreenEnabled = false;
+                SetControlModeSelection(ControlMode.Shared);
+                SetPrivacySelection(false);
+            }
             _loopbackAudioPlaybackMuted = false;
             _hasRenderedWebRtcFrame = false;
             _hostLockedDuringConnect = false;
@@ -7859,12 +8169,18 @@ public partial class MainWindow : Window
                 return false;
             }
 
-            var (session, detail) = await _sessionClient.ConnectToDeviceAsync(selected, unattended: selected.UnattendedAccessEnabled);
+            var (session, detail) = await _sessionClient.ConnectToDeviceAsync(
+                selected,
+                unattended: selected.UnattendedAccessEnabled,
+                localTest: _loopbackSession,
+                localMachineHardwareId: _loopbackSession ? WindowsAclSecurity.GetHashedMachineHardwareId() : null);
             ConnectionHostIpText.Text = $"Host IP: {HostAddressForDisplay(session.HostPublicIp, session.HostPrivateIp, selected)}";
             _overlayToolbarOffset = default;
             createdSessionId = session.Id;
             _activeSessionId = session.Id;
             _adminVm.ActiveRemoteScreenDeviceId = selected.Id;
+            if (!string.IsNullOrWhiteSpace(session.AccessReductionMessage))
+                ShowTopNotification(session.AccessReductionMessage!, TopNotificationKind.Info, autoDismiss: true);
             _remoteControlActive = false;
             _autoInputPointerInside = false;
             _autoInputStartTask = null;
@@ -7872,7 +8188,7 @@ public partial class MainWindow : Window
             // Always start a newly connected session displaying Shared Control until the Host
             // actually confirms Exclusive Control enforcement.
             _controlMode = ControlMode.Shared;
-            // Never mark Privacy Screen active until the connected Host confirms activation.
+            // Never mark Privacy Mode active until the connected Host confirms activation.
             _privacyScreenEnabled = false;
             SetControlModeSelection(_controlMode);
             SetPrivacySelection(false);
@@ -8548,8 +8864,8 @@ public partial class MainWindow : Window
                 if (requestedPrivacy && !ack.PrivacyScreenActive)
                 {
                     SetActivityStatus(ack.Error is { Length: > 0 } privacyError
-                        ? $"Privacy Screen unsupported: {AuditSecretRedactor.Sanitize(privacyError)}"
-                        : "Privacy Screen is unsupported on this Host. The physical display was not hidden.");
+                        ? $"Privacy Mode unsupported: {AuditSecretRedactor.Sanitize(privacyError)}"
+                        : "Privacy Mode is unsupported on this Host. The physical display was not hidden.");
                 }
 
                 _remoteControlActive = true;
@@ -8722,7 +9038,7 @@ public partial class MainWindow : Window
             && !_testHostManager.IsAgentRunning)
         {
             ShowTopNotification(
-                "Test Remote Control needs the Host agent on this PC (about 70 MB, downloaded once). Download it now?",
+                "Local PC needs the Host agent on this PC (about 70 MB, downloaded once). Download it now?",
                 TopNotificationKind.Info,
                 primaryLabel: "Download",
                 primaryAction: () => _ = StartTestRemoteControlAsync(),
@@ -8737,7 +9053,7 @@ public partial class MainWindow : Window
     {
         if (_activeSessionId is not null)
         {
-            ShowTopNotification("Disconnect the active Host before starting Test Remote Control.", TopNotificationKind.Error);
+            ShowTopNotification("Disconnect the active Host before starting Local PC.", TopNotificationKind.Error);
             return;
         }
 
@@ -8746,8 +9062,8 @@ public partial class MainWindow : Window
         SettingsTestComputerConnectButton.IsEnabled = false;
         ShowTopNotification(
             _testHostManager.IsPrepared || _testHostManager.IsAgentRunning
-                ? "Starting the Test Remote Control Host..."
-                : "Downloading the Host agent for Test Remote Control...",
+                ? "Starting the Local PC Host..."
+                : "Downloading the Host agent for Local PC...",
             TopNotificationKind.Info,
             autoDismiss: false);
         try
@@ -8768,12 +9084,12 @@ public partial class MainWindow : Window
                 return;
             }
 
-            ShowTopNotification("Connected to Test Remote Control on this PC.", TopNotificationKind.Success);
+            ShowTopNotification("Connected to Local PC on this PC.", TopNotificationKind.Success);
         }
         catch (Exception ex)
         {
             ShowTopNotification(
-                $"Test Remote Control failed: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}",
+                $"Local PC failed: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}",
                 TopNotificationKind.Error);
         }
         finally
@@ -8828,7 +9144,7 @@ public partial class MainWindow : Window
             _shortcutMonitor?.SetExclusiveMode(false);
             if (_activeSessionId is Guid sid && _loopbackSession)
             {
-                await StopRemoteControlAsync(sendReleaseAll: true, "Test Remote Control stopped", releasePrivacy: true);
+                await StopRemoteControlAsync(sendReleaseAll: true, "Local PC stopped", releasePrivacy: true);
                 _shortcutMonitor?.SetEnabled(false);
                 _activeSessionId = null;
                 _adminVm.ActiveRemoteScreenDeviceId = null;
@@ -8852,7 +9168,7 @@ public partial class MainWindow : Window
 
             await _testHostManager.StopAsync();
             SettingsTestComputerStatusText.Text = await _testHostManager.GetStatusAsync();
-            SetActivityStatus("Test Remote Control stopped. Captured input and Host resources were released.");
+            SetActivityStatus("Local PC stopped. Captured input and Host resources were released.");
         }
         catch (Exception ex)
         {
@@ -9158,7 +9474,12 @@ public partial class MainWindow : Window
             && DateTime.UtcNow - _lastRenderedFrameUtc < TimeSpan.FromSeconds(10);
         var hasControlPermission = perms.HasFlag(DevicePermission.ControlMouse) || perms.HasFlag(DevicePermission.ControlKeyboard);
         var canControl = frameReady && hasControlPermission;
-        var canChangeMode = isConnected && hasControlPermission && !_controlModeChanging;
+        var selectedHost = RemoteScreenHostSelector?.SelectedItem as DeviceDto;
+        var localTestSelected = selectedHost?.Id == TestRemoteControlOptionId;
+        var canChangeMode = !_controlModeChanging
+            && (isConnected
+                ? hasControlPermission && !_loopbackSession
+                : selectedHost is not null && !localTestSelected);
         var canAudio = frameReady && perms.HasFlag(DevicePermission.AudioAccess);
 
         if (_remoteControlActive && (!isConnected || !hasControlPermission))
@@ -9196,10 +9517,10 @@ public partial class MainWindow : Window
         ExclusiveControlModeItem.ToolTip = _loopbackSession
             ? "Exclusive Control: swallows physical input outside this Controller window while forwarding remote control."
             : "Suppress physical mouse and keyboard at the Host while you control it.";
-        PrivacyScreenToggle.Content = "Privacy Screen";
+        PrivacyScreenToggle.Content = "Privacy Mode";
         PrivacyScreenToggle.IsEnabled = canChangeMode;
         PrivacyScreenToggle.ToolTip = _loopbackSession
-            ? "Applies real Host Privacy Screen (press Ctrl+Shift+Alt+Esc anytime to restore display)."
+            ? "Applies real Host Privacy Mode (press Ctrl+Shift+Alt+Esc anytime to restore display)."
             : "Hides the Host display while you keep seeing and controlling the live desktop.";
         SetPrivacySelection(_privacyScreenEnabled);
         PrivacyModeWatermark.Visibility = _privacyScreenEnabled ? Visibility.Visible : Visibility.Collapsed;
@@ -9313,7 +9634,7 @@ public partial class MainWindow : Window
 
         if (policy.SessionId == _activeSessionId)
         {
-            // The Host acknowledgement is authoritative for Privacy Screen state. Even if
+            // The Host acknowledgement is authoritative for Privacy Mode state. Even if
             // a duplicate/stale acknowledgement did not satisfy the pending request, keep the
             // visible switch aligned with what the Host actually reports.
             _privacyScreenEnabled = policy.PrivacyScreenActive;
@@ -9369,8 +9690,8 @@ public partial class MainWindow : Window
             SetPrivacySelection(false);
             UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
             SetActivityStatus(policy.Error is { Length: > 0 } privacyError
-                ? $"Host Privacy Screen ended: {AuditSecretRedactor.Sanitize(privacyError)}"
-                : "Host Privacy Screen ended. The physical display was restored.");
+                ? $"Host Privacy Mode ended: {AuditSecretRedactor.Sanitize(privacyError)}"
+                : "Host Privacy Mode ended. The physical display was restored.");
         }
     }
 
@@ -9406,7 +9727,11 @@ public partial class MainWindow : Window
         var requested = PrivacyScreenToggle.IsChecked == true;
         if (_activeSessionId is null)
         {
-            SetPrivacySelection(false);
+            SavePreferredPrivacyScreen(requested);
+            SetPrivacySelection(requested);
+            SetActivityStatus(requested
+                ? "Privacy Mode will activate after the connection is established."
+                : "Privacy Mode disabled for the next connection.");
             return;
         }
 
@@ -9417,8 +9742,9 @@ public partial class MainWindow : Window
     {
         if (_activeSessionId is not Guid sid)
         {
-            _privacyScreenEnabled = false;
-            SetPrivacySelection(false);
+            _privacyScreenEnabled = requested;
+            SavePreferredPrivacyScreen(requested);
+            SetPrivacySelection(requested);
             return;
         }
 
@@ -9433,7 +9759,7 @@ public partial class MainWindow : Window
             var requestControlActive = activeControl;
             if (requested)
             {
-                // Privacy Screen is never allowed to run in Shared Control. Ask the Host
+                // Privacy Mode is never allowed to run in Shared Control. Ask the Host
                 // for Exclusive and privacy in one atomic policy update so there is no
                 // interval where the physical display is hidden while input is shared.
                 mode = ControlMode.Exclusive;
@@ -9451,8 +9777,8 @@ public partial class MainWindow : Window
                 SetPrivacySelection(previousPrivacy);
                 UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
                 SetActivityStatus(ack?.Error is { Length: > 0 } error
-                    ? $"Privacy Screen failed: {AuditSecretRedactor.Sanitize(error)}"
-                    : "Privacy Screen failed: the Host did not confirm Exclusive Control.");
+                    ? $"Privacy Mode failed: {AuditSecretRedactor.Sanitize(error)}"
+                    : "Privacy Mode failed: the Host did not confirm Exclusive Control.");
                 return;
             }
 
@@ -9469,8 +9795,8 @@ public partial class MainWindow : Window
                 SetPrivacySelection(previousPrivacy);
                 UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
                 SetActivityStatus(ack.Error is { Length: > 0 } privacyError
-                    ? $"Privacy Screen unsupported: {AuditSecretRedactor.Sanitize(privacyError)}"
-                    : "Privacy Screen is unsupported on this Host. The physical display was not hidden.");
+                    ? $"Privacy Mode unsupported: {AuditSecretRedactor.Sanitize(privacyError)}"
+                    : "Privacy Mode is unsupported on this Host. The physical display was not hidden.");
                 return;
             }
 
@@ -9482,7 +9808,7 @@ public partial class MainWindow : Window
             else
                 StopInputHeartbeat();
             UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
-            SetActivityStatus(_privacyScreenEnabled ? "Host Privacy Screen active." : "Host Privacy Screen disabled.");
+            SetActivityStatus(_privacyScreenEnabled ? "Host Privacy Mode active." : "Host Privacy Mode disabled.");
         }
         finally
         {
@@ -9728,7 +10054,7 @@ public partial class MainWindow : Window
             UpdateControllerCursorFromCurrentPointer();
             SyncDetachedOverlayCursorPolicy();
             if (privacy && !_privacyScreenEnabled)
-                SetActivityStatus($"Exclusive Control active, but Privacy Screen failed: {ack.Error ?? "unsupported on this Host"}");
+                SetActivityStatus($"Exclusive Control active, but Privacy Mode failed: {ack.Error ?? "unsupported on this Host"}");
         }
         finally
         {
@@ -9854,13 +10180,13 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            SetActivityStatus($"Could not save the Privacy Screen preference: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}");
+            SetActivityStatus($"Could not save the Privacy Mode preference: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}");
         }
     }
 
     private void SyncPreConnectionControlPreferencesUi()
     {
-        // Preferred control mode and Privacy Screen are chosen on the Remote Screen
+        // Preferred control mode and Privacy Mode are chosen on the Remote Screen
         // toolbar now, so there are no separate pre-connect controls to synchronise.
     }
 
@@ -10650,7 +10976,9 @@ public partial class MainWindow : Window
             ?? _sessionClient.SignedInDisplayName
             ?? _sessionClient.SignedInEmail
             ?? "USER");
-        var userId = _sessionClient.SignedInUserId?.ToString() ?? "Unknown";
+        var userId = string.IsNullOrWhiteSpace(_sessionClient.SignedInAccountId)
+            ? (_sessionClient.SignedInUserId?.ToString() ?? "Unknown")
+            : _sessionClient.SignedInAccountId!;
         var email = AccountIdentity.DisplayEmail(_sessionClient.SignedInEmail) ?? "Unknown";
         return (username, userId, email);
     }
@@ -10688,7 +11016,7 @@ public partial class MainWindow : Window
         var contact = await _sessionClient.GetAdministratorContactAsync()
             ?? new LeoAccess.Contracts.Configuration.AdministratorContactDto(
                 "Leoaccess.online@gmail.com", string.Empty);
-        var dialog = new TopUpDialog(username, _clipboardService, contact) { Owner = this };
+        var dialog = new TopUpDialog(username, _sessionClient.SignedInAccountId, _clipboardService, contact) { Owner = this };
         dialog.ShowDialog();
     }
 

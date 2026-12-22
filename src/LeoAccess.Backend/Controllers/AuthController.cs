@@ -633,8 +633,8 @@ public sealed class AuthController : ControllerBase
             user.LastKnownIp = remoteIp;
             var initialCreditTransaction = _creditService.PrepareInitialAllocation(
                 user,
-                1,
-                $"Initial Leon allocation (exactly 1) via activation key {keyEntity.KeyPreview}.",
+                keyEntity.InitialHostCredits,
+                $"Initial Leon allocation ({keyEntity.InitialHostCredits}) via activation key {keyEntity.KeyPreview}.",
                 keyEntity.IssuedByEmail,
                 keyEntity.IssuedByUserId == Guid.Empty ? null : keyEntity.IssuedByUserId,
                 now);
@@ -706,6 +706,7 @@ public sealed class AuthController : ControllerBase
             var user = new UserEntity
             {
                 Id = Guid.NewGuid(),
+                AccountCode = AccountCodePolicy.PrimaryAdministratorCode,
                 Email = cleanEmail,
                 Username = resolvedAdminUsername,
                 PasswordHash = _passwordHasher.HashPassword(request.Password),
@@ -892,18 +893,24 @@ public sealed class AuthController : ControllerBase
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
-            return BadRequest(new AuthErrorResponseDto("Please enter your email address and password.", "missing_credentials"));
+            return BadRequest(new AuthErrorResponseDto("Please enter your username, email address, or account ID and password.", "missing_credentials"));
 
-        if (!PasswordPolicyValidator.IsValidEmailFormat(request.Email))
+        var loginIdentifier = request.Email.Trim();
+        if (loginIdentifier.Contains('@') && !PasswordPolicyValidator.IsValidEmailFormat(loginIdentifier))
             return BadRequest(new AuthErrorResponseDto("Please enter a valid email address.", "invalid_email"));
 
-        var cleanEmail = request.Email.Trim().ToLowerInvariant();
+        var cleanEmail = loginIdentifier.ToLowerInvariant();
+        var upperIdentifier = loginIdentifier.ToUpperInvariant();
         var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
         var now = DateTimeOffset.UtcNow;
 
         var user = await _db.Users
             .Include(u => u.Mfa)
-            .FirstOrDefaultAsync(u => u.Email == cleanEmail, cancellationToken);
+            .FirstOrDefaultAsync(
+                u => u.Email == cleanEmail
+                     || u.Username == cleanEmail
+                     || u.AccountCode == upperIdentifier,
+                cancellationToken);
 
         if (user is not null && user.LockoutEnd is DateTimeOffset lockoutEnd && lockoutEnd > now)
         {
@@ -943,7 +950,7 @@ public sealed class AuthController : ControllerBase
             _ = _passwordHasher.VerifyPassword(request.Password, DummyPasswordHash);
             await RecordFailedUserAttemptAsync(null, cleanEmail, remoteIp, "Unknown account.", now, cancellationToken);
             return Unauthorized(new AuthErrorResponseDto(
-                "We couldn't sign you in with those details. Check your email address and password, or use Forgot password.",
+                "We couldn't sign you in with those details. Check your username, email address, account ID, and password, or use Forgot password.",
                 "invalid_credentials"));
         }
 
@@ -951,7 +958,7 @@ public sealed class AuthController : ControllerBase
         {
             await RecordFailedUserAttemptAsync(user, cleanEmail, remoteIp, "Invalid password.", now, cancellationToken);
             return Unauthorized(new AuthErrorResponseDto(
-                "We couldn't sign you in with those details. Check your email address and password, or use Forgot password.",
+                "We couldn't sign you in with those details. Check your username, email address, account ID, and password, or use Forgot password.",
                 "invalid_credentials"));
         }
 
@@ -1524,8 +1531,8 @@ public sealed class AuthController : ControllerBase
             _db.Users.Add(createdUser);
             initialCreditTransaction = _creditService.PrepareInitialAllocation(
                 createdUser,
-                1,
-                $"Initial Leon allocation (exactly 1) via activation key {redeemedKey.KeyPreview}.",
+                redeemedKey.InitialHostCredits,
+                $"Initial Leon allocation ({redeemedKey.InitialHostCredits}) via activation key {redeemedKey.KeyPreview}.",
                 redeemedKey.IssuedByEmail,
                 redeemedKey.IssuedByUserId == Guid.Empty ? null : redeemedKey.IssuedByUserId,
                 now);
@@ -2325,16 +2332,11 @@ public sealed class AuthController : ControllerBase
         }
 
         user.PasswordHash = _passwordHasher.HashPassword(request.NewPassword);
-        user.SecurityStamp = Guid.NewGuid().ToString("N");
         user.FailedLoginCount = 0;
         user.LockoutEnd = null;
 
-        var activeRefreshTokens = await _db.RefreshTokens
-            .Where(t => t.UserId == user.Id && t.RevokedAt == null)
-            .ToListAsync(cancellationToken);
-        foreach (var rt in activeRefreshTokens)
-            rt.RevokedAt = now;
-
+        // The current Controller signs itself out after a successful change, while other
+        // signed-in sessions remain valid. The security stamp is intentionally unchanged.
         var (newRawRefresh, newRefreshHash, newRefreshExpiresAt) = _tokenService.IssueRefreshToken();
         _db.RefreshTokens.Add(new RefreshTokenEntity
         {
@@ -2352,7 +2354,7 @@ public sealed class AuthController : ControllerBase
             EventType = "PasswordChanged",
             ActorUserId = user.Id,
             ActorEmail = user.Email,
-            Summary = $"User '{user.Email}' changed their password; rotated security stamp and revoked {activeRefreshTokens.Count} prior refresh token(s).",
+            Summary = $"User '{user.Email}' changed their password. Other signed-in sessions were left active.",
             OccurredAt = now
         };
         _db.AuditEvents.Add(audit);
@@ -2376,7 +2378,7 @@ public sealed class AuthController : ControllerBase
             user.MfaEnabled,
             EmailVerified: user.EmailVerified,
             EmailVerificationRequired: false,
-            Message: "Password updated successfully. All other signed-in sessions have been revoked.",
+            Message: "Password updated successfully. Sign in again with your new password.",
             Username: changedPwUsername,
             ActivatedAt: user.ActivatedAt ?? user.CreatedAt,
             HostCreditBalance: user.HostCreditBalance,
@@ -2490,8 +2492,8 @@ public sealed class AuthController : ControllerBase
         }
 
         var responseMessage = sent
-            ? $"A verification link has been sent to {cleanNewEmail}. Open that link to confirm your new email address."
-            : $"Email change verification token generated for {cleanNewEmail}. Email delivery (SMTP) is not currently configured on this server.";
+            ? "Verification link sent."
+            : $"The verification link could not be emailed to {cleanNewEmail} because email delivery is not configured on this server.";
 
         return Ok(new AuthActionMessageDto(true, responseMessage, "email_change_verification_sent"));
     }
@@ -2787,6 +2789,7 @@ public sealed class AuthController : ControllerBase
             var newAdmin = new UserEntity
             {
                 Id = Guid.NewGuid(),
+                AccountCode = AccountCodePolicy.PrimaryAdministratorCode,
                 Email = cleanEmail,
                 Username = cleanEmail.Contains('@') ? cleanEmail[..cleanEmail.IndexOf('@')] : cleanEmail,
                 PasswordHash = _passwordHasher.HashPassword(Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))),

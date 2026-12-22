@@ -845,6 +845,80 @@ public sealed class InvitationsController : ControllerBase
         return Ok(summaryDto);
     }
 
+    [HttpPost("api/invitations/{id:guid}/update")]
+    [Authorize(Policy = "UserAuthenticated")]
+    public async Task<ActionResult<InvitationSummaryDto>> UpdateInvitationLink(
+        Guid id,
+        [FromBody] UpdateInvitationLinkRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        Guid.TryParse(userIdStr, out var callerUserId);
+        var isAdmin = User.IsInRole(AppRoles.Administrator);
+        var entity = await _db.EnrolmentTokens.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+        if (entity is null)
+            return NotFound(new { error = "Invitation was not found." });
+        if (!isAdmin && entity.IssuedByUserId != callerUserId && entity.OwnerUserId != callerUserId)
+            return NotFound(new { error = "Invitation was not found." });
+        if (entity.RevokedAt is not null || entity.LifecycleState == InvitationLifecycleState.Revoked)
+            return Conflict(new { error = "Invitation has been revoked." });
+
+        var now = DateTimeOffset.UtcNow;
+        if (request.ExpiresAt is DateTimeOffset expiresAt)
+        {
+            if (expiresAt <= now)
+                return BadRequest(new { error = "Expiry must be in the future." });
+            entity.ExpiresAt = expiresAt;
+        }
+
+        if (request.GrantedPermissions is DevicePermission permissions)
+        {
+            permissions = DevicePermissionGroups.Normalize(permissions);
+            if (!permissions.HasFlag(DevicePermission.ViewScreen))
+                return BadRequest(new { error = "View Screen is required for an invitation link." });
+            entity.GrantedPermissions = permissions;
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.LinkName))
+        {
+            var name = TrimBounded(request.LinkName, 80);
+            var scopeOwnerId = entity.OwnerUserId ?? entity.IssuedByUserId;
+            var normalizedName = name.ToLowerInvariant();
+            var duplicate = await _db.EnrolmentTokens.AsNoTracking().AnyAsync(
+                t => t.Id != entity.Id
+                     && t.LinkKind == entity.LinkKind
+                     && (t.LinkName ?? string.Empty).ToLower() == normalizedName
+                     && t.RevokedAt == null
+                     && t.ExpiresAt > now
+                     && (t.OwnerUserId == scopeOwnerId
+                         || (t.OwnerUserId == null && t.IssuedByUserId == entity.IssuedByUserId)),
+                cancellationToken);
+            if (duplicate)
+            {
+                return Conflict(new
+                {
+                    error = $"An invitation link named '{name}' already exists for {InvitationLinkKinds.DisplayName(entity.LinkKind)}. Choose a different name."
+                });
+            }
+            entity.LinkName = name;
+        }
+
+        entity.LifecycleUpdatedAt = now;
+        _db.AuditEvents.Add(new AuditEventEntity
+        {
+            Id = Guid.NewGuid(),
+            EventType = "InvitationLinkUpdated",
+            ActorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? entity.IssuedByEmail,
+            Summary = $"Updated invitation link {entity.TokenPreview} (name, expiry, or permissions) for future connections.",
+            OccurredAt = now
+        });
+        await _db.SaveChangesAsync(cancellationToken);
+
+        var summaryDto = EntityMappers.ToInvitationSummaryDto(entity, null, now);
+        await _notifier.NotifyInvitationUpdatedAsync(summaryDto, cancellationToken);
+        return Ok(summaryDto);
+    }
+
     [HttpPost("api/invitations/{id:guid}/permissions")]
     [Authorize(Policy = "UserAuthenticated")]
     public async Task<ActionResult<InvitationSummaryDto>> UpdateInvitationLinkPermissions(
@@ -909,8 +983,12 @@ public sealed class InvitationsController : ControllerBase
         if (!isAdmin && entity.IssuedByUserId != callerUserId && entity.OwnerUserId != callerUserId)
             return NotFound(new { error = "Invitation was not found." });
 
-        if (!allowUnrevoked && entity.RevokedAt is null && entity.LifecycleState != InvitationLifecycleState.Revoked)
-            return Conflict(new { error = "This invitation must be revoked before it can be deleted." });
+        var isExpired = entity.ExpiresAt <= DateTimeOffset.UtcNow;
+        if (!allowUnrevoked
+            && entity.RevokedAt is null
+            && entity.LifecycleState != InvitationLifecycleState.Revoked
+            && !isExpired)
+            return Conflict(new { error = "This invitation must be revoked or expired before it can be deleted." });
 
         var actor = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
         _db.AuditEvents.Add(new AuditEventEntity

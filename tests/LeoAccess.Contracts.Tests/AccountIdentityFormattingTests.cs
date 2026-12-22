@@ -24,13 +24,16 @@ public sealed class AccountIdentityFormattingTests
     }
 
     [Fact]
-    public void AccountCode_IsSevenUppercaseAlphanumericCharacters()
+    public void AccountCode_IsThreeDigitsAndTwoUppercaseLetters()
     {
         for (var i = 0; i < 100; i++)
         {
             var code = AccountCodePolicy.Generate();
-            Assert.Equal(7, code.Length);
+            Assert.Equal(5, code.Length);
             Assert.True(AccountCodePolicy.IsValid(code));
+            Assert.True(code[..3].All(char.IsDigit));
+            Assert.True(code[3..].All(c => c is >= 'A' and <= 'Z'));
         }
+        Assert.Equal("001AB", AccountCodePolicy.PrimaryAdministratorCode);
     }
 }

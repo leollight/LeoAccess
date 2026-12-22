@@ -5,6 +5,8 @@ using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Credits;
 using LeoAccess.Contracts.EmailNotifications;
 using LeoAccess.Contracts.Notifications;
+using LeoAccess.Contracts.Permissions;
+using LeoAccess.Contracts.Sessions;
 using LeoAccess.Infrastructure.Persistence;
 using LeoAccess.Security;
 
@@ -34,7 +36,11 @@ public sealed class HostCreditService
         _userNotifications = userNotifications;
     }
 
-    public static HostCreditTransactionDto ToDto(HostCreditTransactionEntity t, string? actorUsername = null) =>
+    public static HostCreditTransactionDto ToDto(
+        HostCreditTransactionEntity t,
+        string? actorUsername = null,
+        string? hostDisplayName = null,
+        bool isQueried = false) =>
         new(
             t.Id,
             t.UserId,
@@ -47,7 +53,10 @@ public sealed class HostCreditService
             t.HostDeviceId,
             t.CreditCodeId,
             t.CreatedAt,
-            string.IsNullOrWhiteSpace(actorUsername) ? null : actorUsername);
+            string.IsNullOrWhiteSpace(actorUsername) ? null : actorUsername,
+            string.IsNullOrWhiteSpace(t.Reference) ? CreditReferencePolicy.Create(t.Id) : t.Reference,
+            hostDisplayName,
+            isQueried);
 
     public static CreditCodeSummaryDto ToCodeSummaryDto(CreditRedemptionCodeEntity c, DateTimeOffset now) =>
         new(
@@ -86,10 +95,40 @@ public sealed class HostCreditService
                 .Where(u => actorEmails.Contains(u.Email))
                 .ToDictionaryAsync(u => u.Email, u => u.Username, StringComparer.OrdinalIgnoreCase, ct);
 
+        var hostIds = transactions
+            .Where(t => t.HostDeviceId.HasValue)
+            .Select(t => t.HostDeviceId!.Value)
+            .Distinct()
+            .ToList();
+        var hostNames = hostIds.Count == 0
+            ? new Dictionary<Guid, string>()
+            : await _db.Devices.AsNoTracking()
+                .Where(d => hostIds.Contains(d.Id))
+                .ToDictionaryAsync(d => d.Id, d => d.DisplayName, ct);
+
+        var queriedReferences = await _db.HostCreditTransactions.AsNoTracking()
+            .Where(t => t.UserId == userId
+                        && t.TransactionType == HostCreditTransactionType.AdminReversal)
+            .Select(t => t.Reference)
+            .ToListAsync(ct);
+        var queried = queriedReferences
+            .Where(r => !string.IsNullOrWhiteSpace(r))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         return new HostCreditWalletDto(
             userId,
             balance,
-            transactions.Select(t => ToDto(t, actorNames.GetValueOrDefault(t.ActorEmail) ?? t.ActorEmail)).ToList());
+            transactions.Select(t =>
+            {
+                var reference = string.IsNullOrWhiteSpace(t.Reference)
+                    ? CreditReferencePolicy.Create(t.Id)
+                    : t.Reference;
+                return ToDto(
+                    t,
+                    actorNames.GetValueOrDefault(t.ActorEmail) ?? t.ActorEmail,
+                    t.HostDeviceId is Guid hostId ? hostNames.GetValueOrDefault(hostId) : null,
+                    queried.Contains(reference));
+            }).ToList());
     }
 
     public async Task<IReadOnlyList<CreditCodeSummaryDto>> ListCodesAsync(CancellationToken ct = default)
@@ -278,6 +317,9 @@ public sealed class HostCreditService
                 Reason = $"Reversed funding transaction {original.Id}. Original amount: {original.Delta} Leon.",
                 ActorUserId = adminUserId == Guid.Empty ? null : adminUserId,
                 ActorEmail = adminEmail,
+                Reference = string.IsNullOrWhiteSpace(original.Reference)
+                    ? CreditReferencePolicy.Create(original.Id)
+                    : original.Reference,
                 CreatedAt = now
             };
             _db.HostCreditTransactions.Add(reversal);
@@ -354,9 +396,11 @@ public sealed class HostCreditService
         Guid userId,
         Guid sessionId,
         Guid hostDeviceId,
+        ConnectionAccessLevel accessLevel,
         CancellationToken ct = default)
     {
         var reservationKey = $"session-reserve:{sessionId}";
+        var price = ConnectionAccessPolicy.Cost(accessLevel);
         await WalletLock.WaitAsync(ct);
         try
         {
@@ -368,35 +412,46 @@ public sealed class HostCreditService
 
             if (await _db.HostCreditTransactions.AnyAsync(t => t.IdempotencyKey == reservationKey, ct))
                 return (true, user.HostCreditBalance);
-            if (user.HostCreditBalance < 1)
+
+            // Other live reservations hold capacity without moving money, so two concurrent
+            // connections cannot both spend the same balance.
+            var otherReservations = await _db.HostCreditTransactions
+                .AsNoTracking()
+                .Where(t => t.UserId == userId
+                            && t.TransactionType == HostCreditTransactionType.ConnectionReservation
+                            && t.SessionId != null
+                            && t.SessionId != sessionId)
+                .Join(
+                    _db.Sessions.AsNoTracking(),
+                    t => t.SessionId,
+                    s => (Guid?)s.Id,
+                    (t, s) => new { s.AccessLevel, s.State })
+                .ToListAsync(ct);
+            var reservedCapacity = otherReservations
+                .Where(r => !SessionStateTransitions.IsTerminal(r.State) && r.State != SessionState.Disconnected)
+                .Sum(r => ConnectionAccessPolicy.Cost(r.AccessLevel));
+            if (price <= 0 || user.HostCreditBalance < price + reservedCapacity)
                 return (false, user.HostCreditBalance);
 
-            user.HostCreditBalance -= 1;
+            // No balance deduction yet: a failed connection must never create a completed debit.
             var tx = new HostCreditTransactionEntity
             {
                 Id = Guid.NewGuid(),
                 UserId = user.Id,
-                Delta = -1,
+                Delta = 0,
                 BalanceAfter = user.HostCreditBalance,
                 TransactionType = HostCreditTransactionType.ConnectionReservation,
                 IdempotencyKey = reservationKey,
-                Reason = $"Reserved 1 Leon for pending session {sessionId}.",
+                Reason = $"Reserved {price} Leon for pending {ConnectionAccessPolicy.DisplayName(accessLevel)} session {sessionId}.",
                 ActorUserId = user.Id,
                 ActorEmail = user.Email,
                 SessionId = sessionId,
                 HostDeviceId = hostDeviceId,
+                Reference = CreditReferencePolicy.Create(sessionId),
                 CreatedAt = DateTimeOffset.UtcNow
             };
             _db.HostCreditTransactions.Add(tx);
             await _db.SaveChangesAsync(ct);
-            await _userNotifications.CreateAsync(
-                user.Id,
-                NotificationEventTypes.LeonDebit,
-                "Leon reserved",
-                $"1 Leon was reserved for a new connection. Remaining balance: {user.HostCreditBalance} Leon.",
-                $"leon:{tx.Id:N}",
-                "connections",
-                ct);
             return (true, user.HostCreditBalance);
         }
         finally
@@ -429,12 +484,11 @@ public sealed class HostCreditService
             if (user is null)
                 return false;
 
-            user.HostCreditBalance += 1;
             var tx = new HostCreditTransactionEntity
             {
                 Id = Guid.NewGuid(),
                 UserId = user.Id,
-                Delta = 1,
+                Delta = 0,
                 BalanceAfter = user.HostCreditBalance,
                 TransactionType = HostCreditTransactionType.ConnectionReservationReleased,
                 IdempotencyKey = releaseKey,
@@ -443,18 +497,11 @@ public sealed class HostCreditService
                 ActorEmail = user.Email,
                 SessionId = sessionId,
                 HostDeviceId = reservation.HostDeviceId,
+                Reference = reservation.Reference,
                 CreatedAt = DateTimeOffset.UtcNow
             };
             _db.HostCreditTransactions.Add(tx);
             await _db.SaveChangesAsync(ct);
-            await _userNotifications.CreateAsync(
-                user.Id,
-                NotificationEventTypes.LeonCredit,
-                "Leon returned",
-                $"1 Leon was returned because the connection did not complete. New balance: {user.HostCreditBalance} Leon. {tx.Reason}",
-                $"leon:{tx.Id:N}",
-                "wallet",
-                ct);
             refunded = true;
         }
         finally
@@ -463,6 +510,160 @@ public sealed class HostCreditService
         }
         return refunded;
     }
+
+    /// <summary>
+    /// Charges every successful connection and reconnection. The first connection consumes the
+    /// pending reservation; later reconnections within the same session add a fresh debit with a
+    /// new reference. Re-checks the latest balance and lowers the access tier when necessary.
+    /// </summary>
+    public async Task<bool> ChargeConnectedSessionAsync(SessionEntity session, CancellationToken ct = default)
+    {
+        await WalletLock.WaitAsync(ct);
+        try
+        {
+            var controller = await _db.Users.FirstOrDefaultAsync(u => u.Id == session.ControllerUserId, ct);
+            if (controller is null)
+                return false;
+            if (session.IsLocalTest || AppRoles.IsAdministrator(controller.Role))
+                return true;
+
+            // Re-check the latest balance at connect time. Other live reservations still hold
+            // capacity, so the tier is capped to what this session can actually cover.
+            var otherReservations = await _db.HostCreditTransactions
+                .AsNoTracking()
+                .Where(t => t.UserId == controller.Id
+                            && t.TransactionType == HostCreditTransactionType.ConnectionReservation
+                            && t.SessionId != null
+                            && t.SessionId != session.Id)
+                .Join(
+                    _db.Sessions.AsNoTracking(),
+                    t => t.SessionId,
+                    s => (Guid?)s.Id,
+                    (t, s) => new { s.AccessLevel, s.State })
+                .ToListAsync(ct);
+            var spendable = Math.Max(
+                0,
+                controller.HostCreditBalance - otherReservations
+                    .Where(r => !SessionStateTransitions.IsTerminal(r.State) && r.State != SessionState.Disconnected)
+                    .Sum(r => ConnectionAccessPolicy.Cost(r.AccessLevel)));
+            var affordable = ConnectionAccessPolicy.AffordableLevel(spendable);
+            if (affordable != ConnectionAccessLevel.None && affordable < session.AccessLevel)
+                session.AccessLevel = affordable;
+            else if (spendable < ConnectionAccessPolicy.ViewOnlyCost)
+                session.AccessLevel = ConnectionAccessLevel.ViewOnly;
+
+            var price = Math.Max(0, ConnectionAccessPolicy.Cost(session.AccessLevel));
+            var connectionNumber = await _db.HostCreditTransactions
+                .CountAsync(t => t.SessionId == session.Id
+                                 && t.TransactionType == HostCreditTransactionType.ConnectionConsumption, ct);
+            if (connectionNumber == 0)
+            {
+                // Preserve the original reference allocated for the session reservation.
+                var reservation = await _db.HostCreditTransactions
+                    .FirstOrDefaultAsync(t => t.IdempotencyKey == $"session-reserve:{session.Id}", ct);
+                var reference = session.LeonReference
+                    ?? reservation?.Reference
+                    ?? CreditReferencePolicy.Create(session.Id);
+                var charged = Math.Min(price, spendable);
+                controller.HostCreditBalance -= charged;
+
+                if (reservation is not null
+                    && reservation.TransactionType == HostCreditTransactionType.ConnectionReservation)
+                {
+                    reservation.TransactionType = HostCreditTransactionType.ConnectionConsumption;
+                    reservation.Delta = -charged;
+                    reservation.BalanceAfter = controller.HostCreditBalance;
+                    reservation.Reference = reference;
+                    reservation.Reason = BuildConsumptionReason(session, charged);
+                }
+                else
+                {
+                    _db.HostCreditTransactions.Add(BuildConsumptionTransaction(
+                        session,
+                        controller,
+                        charged,
+                        reference,
+                        $"session-connect:{session.Id}"));
+                }
+
+                session.LeonCharged = charged;
+                session.LeonReference = reference;
+                _db.AuditEvents.Add(BuildConsumptionAudit(session, controller, charged));
+                await _db.SaveChangesAsync(ct);
+                return true;
+            }
+
+            // Reconnection: every successful re-establishment is charged immediately with its
+            // own debit reference. The ordinal keeps the operation idempotent.
+            if (price <= 0)
+                return true;
+            var nextNumber = connectionNumber + 1;
+            var reconnectKey = $"session-connect:{session.Id}:{nextNumber}";
+            if (await _db.HostCreditTransactions.AnyAsync(t => t.IdempotencyKey == reconnectKey, ct))
+                return false;
+
+            var reconnectCharge = Math.Min(price, spendable);
+            controller.HostCreditBalance -= reconnectCharge;
+            var reconnectReference = CreditReferencePolicy.Create($"{session.Id}:{nextNumber}");
+            _db.HostCreditTransactions.Add(BuildConsumptionTransaction(
+                session,
+                controller,
+                reconnectCharge,
+                reconnectReference,
+                reconnectKey));
+            session.LeonCharged = reconnectCharge;
+            session.LeonReference = reconnectReference;
+            _db.AuditEvents.Add(BuildConsumptionAudit(session, controller, reconnectCharge));
+            await _db.SaveChangesAsync(ct);
+            return true;
+        }
+        finally
+        {
+            WalletLock.Release();
+        }
+    }
+
+    private static string BuildConsumptionReason(SessionEntity session, int charged) =>
+        $"Consumed {charged} Leon ({ConnectionAccessPolicy.DisplayName(session.AccessLevel)}) on successful connection to {session.HostDevice?.DisplayName ?? session.HostDeviceId.ToString()}.";
+
+    private static HostCreditTransactionEntity BuildConsumptionTransaction(
+        SessionEntity session,
+        UserEntity controller,
+        int charged,
+        string reference,
+        string idempotencyKey) =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            UserId = controller.Id,
+            Delta = -charged,
+            BalanceAfter = controller.HostCreditBalance,
+            TransactionType = HostCreditTransactionType.ConnectionConsumption,
+            IdempotencyKey = idempotencyKey,
+            Reason = BuildConsumptionReason(session, charged),
+            ActorUserId = controller.Id,
+            ActorEmail = controller.Email,
+            SessionId = session.Id,
+            HostDeviceId = session.HostDeviceId,
+            Reference = reference,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+
+    private static AuditEventEntity BuildConsumptionAudit(
+        SessionEntity session,
+        UserEntity controller,
+        int charged) =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            EventType = "LeonConsumed",
+            ActorUserId = controller.Id,
+            ActorEmail = controller.Email,
+            TargetDeviceId = session.HostDeviceId,
+            SessionId = session.Id,
+            Summary = $"Consumed {charged} Leon for User {controller.Email} on session {session.Id} (Remaining={controller.HostCreditBalance}).",
+            OccurredAt = DateTimeOffset.UtcNow
+        };
 
     /// <summary>
     /// Converts an existing reservation into the final connection charge exactly once.
@@ -490,8 +691,21 @@ public sealed class HostCreditService
                 if (reservation.TransactionType != HostCreditTransactionType.ConnectionReservation)
                     return false;
 
+                var price = Math.Max(0, session.LeonCharged > 0
+                    ? session.LeonCharged
+                    : ConnectionAccessPolicy.Cost(session.AccessLevel));
+                var charged = Math.Min(price, Math.Max(0, controller.HostCreditBalance));
+                controller.HostCreditBalance -= charged;
+                var reference = string.IsNullOrWhiteSpace(reservation.Reference)
+                    ? CreditReferencePolicy.Create(reservation.Id)
+                    : reservation.Reference;
                 reservation.TransactionType = HostCreditTransactionType.ConnectionConsumption;
-                reservation.Reason = $"Consumed 1 Leon on successful connection to {session.HostDevice?.DisplayName ?? session.HostDeviceId.ToString()}.";
+                reservation.Delta = -charged;
+                reservation.BalanceAfter = controller.HostCreditBalance;
+                reservation.Reference = reference;
+                reservation.Reason = $"Consumed {charged} Leon ({ConnectionAccessPolicy.DisplayName(session.AccessLevel)}) on successful connection to {session.HostDevice?.DisplayName ?? session.HostDeviceId.ToString()}.";
+                session.LeonCharged = charged;
+                session.LeonReference = reference;
                 _db.AuditEvents.Add(new AuditEventEntity
                 {
                     Id = Guid.NewGuid(),
@@ -500,7 +714,7 @@ public sealed class HostCreditService
                     ActorEmail = controller.Email,
                     TargetDeviceId = session.HostDeviceId,
                     SessionId = session.Id,
-                    Summary = $"Consumed 1 Leon for User {controller.Email} on session {session.Id} (Remaining={controller.HostCreditBalance}).",
+                    Summary = $"Consumed {charged} Leon for User {controller.Email} on session {session.Id} (Remaining={controller.HostCreditBalance}).",
                     OccurredAt = DateTimeOffset.UtcNow
                 });
                 await _db.SaveChangesAsync(ct);
@@ -548,23 +762,31 @@ public sealed class HostCreditService
                 return false;
 
             var now = DateTimeOffset.UtcNow;
-            var newBalance = Math.Max(0, controller.HostCreditBalance - 1);
-            var delta = newBalance - controller.HostCreditBalance;
-            controller.HostCreditBalance = newBalance;
+            var price = Math.Max(0, session.LeonCharged > 0
+                ? session.LeonCharged
+                : ConnectionAccessPolicy.Cost(session.AccessLevel));
+            var charged = Math.Min(price, Math.Max(0, controller.HostCreditBalance));
+            controller.HostCreditBalance -= charged;
+            var reference = string.IsNullOrWhiteSpace(session.LeonReference)
+                ? CreditReferencePolicy.Create(session.Id)
+                : session.LeonReference;
+            session.LeonCharged = charged;
+            session.LeonReference = reference;
 
             var tx = new HostCreditTransactionEntity
             {
                 Id = Guid.NewGuid(),
                 UserId = controller.Id,
-                Delta = delta == 0 ? 0 : -1,
+                Delta = -charged,
                 BalanceAfter = controller.HostCreditBalance,
                 TransactionType = HostCreditTransactionType.ConnectionConsumption,
                 IdempotencyKey = idempotencyKey,
-                Reason = $"Consumed 1 Leon on successful connection to {session.HostDevice?.DisplayName ?? session.HostDeviceId.ToString()}.",
+                Reason = $"Consumed {charged} Leon ({ConnectionAccessPolicy.DisplayName(session.AccessLevel)}) on successful connection to {session.HostDevice?.DisplayName ?? session.HostDeviceId.ToString()}.",
                 ActorUserId = controller.Id,
                 ActorEmail = controller.Email,
                 SessionId = session.Id,
                 HostDeviceId = session.HostDeviceId,
+                Reference = reference,
                 CreatedAt = now
             };
             audit = new AuditEventEntity
@@ -575,7 +797,7 @@ public sealed class HostCreditService
                 ActorEmail = controller.Email,
                 TargetDeviceId = session.HostDeviceId,
                 SessionId = session.Id,
-                Summary = $"Consumed 1 Leon for User {controller.Email} on session {session.Id} (Remaining={controller.HostCreditBalance}).",
+                Summary = $"Consumed {charged} Leon for User {controller.Email} on session {session.Id} (Remaining={controller.HostCreditBalance}).",
                 OccurredAt = now
             };
 

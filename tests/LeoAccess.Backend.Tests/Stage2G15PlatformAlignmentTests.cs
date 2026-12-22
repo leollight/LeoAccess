@@ -205,9 +205,10 @@ public sealed class Stage2G15PlatformAlignmentTests
         Assert.Equal(HttpStatusCode.OK, expandUnattendedRes.StatusCode);
 
         // Controller starts active session -> Admin restricts permissions to ViewScreen only -> active session immediately revoked
-        var sess1 = (await (await ctrl.PostAsJsonAsync("/api/sessions",
-            new SessionRequestDto(hostDevice.Id, ctrlDeviceId, "PILOT-CTRL-PC", RequestUnattended: false), WebJson))
-            .Content.ReadFromJsonAsync<SessionDto>(WebJson))!;
+        var sess1Res = await ctrl.PostAsJsonAsync("/api/sessions",
+            new SessionRequestDto(hostDevice.Id, ctrlDeviceId, "PILOT-CTRL-PC", RequestUnattended: false), WebJson);
+        sess1Res.EnsureSuccessStatusCode();
+        var sess1 = (await sess1Res.Content.ReadFromJsonAsync<SessionDto>(WebJson))!;
         Assert.Equal(DevicePermissionBundles.StandardRemoteControl, sess1.GrantedPermissions);
 
         var restrictRes = await admin.PutAsJsonAsync("/api/permissions", new UpsertPermissionDto(
@@ -218,9 +219,10 @@ public sealed class Stage2G15PlatformAlignmentTests
         Assert.Equal(SessionState.Revoked, sess1AfterRestrict.State);
 
         // Controller starts second session (now ViewScreen only) -> Admin suspends Controller -> active session immediately revoked
-        var sess2 = (await (await ctrl.PostAsJsonAsync("/api/sessions",
-            new SessionRequestDto(hostDevice.Id, ctrlDeviceId, "PILOT-CTRL-PC", RequestUnattended: false), WebJson))
-            .Content.ReadFromJsonAsync<SessionDto>(WebJson))!;
+        var sess2Res = await ctrl.PostAsJsonAsync("/api/sessions",
+            new SessionRequestDto(hostDevice.Id, ctrlDeviceId, "PILOT-CTRL-PC", RequestUnattended: false), WebJson);
+        sess2Res.EnsureSuccessStatusCode();
+        var sess2 = (await sess2Res.Content.ReadFromJsonAsync<SessionDto>(WebJson))!;
         Assert.Equal(DevicePermission.ViewScreen, sess2.GrantedPermissions);
 
         var suspendCtrlRes = await admin.PatchAsJsonAsync($"/api/users/{ctrlUser.Id}/status", new UpdateUserStatusDto(true), WebJson);

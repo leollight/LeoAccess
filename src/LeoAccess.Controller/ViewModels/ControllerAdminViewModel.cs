@@ -87,9 +87,11 @@ public sealed record InvitationViewItem(
         ? EnrolledDeviceName
         : (!string.IsNullOrWhiteSpace(TargetDeviceName) ? TargetDeviceName : "Unknown computer");
 
-    public string ExpiryDisplay => ExpiresAt <= DateTimeOffset.UtcNow
-        ? "Expired"
-        : DisplayTime.Format(ExpiresAt);
+    public string ExpiryDisplay => string.Equals(Status, "Revoked", StringComparison.OrdinalIgnoreCase)
+        ? "Revoked"
+        : ExpiresAt <= DateTimeOffset.UtcNow
+            ? "Expired"
+            : DisplayTime.Format(ExpiresAt);
 
     public bool IsExpired => ExpiresAt <= DateTimeOffset.UtcNow;
     public bool HasResponded => InstallationActivityAt is not null;
@@ -1674,6 +1676,23 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         StatusBannerText = "Invitation permissions saved for future connections.";
     }
 
+    public async Task UpdateInvitationLinkAsync(
+        Guid invitationId,
+        string? linkName,
+        DevicePermission? permissions,
+        DateTimeOffset? expiresAt,
+        CancellationToken ct = default)
+    {
+        EnsureCanInviteRole();
+        var updated = await _sessionClient.UpdateInvitationLinkAsync(invitationId, linkName, permissions, expiresAt, ct);
+        lock (_collectionSync)
+        {
+            var idx = _allInvitationSummaries.FindIndex(x => x.Id == invitationId);
+            if (idx >= 0) _allInvitationSummaries[idx] = updated;
+            ApplyInvitationFilters();
+        }
+    }
+
     public Task<DeviceDto> ApprovePendingQueueItemAsync(DeviceDto pending, CancellationToken ct = default)
     {
         if (pending.PendingInvitationRequestId is Guid requestId)
@@ -3073,6 +3092,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         // hidden from the ordinary People & Accounts listing rather than deleted.
         const string brevoTestAccountEmail = "deemfit2024+brevo@gmail.com";
         IEnumerable<UserDto> query = _allUsers
+            .Where(u => !u.IsPrimaryAdministrator)
             .Where(u => !string.Equals(u.Email, brevoTestAccountEmail, StringComparison.OrdinalIgnoreCase));
         if (!string.IsNullOrWhiteSpace(UserRoleFilter) && !string.Equals(UserRoleFilter, "All", StringComparison.OrdinalIgnoreCase))
             query = query.Where(u => string.Equals(u.Role, UserRoleFilter, StringComparison.OrdinalIgnoreCase));

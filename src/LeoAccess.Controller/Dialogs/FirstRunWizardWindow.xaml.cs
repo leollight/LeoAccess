@@ -1,4 +1,4 @@
-using System.Net.Http;
+﻿using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -234,7 +234,7 @@ public partial class FirstRunWizardWindow : Window
                 var activationKey = WizardActivationKeyBox.Text.Trim();
                 if (string.IsNullOrWhiteSpace(activationKey))
                 {
-                    throw new InvalidOperationException("Enter the User Activation Key issued by your Administrator.");
+                    throw new InvalidOperationException("Enter the User Activation Key issued by Administrator.");
                 }
 
                 var displayName = string.IsNullOrWhiteSpace(WizardDisplayNameBox.Text) ? email : WizardDisplayNameBox.Text.Trim();

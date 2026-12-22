@@ -250,6 +250,11 @@ public sealed class SessionClient : IAsyncDisposable
     public Guid? ActiveHostDeviceId => _activeHostDeviceId;
     public DevicePermission ActiveSessionPermissions => _activeSessionPermissions;
     public bool RemoteAudioEnabled => _remoteAudioEnabled;
+    public ConnectionAccessLevel ActiveSessionAccessLevel { get; private set; }
+    public int ActiveSessionLeonCharged { get; private set; }
+    public string? ActiveSessionLeonReference { get; private set; }
+    public string? ActiveSessionAccessReductionMessage { get; private set; }
+
     public int IceRestartCount => Volatile.Read(ref _sessionIceRestartCount);
     public int ReconnectAttemptCount => Volatile.Read(ref _reconnectAttemptCount);
     public SessionRecoveryProgressDto? LatestRecoveryProgress => Volatile.Read(ref _lastRecoveryProgress);
@@ -1608,6 +1613,18 @@ public sealed class SessionClient : IAsyncDisposable
         }
     }
 
+    public Task<InvitationSummaryDto> UpdateInvitationLinkAsync(
+        Guid invitationId,
+        string? linkName,
+        DevicePermission? permissions,
+        DateTimeOffset? expiresAt,
+        CancellationToken ct = default) =>
+        SendJsonAuthorizedAsync<InvitationSummaryDto>(
+            HttpMethod.Post,
+            $"/api/invitations/{invitationId}/update",
+            new UpdateInvitationLinkRequestDto(linkName, permissions, expiresAt),
+            ct);
+
     public Task<InvitationSummaryDto> RenameInvitationLinkAsync(
         Guid invitationId,
         string linkName,
@@ -2333,6 +2350,8 @@ public sealed class SessionClient : IAsyncDisposable
     public async Task<(SessionDto Session, string RelayDetail)> ConnectToDeviceAsync(
         DeviceDto device,
         bool unattended,
+        bool localTest = false,
+        string? localMachineHardwareId = null,
         CancellationToken ct = default)
     {
         EnsureAuthenticated();
@@ -2354,7 +2373,9 @@ public sealed class SessionClient : IAsyncDisposable
                     device.Id,
                     _controllerDeviceId == Guid.Empty ? null : _controllerDeviceId,
                     _controllerDeviceName,
-                    unattended),
+                    unattended,
+                    LocalTest: localTest,
+                    LocalMachineHardwareId: localMachineHardwareId),
                 options: JsonOptions)
         };
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
@@ -2374,6 +2395,10 @@ public sealed class SessionClient : IAsyncDisposable
         _activeHostDisplayName = device.DisplayName;
         _lastKnownHostStatus = device.Status;
         _activeSessionPermissions = session.GrantedPermissions;
+        ActiveSessionAccessLevel = session.AccessLevel;
+        ActiveSessionLeonCharged = session.LeonCharged;
+        ActiveSessionLeonReference = session.LeonReference;
+        ActiveSessionAccessReductionMessage = session.AccessReductionMessage;
         _remoteAudioEnabled = session.GrantedPermissions.HasFlag(DevicePermission.AudioAccess);
         Interlocked.Exchange(ref _inputSequence, 0);
         _lastFrameNumber = 0;
@@ -3413,6 +3438,21 @@ public sealed class SessionClient : IAsyncDisposable
         finally
         {
             _webRtcSessionLock.Release();
+        }
+    }
+
+    public async Task<bool> ReconnectForRefreshAsync(CancellationToken ct = default)
+    {
+        if (!IsSignedIn)
+            return false;
+        try
+        {
+            await EnsureControlHubConnectedAsync(ct);
+            return _hubConnection?.State == HubConnectionState.Connected;
+        }
+        catch
+        {
+            return false;
         }
     }
 

@@ -536,8 +536,8 @@ public sealed class Stage2G16AuthRecoveryAndEmailTests
             var healthRaw = await anon.GetStringAsync("/api/health");
             Assert.Contains("\"twoFactorEnforcedOnLogin\":false", healthRaw);
 
-            // Invalid email format -> 400 invalid_email
-            var badFormat = await anon.PostAsJsonAsync("/api/auth/login", new LoginRequestDto("not-an-email", "SomePass123"), WebJson);
+            // Invalid email-shaped identifier -> 400 invalid_email
+            var badFormat = await anon.PostAsJsonAsync("/api/auth/login", new LoginRequestDto("bad@@example.com", "SomePass123"), WebJson);
             Assert.Equal(HttpStatusCode.BadRequest, badFormat.StatusCode);
             var badFormatErr = (await badFormat.Content.ReadFromJsonAsync<AuthErrorResponseDto>(WebJson))!;
             Assert.Equal("invalid_email", badFormatErr.Code);

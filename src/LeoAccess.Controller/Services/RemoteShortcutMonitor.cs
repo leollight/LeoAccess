@@ -86,6 +86,9 @@ public sealed class RemoteShortcutMonitor : IDisposable
     /// </summary>
     public event Action<string>? EmergencyReleaseRequested;
 
+    /// <summary>Fired globally while a remote session is active when Ctrl+Alt+Shift+D is pressed.</summary>
+    public event Action? DisconnectRequested;
+
     /// <summary>
     /// Fired for physical Windows-key combinations (and Alt+Tab / Alt+F4) while remote keyboard
     /// capture is armed. The event is raised on the hook thread and the key is suppressed locally.
@@ -418,6 +421,15 @@ public sealed class RemoteShortcutMonitor : IDisposable
         var alt = _physAltLeft || _physAltRight || (flags & LLKHF_ALTDOWN) != 0 || IsDown(ControlShortcutParser.VkMenu);
         var ctrl = _physCtrlLeft || _physCtrlRight || IsDown(ControlShortcutParser.VkControl);
         var shift = _physShiftLeft || _physShiftRight || IsDown(ControlShortcutParser.VkShift);
+
+        if (vk == 0x44 && alt && ctrl && shift)
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try { DisconnectRequested?.Invoke(); } catch { }
+            });
+            return true;
+        }
 
         // Emergency escape path when Exclusive Control is active: works GLOBALLY regardless of
         // foreground window and NEVER blocks on the WPF UI thread or SignalR.

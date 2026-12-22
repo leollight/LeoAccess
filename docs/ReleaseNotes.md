@@ -1,4 +1,36 @@
-﻿# UI and Audit Remediation - 20 December 2026 (`1.1.10.0` / Agent `1.3.33`, deployed)
+﻿# Second Access, Leon and Account batch (`1.1.12.0` / Agent `1.3.34`, working tree, pending deployment)
+
+**Status:** code complete and verified locally; not yet deployed. Production remains `1.1.11.0` / Agent `1.3.34`.
+**Local verification:** 542 passed / 7 skipped / 0 failed; Debug and Release solution builds 0 warnings / 0 errors.
+**Deployment plan:** `docs/Deployment-2026-12-22-1.1.12.0.md`.
+**Database migration required:** `20261222091827_Phase2PricingAndAccountCodes`. It adds session access/Leon fields, local-test exemption, credit references, administrator-contact storage, and rewrites every existing 7-character AccountCode to the new five-character format. The primary administrator receives `001AB`. Apply only after an encrypted database backup and review. The migration was applied, rolled back and re-applied against PostgreSQL 17 with seeded 7-character accounts; `001AB` and unique five-character codes were produced and the permanent-code trigger remained enforced.
+
+## Approval, lists and invitations
+- Pending computers remain **Awaiting Approval** and cannot connect or appear in Online/Remote Screen lists until approved. Manage Approvals and the separate Host pending queue are removed; Approve (blue) and Reject (red) appear only when a pending Host is selected. Computer Details is hidden until selection.
+- Selection counts appear only for two or more rows. Lists start unselected and clear after refresh or navigation; clicking empty list space deselects. Preview/details/actions disappear when nothing is selected, and unsaved invitation edits revert when the row is deselected.
+- Invitation editing uses the single Permissions Allowed section. Links allow name, permissions and expiry changes with Save Changes only after a change; existing connections stay read-only. Multi-selection clears the composer and preview; switching Document/Meeting clears the selection, fields and preview and resets the blank heading. Expired/revoked states are distinct; expired links allow Rename/Delete only and Revoke is disabled.
+
+## Pricing and Leon
+- View Only costs 5 Leon, Standard Control 10 and Full Access 15. The balance ceiling is 0–4 none, 5–9 View Only, 10–14 Standard Control and 15+ Full Access.
+- The backend and Controller enforce the ceiling. Full Access toggles are disabled when unaffordable, exact low-balance messages are shown, permissions are reduced on connect, and below 5 Leon cannot connect.
+- Every successful connection and reconnection is charged immediately; failed attempts are not. The latest balance is rechecked at connect time and the tier is lowered when needed. Debits carry host, amount, balance and a stable reference; header and admin history stay in sync.
+- Local PC tests are free, skip reservations/debits, run in Shared Control with Exclusive/Privacy disabled, and never deduct credits. Auto Approve remains independent of access tier; Set Access Permissions is removed.
+- Leon History is a dedicated clickable page with separate Credits and Debits, Reference on both, Host on debits and red clickable QUERIED entries. People & Accounts uses the same layout. Administrator history can be searched by reference/date/recipient/administrator/amount and filtered All/Completed/Reversed.
+
+## Accounts, contacts and profile
+- Roles render as fully rounded REGULARS (blue), ADMINISTRATOR (green) and PRIMARY ADMINISTRATOR (gold) capsules, including the header. The primary administrator is excluded from the Accounts list.
+- Account IDs are exactly three digits plus two uppercase letters; `001AB` is reserved for the primary administrator. Sign-in accepts username, email or Account ID. Usernames display uppercase everywhere.
+- Administrator contact details are stored in the database, validated beside the fields, and editable only by the primary administrator. Top Up contains only the title, **Request Leon from Administrator.** and Email Admin/WhatsApp. Email Admin uses the five-character Account ID, uppercase username and configured admin email; WhatsApp opens the installed app or the web fallback outside the app.
+- Email-change errors distinguish a wrong current password. A successful request shows **Verification link sent.** only after the mail is accepted. Password change signs out the current user but leaves other sessions active and no longer displays the revocation sentence.
+
+## Remote Screen and updates
+- Privacy Screen is renamed **Privacy Mode** everywhere. Shared/Exclusive and Privacy Mode can be chosen before connecting; Privacy Mode establishes Exclusive first. Local PC tests are exempt.
+- `Connected | Live Desktop` is removed. Connected is green and Host IP blue. `Ctrl+Alt+Shift+D` disconnects globally, including while the main window or remote viewer is minimised. The floating camera stays topmost, draggable and independently positioned until closed.
+- Update progress uses 0/50/100 states, a shorter bar, explicit checking/loading/result messages and no release-feed label.
+
+---
+
+# UI and Audit Remediation - 20 December 2026 (`1.1.10.0` / Agent `1.3.33`, deployed)
 
 Full dispositions and test evidence are in `docs/AuditRemediation-2026-12-19.md`; the production storage/Coturn/backup plan is in `docs/AuditRemediation-ProductionPlan.md`.
 
@@ -19,7 +51,7 @@ Full dispositions and test evidence are in `docs/AuditRemediation-2026-12-19.md`
 **Production:** backend `1.1.11.0` is live on `linux-arm64`; the dedicated migration signing key is provisioned and loaded. GitHub Actions run `50891077224` passed on the final application commit `f85aa50`. See `docs/Deployment-2026-12-21-1.1.11.0.md`.
 
 - Camera window now uses a single custom top bar with two window controls and no duplicate floating toolbar.
-- Detached viewers expose Shared/Exclusive and Privacy Screen at the top centre and Close Full Screen at the top right.
+- Detached viewers expose Shared/Exclusive and Privacy Mode at the top centre and Close Full Screen at the top right.
 - Copy actions show green Copied feedback; Remote Screen notifications moved to the top with success/error/info colours.
 - Settings starts with Profile, groups administrator-only Server settings, and moves Test Remote Control into the Remote Screen dropdown with download/update prompts and progress.
 - Update notifications show version/size and start the download immediately with live size, percentage, speed and time remaining.
@@ -47,8 +79,8 @@ Details: `docs/UiUsabilityImprovements-2026-12-21.md`.
 **Signing:** No code-signing certificate is available. This release is unsigned; integrity is provided by SHA-256 manifests over every payload file. SmartScreen warnings are expected.
 
 ## New in `1.1.9.9`
-- **Remote Screen control panel:** every control keeps its full label and the spaces between controls are distributed evenly across the panel. The Host selector, Shared/Exclusive selector, Privacy Screen toggle, Audio, Mic, Camera, Unlock, Diagnostics and Connect/Disconnect no longer overlap or truncate at the 1280-pixel minimum width.
-- **Privacy label:** the label now reads **Privacy Screen** and sits before the switch, with a high-contrast bold theme colour.
+- **Remote Screen control panel:** every control keeps its full label and the spaces between controls are distributed evenly across the panel. The Host selector, Shared/Exclusive selector, Privacy Mode toggle, Audio, Mic, Camera, Unlock, Diagnostics and Connect/Disconnect no longer overlap or truncate at the 1280-pixel minimum width.
+- **Privacy label:** the label now reads **Privacy Mode** and sits before the switch, with a high-contrast bold theme colour.
 - **Camera label:** the Camera control shows a vector camera icon plus the word **Camera**.
 - **Diagnostics label:** the full **Diagnostics: On/Off** label is restored (the earlier 90-pixel width clipped it).
 - **Disconnect label:** the button is wide enough to show the complete word, including while the session is ending.
@@ -92,7 +124,7 @@ Details: `docs/UiUsabilityImprovements-2026-12-21.md`.
 - **Host system audio and microphone return path (Agent 1.3.10 hotfix):** the Audio control carries Host system audio independently of the camera. A compact `Mic` control sits beside it and turns red/ON only after the first encoded microphone packet is actually sent. The camera microphone delegates to the same main-session microphone; the Host Agent receives Opus over the existing bidirectional WebRTC audio m-line and plays it through WASAPI. Agent 1.3.10 merges Host system-audio send and Controller microphone receive onto that single m-line; earlier 1.3.5/1.3.6 builds used two audio m-lines and stalled video negotiation on the live Host.
 - **Camera UI and lifecycle:** duplicate Reduce/Expand/Close controls are removed; `Photo`, `Video` and `Gallery` actions are restored with emoji styling; speaker state uses `🔊`/`🔇`; the microphone is a compact red-when-ON `🎙️` control. Photo capture reuses the current live frame immediately, flashes briefly, saves asynchronously, plays the shutter only after success, and shares the main Gallery index so the capture appears in Files. Minimising the camera turns the same window into a small topmost live feed; restoring reuses the live session; closing releases the Host camera.
 - **Shortcuts:** Esc exits full-screen; Alt+P toggles Host Privacy Mode from the focused viewer without leaking the key to the Host. Emergency release remains unchanged.
-- **Privacy Screen truth:** the Host physical monitor is blanked by capture-excluded overlays while WGC/DXGI continues to deliver the real desktop to the Controller. The Controller-side full-screen Privacy overlay was removed, so the remote viewer no longer sees a masking panel.
+- **Privacy Mode truth:** the Host physical monitor is blanked by capture-excluded overlays while WGC/DXGI continues to deliver the real desktop to the Controller. The Controller-side full-screen Privacy overlay was removed, so the remote viewer no longer sees a masking panel.
 - **Connection truth:** `Reconnecting` is based on genuinely interrupted media (last rendered frame), not a lifetime frame counter or a transient SignalR state. Codec/transport details are confined to Diagnostics; normal screens show `Connected | <resolution> live desktop`.
 - **Permissions and Host address:** Host Devices shows the owning account's actual per-Host grant (View Only / Standard Control / Full Access) and refreshes after saves. The Host Agent reports its primary private IPv4 address; the Controller prefers the Host-observed public address, falls back to the Host-reported private address, and never substitutes the Controller's own address.
 - **Active-session indicator:** a blinking red header dot appears whenever any remote session is active and clears when all sessions disconnect.
@@ -117,7 +149,7 @@ Details: `docs/UiUsabilityImprovements-2026-12-21.md`.
 - **Single Remote Screen connection surface:** the Remote Screen now has a Host selector and dynamic Connect/Disconnect button. Duplicate Host Device controls (Connect, Wake, Approve, Reject, Run App, Keylog, Camera Photo/Video, Set Unlock PW, Remove Access and pre-connect mode/privacy pickers) were removed rather than hidden. Host Device detail keeps Rename, Delete, New Setup Code and merged Unlock.
 - **Merged Unlock:** Unlock now wakes a sleeping Host first and then sends the sealed credential; it is driven by `RemoteUnlock`, while legacy `WakeOnLan` grants remain accepted by the backend. The Wake-on-LAN toggle is removed from invitation and permission UIs but existing legacy bits are preserved when saving.
 - **Camera and audio controls:** compact camera toolbar; Host camera audio playback with a speaker mute control; separate Controller microphone send control (default OFF); floated/detached camera; camera media and microphone peers are torn down cleanly with the session.
-- **Connection truth and privacy:** only an explicit `HostLocked` phase is authoritative, eliminating false unlock banners during capture-provider transitions; Host lock state is probed from the real input desktop and heartbeated; Privacy Screen now shows an explicit lock overlay instead of a stale desktop image.
+- **Connection truth and privacy:** only an explicit `HostLocked` phase is authoritative, eliminating false unlock banners during capture-provider transitions; Host lock state is probed from the real input desktop and heartbeated; Privacy Mode now shows an explicit lock overlay instead of a stale desktop image.
 - **Input latency and video stability:** high-frequency pointer motion now uses the SignalR send fast lane while clicks, keys and releases still await acknowledgement; the Controller coalesces movement to display refresh and bounds in-flight sends. Decoded-frame cursor updates are marshalled to the UI thread, which fixes the decode loop stalling after its first few frames. Remote viewer and detached viewer toolbars are movable and clamped inside the viewport.
 - **Packaging:** Controller and Agent builds are version-stamped and SHA-256 manifested; both remain unsigned.
 - **Windows Graphics Capture:** the capture border remains a documented limitation because borderless capture requires the packaged `graphicsCaptureWithoutBorder` capability and user consent; the current unpackaged Agent does not set it.

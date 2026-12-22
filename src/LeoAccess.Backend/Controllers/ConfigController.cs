@@ -43,8 +43,20 @@ public sealed class ConfigController : ControllerBase
 
     [HttpGet("administrator-contact")]
     [AllowAnonymous]
-    public ActionResult<AdministratorContactDto> GetAdministratorContact() =>
-        Ok(_administratorContacts.Get());
+    public async Task<ActionResult<AdministratorContactDto>> GetAdministratorContact(
+        CancellationToken cancellationToken)
+    {
+        var settings = await _db.DeploymentSettings.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Id == 1, cancellationToken);
+        if (settings is not null
+            && !string.IsNullOrWhiteSpace(settings.AdministratorContactEmail))
+        {
+            return Ok(new AdministratorContactDto(
+                settings.AdministratorContactEmail,
+                settings.AdministratorContactWhatsApp));
+        }
+        return Ok(_administratorContacts.Get());
+    }
 
     [HttpPut("administrator-contact")]
     [Authorize(Policy = "AdminOnly")]
@@ -67,9 +79,36 @@ public sealed class ConfigController : ControllerBase
 
         if (string.IsNullOrWhiteSpace(request.Email))
             return BadRequest(new { error = "Administrator email address is required." });
+        if (!LeoAccess.Security.PasswordPolicyValidator.IsValidEmailFormat(request.Email))
+            return BadRequest(new { error = "Enter a valid administrator email address." });
 
-        var saved = _administratorContacts.Save(
-            new AdministratorContactDto(request.Email.Trim(), request.WhatsAppNumber?.Trim() ?? string.Empty));
+        var whatsApp = (request.WhatsAppNumber ?? string.Empty).Trim();
+        var digits = new string(whatsApp.Where(char.IsDigit).ToArray());
+        if (digits.Length is > 0 and (< 7 or > 15))
+            return BadRequest(new { error = "Enter a valid WhatsApp number including the country code." });
+
+        var saved = new AdministratorContactDto(
+            request.Email.Trim(),
+            string.IsNullOrWhiteSpace(digits) ? string.Empty : $"+{digits}");
+        var settings = await _db.DeploymentSettings.FirstOrDefaultAsync(s => s.Id == 1, cancellationToken);
+        if (settings is null)
+        {
+            settings = new DeploymentSettingEntity
+            {
+                Id = 1,
+                Environment = _environment.EnvironmentName,
+                BackendBaseUrl = string.Empty,
+                UpdatedAt = DateTimeOffset.UtcNow
+            };
+            _db.DeploymentSettings.Add(settings);
+        }
+        settings.AdministratorContactEmail = saved.Email;
+        settings.AdministratorContactWhatsApp = saved.WhatsAppNumber;
+        settings.UpdatedAt = DateTimeOffset.UtcNow;
+
+        // Best-effort mirror to the legacy JSON file; the database is authoritative.
+        try { _administratorContacts.Save(saved); } catch (Exception) { }
+
         _db.AuditEvents.Add(new AuditEventEntity
         {
             Id = Guid.NewGuid(),

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using LeoAccess.Backend.Services;
 using LeoAccess.Contracts.Authentication;
+using LeoAccess.Contracts.Credits;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Ipc;
 using LeoAccess.Contracts.Network;
@@ -321,6 +322,41 @@ public sealed class SessionsController : ControllerBase
         effectivePermissions = DevicePermissionGroups.Normalize(
             effectivePermissions & UserPermissionPolicy.Effective(caller.PermissionCeiling, caller.PermissionSelection));
 
+        var sessionId = Guid.NewGuid();
+        var requestedLevel = ConnectionAccessPolicy.RequestedLevel(effectivePermissions);
+        if (requestedLevel == ConnectionAccessLevel.None
+            && effectivePermissions.HasFlag(DevicePermission.ViewScreen))
+        {
+            requestedLevel = ConnectionAccessLevel.ViewOnly;
+        }
+
+        var localTest = request.LocalTest
+            && !string.IsNullOrWhiteSpace(request.LocalMachineHardwareId)
+            && string.Equals(
+                device.MachineHardwareId,
+                request.LocalMachineHardwareId.Trim(),
+                StringComparison.OrdinalIgnoreCase);
+        var affordableLevel = isAdmin || localTest
+            ? ConnectionAccessLevel.FullAccess
+            : ConnectionAccessPolicy.AffordableLevel(caller.HostCreditBalance);
+        if (!isAdmin && !localTest && affordableLevel == ConnectionAccessLevel.None)
+        {
+            return StatusCode(StatusCodes.Status402PaymentRequired, new
+            {
+                error = ConnectionAccessPolicy.RequiredBalanceMessage(ConnectionAccessLevel.ViewOnly),
+                code = "insufficient_leon",
+                leonBalance = caller.HostCreditBalance,
+                requiredBalance = ConnectionAccessPolicy.ViewOnlyCost
+            });
+        }
+
+        var effectiveLevel = (ConnectionAccessLevel)Math.Min((int)requestedLevel, (int)affordableLevel);
+        if (effectiveLevel == ConnectionAccessLevel.None && (isAdmin || localTest))
+            effectiveLevel = affordableLevel;
+        effectivePermissions = ConnectionAccessPolicy.PermissionsForLevel(effectivePermissions, effectiveLevel);
+        var leonCharged = isAdmin || localTest ? 0 : ConnectionAccessPolicy.Cost(effectiveLevel);
+        var leonReference = leonCharged > 0 ? CreditReferencePolicy.Create(sessionId) : null;
+
         var allowed = _sessionAuth.CanInitiateSession(
             device.IsApproved,
             device.IsRevoked,
@@ -373,17 +409,22 @@ public sealed class SessionsController : ControllerBase
             return StatusCode(StatusCodes.Status403Forbidden, new { error = reason, session = EntityMappers.ToDto(rejected) });
         }
 
-        var sessionId = Guid.NewGuid();
-        if (!isAdmin)
+        if (!isAdmin && !localTest)
         {
-            var reservation = await _creditService.TryReserveLeonForSessionAsync(userId, sessionId, device.Id, cancellationToken);
+            var reservation = await _creditService.TryReserveLeonForSessionAsync(
+                userId,
+                sessionId,
+                device.Id,
+                effectiveLevel,
+                cancellationToken);
             if (!reservation.Success)
             {
                 return StatusCode(StatusCodes.Status402PaymentRequired, new
                 {
-                    error = "Your Leon wallet is empty. Ask an Administrator to fund your account before connecting.",
+                    error = ConnectionAccessPolicy.RequiredBalanceMessage(effectiveLevel),
                     code = "insufficient_leon",
-                    leonBalance = reservation.Balance
+                    leonBalance = reservation.Balance,
+                    requiredBalance = ConnectionAccessPolicy.MinimumBalance(effectiveLevel)
                 });
             }
         }
@@ -407,6 +448,10 @@ public sealed class SessionsController : ControllerBase
             ControllerPublicIp = ctrlObservedIp ?? ctrlEntity?.LastObservedPublicIp,
             ControllerPrivateIp = ctrlEntity?.LastReportedPrivateIp,
             ConnectionMode = NetworkConnectionMode.ControlPlaneHttps,
+            AccessLevel = effectiveLevel,
+            LeonCharged = leonCharged,
+            LeonReference = leonReference,
+            IsLocalTest = localTest,
             CreatedAt = now
         };
 
@@ -437,7 +482,12 @@ public sealed class SessionsController : ControllerBase
         _db.AuditEvents.Add(audit);
         await _db.SaveChangesAsync(cancellationToken);
 
-        var dto = EntityMappers.ToDto(session, effectivePermissions);
+        var dto = EntityMappers.ToDto(session, effectivePermissions) with
+        {
+            AccessReductionMessage = effectiveLevel < requestedLevel
+                ? $"Access reduced to {ConnectionAccessPolicy.DisplayName(effectiveLevel)} because your Leon balance only covers that level."
+                : null
+        };
         var controllerIdentity = $"{caller.DisplayName} ({caller.Email})";
         await _notifier.NotifySessionAuthorisedToDeviceAsync(
             device.Id,
@@ -708,7 +758,7 @@ public sealed class SessionsController : ControllerBase
             // idempotent (session-connect:{id}), so a later retry is safe.
             try
             {
-                var consumed = await _creditService.ConsumeLeonForConnectedSessionAsync(session, cancellationToken);
+                var consumed = await _creditService.ChargeConnectedSessionAsync(session, cancellationToken);
                 if (!consumed)
                 {
                     _logger.LogInformation(

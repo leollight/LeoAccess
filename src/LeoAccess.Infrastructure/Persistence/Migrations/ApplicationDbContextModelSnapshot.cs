@@ -345,6 +345,20 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("AdministratorContactEmail")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(254)
+                        .HasColumnType("character varying(254)")
+                        .HasDefaultValue("");
+
+                    b.Property<string>("AdministratorContactWhatsApp")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasDefaultValue("");
+
                     b.Property<string>("BackendBaseUrl")
                         .IsRequired()
                         .HasMaxLength(256)
@@ -1300,6 +1314,13 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                         .HasMaxLength(512)
                         .HasColumnType("character varying(512)");
 
+                    b.Property<string>("Reference")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("");
+
                     b.Property<Guid?>("SessionId")
                         .HasColumnType("uuid");
 
@@ -1315,6 +1336,8 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("IdempotencyKey")
                         .IsUnique();
+
+                    b.HasIndex("Reference");
 
                     b.HasIndex("UserId", "CreatedAt");
 
@@ -1842,6 +1865,13 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("AccessLevel")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasDefaultValue("ViewOnly");
+
                     b.Property<DateTimeOffset?>("ConnectedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -1888,6 +1918,16 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Property<string>("HostPublicIp")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
+
+                    b.Property<bool>("IsLocalTest")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("LeonCharged")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("LeonReference")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
 
                     b.Property<bool>("RelayOnlyEnforced")
                         .HasColumnType("boolean");
@@ -2022,8 +2062,8 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("AccountCode")
                         .IsRequired()
-                        .HasMaxLength(7)
-                        .HasColumnType("character varying(7)");
+                        .HasMaxLength(5)
+                        .HasColumnType("character varying(5)");
 
                     b.Property<DateTimeOffset?>("ActivatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -2140,7 +2180,7 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
 
                     b.ToTable("users", null, t =>
                         {
-                            t.HasCheckConstraint("CK_users_AccountCode_Format", "\"AccountCode\" ~ '^[A-Z0-9]{7}$'");
+                            t.HasCheckConstraint("CK_users_AccountCode_Format", "\"AccountCode\" ~ '^[0-9]{3}[A-Z]{2}$'");
 
                             t.HasCheckConstraint("CK_users_Role_Valid", "\"Role\" IN ('Administrator', 'User')");
 

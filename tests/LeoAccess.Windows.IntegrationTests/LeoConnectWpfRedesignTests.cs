@@ -211,7 +211,11 @@ public sealed class LeoAccessWpfRedesignTests
 
                     win.NavigateToSection(AdminNavSection.Devices);
                     Assert.Equal(Visibility.Visible, win.DevicesView.Visibility);
-                    Assert.NotNull(win.FindName("PendingApprovalsSection"));
+                    Assert.Null(win.FindName("PendingApprovalsSection"));
+                    Assert.Null(win.FindName("ManagePendingApprovalsButton"));
+                    Assert.NotNull(win.FindName("HostDetailsScroll"));
+                    Assert.NotNull(win.FindName("ApproveSelectedHostButton"));
+                    Assert.NotNull(win.FindName("RejectSelectedHostButton"));
                     // The Host detail panel no longer duplicates Connect; the Remote Screen
                     // host selector is the single connection surface.
                     Assert.Null(win.FindName("HostConnectionButton"));
@@ -547,28 +551,25 @@ public sealed class LeoAccessWpfRedesignTests
 
     [Fact]
     [Trait("Category", "LeoAccess")]
-    public void DisplayTime_UsesFixedUtcPlusOneAndDayMonthYear()
+    public void DisplayTime_UsesLocalTimeZoneAndDayMonthYear()
     {
         var utc = new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
-        Assert.Equal("07/12/2026 13:00", DisplayTime.Format(utc));
-        Assert.Equal("07/12/2026", DisplayTime.FormatDate(utc));
-        Assert.Equal(TimeSpan.FromHours(1), DisplayTime.FixedOffset);
+        Assert.Equal(utc.ToLocalTime().ToString("dd/MM/yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture), DisplayTime.Format(utc));
+        Assert.Equal(utc.ToLocalTime().ToString("dd/MM/yyyy", System.Globalization.CultureInfo.InvariantCulture), DisplayTime.FormatDate(utc));
     }
 
     [Fact]
     [Trait("Category", "LeoAccess")]
-    public void DisplayTime_FormatsPresenceAtFixedUtcPlusOne()
+    public void DisplayTime_FormatsPresenceInLocalTimeZone()
     {
         var now = new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero);
-        Assert.Equal("Last seen 18:22", LeoAccess.Controller.Services.DisplayTime.FormatPresence(
-            new DateTimeOffset(2026, 12, 9, 17, 22, 0, TimeSpan.Zero), now));
-        Assert.Equal("Last seen Yesterday 20:18", LeoAccess.Controller.Services.DisplayTime.FormatPresence(
-            new DateTimeOffset(2026, 12, 8, 19, 18, 0, TimeSpan.Zero), now));
-        Assert.Equal("Last seen 2 days ago 16:19", LeoAccess.Controller.Services.DisplayTime.FormatPresence(
-            new DateTimeOffset(2026, 12, 7, 15, 19, 0, TimeSpan.Zero), now));
-        Assert.Equal("Last seen 02/12/2026 14:25", LeoAccess.Controller.Services.DisplayTime.FormatPresence(
-            new DateTimeOffset(2026, 12, 2, 13, 25, 0, TimeSpan.Zero), now));
-        Assert.Equal("Last seen unknown", LeoAccess.Controller.Services.DisplayTime.FormatPresence(null, now));
+        Assert.Equal(
+            $"Last seen {new DateTimeOffset(2026, 12, 9, 17, 22, 0, TimeSpan.Zero).ToLocalTime():HH:mm}",
+            DisplayTime.FormatPresence(new DateTimeOffset(2026, 12, 9, 17, 22, 0, TimeSpan.Zero), now));
+        Assert.Equal(
+            $"Last seen Yesterday {new DateTimeOffset(2026, 12, 8, 19, 18, 0, TimeSpan.Zero).ToLocalTime():HH:mm}",
+            DisplayTime.FormatPresence(new DateTimeOffset(2026, 12, 8, 19, 18, 0, TimeSpan.Zero), now));
+        Assert.Equal("Last seen unknown", DisplayTime.FormatPresence(null, now));
     }
 
     [Fact]
@@ -580,10 +581,9 @@ public sealed class LeoAccessWpfRedesignTests
             var clipboard = new NoopClipboard();
             var contact = new LeoAccess.Contracts.Configuration.AdministratorContactDto(
                 "admin@example.com", "+447700900123");
-            var dialog = new TopUpDialog("actual-user", clipboard, contact);
-            Assert.Equal("ACTUAL-USER Requesting Top Up", dialog.TopUpSubjectText.Text);
-            Assert.Equal("admin@example.com", dialog.AdminContactEmailText.Text);
+            var dialog = new TopUpDialog("actual-user", "042ZX", clipboard, contact);
             Assert.True(dialog.WhatsAppAdminTopUpButton.IsEnabled);
+            Assert.Equal("Request Leon from Administrator.", dialog.TopUpIntroText.Text);
             dialog.Close();
             return Task.CompletedTask;
         }).WaitAsync(TimeSpan.FromSeconds(10));

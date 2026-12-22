@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -84,11 +84,11 @@ public sealed class RemoteOverlayWindow : Window
         _privacyActive = privacyActive;
         _modeButton.Content = mode == ControlMode.Exclusive ? "Exclusive" : "Shared";
         _modeButton.ToolTip = privacyActive && mode == ControlMode.Exclusive
-            ? "Exclusive Control with Host Privacy Screen"
+            ? "Exclusive Control with Host Privacy Mode"
             : "Switch between Shared and Exclusive Control";
-        _privacyButton.Content = privacyActive ? "Privacy Screen: On" : "Privacy Screen";
+        _privacyButton.Content = privacyActive ? "Privacy Mode: On" : "Privacy Mode";
         _privacyButton.ToolTip = privacyActive
-            ? "Disable Host Privacy Screen"
+            ? "Disable Host Privacy Mode"
             : "Freeze the Host display and switch to Exclusive Control";
         _privacyButton.Background = new SolidColorBrush(privacyActive
             ? Color.FromArgb(0xFF, 0x0E, 0x9F, 0x76)
@@ -199,7 +199,7 @@ public sealed class RemoteOverlayWindow : Window
 
         _privacyButton = new Button
         {
-            Content = "Privacy Screen",
+            Content = "Privacy Mode",
             Padding = new Thickness(10, 5, 10, 5),
             Opacity = 0.94,
             Margin = new Thickness(8, 0, 0, 0),

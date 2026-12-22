@@ -187,7 +187,8 @@ public sealed class LeoAccessAuthAndProfileTests
             WebJson);
         Assert.Equal(HttpStatusCode.Unauthorized, wrongCurPw.StatusCode);
 
-        // 4. Valid password change rotates security stamp, revokes old JWT, issues new working JWT
+        // 4. A valid password change returns a new session but leaves other signed-in
+        // sessions valid; the Controller itself signs out after a successful change.
         var oldToken = ctrlLogin.AccessToken;
         var changePwRes = await ctrlHttp.PostAsJsonAsync(
             "/api/auth/change-password",
@@ -197,10 +198,10 @@ public sealed class LeoAccessAuthAndProfileTests
         var refreshedSession = (await changePwRes.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
         Assert.False(string.IsNullOrWhiteSpace(refreshedSession.AccessToken));
 
-        using (var staleProbe = factory.CreateClient())
+        using (var otherSession = factory.CreateClient())
         {
-            staleProbe.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", oldToken);
-            Assert.Equal(HttpStatusCode.Unauthorized, (await staleProbe.GetAsync("/api/auth/me")).StatusCode);
+            otherSession.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", oldToken);
+            Assert.Equal(HttpStatusCode.OK, (await otherSession.GetAsync("/api/auth/me")).StatusCode);
         }
 
         ctrlHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", refreshedSession.AccessToken);

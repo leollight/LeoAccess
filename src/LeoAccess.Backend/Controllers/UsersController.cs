@@ -177,7 +177,10 @@ public sealed class UsersController : ControllerBase
                     null,
                     null,
                     null,
-                    t.Reason))
+                    t.Reason,
+                    string.IsNullOrWhiteSpace(t.Reference)
+                        ? CreditReferencePolicy.Create(t.Id)
+                        : t.Reference))
             .ToListAsync(cancellationToken);
 
         var reversalKeys = rows.Select(r => $"admin-reversal:{r.Id}").ToList();

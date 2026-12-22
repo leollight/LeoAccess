@@ -1,4 +1,4 @@
-using System.Net.Http;
+﻿using System.Net.Http;
 using System.Net.Sockets;
 using System.Text.RegularExpressions;
 using LeoAccess.Security;
@@ -25,18 +25,18 @@ public static partial class UserFriendlyErrorMapper
                 "invalid_credentials" => "We couldn't sign you in with those details. Check your email address and password, or use Forgot password.",
                 "incorrect_password" => "Incorrect password. Please try again.",
                 "email_not_verified" => "Please verify your email address before signing in. Check your inbox for the verification link or click Resend Verification Email.",
-                "activation_required" => "Your email is verified. Enter your Administrator-issued activation key to activate your account.",
+                "activation_required" => "Your email is verified. Enter Administrator-issued activation key to activate your account.",
                 "activation_key_invalid" => "That activation key is invalid. Check the key and try again.",
                 "activation_key_expired" => "That activation key has expired. Ask an Administrator for a new key.",
                 "activation_key_revoked" => "That activation key has been revoked. Ask an Administrator for a new key.",
                 "activation_key_exhausted" => "That activation key has already been used. Ask an Administrator for a new key.",
                 "activation_key_email_mismatch" => "That activation key is assigned to a different email address.",
                 "activation_key_role_invalid" => "That activation key cannot provision this account type.",
-                "insufficient_leon" => "Your Leon balance is empty. Use Top Up to request more Leon from your Administrator before connecting.",
+                "insufficient_leon" => "Your Leon balance is empty. Use Top Up to request more Leon from Administrator before connecting.",
                 "weak_password" => "Choose at least 8 characters with uppercase, lowercase, a number and a special symbol.",
                 "account_already_active" => "This account is already active. You can sign in now.",
                 "account_locked" => "This account is temporarily locked due to too many failed sign-in attempts. Wait a few minutes or reset your password.",
-                "account_disabled" => "This account has been suspended. Contact your Administrator for assistance.",
+                "account_disabled" => "This account has been suspended. Contact Administrator for assistance.",
                 "wrong_portal_role" => CleanTechnicalNoise(AuditSecretRedactor.Sanitize(authEx.Message)),
                 "session_expired" => "Your session has expired. Please sign in again.",
                 "rate_limited" => "Too many requests were sent too quickly. Wait a moment and try again.",
@@ -129,7 +129,7 @@ public static partial class UserFriendlyErrorMapper
         if (sanitized.Contains("activation_required", StringComparison.OrdinalIgnoreCase)
             || sanitized.Contains("activation key", StringComparison.OrdinalIgnoreCase))
         {
-            return "Your email is verified. Enter your Administrator-issued activation key to activate your account.";
+            return "Your email is verified. Enter Administrator-issued activation key to activate your account.";
         }
 
         if (sanitized.Contains("session_expired", StringComparison.OrdinalIgnoreCase)
@@ -141,7 +141,7 @@ public static partial class UserFriendlyErrorMapper
         if (sanitized.Contains("account_disabled", StringComparison.OrdinalIgnoreCase)
             || sanitized.Contains("account has been disabled", StringComparison.OrdinalIgnoreCase))
         {
-            return "This account has been disabled. Contact your Administrator for assistance.";
+            return "This account has been disabled. Contact Administrator for assistance.";
         }
 
         if (sanitized.Contains("401", StringComparison.OrdinalIgnoreCase)

@@ -8,12 +8,11 @@ namespace LeoAccess.Controller.Services;
 /// </summary>
 public static class DisplayTime
 {
-    public static readonly TimeSpan FixedOffset = TimeSpan.FromHours(1);
     public const string DefaultFormat = "dd/MM/yyyy HH:mm";
     public const string DateFormat = "dd/MM/yyyy";
 
     public static DateTimeOffset ToDisplay(DateTimeOffset value)
-        => value.ToUniversalTime().ToOffset(FixedOffset);
+        => value.ToLocalTime();
 
     public static string Format(DateTimeOffset value, string format = DefaultFormat)
         => ToDisplay(value).ToString(format, CultureInfo.InvariantCulture);

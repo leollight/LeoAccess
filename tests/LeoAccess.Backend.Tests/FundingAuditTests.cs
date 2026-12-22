@@ -74,7 +74,7 @@ public sealed class FundingAuditTests
     }
 
     [Fact]
-    public async Task AccountIds_AreSevenCharacterPermanentAndUnique()
+    public async Task AccountIds_AreFiveCharacterPermanentAndUnique()
     {
         await using var factory = new BackendTestFactory();
         using var admin = factory.CreateClient();
@@ -89,8 +89,8 @@ public sealed class FundingAuditTests
             new CreateUserRequestDto("account-two@leoaccess.local", "Account Two", AppRoles.Controller, "AccountPass#2026"),
             WebJson)).Content.ReadFromJsonAsync<UserDto>(WebJson))!;
 
-        Assert.Matches("^[A-Z0-9]{7}$", first.AccountId);
-        Assert.Matches("^[A-Z0-9]{7}$", second.AccountId);
+        Assert.Matches("^[0-9]{3}[A-Z]{2}$", first.AccountId);
+        Assert.Matches("^[0-9]{3}[A-Z]{2}$", second.AccountId);
         Assert.NotEqual(first.AccountId, second.AccountId);
         Assert.NotEqual(first.Id.ToString(), first.AccountId);
     }

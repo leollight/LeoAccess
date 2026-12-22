@@ -11,7 +11,7 @@ public sealed class UserEntity
 {
     public Guid Id { get; set; }
 
-    /// <summary>Permanent seven-character, uppercase account identifier.</summary>
+    /// <summary>Permanent five-character account identifier (three digits, two uppercase letters).</summary>
     public string AccountCode { get; set; } = AccountCodePolicy.Generate();
 
     public string Email { get; set; } = string.Empty;
@@ -481,6 +481,10 @@ public sealed class SessionEntity
     public string? ControllerPublicIp { get; set; }
     public string? ControllerPrivateIp { get; set; }
     public string? ConnectionMode { get; set; }
+    public ConnectionAccessLevel AccessLevel { get; set; }
+    public int LeonCharged { get; set; }
+    public string? LeonReference { get; set; }
+    public bool IsLocalTest { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? ConnectedAt { get; set; }
     public DateTimeOffset? EndedAt { get; set; }
@@ -552,6 +556,8 @@ public sealed class DeploymentSettingEntity
     public string? ReplacementBackendBaseUrl { get; set; }
     public string? PreviousBackendBaseUrl { get; set; }
     public string MigrationStatus { get; set; } = "None";
+    public string AdministratorContactEmail { get; set; } = string.Empty;
+    public string AdministratorContactWhatsApp { get; set; } = string.Empty;
     public long ConfigVersion { get; set; } = 1;
     public DateTimeOffset? MigrationStartedAt { get; set; }
     public DateTimeOffset? MigrationCompletedAt { get; set; }
@@ -619,6 +625,7 @@ public sealed class HostCreditTransactionEntity
     public Guid? SessionId { get; set; }
     public Guid? HostDeviceId { get; set; }
     public Guid? CreditCodeId { get; set; }
+    public string Reference { get; set; } = string.Empty;
     public DateTimeOffset CreatedAt { get; set; }
 
     public UserEntity User { get; set; } = null!;
@@ -838,10 +845,10 @@ public sealed class ApplicationDbContext : DbContext
             {
                 t.HasCheckConstraint("CK_users_Role_Valid", "\"Role\" IN ('Administrator', 'User')");
                 t.HasCheckConstraint("CK_users_Username_Lowercase", "\"Username\" = LOWER(\"Username\")");
-                t.HasCheckConstraint("CK_users_AccountCode_Format", "\"AccountCode\" ~ '^[A-Z0-9]{7}$'");
+                t.HasCheckConstraint("CK_users_AccountCode_Format", "\"AccountCode\" ~ '^[0-9]{3}[A-Z]{2}$'");
             });
             e.HasKey(x => x.Id);
-            e.Property(x => x.AccountCode).HasMaxLength(7).IsRequired();
+            e.Property(x => x.AccountCode).HasMaxLength(5).IsRequired();
             e.HasIndex(x => x.AccountCode).IsUnique();
             e.Property(x => x.Email).HasMaxLength(256).IsRequired();
             e.Property(x => x.Username).HasMaxLength(64).IsRequired().HasDefaultValue(string.Empty);
@@ -1162,6 +1169,8 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.ControllerPublicIp).HasMaxLength(64);
             e.Property(x => x.ControllerPrivateIp).HasMaxLength(64);
             e.Property(x => x.ConnectionMode).HasMaxLength(32);
+            e.Property(x => x.AccessLevel).HasConversion<string>().HasMaxLength(32).HasDefaultValue(ConnectionAccessLevel.ViewOnly);
+            e.Property(x => x.LeonReference).HasMaxLength(16);
             e.Property(x => x.EndReason).HasMaxLength(512);
             e.HasIndex(x => x.HostDeviceId);
             e.HasIndex(x => x.ControllerUserId);
@@ -1235,6 +1244,8 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.ReplacementBackendBaseUrl).HasMaxLength(256);
             e.Property(x => x.PreviousBackendBaseUrl).HasMaxLength(256);
             e.Property(x => x.MigrationStatus).HasMaxLength(32).IsRequired().HasDefaultValue("None");
+            e.Property(x => x.AdministratorContactEmail).HasMaxLength(254).IsRequired().HasDefaultValue(string.Empty);
+            e.Property(x => x.AdministratorContactWhatsApp).HasMaxLength(32).IsRequired().HasDefaultValue(string.Empty);
             e.Property(x => x.ConfigVersion).HasDefaultValue(1L);
         });
 
@@ -1346,7 +1357,9 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.IdempotencyKey).HasMaxLength(128).IsRequired();
             e.Property(x => x.Reason).HasMaxLength(512).IsRequired();
             e.Property(x => x.ActorEmail).HasMaxLength(256).IsRequired();
+            e.Property(x => x.Reference).HasMaxLength(16).IsRequired().HasDefaultValue(string.Empty);
             e.HasIndex(x => x.IdempotencyKey).IsUnique();
+            e.HasIndex(x => x.Reference);
             e.HasIndex(x => new { x.UserId, x.CreatedAt });
             e.HasOne(x => x.User)
                 .WithMany(u => u.CreditTransactions)

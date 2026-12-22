@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
+using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Signalling;
@@ -45,7 +46,10 @@ public sealed class LoopbackTestHostManager : IAsyncDisposable
 
     public event Action<string>? StatusChanged;
 
-    public string TestComputerName => $"{Environment.MachineName} (Test Host)";
+    public string TestComputerName =>
+        !string.IsNullOrWhiteSpace(_session.SignedInUsername)
+            ? AccountIdentity.DisplayUsername(_session.SignedInUsername)
+            : Environment.MachineName.ToUpperInvariant();
     public long LastAgentBytes => Interlocked.Read(ref _lastAgentBytes);
     public bool IsAgentRunning => _agent is { HasExited: false };
 

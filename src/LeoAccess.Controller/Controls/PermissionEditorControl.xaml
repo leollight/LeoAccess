@@ -10,7 +10,7 @@
         </ResourceDictionary>
     </UserControl.Resources>
     <StackPanel>
-        <TextBlock Text="Set Access Permissions" FontSize="14.5" FontWeight="SemiBold"
+        <TextBlock Text="Permissions" FontSize="14.5" FontWeight="SemiBold"
                    Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
 
         <Border Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}"

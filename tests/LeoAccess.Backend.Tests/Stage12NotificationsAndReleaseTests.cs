@@ -126,7 +126,7 @@ public sealed class Stage12NotificationsAndReleaseTests
         secondaryClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secondaryLoginDto.AccessToken);
 
         var secondaryUsers = await secondaryClient.GetFromJsonAsync<List<UserDto>>("/api/users", WebJson);
-        Assert.Equal("Administrator", Assert.Single(secondaryUsers!, u => u.Id == secondary.Id).RoleDisplay);
+        Assert.Equal("ADMINISTRATOR", Assert.Single(secondaryUsers!, u => u.Id == secondary.Id).RoleDisplay);
 
         // Secondary Administrators cannot demote, suspend, delete or transfer the protected account.
         Assert.Equal(HttpStatusCode.Forbidden,

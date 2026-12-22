@@ -48,21 +48,24 @@ public sealed record AuthStatusDto(
 
 public static class AccountCodePolicy
 {
-    public const int Length = 7;
-    private const string Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    public const int Length = 5;
+    public const string PrimaryAdministratorCode = "001AB";
+    private const string Letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
     public static string Generate()
     {
-        Span<char> code = stackalloc char[Length];
-        for (var i = 0; i < code.Length; i++)
-            code[i] = Alphabet[System.Security.Cryptography.RandomNumberGenerator.GetInt32(Alphabet.Length)];
-        return new string(code);
+        var digits = System.Security.Cryptography.RandomNumberGenerator.GetInt32(100, 1000);
+        Span<char> letters = stackalloc char[2];
+        letters[0] = Letters[System.Security.Cryptography.RandomNumberGenerator.GetInt32(Letters.Length)];
+        letters[1] = Letters[System.Security.Cryptography.RandomNumberGenerator.GetInt32(Letters.Length)];
+        return $"{digits:000}{letters[0]}{letters[1]}";
     }
 
     public static bool IsValid(string? value) =>
         !string.IsNullOrWhiteSpace(value)
         && value.Length == Length
-        && value.All(c => c is >= 'A' and <= 'Z' or >= '0' and <= '9');
+        && value[..3].All(char.IsDigit)
+        && value[3..].All(c => c is >= 'A' and <= 'Z');
 }
 
 public static class AccountIdentity
@@ -101,6 +104,13 @@ public static class AccountIdentity
             ? DisplayEmail(clean)
             : DisplayUsername(clean);
     }
+
+    public static string DisplayRole(string? role, bool isPrimaryAdministrator = false) =>
+        isPrimaryAdministrator
+            ? "PRIMARY ADMINISTRATOR"
+            : AppRoles.IsAdministrator(role)
+                ? "ADMINISTRATOR"
+                : "REGULARS";
 }
 
 public sealed record AdminSetupRequestDto(
@@ -227,6 +237,8 @@ public sealed record UserDto(
 {
     public string AccountId => string.IsNullOrWhiteSpace(AccountCode) ? Id.ToString() : AccountCode;
 
+
+
     [JsonIgnore]
     public string PresenceDisplay
     {
@@ -254,9 +266,7 @@ public sealed record UserDto(
     public string UsernameDisplay => AccountIdentity.DisplayUsername(Username ?? Email);
     public string EmailDisplay => AccountIdentity.DisplayEmail(Email);
     public string StatusDisplay => IsDeleted ? "Deleted" : (IsDisabled ? "Suspended" : "Active");
-    public string RoleDisplay => IsPrimaryAdministrator
-        ? "PRIMARY ADMINISTRATOR"
-        : (AppRoles.IsAdministrator(Role) ? "Administrator" : "User");
+    public string RoleDisplay => AccountIdentity.DisplayRole(Role, IsPrimaryAdministrator);
     public string LastKnownIpDisplay => string.IsNullOrWhiteSpace(LastKnownIp) ? "Not observed" : LastKnownIp;
 }
 
@@ -322,7 +332,7 @@ public sealed record CreateActivationKeyRequestDto(
     int MaxHostQuota = 10,
     string? AssignedEmail = null,
     string? Note = null,
-    int InitialHostCredits = 1);
+    int InitialHostCredits = 15);
 
 public sealed record ActivationKeySummaryDto(
     Guid Id,
@@ -339,7 +349,7 @@ public sealed record ActivationKeySummaryDto(
     DateTimeOffset? LastUsedAt,
     string? Note,
     bool IsActive,
-    int InitialHostCredits = 1);
+    int InitialHostCredits = 15);
 
 public sealed record ActivationKeyCreatedDto(
     ActivationKeySummaryDto Key,
@@ -358,7 +368,7 @@ public sealed record CreateUserRequestDto(
     string Role,
     string Password,
     string? Username = null,
-    int InitialHostCredits = 1);
+    int InitialHostCredits = 15);
 
 public sealed record UpdateUserRoleDto(string Role);
 

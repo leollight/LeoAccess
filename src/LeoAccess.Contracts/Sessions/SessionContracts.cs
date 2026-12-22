@@ -65,7 +65,12 @@ public sealed record SessionDto(
     string? InterruptionReason = null,
     string? HostPublicIp = null,
     string? HostPrivateIp = null,
-    HostState HostState = HostState.Unknown)
+    HostState HostState = HostState.Unknown,
+    ConnectionAccessLevel AccessLevel = ConnectionAccessLevel.None,
+    int LeonCharged = 0,
+    string? LeonReference = null,
+    string? AccessReductionMessage = null,
+    bool IsLocalTest = false)
 {
     public string HostStateDisplay => HostState switch
     {
@@ -148,7 +153,9 @@ public sealed record SessionRequestDto(
     Guid? ControllerDeviceId,
     string ControllerDeviceName,
     bool RequestUnattended,
-    RemoteSessionMode SessionMode = RemoteSessionMode.SharedDesktopSupport);
+    RemoteSessionMode SessionMode = RemoteSessionMode.SharedDesktopSupport,
+    bool LocalTest = false,
+    string? LocalMachineHardwareId = null);
 
 public sealed record TransitionSessionRequestDto(
     SessionState NextState,

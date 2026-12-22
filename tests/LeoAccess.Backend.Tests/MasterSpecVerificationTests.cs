@@ -231,19 +231,19 @@ public sealed class MasterSpecVerificationTests
         var (admin, _) = await SetupAdminAsync(factory);
         using var anon = factory.CreateClient();
 
-        // Issue key with EXACTLY 1 initial credit
+        // Issue key with exactly enough for one View Only connection
         var keyRes = await admin.PostAsJsonAsync("/api/activation-keys", new CreateActivationKeyRequestDto(
             TargetRole: AppRoles.Controller,
             ExpiresInMinutes: 60,
             MaxUses: 1,
             MaxHostQuota: 10,
-            InitialHostCredits: 1), WebJson);
+            InitialHostCredits: 5), WebJson);
         var keyCreated = (await keyRes.Content.ReadFromJsonAsync<ActivationKeyCreatedDto>(WebJson))!;
 
         var actRes = await anon.PostAsJsonAsync("/api/auth/activate-controller", new ActivateControllerAccountRequestDto(
             keyCreated.RawActivationKey, "credits@example.com", "Credits User", "CreditsPass#2026!", Username: "credits-user"), WebJson);
         var ctrlLogin = (await actRes.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
-        Assert.Equal(1, ctrlLogin.HostCreditBalance);
+        Assert.Equal(5, ctrlLogin.HostCreditBalance);
 
         using var ctrl = factory.CreateClient();
         ctrl.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", ctrlLogin.AccessToken);
@@ -253,7 +253,7 @@ public sealed class MasterSpecVerificationTests
         var inv1 = (await (await ctrl.PostAsJsonAsync("/api/invitations",
             new CreateInvitationRequestDto("CREDITS-HOST"), WebJson)).Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
         var walletAfterInvite = (await ctrl.GetFromJsonAsync<HostCreditWalletDto>("/api/credits/wallet", WebJson))!;
-        Assert.Equal(1, walletAfterInvite.Balance);
+        Assert.Equal(5, walletAfterInvite.Balance);
 
         // Enrol Host and mark Online in DB
         var host = await EnrolHostWithInvitationAsync(anon, inv1.RawToken, "CREDITS-HOST", "HW-CREDITS-1");
@@ -277,7 +277,7 @@ public sealed class MasterSpecVerificationTests
             new TransitionSessionRequestDto(SessionState.Cancelled, null, "User cancelled before connect"), WebJson);
         cancelRes.EnsureSuccessStatusCode();
         var walletAfterCancel = (await ctrl.GetFromJsonAsync<HostCreditWalletDto>("/api/credits/wallet", WebJson))!;
-        Assert.Equal(1, walletAfterCancel.Balance);
+        Assert.Equal(5, walletAfterCancel.Balance);
 
         // Qualifying session reaches Connected -> deducts EXACTLY 1 credit (balance -> 0)
         var okSessRes = await ctrl.PostAsJsonAsync("/api/sessions",

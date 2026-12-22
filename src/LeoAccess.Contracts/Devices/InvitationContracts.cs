@@ -214,6 +214,11 @@ public sealed record RenameInvitationLinkRequestDto(string LinkName);
 
 public sealed record UpdateInvitationPermissionsRequestDto(DevicePermission GrantedPermissions);
 
+public sealed record UpdateInvitationLinkRequestDto(
+    string? LinkName = null,
+    DevicePermission? GrantedPermissions = null,
+    DateTimeOffset? ExpiresAt = null);
+
 public sealed record InvitationLinkDto(
     Guid InvitationId,
     string InvitationUrl,

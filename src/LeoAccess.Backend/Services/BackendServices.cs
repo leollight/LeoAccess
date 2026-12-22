@@ -1192,10 +1192,16 @@ public static class EntityMappers
             session.ConnectedAt,
             session.EndedAt,
             session.EndReason,
-            grantedPermissions,
+            DevicePermissionGroups.Normalize(
+                grantedPermissions
+                & ConnectionAccessPolicy.PermissionsForLevel(grantedPermissions, session.AccessLevel)),
             HostPublicIp: host?.LastObservedPublicIp,
             HostPrivateIp: host?.LastReportedPrivateIp,
-            HostState: host is null ? HostState.Unknown : ResolveHostState(host, presence));
+            HostState: host is null ? HostState.Unknown : ResolveHostState(host, presence),
+            AccessLevel: session.AccessLevel,
+            LeonCharged: session.LeonCharged,
+            LeonReference: session.LeonReference,
+            IsLocalTest: session.IsLocalTest);
 
     public static AuditEventDto ToDto(AuditEventEntity evt) =>
         new(

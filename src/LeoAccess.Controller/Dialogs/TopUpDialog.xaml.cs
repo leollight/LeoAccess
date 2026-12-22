@@ -1,7 +1,8 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Windows;
 using System.Windows.Media;
 using LeoAccess.Contracts.Configuration;
+using LeoAccess.Contracts.Authentication;
 using LeoAccess.Controller.Services;
 
 namespace LeoAccess.Controller.Dialogs;
@@ -9,30 +10,28 @@ namespace LeoAccess.Controller.Dialogs;
 public partial class TopUpDialog : Window
 {
     private readonly string _username;
+    private readonly string _accountId;
     private readonly AdministratorContactDto _contact;
 
-    public TopUpDialog(string username, IClipboardService clipboard, AdministratorContactDto contact)
+    public TopUpDialog(string username, string? accountId, IClipboardService clipboard, AdministratorContactDto contact)
     {
         _ = clipboard;
-        _username = string.IsNullOrWhiteSpace(username) ? "Leo Access user" : username.Trim();
+        _username = AccountIdentity.DisplayUsername(string.IsNullOrWhiteSpace(username) ? "Leo Access user" : username.Trim());
+        _accountId = string.IsNullOrWhiteSpace(accountId) ? "-" : accountId.Trim().ToUpperInvariant();
         _contact = contact;
         InitializeComponent();
-        TopUpIntroText.Text =
-            $"Request Leon from your administrator. Email Admin or WhatsApp opens a prepared message for {_username}.";
-        TopUpSubjectText.Text = BuildSubject();
-        AdminContactEmailText.Text = string.IsNullOrWhiteSpace(_contact.Email)
-            ? "Not configured"
-            : _contact.Email;
         WhatsAppAdminTopUpButton.IsEnabled = !string.IsNullOrWhiteSpace(_contact.WhatsAppNumber);
         WhatsAppAdminTopUpButton.ToolTip = WhatsAppAdminTopUpButton.IsEnabled
             ? $"Open WhatsApp for {_contact.WhatsAppNumber}"
             : "The primary administrator has not configured a WhatsApp number.";
     }
 
-    private string BuildSubject() => $"{_username.ToUpperInvariant()} Requesting Top Up";
+    private string BuildSubject() => $"{_username} Requesting Top Up";
 
     private string BuildBody() =>
-        $"Username: {_username}{Environment.NewLine}{Environment.NewLine}Requested Leon amount:{Environment.NewLine}";
+        $"Username: {_username}{Environment.NewLine}" +
+        $"Account ID: {_accountId}{Environment.NewLine}{Environment.NewLine}" +
+        $"Requested Leon amount:{Environment.NewLine}";
 
     private void EmailAdminTopUpButton_Click(object sender, RoutedEventArgs e)
     {
@@ -63,15 +62,23 @@ public partial class TopUpDialog : Window
             return;
         }
 
-        var url = $"https://wa.me/{digits}?text={Uri.EscapeDataString(BuildBody())}";
+        var text = Uri.EscapeDataString(BuildBody());
         try
         {
-            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo($"whatsapp://send?phone={digits}&text={text}") { UseShellExecute = true });
             ShowStatus("Opened WhatsApp.", isError: false);
         }
-        catch (Exception ex)
+        catch
         {
-            ShowStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex), isError: true);
+            try
+            {
+                Process.Start(new ProcessStartInfo($"https://wa.me/{digits}?text={text}") { UseShellExecute = true });
+                ShowStatus("Opened WhatsApp in the web browser.", isError: false);
+            }
+            catch (Exception ex)
+            {
+                ShowStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex), isError: true);
+            }
         }
     }
 

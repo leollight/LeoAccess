@@ -14,16 +14,17 @@
     </Window.Resources>
     <StackPanel Margin="20">
         <TextBlock Text="Top Up" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-        <TextBlock x:Name="TopUpIntroText" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,4,0,14"/>
+        <TextBlock x:Name="TopUpIntroText" Text="Request Leon from Administrator." FontSize="12" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,6,0,14"/>
         <Border Style="{StaticResource CardStyle}">
             <StackPanel>
-                <TextBlock Text="Administrator email" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                <TextBlock x:Name="AdminContactEmailText" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,2,0,10"/>
-                <TextBlock Text="Subject" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                <TextBlock x:Name="TopUpSubjectText" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,2,0,12"/>
                 <StackPanel Orientation="Horizontal">
                     <Button x:Name="EmailAdminTopUpButton" Content="&#x2709;  Email Admin" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,0" Click="EmailAdminTopUpButton_Click"/>
-                    <Button x:Name="WhatsAppAdminTopUpButton" Content="WhatsApp" Background="#25D366" BorderBrush="#1DA851" Foreground="White" FontWeight="SemiBold" Padding="14,7" Cursor="Hand" Click="WhatsAppAdminTopUpButton_Click"/>
+                    <Button x:Name="WhatsAppAdminTopUpButton" Background="#25D366" BorderBrush="#1DA851" Foreground="White" FontWeight="SemiBold" Padding="14,7" Cursor="Hand" Click="WhatsAppAdminTopUpButton_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE8AD;" FontFamily="Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <TextBlock Text="WhatsApp" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
                 <TextBlock x:Name="TopUpStatusText" Visibility="Collapsed" FontSize="11.5" Foreground="{DynamicResource SuccessBrush}" TextWrapping="Wrap" Margin="0,8,0,0"/>
             </StackPanel>

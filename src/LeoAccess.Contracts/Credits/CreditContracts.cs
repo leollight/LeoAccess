@@ -28,8 +28,23 @@ public sealed record HostCreditTransactionDto(
     Guid? HostDeviceId,
     Guid? CreditCodeId,
     DateTimeOffset CreatedAt,
-    string? AdminUsername = null)
+    string? AdminUsername = null,
+    string? Reference = null,
+    string? HostDisplayName = null,
+    bool IsQueried = false)
 {
+    [JsonIgnore]
+    public string ReferenceDisplay => string.IsNullOrWhiteSpace(Reference) ? "-" : Reference;
+
+    [JsonIgnore]
+    public string HostDisplay => string.IsNullOrWhiteSpace(HostDisplayName) ? "-" : HostDisplayName;
+
+    [JsonIgnore]
+    public string QueryDisplay => IsQueried ? "QUERIED" : string.Empty;
+
+    [JsonIgnore]
+    public string StatusDisplay => IsQueried ? "Reversed" : "Completed";
+
     [JsonIgnore]
     public string AmountDisplay => $"{Delta} Leon";
 
@@ -58,9 +73,13 @@ public sealed record AdminFundingAuditDto(
     string? ReversedByEmail = null,
     string? ReversedByUsername = null,
     DateTimeOffset? ReversedAt = null,
-    string? Reason = null)
+    string? Reason = null,
+    string? Reference = null)
 {
-    private DateTimeOffset DisplayStamp => CreatedAt.ToOffset(TimeSpan.FromHours(1));
+    private DateTimeOffset DisplayStamp => CreatedAt.ToLocalTime();
+
+    [JsonIgnore]
+    public string ReferenceDisplay => string.IsNullOrWhiteSpace(Reference) ? "-" : Reference;
 
     [JsonIgnore]
     public string EmailDisplay => AccountIdentity.DisplayEmail(Email);

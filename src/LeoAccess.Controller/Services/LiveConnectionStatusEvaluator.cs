@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.SignalR.Client;
+﻿using Microsoft.AspNetCore.SignalR.Client;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Diagnostics;
 
@@ -86,8 +86,8 @@ public static class LiveConnectionStatusEvaluator
                 ShowOverviewBanner: true,
                 OverviewBannerTitle: "Workstation access revoked",
                 OverviewBannerMessage: input.UserDisabled
-                    ? "This account is currently disabled. Contact your administrator to restore access."
-                    : "Remote control access from this workstation has been revoked. Contact your administrator to review and restore access.",
+                    ? "This account is currently disabled. Contact Administrator to restore access."
+                    : "Remote control access from this workstation has been revoked. Contact Administrator to review and restore access.",
                 IsActionableError: true);
         }
 

@@ -1,4 +1,4 @@
-# Leo Access UI and Usability Refresh — 21 December 2026
+﻿# Leo Access UI and Usability Refresh — 21 December 2026
 
 Branch: `antigravity-remote-fixes`
 
@@ -17,7 +17,7 @@ previously deployed `1.1.10.0` build until this worktree is committed, packaged 
 
 ## Remote screen controls
 
-- Detached mini and full-screen viewers show Shared/Exclusive and Privacy Screen at the
+- Detached mini and full-screen viewers show Shared/Exclusive and Privacy Mode at the
   top centre. The controls remain where the user moves them.
 - Full screen has a Close Full Screen button at the top right; the mini window uses its
   normal window controls instead of a second Close button.
@@ -87,7 +87,7 @@ previously deployed `1.1.10.0` build until this worktree is committed, packaged 
 
 - Recent Funding History is a clickable heading that opens a separate transaction window.
   The Overview wallet card stays compact.
-- Help content uses the current Top Up, Host state and Privacy Screen wording.
+- Help content uses the current Top Up, Host state and Privacy Mode wording.
 - Top Up uses Email Admin and WhatsApp. The Back button is removed.
 - Contact Administrator uses Email Administrator and a green WhatsApp button.
 - The primary administrator can set the administrator email address and WhatsApp number
@@ -120,9 +120,42 @@ previously deployed `1.1.10.0` build until this worktree is committed, packaged 
   preserving an approved Host, delete-after-revoke, future-only permission changes,
   administrator contact persistence and 50/90% storage thresholds.
 
+## Follow-up batch (working tree)
+
+- Approval actions moved onto the selected Host row; pending Hosts stay in Awaiting
+  Approval and the separate approval queue was removed. Computer Details is hidden until
+  a Host is selected.
+- List selections clear on refresh/navigation and when clicking empty list space. Counts
+  appear only for two or more selected rows. Invitation preview/actions disappear with no
+  selection, and edits revert when the row is deselected.
+- Invitation editing uses one Permissions Allowed section with a single Save Changes that
+  appears only after a change. Links allow name/permissions/expiry edits; existing
+  connections stay read-only. Multi-selection and Document/Meeting switches clear the
+  composer and preview. Expired links allow Rename/Delete only.
+- Local PC uses the signed-in username, avoids duplicate local entries, disables
+  Exclusive/Privacy and runs in Shared Control for free.
+- Leon pricing is enforced as 5/10/15 for View Only/Standard/Full, with the balance
+  ceiling applied on connect. Successful connections and reconnections debit immediately;
+  failed connections and local tests do not.
+- Leon History shows separate Credits/Debits, references on both, Host on debits and red
+  QUERIED entries. People & Accounts matches the layout; administrator history adds search
+  and All/Completed/Reversed filtering.
+- Top Up is reduced to the title, request sentence and Email Admin/WhatsApp. Administrator
+  contact details are stored in the database with inline validation and primary-admin-only
+  editing. Email Admin uses the five-character Account ID.
+- Roles use fully rounded blue/green/gold capsules and uppercase labels. Account IDs are
+  three digits plus two uppercase letters, with `001AB` reserved for the primary
+  administrator. Sign-in accepts username, email or Account ID.
+- Profile password change signs out the current user and leaves other sessions active.
+  Email change shows **Verification link sent.** only after delivery is accepted.
+- Privacy Mode replaces Privacy Screen. Pre-connection Shared/Exclusive and Privacy Mode
+  selection is available. `Ctrl+Alt+Shift+D` disconnects globally. The camera stays
+  topmost and independently positioned.
+- Update progress uses 0/50/100 states and a shorter bar.
+
 ## Known verification limits
 
 - The hardware cursor and every third-party capture path cannot be proven from unit tests
-  alone. Privacy Screen should receive the documented two-computer physical test before
+  alone. Privacy Mode should receive the documented two-computer physical test before
   claiming complete cursor isolation.
 - No code-signing certificate is available; packages remain development-unsigned.

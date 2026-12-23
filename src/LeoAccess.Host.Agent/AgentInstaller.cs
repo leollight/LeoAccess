@@ -96,6 +96,7 @@ public static class AgentInstaller
                 InvitationLifecycleState.InstallationStarted,
                 "Starting Host Agent service");
 
+            ResumeInteractiveTask(log);
             StartAgent(agentExe);
             ScheduleCleanup(sourceDir);
 
@@ -107,8 +108,11 @@ public static class AgentInstaller
             log.Error($"Install failed: {ex}");
 
             // A failed refresh must never leave the Host offline. The previous agent was
-            // stopped before the copy; restart the currently installed payload if it still
-            // exists. This is what keeps a repeat invitation from bricking a working Host.
+            // stopped before the copy; re-enable task supervision and restart the currently
+            // installed payload if it still exists.
+            ResumeInteractiveTask(log);
+            SetScheduledTaskEnabled(WatchdogTaskName, enabled: true, log);
+
             try
             {
                 var fallbackStore = new AgentConfigStore();
@@ -134,37 +138,55 @@ public static class AgentInstaller
     {
         try
         {
+            // The per-user Agent is supervised by Task Scheduler. Stop the watchdog first
+            // so it cannot relaunch the executable while the installer is replacing it.
+            SetScheduledTaskEnabled(WatchdogTaskName, enabled: false, log);
+            EndScheduledTask(WatchdogTaskName, log);
+            EndScheduledTask(InteractiveTaskName, log);
+
             if (EventWaitHandle.TryOpenExisting(@"Local\LeoAccess.Host.Agent.Shutdown", out var shutdown))
             {
                 using (shutdown)
                     shutdown.Set();
             }
 
-            foreach (var process in Process.GetProcessesByName("LeoAccess.Host.Agent"))
+            var deadline = DateTime.UtcNow.AddSeconds(12);
+            while (DateTime.UtcNow < deadline)
             {
-                if (process.Id == Environment.ProcessId)
-                    continue;
+                var running = Process.GetProcessesByName("LeoAccess.Host.Agent")
+                    .Where(process => process.Id != Environment.ProcessId)
+                    .ToList();
+                if (running.Count == 0)
+                    break;
 
-                try
+                foreach (var process in running)
                 {
-                    // The installer may itself be running as a child of the agent it is
-                    // replacing, so never kill the whole process tree here: a forced kill
-                    // must stop the previous agent only. Give the shutdown event time to
-                    // close the hub and release capture before forcing the process down.
-                    if (!process.WaitForExit(10000))
+                    try
                     {
-                        log.Warn($"Previous agent process {process.Id} did not exit within 10s; forcing it to stop.");
-                        process.Kill();
+                        // The installer may itself be running as a child of the agent it is
+                        // replacing, so never kill the whole process tree here: a forced kill
+                        // must stop the previous agent only. Give the shutdown event time to
+                        // close the hub and release capture before forcing the process down.
+                        if (!process.WaitForExit(1500))
+                        {
+                            log.Warn($"Previous agent process {process.Id} did not exit promptly; forcing it to stop.");
+                            process.Kill();
+                            process.WaitForExit(3000);
+                        }
+                    }
+                    catch
+                    {
+                        // Another user's or elevated process. The scheduled task /End above
+                        // normally already stopped it; the file-swap fallback below handles
+                        // a remaining image lock.
+                    }
+                    finally
+                    {
+                        process.Dispose();
                     }
                 }
-                catch
-                {
-                    // Another user's process or already exiting.
-                }
-                finally
-                {
-                    process.Dispose();
-                }
+
+                Thread.Sleep(250);
             }
         }
         catch (Exception ex)
@@ -172,6 +194,23 @@ public static class AgentInstaller
             log.Warn($"Could not stop the previous agent instance cleanly: {ex.Message}");
         }
     }
+
+    private static void EndScheduledTask(string taskName, AgentLogger log)
+    {
+        var exit = RunProcess("schtasks.exe", $"/End /TN \"{taskName}\"");
+        if (exit == 0)
+            log.Info($"Ended scheduled task '{taskName}'.");
+    }
+
+    private static void SetScheduledTaskEnabled(string taskName, bool enabled, AgentLogger log)
+    {
+        var exit = RunProcess("schtasks.exe", $"/Change /TN \"{taskName}\" /{(enabled ? "ENABLE" : "DISABLE")}");
+        if (exit == 0)
+            log.Info($"{(enabled ? "Enabled" : "Disabled")} scheduled task '{taskName}'.");
+    }
+
+    private static void ResumeInteractiveTask(AgentLogger log) =>
+        SetScheduledTaskEnabled(InteractiveTaskName, enabled: true, log);
 
     private static void CopyWithRetry(string sourceFile, string destination)
     {
@@ -185,6 +224,25 @@ public static class AgentInstaller
             catch (Exception ex) when (attempt < 6 && (ex is IOException or UnauthorizedAccessException))
             {
                 Thread.Sleep(300);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A running executable cannot be overwritten, but NTFS normally allows the
+                // old image to be renamed. Move it aside, copy the fixed payload into the
+                // canonical path, and leave the old image for deletion after it exits.
+                var backup = destination + $".old-{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}";
+                try
+                {
+                    if (File.Exists(destination))
+                        File.Move(destination, backup);
+                    File.Copy(sourceFile, destination, overwrite: true);
+                    try { File.SetAttributes(backup, FileAttributes.Hidden); } catch { }
+                    return;
+                }
+                catch
+                {
+                    throw;
+                }
             }
         }
     }

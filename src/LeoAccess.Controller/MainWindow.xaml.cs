@@ -1847,6 +1847,36 @@ public partial class MainWindow : Window
         ClearSelectionsExcept(null, null);
     }
 
+    private void MainWindow_PreviewTouchDown(object sender, TouchEventArgs e)
+    {
+        if (e.OriginalSource is not DependencyObject source)
+            return;
+        if (FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
+            || FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source) is not null
+            || FindVisualParent<System.Windows.Controls.Primitives.TextBoxBase>(source) is not null
+            || FindVisualParent<ComboBox>(source) is not null
+            || FindVisualParent<CheckBox>(source) is not null)
+        {
+            return;
+        }
+
+        // Touch screens commonly promote a tap to a mouse event only after the touch
+        // has already begun; clear immediately so a tap can never leave a stale highlight.
+        var clickedGrid = FindVisualParent<DataGrid>(source);
+        if (clickedGrid is not null && FindVisualParent<DataGridRow>(source) is not null)
+        {
+            ClearSelectionsExcept(clickedGrid, null);
+            return;
+        }
+        var clickedList = FindVisualParent<ListBox>(source);
+        if (clickedList is not null && FindVisualParent<ListBoxItem>(source) is not null)
+        {
+            ClearSelectionsExcept(null, clickedList);
+            return;
+        }
+        ClearSelectionsExcept(null, null);
+    }
+
     private void ClearSelectionsExcept(DataGrid? keepGrid, ListBox? keepList)
     {
         // Reset restore-state before clearing so selection-changed handlers do not

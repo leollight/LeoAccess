@@ -9,7 +9,8 @@
         FontFamily="Segoe UI Variable Text, Segoe UI"
         Background="{DynamicResource AppBackgroundBrush}"
         Foreground="{DynamicResource TextPrimaryBrush}"
-        PreviewMouseLeftButtonDown="MainWindow_PreviewMouseLeftButtonDown">
+        PreviewMouseLeftButtonDown="MainWindow_PreviewMouseLeftButtonDown"
+        PreviewTouchDown="MainWindow_PreviewTouchDown">
     <Window.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>

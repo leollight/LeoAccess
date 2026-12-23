@@ -4998,6 +4998,22 @@ public partial class MainWindow : Window
                 SyncFileEncryptionUi();
                 return;
             }
+            if (!_fileProtection.IsGlobalEnabled)
+            {
+                // Legacy configured-but-disabled vaults require a fresh Set PIN,
+                // matching the new turn-off -> turn-on flow.
+                var cleared = _fileProtection.DisableGlobalEncryption(clearConfiguration: true);
+                if (!cleared.Success)
+                {
+                    ShowInlineFeedback(FileEncryptionStatusText,
+                        cleared.Error ?? "Could not reset the old PIN.", InlineFeedbackKind.Error);
+                    SyncFileEncryptionUi();
+                    return;
+                }
+                FileEncryptionStatusText.Text = "Enter a four-digit PIN, then select Set PIN.";
+                SyncFileEncryptionUi();
+                return;
+            }
             var enabled = _fileProtection.EnableGlobalEncryption();
             if (!enabled.Success)
             {

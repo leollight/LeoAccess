@@ -2131,7 +2131,10 @@
                                 <TextBox x:Name="AdministratorContactEmailBox" Width="420" MaxWidth="420" HorizontalAlignment="Left" Margin="0,0,0,2" Height="34" ToolTip="Administrator email address used by Email Admin"/>
                                 <TextBlock x:Name="AdministratorContactEmailErrorText" Visibility="Collapsed" FontSize="10.5" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" Margin="0,0,0,6"/>
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
-                                    <TextBlock Text="💬" FontFamily="Segoe UI Emoji" FontSize="14" Foreground="#16A34A" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <Border Width="20" Height="20" CornerRadius="10" Background="#16A34A" VerticalAlignment="Center" Margin="0,0,6,0">
+                                        <TextBlock Text="&#x260E;" FontFamily="Segoe UI Symbol" FontSize="11" FontWeight="Bold" Foreground="White"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
                                     <TextBlock Text="WhatsApp" FontSize="11" Foreground="#16A34A" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                 </StackPanel>
                                 <TextBox x:Name="AdministratorContactWhatsAppBox" Width="420" MaxWidth="420" HorizontalAlignment="Left" Margin="0,0,0,2" Height="34" ToolTip="WhatsApp number including country code"/>

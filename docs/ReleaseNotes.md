@@ -1,4 +1,29 @@
-﻿# Shortcut layout, list clearing and PIN-flow corrections (`1.1.15.0` / Agent `1.3.34`, deployed 23 December 2026)
+﻿# Host Agent 1.3.35 hotfix (Host package 1.1.15.0, deployed 23 December 2026)
+
+**Status:** deployed. Backend/Controller remain `1.1.15.0`; Host package is now `1.1.15.0` and the per-user Agent is `1.3.35`.
+**Deployment record:** `docs/Deployment-2026-12-23-Host-1.3.35.md`.
+**Local verification:** 545 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
+**Database migration:** none.
+
+## Root cause
+A Host invitation installation failed with:
+
+`The process cannot access the file 'C:\Users\HP\AppData\Local\Programs\LeoAccess\LeoAccess.Host.Agent.exe' because it is being used by another process.`
+
+The previous per-user Agent was still running while the invitation installer tried to overwrite its executable. The watchdog/elevated task could restart the Agent, or the elevated Agent could not be terminated by the non-elevated installer.
+
+## Fix
+- The Agent installer now disables/ends the watchdog and interactive Agent scheduled tasks before replacement.
+- It waits for every Agent process to exit.
+- Copy retries continue, and if Windows still keeps the executable locked, the old image is renamed aside and the new executable is installed at the canonical path.
+- Task supervision is restored on both success and failure so a failed repair cannot leave the Host unsupervised.
+
+## Important for existing invitations
+Old invitation documents pin the Agent package SHA-256 that existed when the document was generated. The previous package is intentionally archived under its old hash, so an old document will continue to fetch the broken `1.3.34` package. **Create and send a fresh invitation** after this deployment so the new document pins the fixed Agent `1.3.35` package.
+
+---
+
+# Shortcut layout, list clearing and PIN-flow corrections (`1.1.15.0` / Agent `1.3.34`, deployed 23 December 2026)
 
 **Status:** deployed. Production backend/Controller are `1.1.15.0`; Host package remains `1.1.12.0` and Agent `1.3.34` so existing Hosts were not restarted. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
 **Deployment record:** `docs/Deployment-2026-12-23-1.1.15.0.md`.

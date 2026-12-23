@@ -1,6 +1,8 @@
 ﻿# Known Limitations & Environment Prerequisites (`1.1.10.0 / Agent 1.3.33 + audit remediation branch`)
 
-0d. **Shortcut/list/PIN corrections `1.1.15.0` (`DEPLOYED 23 DEC 2026`):** production backend/Controller are `1.1.15.0`; Host package remains `1.1.12.0` and Agent `1.3.34`, so existing Hosts were not restarted. No database migration was required. Local suite: 545 passed / 7 skipped / 0 failed; Debug/Release 0 warnings / 0 errors. Shortcut-card order is stored in the Controller configuration; file encryption requires the current PIN to change or remove it.
+0e. **Host Agent `1.3.35` repair (`DEPLOYED 23 DEC 2026`):** Host package is `1.1.15.0`; backend/Controller remain `1.1.15.0`. The invitation installer now stops watchdog/elevated tasks and handles a still-locked Agent executable by renaming the old image aside. Old invitation documents pin the old `1.3.34` Agent hash, so a fresh invitation must be generated and sent. Local suite: 545 passed / 7 skipped / 0 failed; Debug/Release 0 warnings / 0 errors.
+
+0d. **Shortcut/list/PIN corrections `1.1.15.0` (`DEPLOYED 23 DEC 2026`):** production backend/Controller are `1.1.15.0`; Host package was initially left at `1.1.12.0` (now updated by the `1.3.35` Host hotfix). No database migration was required. Local suite: 545 passed / 7 skipped / 0 failed; Debug/Release 0 warnings / 0 errors. Shortcut-card order is stored in the Controller configuration; file encryption requires the current PIN to change or remove it.
 
 0c. **Access/history/selection/encryption batch `1.1.14.0` (`DEPLOYED 23 DEC 2026`):** production backend/Controller are `1.1.14.0`; Host package remains `1.1.12.0` and Agent `1.3.34`, so existing Hosts were not restarted. No database migration was required. Local suite: 545 passed / 7 skipped / 0 failed; Debug/Release 0 warnings / 0 errors. File encryption is now account-wide with a four-digit PIN session gate; the physical Privacy Mode/camera check remains pending.
 

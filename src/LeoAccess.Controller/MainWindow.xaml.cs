@@ -242,7 +242,7 @@ public partial class MainWindow : Window
         KeyboardNavigation.SetTabNavigation(ViewportBorder, KeyboardNavigationMode.None);
         KeyboardNavigation.SetDirectionalNavigation(ViewportBorder, KeyboardNavigationMode.None);
         ViewportBorder.LostMouseCapture += ViewportBorder_LostMouseCapture;
-        AttachShortcutBoxDragSwap();
+        AttachShortcutCardDragSwap();
 
         AddHandler(UIElement.PreviewMouseDownEvent, new MouseButtonEventHandler(OnGlobalPreviewMouseDownForActivationKey), true);
 
@@ -460,6 +460,7 @@ public partial class MainWindow : Window
             MicrophoneToggleShortcutBox.Text = _microphoneToggleShortcut;
         if (CameraToggleShortcutBox is not null)
             CameraToggleShortcutBox.Text = _cameraToggleShortcut;
+        ApplyShortcutCardOrder(cfg.ShortcutCardOrder);
 
 
 
@@ -1811,6 +1812,7 @@ public partial class MainWindow : Window
         if (e.OriginalSource is not DependencyObject source)
             return;
         if (FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
+            || FindVisualParent<System.Windows.Controls.Primitives.DataGridColumnHeader>(source) is not null
             || FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source) is not null
             || FindVisualParent<System.Windows.Controls.Primitives.TextBoxBase>(source) is not null
             || FindVisualParent<ComboBox>(source) is not null
@@ -1819,13 +1821,24 @@ public partial class MainWindow : Window
             return;
         }
 
-        // A click inside one list keeps that list's highlight, while any other list is an
-        // unrelated surface and clears its selection.
         var clickedGrid = FindVisualParent<DataGrid>(source);
         var clickedList = FindVisualParent<ListBox>(source);
-        if (clickedGrid is not null || clickedList is not null)
+        if (clickedGrid is not null)
         {
-            ClearSelectionsExcept(clickedGrid, clickedList);
+            // Clicking a row keeps that list highlighted; clicking empty grid space is an
+            // unrelated surface and clears every highlight, including this list.
+            if (FindVisualParent<DataGridRow>(source) is null)
+                ClearSelectionsExcept(null, null);
+            else
+                ClearSelectionsExcept(clickedGrid, null);
+            return;
+        }
+        if (clickedList is not null)
+        {
+            if (FindVisualParent<ListBoxItem>(source) is null)
+                ClearSelectionsExcept(null, null);
+            else
+                ClearSelectionsExcept(null, clickedList);
             return;
         }
 
@@ -1836,6 +1849,41 @@ public partial class MainWindow : Window
 
     private void ClearSelectionsExcept(DataGrid? keepGrid, ListBox? keepList)
     {
+        // Reset restore-state before clearing so selection-changed handlers do not
+        // immediately re-select the row that the user just clicked away from.
+        if (!ReferenceEquals(keepGrid, UsersList))
+        {
+            _selectedUserId = null;
+            _selectedUserIndex = -1;
+        }
+        if (!ReferenceEquals(keepGrid, DevicesList))
+        {
+            _selectedDeviceId = null;
+            _selectedDeviceIndex = -1;
+        }
+        if (!ReferenceEquals(keepGrid, InvitationsList))
+        {
+            _selectedInvitationKey = null;
+            _selectedInvitationIndex = -1;
+            _selectedInvitationId = null;
+            _selectedInvitationIsConnection = false;
+        }
+        if (!ReferenceEquals(keepGrid, InvitationLinksGrid))
+        {
+            _selectedInvitationLinkKey = null;
+            _selectedInvitationLinkIndex = -1;
+        }
+        if (!ReferenceEquals(keepGrid, OverviewInvitationsList))
+        {
+            _selectedOverviewInvitationKey = null;
+            _selectedOverviewInvitationIndex = -1;
+        }
+        if (!ReferenceEquals(keepList, NotificationsList))
+        {
+            _selectedNotificationKey = null;
+            _selectedNotificationIndex = -1;
+        }
+
         foreach (var grid in new[]
                  {
                      DevicesList, OverviewPendingList, OverviewOnlineDevicesList,
@@ -2878,83 +2926,148 @@ public partial class MainWindow : Window
     private void CameraToggleShortcutBox_PreviewKeyDown(object sender, KeyEventArgs e) =>
         RecordShortcut(CameraToggleShortcutBox, e);
 
-    private TextBox? _shortcutDragSource;
-    private Point _shortcutDragStartPoint;
+    private Border? _shortcutCardDragSource;
+    private Point _shortcutCardDragStartPoint;
 
-    private void AttachShortcutBoxDragSwap()
+    private void AttachShortcutCardDragSwap()
     {
-        foreach (var box in new[]
-                 {
-                     ControlModeShortcutBox, ExitFullScreenShortcutBox, PrivacyModeShortcutBox,
-                     AudioToggleShortcutBox, MicrophoneToggleShortcutBox, CameraToggleShortcutBox
-                 })
+        foreach (var card in ShortcutCards())
         {
-            box.AllowDrop = true;
-            box.PreviewMouseLeftButtonDown += ShortcutBox_PreviewMouseLeftButtonDown;
-            box.PreviewMouseMove += ShortcutBox_PreviewMouseMove;
-            box.PreviewMouseLeftButtonUp += ShortcutBox_PreviewMouseLeftButtonUp;
-            box.DragOver += ShortcutBox_DragOver;
-            box.Drop += ShortcutBox_Drop;
+            card.AllowDrop = true;
+            card.PreviewMouseLeftButtonDown += ShortcutCard_PreviewMouseLeftButtonDown;
+            card.PreviewMouseMove += ShortcutCard_PreviewMouseMove;
+            card.PreviewMouseLeftButtonUp += ShortcutCard_PreviewMouseLeftButtonUp;
+            card.DragOver += ShortcutCard_DragOver;
+            card.Drop += ShortcutCard_Drop;
         }
     }
 
-    private void ShortcutBox_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    private Border[] ShortcutCards() =>
+    [
+        ControlModeShortcutCard,
+        ExitFullScreenShortcutCard,
+        PrivacyModeShortcutCard,
+        AudioToggleShortcutCard,
+        MicrophoneToggleShortcutCard,
+        CameraToggleShortcutCard,
+        DisconnectShortcutCard
+    ];
+
+    private static string ShortcutCardKey(Border card) => card.Name switch
     {
-        if (sender is not TextBox box)
-            return;
-        _shortcutDragSource = box;
-        _shortcutDragStartPoint = e.GetPosition(this);
+        nameof(ControlModeShortcutCard) => "ControlMode",
+        nameof(ExitFullScreenShortcutCard) => "ExitFullScreen",
+        nameof(PrivacyModeShortcutCard) => "PrivacyMode",
+        nameof(AudioToggleShortcutCard) => "AudioToggle",
+        nameof(MicrophoneToggleShortcutCard) => "MicrophoneToggle",
+        nameof(CameraToggleShortcutCard) => "CameraToggle",
+        nameof(DisconnectShortcutCard) => "Disconnect",
+        _ => card.Name
+    };
+
+    private static readonly string[] DefaultShortcutCardOrder =
+    [
+        "ControlMode", "ExitFullScreen", "PrivacyMode",
+        "AudioToggle", "MicrophoneToggle", "CameraToggle", "Disconnect"
+    ];
+
+    private void ApplyShortcutCardOrder(IReadOnlyList<string>? order)
+    {
+        var cardsByKey = ShortcutCards().ToDictionary(ShortcutCardKey, StringComparer.Ordinal);
+        var orderedKeys = order is { Count: > 0 }
+            ? order.Where(cardsByKey.ContainsKey).Distinct(StringComparer.Ordinal).ToList()
+            : DefaultShortcutCardOrder.ToList();
+        foreach (var key in DefaultShortcutCardOrder)
+        {
+            if (!orderedKeys.Contains(key, StringComparer.Ordinal))
+                orderedKeys.Add(key);
+        }
+
+        for (var index = 0; index < orderedKeys.Count; index++)
+        {
+            var card = cardsByKey[orderedKeys[index]];
+            Grid.SetRow(card, index / 3);
+            Grid.SetColumn(card, index % 3);
+        }
     }
 
-    private void ShortcutBox_PreviewMouseMove(object sender, MouseEventArgs e)
+    private void PersistShortcutCardOrder()
     {
-        if (_shortcutDragSource is null
-            || !ReferenceEquals(sender, _shortcutDragSource)
+        if (_configStore is null)
+            return;
+        var ordered = ShortcutCards()
+            .OrderBy(Grid.GetRow)
+            .ThenBy(Grid.GetColumn)
+            .Select(ShortcutCardKey)
+            .ToArray();
+        var config = _configStore.Load();
+        config.ShortcutCardOrder = ordered;
+        _configStore.Save(config);
+    }
+
+    private void ShortcutCard_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(e.OriginalSource as DependencyObject) is not null)
+            return;
+        if (sender is not Border card)
+            return;
+        _shortcutCardDragSource = card;
+        _shortcutCardDragStartPoint = e.GetPosition(this);
+    }
+
+    private void ShortcutCard_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (_shortcutCardDragSource is null
+            || !ReferenceEquals(sender, _shortcutCardDragSource)
             || e.LeftButton != MouseButtonState.Pressed)
         {
             return;
         }
 
         var position = e.GetPosition(this);
-        if (Math.Abs(position.X - _shortcutDragStartPoint.X) < SystemParameters.MinimumHorizontalDragDistance
-            && Math.Abs(position.Y - _shortcutDragStartPoint.Y) < SystemParameters.MinimumVerticalDragDistance)
+        if (Math.Abs(position.X - _shortcutCardDragStartPoint.X) < SystemParameters.MinimumHorizontalDragDistance
+            && Math.Abs(position.Y - _shortcutCardDragStartPoint.Y) < SystemParameters.MinimumVerticalDragDistance)
         {
             return;
         }
 
-        var source = _shortcutDragSource;
-        _shortcutDragSource = null;
+        var source = _shortcutCardDragSource;
+        _shortcutCardDragSource = null;
         e.Handled = true;
         try
         {
-            DragDrop.DoDragDrop(source, new DataObject(typeof(TextBox), source), DragDropEffects.Move);
+            DragDrop.DoDragDrop(source, new DataObject(typeof(Border), source), DragDropEffects.Move);
         }
         catch
         {
-            // Drag cancellation must leave the existing shortcut unchanged.
+            // Drag cancellation must leave the existing layout unchanged.
         }
-        source.Focus();
     }
 
-    private void ShortcutBox_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e) =>
-        _shortcutDragSource = null;
+    private void ShortcutCard_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e) =>
+        _shortcutCardDragSource = null;
 
-    private void ShortcutBox_DragOver(object sender, DragEventArgs e)
+    private void ShortcutCard_DragOver(object sender, DragEventArgs e)
     {
-        e.Effects = e.Data.GetDataPresent(typeof(TextBox)) ? DragDropEffects.Move : DragDropEffects.None;
+        e.Effects = e.Data.GetDataPresent(typeof(Border)) ? DragDropEffects.Move : DragDropEffects.None;
         e.Handled = true;
     }
 
-    private void ShortcutBox_Drop(object sender, DragEventArgs e)
+    private void ShortcutCard_Drop(object sender, DragEventArgs e)
     {
-        if (sender is TextBox target
-            && e.Data.GetData(typeof(TextBox)) is TextBox source
+        if (sender is Border target
+            && e.Data.GetData(typeof(Border)) is Border source
             && !ReferenceEquals(source, target))
         {
-            (source.Text, target.Text) = (target.Text, source.Text);
+            var sourceRow = Grid.GetRow(source);
+            var sourceColumn = Grid.GetColumn(source);
+            Grid.SetRow(source, Grid.GetRow(target));
+            Grid.SetColumn(source, Grid.GetColumn(target));
+            Grid.SetRow(target, sourceRow);
+            Grid.SetColumn(target, sourceColumn);
+            PersistShortcutCardOrder();
             ShortcutSettingsStatusText.Foreground = (Brush)FindResource("SuccessBrush");
-            ShortcutSettingsStatusText.Text =
-                "Shortcuts swapped. Select Save Shortcuts to apply the change.";
+            ShortcutSettingsStatusText.Text = "Shortcut boxes swapped.";
         }
         e.Handled = true;
     }
@@ -4764,7 +4877,13 @@ public partial class MainWindow : Window
         }
 
         var protectionNote = string.Empty;
-        if (_galleryHostFilter is not null)
+        if (_fileProtection.IsGlobalEnabled)
+        {
+            protectionNote = _fileProtection.IsGlobalUnlocked
+                ? " Files are unlocked for this session."
+                : " Files are locked; open Files to enter the PIN.";
+        }
+        else if (_galleryHostFilter is not null)
         {
             var protection = _fileProtection.GetStatus(
                 _galleryHostFilterId ?? Guid.Empty, _galleryHostFilter);
@@ -4772,7 +4891,7 @@ public partial class MainWindow : Window
             {
                 protectionNote = protection.Unlocked
                     ? " Protected files: unlocked for this Windows user."
-                    : " Protected files: locked; use Encrypt to enter the PIN.";
+                    : " Protected files: locked; open Files to enter the PIN.";
             }
         }
         GalleryStatusText.Text = items.Count == 0
@@ -4849,14 +4968,17 @@ public partial class MainWindow : Window
             var enabled = _fileProtection.IsGlobalEnabled;
             var unlocked = _fileProtection.IsGlobalUnlocked;
             FileEncryptionToggle.IsChecked = enabled;
-            FileEncryptionSetPinButton.Content = configured ? "Change PIN" : "Set PIN / Enable";
+            FileEncryptionCurrentPinPanel.Visibility = configured ? Visibility.Visible : Visibility.Collapsed;
+            FileEncryptionNewPinLabel.Text = configured ? "New PIN" : "PIN";
+            FileEncryptionSetPinButton.Content = configured ? "Change PIN" : "Set PIN";
+            FileEncryptionUnlockFolderButton.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
             FileEncryptionStatusText.Text = !configured
-                ? "File encryption is off. Enter a four-digit PIN to enable it."
+                ? "File encryption is off. Toggle it on, enter a four-digit PIN, then select Set PIN."
                 : enabled
                     ? unlocked
                         ? "File encryption is on. Files are unlocked for this session."
-                        : "File encryption is on. The four-digit PIN is required before Files or the external folder can be opened."
-                    : "File encryption is off. Saved files are stored unencrypted.";
+                        : "File encryption is on. Enter the current PIN to change it, or open Files to unlock them."
+                    : "File encryption is off. Enter the current PIN to change it, or toggle it on.";
         }
         finally
         {
@@ -4872,7 +4994,7 @@ public partial class MainWindow : Window
         {
             if (!_fileProtection.IsGlobalConfigured)
             {
-                FileEncryptionStatusText.Text = "Enter a four-digit PIN, then select Set PIN / Enable.";
+                FileEncryptionStatusText.Text = "Enter a four-digit PIN, then select Set PIN.";
                 SyncFileEncryptionUi();
                 return;
             }
@@ -4890,29 +5012,53 @@ public partial class MainWindow : Window
         }
         else
         {
-            if (_fileProtection.IsGlobalEnabled)
+            if (!_fileProtection.IsGlobalConfigured)
             {
-                if (!EnsureFilesUnlockedForDecryption())
-                {
-                    SyncFileEncryptionUi();
-                    return;
-                }
-                var decrypted = _galleryService.DecryptAllFiles();
-                var decryptedKeylogs = _localKeylogs.DecryptAllExisting(_galleryService.AccountCode);
-                if (decrypted.Failed + decryptedKeylogs.Failed > 0)
-                {
-                    ShowInlineFeedback(FileEncryptionStatusText,
-                        $"File encryption stays on because {decrypted.Failed + decryptedKeylogs.Failed} file(s) could not be decrypted.",
-                        InlineFeedbackKind.Error);
-                    SyncFileEncryptionUi();
-                    return;
-                }
+                SyncFileEncryptionUi();
+                return;
             }
-            var disabled = _fileProtection.DisableGlobalEncryption();
-            _fileProtection.LockGlobal();
-            FileEncryptionStatusText.Text = disabled.Success
-                ? "File encryption disabled. Saved files are now stored unencrypted."
-                : disabled.Error ?? "Could not disable file encryption.";
+
+            // Turning encryption off always requires the current PIN, even when this
+            // session is already unlocked.
+            var dialog = new PinPromptDialog(
+                "Enter the current four-digit PIN to turn off File Encryption.")
+            {
+                Owner = this
+            };
+            if (dialog.ShowDialog() != true)
+            {
+                SyncFileEncryptionUi();
+                return;
+            }
+            var verified = _fileProtection.UnlockGlobal(dialog.Pin);
+            if (!verified.Success)
+            {
+                ShowInlineFeedback(FileEncryptionStatusText, verified.Error ?? "The current PIN is incorrect.", InlineFeedbackKind.Error);
+                SyncFileEncryptionUi();
+                return;
+            }
+
+            var decrypted = _galleryService.DecryptAllFiles();
+            var decryptedKeylogs = _localKeylogs.DecryptAllExisting(_galleryService.AccountCode);
+            if (decrypted.Failed + decryptedKeylogs.Failed > 0)
+            {
+                ShowInlineFeedback(FileEncryptionStatusText,
+                    $"File encryption stays on because {decrypted.Failed + decryptedKeylogs.Failed} file(s) could not be decrypted.",
+                    InlineFeedbackKind.Error);
+                SyncFileEncryptionUi();
+                return;
+            }
+            var disabled = _fileProtection.DisableGlobalEncryption(clearConfiguration: true);
+            if (!disabled.Success)
+            {
+                ShowInlineFeedback(FileEncryptionStatusText,
+                    disabled.Error ?? "Could not disable file encryption.", InlineFeedbackKind.Error);
+                SyncFileEncryptionUi();
+                return;
+            }
+            FileEncryptionCurrentPinBox.Clear();
+            FileEncryptionPinBox.Clear();
+            FileEncryptionStatusText.Text = disabled.Message;
         }
         SyncFileEncryptionUi();
         RefreshGallery();
@@ -4923,7 +5069,7 @@ public partial class MainWindow : Window
         if (_fileProtection.IsGlobalUnlocked)
             return true;
         var dialog = new PinPromptDialog(
-            "Enter the four-digit PIN to decrypt all saved files before turning File Encryption off.")
+            "Enter the four-digit PIN to unlock all saved files for external folder access.")
         {
             Owner = this
         };
@@ -4941,13 +5087,35 @@ public partial class MainWindow : Window
 
     private void FileEncryptionSetPinButton_Click(object sender, RoutedEventArgs e)
     {
-        var pin = FileEncryptionPinBox.Password;
-        if (pin.Length != 4 || !pin.All(char.IsAsciiDigit))
+        var newPin = FileEncryptionPinBox.Password;
+        if (newPin.Length != 4 || !newPin.All(char.IsAsciiDigit))
         {
-            ShowInlineFeedback(FileEncryptionStatusText, "Enter exactly four digits for the PIN.", InlineFeedbackKind.Error);
+            ShowInlineFeedback(FileEncryptionStatusText, "Enter exactly four digits for the new PIN.", InlineFeedbackKind.Error);
             return;
         }
-        var result = _fileProtection.SetGlobalPin(pin);
+
+        if (_fileProtection.IsGlobalConfigured)
+        {
+            var currentPin = FileEncryptionCurrentPinBox.Password;
+            if (currentPin.Length != 4 || !currentPin.All(char.IsAsciiDigit))
+            {
+                ShowInlineFeedback(FileEncryptionStatusText, "Enter the current four-digit PIN first.", InlineFeedbackKind.Error);
+                return;
+            }
+            var changed = _fileProtection.ChangeGlobalPin(currentPin, newPin);
+            if (!changed.Success)
+            {
+                ShowInlineFeedback(FileEncryptionStatusText, changed.Error ?? "Could not change the PIN.", InlineFeedbackKind.Error);
+                return;
+            }
+            FileEncryptionCurrentPinBox.Clear();
+            FileEncryptionPinBox.Clear();
+            SyncFileEncryptionUi();
+            ShowInlineFeedback(FileEncryptionStatusText, changed.Message, InlineFeedbackKind.Success);
+            return;
+        }
+
+        var result = _fileProtection.SetGlobalPin(newPin);
         FileEncryptionPinBox.Clear();
         if (!result.Success)
         {
@@ -5034,6 +5202,11 @@ public partial class MainWindow : Window
 
     private void GalleryItemsList_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
+        if (FindVisualParent<DataGridRow>(e.OriginalSource as DependencyObject) is null)
+        {
+            e.Handled = true;
+            return;
+        }
         if (GalleryItemsList.SelectedItem is not GalleryItem item)
             return;
         try
@@ -6287,6 +6460,8 @@ public partial class MainWindow : Window
 
     private void DevicesList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
+        if (FindVisualParent<DataGridRow>(e.OriginalSource as DependencyObject) is null)
+            return;
         if (DevicesList.SelectedItem is DeviceDto device)
             OpenPermissionsForDevice(device.Id);
     }
@@ -12180,6 +12355,8 @@ public partial class MainWindow : Window
 
     private async void NotificationsList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
+        if (FindVisualParent<ListBoxItem>(e.OriginalSource as DependencyObject) is null)
+            return;
         if (NotificationsList.SelectedItem is UserNotificationDto notification)
             await OpenNotificationDetailAsync(notification);
     }

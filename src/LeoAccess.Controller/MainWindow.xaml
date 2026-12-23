@@ -886,7 +886,10 @@
                         </Border>
                         <Border Grid.Row="1" Style="{StaticResource SectionCardStyle}">
                             <controls:CenteredDataGrid x:Name="GalleryItemsList" Style="{StaticResource AppDataGridStyle}" MouseDoubleClick="GalleryItemsList_MouseDoubleClick"
-                                                       SelectionMode="Extended" SelectionUnit="FullRow" SelectionChanged="GalleryItemsList_SelectionChanged">
+                                                       SelectionMode="Extended" SelectionUnit="FullRow" SelectionChanged="GalleryItemsList_SelectionChanged"
+                                                       PreviewMouseLeftButtonDown="InvitationGrid_PreviewMouseLeftButtonDown"
+                                                       PreviewMouseMove="InvitationGrid_PreviewMouseMove"
+                                                       PreviewMouseLeftButtonUp="InvitationGrid_PreviewMouseLeftButtonUp">
                                 <DataGrid.Columns>
                                     <DataGridTemplateColumn Header="Preview" Width="0.9*">
                                         <DataGridTemplateColumn.CellTemplate>
@@ -937,7 +940,10 @@
                         </Border>
                         <Border Grid.Row="1" Style="{StaticResource SectionCardStyle}">
                             <controls:CenteredDataGrid x:Name="KeylogGrid" Style="{StaticResource AppDataGridStyle}"
-                                                       SelectionMode="Extended" SelectionUnit="FullRow" SelectionChanged="KeylogGrid_SelectionChanged">
+                                                       SelectionMode="Extended" SelectionUnit="FullRow" SelectionChanged="KeylogGrid_SelectionChanged"
+                                                       PreviewMouseLeftButtonDown="InvitationGrid_PreviewMouseLeftButtonDown"
+                                                       PreviewMouseMove="InvitationGrid_PreviewMouseMove"
+                                                       PreviewMouseLeftButtonUp="InvitationGrid_PreviewMouseLeftButtonUp">
                                 <DataGrid.Columns>
                                     <controls:CenteredTextColumn Header="Host" Binding="{Binding Host}" Width="1.5*"/>
                                     <controls:CenteredTextColumn Header="Date" Binding="{Binding Date}" Width="1*"/>
@@ -1668,10 +1674,17 @@
                                 <TextBlock Text="File Encryption" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
                                 <TextBlock Text="Protect saved Files with a four-digit PIN. The PIN is required once per session and before external folder access." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
                                 <CheckBox x:Name="FileEncryptionToggle" Style="{StaticResource ToggleSwitchStyle}" Content="Enable File Encryption" Checked="FileEncryptionToggle_Changed" Unchecked="FileEncryptionToggle_Changed"/>
-                                <StackPanel x:Name="FileEncryptionPinPanel" Orientation="Horizontal" Margin="0,10,0,0">
-                                    <PasswordBox x:Name="FileEncryptionPinBox" Width="120" Height="34" MaxLength="4" PasswordChar="●" Margin="0,0,8,0" ToolTip="Four-digit PIN"/>
-                                    <Button x:Name="FileEncryptionSetPinButton" Content="Set PIN / Enable" Style="{StaticResource PrimaryButtonStyle}" Padding="12,5" Margin="0,0,8,0" Click="FileEncryptionSetPinButton_Click"/>
-                                    <Button x:Name="FileEncryptionUnlockFolderButton" Content="Unlock Files Folder" Style="{StaticResource SecondaryButtonStyle}" Padding="12,5" Click="FileEncryptionUnlockFolderButton_Click"/>
+                                <StackPanel x:Name="FileEncryptionPinPanel" Margin="0,10,0,0">
+                                    <StackPanel x:Name="FileEncryptionCurrentPinPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,0,8">
+                                        <TextBlock Text="Current PIN" Width="92" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                        <PasswordBox x:Name="FileEncryptionCurrentPinBox" Width="120" Height="34" MaxLength="4" PasswordChar="●" ToolTip="Current four-digit PIN"/>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock x:Name="FileEncryptionNewPinLabel" Text="PIN" Width="92" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                        <PasswordBox x:Name="FileEncryptionPinBox" Width="120" Height="34" MaxLength="4" PasswordChar="●" Margin="0,0,8,0" ToolTip="Four-digit PIN"/>
+                                        <Button x:Name="FileEncryptionSetPinButton" Content="Set PIN" Style="{StaticResource PrimaryButtonStyle}" Padding="12,5" Margin="0,0,8,0" Click="FileEncryptionSetPinButton_Click"/>
+                                        <Button x:Name="FileEncryptionUnlockFolderButton" Content="Unlock Files Folder" Style="{StaticResource SecondaryButtonStyle}" Padding="12,5" Click="FileEncryptionUnlockFolderButton_Click"/>
+                                    </StackPanel>
                                 </StackPanel>
                                 <TextBlock x:Name="FileEncryptionStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,8,0,0"/>
                             </StackPanel>
@@ -1680,37 +1693,62 @@
                         <Border x:Name="ShortcutSettingsCard" Style="{StaticResource SectionCardStyle}" Margin="0,0,0,12">
                             <StackPanel>
                                 <TextBlock Text="Keyboard Shortcuts" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
-                                <TextBlock Text="Click the field and press the key combination you want to use." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                                <WrapPanel Margin="0,0,0,8">
-                                    <StackPanel Width="220" Margin="0,0,12,10">
-                                        <TextBlock Text="Switch control mode" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                        <TextBox x:Name="ControlModeShortcutBox" Width="210" MinWidth="150" Height="34" HorizontalAlignment="Left" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="ControlModeShortcutBox_PreviewKeyDown"/>
-                                    </StackPanel>
-                                    <StackPanel Width="220" Margin="0,0,12,10">
-                                        <TextBlock Text="Exit full screen" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                        <TextBox x:Name="ExitFullScreenShortcutBox" Width="210" MinWidth="150" Height="34" HorizontalAlignment="Left" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="ExitFullScreenShortcutBox_PreviewKeyDown"/>
-                                    </StackPanel>
-                                    <StackPanel Width="220" Margin="0,0,12,10">
-                                        <TextBlock Text="Toggle Privacy Mode" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                        <TextBox x:Name="PrivacyModeShortcutBox" Width="210" MinWidth="150" Height="34" HorizontalAlignment="Left" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="PrivacyModeShortcutBox_PreviewKeyDown"/>
-                                    </StackPanel>
-                                    <StackPanel Width="220" Margin="0,0,12,10">
-                                        <TextBlock Text="Audio on/off" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                        <TextBox x:Name="AudioToggleShortcutBox" Width="210" MinWidth="150" Height="34" HorizontalAlignment="Left" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="AudioToggleShortcutBox_PreviewKeyDown"/>
-                                    </StackPanel>
-                                    <StackPanel Width="220" Margin="0,0,12,10">
-                                        <TextBlock Text="Microphone on/off" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                        <TextBox x:Name="MicrophoneToggleShortcutBox" Width="210" MinWidth="150" Height="34" HorizontalAlignment="Left" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="MicrophoneToggleShortcutBox_PreviewKeyDown"/>
-                                    </StackPanel>
-                                    <StackPanel Width="220" Margin="0,0,12,10">
-                                        <TextBlock Text="Camera on/off" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                        <TextBox x:Name="CameraToggleShortcutBox" Width="210" MinWidth="150" Height="34" HorizontalAlignment="Left" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="CameraToggleShortcutBox_PreviewKeyDown"/>
-                                    </StackPanel>
-                                    <StackPanel Width="220" Margin="0,0,12,10">
-                                        <TextBlock Text="Disconnect session" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                        <TextBox x:Name="DisconnectShortcutBox" Text="Ctrl+Alt+Shift+D" Width="210" MinWidth="150" Height="34" HorizontalAlignment="Left" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Global shortcut; works while the Remote Screen or detached viewer is minimised"/>
-                                    </StackPanel>
-                                </WrapPanel>
+                                <TextBlock Text="Click a field and press the key combination you want to use. Drag a box onto another box to swap their positions." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+
+                                    <Border x:Name="ControlModeShortcutCard" Grid.Row="0" Grid.Column="0" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
+                                        <StackPanel>
+                                            <TextBlock Text="Switch control mode" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            <TextBox x:Name="ControlModeShortcutBox" MinWidth="150" Height="34" HorizontalAlignment="Stretch" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="ControlModeShortcutBox_PreviewKeyDown"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border x:Name="ExitFullScreenShortcutCard" Grid.Row="0" Grid.Column="1" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
+                                        <StackPanel>
+                                            <TextBlock Text="Exit full screen" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            <TextBox x:Name="ExitFullScreenShortcutBox" MinWidth="150" Height="34" HorizontalAlignment="Stretch" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="ExitFullScreenShortcutBox_PreviewKeyDown"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border x:Name="PrivacyModeShortcutCard" Grid.Row="0" Grid.Column="2" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
+                                        <StackPanel>
+                                            <TextBlock Text="Toggle Privacy Mode" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            <TextBox x:Name="PrivacyModeShortcutBox" MinWidth="150" Height="34" HorizontalAlignment="Stretch" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="PrivacyModeShortcutBox_PreviewKeyDown"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border x:Name="AudioToggleShortcutCard" Grid.Row="1" Grid.Column="0" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
+                                        <StackPanel>
+                                            <TextBlock Text="Audio on/off" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            <TextBox x:Name="AudioToggleShortcutBox" MinWidth="150" Height="34" HorizontalAlignment="Stretch" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="AudioToggleShortcutBox_PreviewKeyDown"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border x:Name="MicrophoneToggleShortcutCard" Grid.Row="1" Grid.Column="1" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
+                                        <StackPanel>
+                                            <TextBlock Text="Microphone on/off" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            <TextBox x:Name="MicrophoneToggleShortcutBox" MinWidth="150" Height="34" HorizontalAlignment="Stretch" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="MicrophoneToggleShortcutBox_PreviewKeyDown"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border x:Name="CameraToggleShortcutCard" Grid.Row="1" Grid.Column="2" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
+                                        <StackPanel>
+                                            <TextBlock Text="Camera on/off" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            <TextBox x:Name="CameraToggleShortcutBox" MinWidth="150" Height="34" HorizontalAlignment="Stretch" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="CameraToggleShortcutBox_PreviewKeyDown"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border x:Name="DisconnectShortcutCard" Grid.Row="2" Grid.Column="0" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
+                                        <StackPanel>
+                                            <TextBlock Text="Disconnect session" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            <TextBox x:Name="DisconnectShortcutBox" Text="Ctrl+Alt+Shift+D" MinWidth="150" Height="34" HorizontalAlignment="Stretch" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Global shortcut; works while the Remote Screen or detached viewer is minimised"/>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="SaveShortcutsButton" Content="Save Shortcuts" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,10,0" Click="SaveShortcutsButton_Click"/>
                                     <TextBlock x:Name="ShortcutSettingsStatusText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" TextWrapping="Wrap"/>

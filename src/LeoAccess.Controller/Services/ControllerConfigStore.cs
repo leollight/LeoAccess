@@ -38,6 +38,11 @@ public sealed class ControllerConfiguration
     public string AudioToggleShortcut { get; set; } = "Ctrl+Alt+A";
     public string MicrophoneToggleShortcut { get; set; } = "Ctrl+Alt+V";
     public string CameraToggleShortcut { get; set; } = "Ctrl+Alt+C";
+    public string[] ShortcutCardOrder { get; set; } =
+    [
+        "ControlMode", "ExitFullScreen", "PrivacyMode",
+        "AudioToggle", "MicrophoneToggle", "CameraToggle", "Disconnect"
+    ];
 }
 
 public sealed record RememberedSessionRecord(

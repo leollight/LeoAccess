@@ -135,36 +135,13 @@ public sealed class LocalFileProtection : IDisposable
             if (accountError is not null)
                 return FileProtectionResult.Fail(accountError);
 
-            var state = LoadGlobalState() ?? new VaultState { HostName = "ACCOUNT" };
-            byte[] key;
-            if (_globalKey is not null)
-            {
-                key = _globalKey;
-            }
-            else if (!string.IsNullOrWhiteSpace(state.DpapiWrappedKey))
-            {
-                try
-                {
-                    key = ProtectedData.Unprotect(
-                        Convert.FromBase64String(state.DpapiWrappedKey),
-                        DpapiEntropy,
-                        DataProtectionScope.CurrentUser);
-                }
-                catch
-                {
-                    return FileProtectionResult.Fail(
-                        "Unlock the current files before changing the four-digit PIN.");
-                }
-            }
-            else if (!string.IsNullOrWhiteSpace(state.PinWrappedKey))
-            {
+            var state = LoadGlobalState();
+            if (state is not null)
                 return FileProtectionResult.Fail(
-                    "Unlock the current files with the existing PIN before changing it.");
-            }
-            else
-            {
-                key = RandomNumberGenerator.GetBytes(MasterKeySize);
-            }
+                    "File encryption already has a PIN. Enter the current PIN to change it.");
+
+            state = new VaultState { HostName = "ACCOUNT" };
+            var key = RandomNumberGenerator.GetBytes(MasterKeySize);
 
             var salt = RandomNumberGenerator.GetBytes(SaltSize);
             state.Salt = Convert.ToBase64String(salt);
@@ -183,6 +160,38 @@ public sealed class LocalFileProtection : IDisposable
         }
     }
 
+    public FileProtectionResult ChangeGlobalPin(string currentPin, string newPin)
+    {
+        if (!IsFourDigitPin(newPin))
+            return FileProtectionResult.Fail("Enter exactly four digits for the new PIN.");
+
+        lock (_sync)
+        {
+            var accountError = EnsureAccount();
+            if (accountError is not null)
+                return FileProtectionResult.Fail(accountError);
+            var state = LoadGlobalState();
+            if (state is null)
+                return FileProtectionResult.Fail("File encryption is not configured.");
+            if (!TryUnwrapMasterKey(state, currentPin, out var key))
+                return FileProtectionResult.Fail("The current PIN is incorrect.");
+
+            var salt = RandomNumberGenerator.GetBytes(SaltSize);
+            state.Salt = Convert.ToBase64String(salt);
+            state.Iterations = PinWrapIterations;
+            state.PinWrappedKey = Convert.ToBase64String(WrapMasterKey(key, newPin, salt, PinWrapIterations));
+            state.DpapiWrappedKey = Convert.ToBase64String(
+                ProtectedData.Protect(key, DpapiEntropy, DataProtectionScope.CurrentUser));
+            state.UpdatedUtc = DateTimeOffset.UtcNow;
+            SaveGlobalState(state);
+            if (_globalKey is not null && !ReferenceEquals(_globalKey, key))
+                CryptographicOperations.ZeroMemory(_globalKey);
+            _globalKey = key;
+            _globalUnlocked = true;
+            return FileProtectionResult.Ok("File-encryption PIN changed.");
+        }
+    }
+
     public FileProtectionResult EnableGlobalEncryption()
     {
         lock (_sync)
@@ -197,13 +206,33 @@ public sealed class LocalFileProtection : IDisposable
         }
     }
 
-    public FileProtectionResult DisableGlobalEncryption()
+    public FileProtectionResult DisableGlobalEncryption(bool clearConfiguration = false)
     {
         lock (_sync)
         {
             var state = LoadGlobalState();
             if (state is null)
                 return FileProtectionResult.Ok("File encryption is disabled.");
+            if (clearConfiguration)
+            {
+                try
+                {
+                    File.Delete(GlobalVaultPath());
+                }
+                catch (Exception ex)
+                {
+                    return FileProtectionResult.Fail(
+                        $"Could not remove the file-encryption PIN: {ex.Message}");
+                }
+                _globalUnlocked = false;
+                if (_globalKey is not null)
+                    CryptographicOperations.ZeroMemory(_globalKey);
+                _globalKey = null;
+                ClearOpenTempLocked();
+                return FileProtectionResult.Ok(
+                    "File encryption disabled. Set a new PIN to enable it again.");
+            }
+
             state.Enabled = false;
             state.UpdatedUtc = DateTimeOffset.UtcNow;
             SaveGlobalState(state);

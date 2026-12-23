@@ -438,6 +438,15 @@ public sealed class HostControlPolicyTests
             Assert.True(unlocked.Success, unlocked.Error);
             Assert.Equal(jpeg, reloaded.ReadAllBytesGlobal(listed.FilePath));
 
+            // Changing the PIN requires the current PIN; turning encryption off clears the
+            // configuration so the next enable asks for a new PIN.
+            var changed = reloaded.ChangeGlobalPin("1234", "5678");
+            Assert.True(changed.Success, changed.Error);
+            Assert.False(reloaded.ChangeGlobalPin("1234", "9999").Success);
+            reloaded.LockGlobal();
+            Assert.False(reloaded.UnlockGlobal("1234").Success);
+            Assert.True(reloaded.UnlockGlobal("5678").Success);
+
             // Opening the external folder decrypts every file after the successful PIN entry.
             var reopened = new LeoAccess.Controller.Services.LocalGalleryService(account, fileProtection: reloaded);
             var decrypted = reopened.DecryptAllFiles();
@@ -446,6 +455,11 @@ public sealed class HostControlPolicyTests
             var plainItem = Assert.Single(reopened.List(host, hostName));
             Assert.False(plainItem.IsProtected);
             Assert.Equal(jpeg, File.ReadAllBytes(plainItem.FilePath));
+
+            var disabled = reloaded.DisableGlobalEncryption(clearConfiguration: true);
+            Assert.True(disabled.Success, disabled.Error);
+            Assert.False(reloaded.IsGlobalConfigured);
+            Assert.False(reloaded.IsGlobalEnabled);
         }
         finally
         {
@@ -483,12 +497,18 @@ public sealed class HostControlPolicyTests
             config.LastControlMode = LeoAccess.Contracts.Input.ControlMode.Exclusive;
             config.ControlModeShortcut = "Ctrl+Shift+F12";
             config.AudioToggleShortcut = "Ctrl+Shift+F9";
+            config.ShortcutCardOrder =
+            [
+                "CameraToggle", "ControlMode", "ExitFullScreen", "PrivacyMode",
+                "AudioToggle", "MicrophoneToggle", "Disconnect"
+            ];
             store.Save(config);
 
             var reloaded = store.Load();
             Assert.Equal(LeoAccess.Contracts.Input.ControlMode.Exclusive, reloaded.LastControlMode);
             Assert.Equal("Ctrl+Shift+F12", reloaded.ControlModeShortcut);
             Assert.Equal("Ctrl+Shift+F9", reloaded.AudioToggleShortcut);
+            Assert.Equal("CameraToggle", reloaded.ShortcutCardOrder[0]);
             Assert.Null(typeof(LeoAccess.Controller.Services.ControllerConfiguration)
                 .GetProperty("EmergencyReleaseShortcut"));
         }

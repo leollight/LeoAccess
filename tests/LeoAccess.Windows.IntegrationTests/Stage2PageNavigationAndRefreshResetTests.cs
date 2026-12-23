@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -140,6 +140,21 @@ public sealed class Stage2PageNavigationAndRefreshResetTests
                 win.DevicesList.SelectedIndex = 0;
                 Assert.NotNull(win.DevicesList.SelectedItem);
                 Assert.Contains("STAGE2-PC", win.SelectedDeviceDetailsText.Text);
+
+                // An unrelated tap/click clears the list highlight and details.
+                var unrelatedClick = new System.Windows.Input.MouseButtonEventArgs(
+                    System.Windows.Input.Mouse.PrimaryDevice,
+                    Environment.TickCount,
+                    System.Windows.Input.MouseButton.Left)
+                {
+                    RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent,
+                    Source = win.OverviewTitleText
+                };
+                win.RaiseEvent(unrelatedClick);
+                Assert.Null(win.DevicesList.SelectedItem);
+                Assert.Equal(Visibility.Collapsed, win.HostDetailsScroll.Visibility);
+                win.DevicesList.SelectedIndex = 0;
+                Assert.NotNull(win.DevicesList.SelectedItem);
 
                 // Refresh retains the selected row and its details indefinitely.
                 win.RefreshAllButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));

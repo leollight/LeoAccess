@@ -1,4 +1,31 @@
-﻿# Access, history, selection and file-encryption batch (`1.1.14.0` / Agent `1.3.34`, deployed 23 December 2026)
+﻿# Shortcut layout, list clearing and PIN-flow corrections (`1.1.15.0` / Agent `1.3.34`, deployed 23 December 2026)
+
+**Status:** deployed. Production backend/Controller are `1.1.15.0`; Host package remains `1.1.12.0` and Agent `1.3.34` so existing Hosts were not restarted. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
+**Deployment record:** `docs/Deployment-2026-12-23-1.1.15.0.md`.
+**Local verification:** 545 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
+**Database migration:** none.
+
+## Keyboard shortcut layout
+- Shortcut boxes are now individual cards in fixed grid positions. Hold the left mouse button on one box and drag it onto another; the two boxes swap positions and no other box moves.
+- Shortcut values stay attached to their action when boxes move.
+- The chosen card order is saved to the Controller configuration and restored on the next launch.
+
+## List selection and drag
+- Clicking or tapping any unrelated area, including empty space inside the same list or beside it, clears the highlight and its details/actions.
+- Clicking a list’s scrollbar or its associated toolbar/action buttons preserves the existing highlight.
+- Selecting a row in People & Accounts no longer silently re-selects itself when the surrounding surface is clicked; the account details close with the highlight.
+- Files and Key-Log support vertical drag selection in either direction. Dragging begins only from a list row and only after vertical movement, so a click beside the list cannot start a range selection.
+- Double-clicking empty space in Files no longer opens the previously selected file; opening requires a row double-click.
+
+## File encryption PIN flow
+- Turning encryption on when no PIN exists shows **Set PIN** and stores the four-digit PIN.
+- While encryption is enabled, changing the PIN requires the current four-digit PIN plus the new PIN.
+- Turning encryption off always asks for the current PIN, even if Files are already unlocked for the session. After successful decryption the PIN configuration is removed.
+- Turning encryption back on therefore asks for **Set PIN** again and never silently reuses the old PIN.
+
+---
+
+# Access, history, selection and file-encryption batch (`1.1.14.0` / Agent `1.3.34`, deployed 23 December 2026)
 
 **Status:** deployed. Production backend/Controller are `1.1.14.0`; Host package remains `1.1.12.0` and Agent `1.3.34` so existing Hosts were not restarted. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
 **Deployment record:** `docs/Deployment-2026-12-23-1.1.14.0.md`.

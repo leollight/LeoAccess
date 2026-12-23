@@ -15,7 +15,7 @@ Production is live on `https://connect.leoaccess.online`:
 
 ## Source and verification
 
-- Application commit: `5b12831`
+- Application commit: `da210d1`
 - Branch: `antigravity-remote-fixes`
 - Full local verification: 545 passed / 7 skipped / 0 failed
 - Debug and Release solution builds: 0 warnings / 0 errors
@@ -24,14 +24,14 @@ Production is live on `https://connect.leoaccess.online`:
 
 ## Published files
 
-- Controller update ZIP: 84,691,568 bytes,
-  SHA-256 `7f75c59a76430277003436f984fcffb502ad1919dd5a20def1487fe5db6a8f51`
-- Controller setup ZIP: 152,223,113 bytes,
-  SHA-256 `f1aacf67a8ed7a2c7264ed844b77c2376b5e298f50ba0ddf444310df7ab71136`
+- Controller update ZIP: 84,691,637 bytes,
+  SHA-256 `af9c03da0c4a6381ae3175a6bb20d2d2b99011a6c2edb85178418ff04ea97608`
+- Controller setup ZIP: 152,223,249 bytes,
+  SHA-256 `9682bcc0443e93ad755ebb272c5f14d9608b45be1bb14ccb8148024315b5143b`
 - Backend deployment tarball: 30,451,460 bytes,
   SHA-256 `253c8ba90e3d693f7cf6696c511ef7b4bd5142e8360a556d4f87ce450cb8bf9f`
-- Controller package tarball: 151,426,676 bytes,
-  SHA-256 `f4a3559c93a53cef259c7454b214d538fa6b1d4578db39d6b4107fd8789dce0b`
+- Controller package tarball: 151,426,752 bytes,
+  SHA-256 `6964326f08908c84958283815df6caafdf462400cf77e4ef94cd7f8cb7f06b6d`
 
 The Host package/Agent were deliberately left at `1.1.12.0` / `1.3.34` so this
 Controller/backend release does not restart existing Hosts or change Host trust.

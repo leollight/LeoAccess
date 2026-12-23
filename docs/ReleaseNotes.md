@@ -1,4 +1,34 @@
-﻿# Outstanding usability, host-update and account batch (`1.1.13.0` / Agent `1.3.34`, deployed 22 December 2026)
+﻿# Access, history, selection and file-encryption batch (`1.1.14.0` / Agent `1.3.34`, deployed 23 December 2026)
+
+**Status:** deployed. Production backend/Controller are `1.1.14.0`; Host package remains `1.1.12.0` and Agent `1.3.34` so existing Hosts were not restarted. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
+**Deployment record:** `docs/Deployment-2026-12-23-1.1.14.0.md`.
+**Local verification:** 545 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
+**Database migration:** none.
+
+## Shortcuts and permissions
+- A configured keyboard shortcut can be dragged with the left mouse button onto another shortcut field; the two assignments swap without moving the remaining fields.
+- Invitations now expose one **Keyboard & Mouse** toggle instead of separate Mouse and Keyboard toggles. The permission dropdown above the toggles follows every change and shows View Only, Standard Control or Full Access.
+- The Host permission editor uses the same combined **Mouse & Keyboard Inputs** capability. Owner, Host Consent, Capabilities, Grants and the “Host-specific permissions for…” sentence are removed from the Host details display.
+
+## Settings, Server and contact details
+- Profile email/password fields and the replacement Server URL are wider and easier to edit.
+- Administrator Contact labels the email field **📧 Email Address** and shows a green WhatsApp icon with the WhatsApp label.
+- Server no longer duplicates Email Configuration or System Diagnostics & Service Health. Server Migration opens a page containing only migration settings.
+
+## Lists and Leon History
+- Scrollbar and action-button clicks preserve list selection; unrelated clicks clear highlights. Multi-select starts only after a vertical drag that begins on a list row.
+- Leon History uses **Admin** instead of Host in Credits, with the issuing administrator in capitals. Reference is the final column with Admin immediately before it; Debits Host names are also shown in capitals. The same window is used from Overview and People & Accounts.
+- The inline Leon History section is removed from People & Accounts; each account keeps its clickable **Leon History** button.
+
+## Files and funding
+- Encrypt is removed from Files. Every user's Settings now has a File Encryption on/off toggle. Enabling it requires a four-digit PIN.
+- Opening Files prompts for the PIN before showing saved files. One successful PIN entry lasts for the session until sign-out, disconnect or app close; the app re-encrypts unlocked files at that boundary.
+- Opening the main local files folder from Files also requires the session PIN, and a correct PIN decrypts all saved gallery and keylog files for external access.
+- Administrators may issue Leon only in increments of five, from 5 to 100. The wallet hint “Use Top Up to request Leon from Administrator.” is removed, and the “Leon Balance:” label uses the normal text colour while only the amount remains gold.
+
+---
+
+# Outstanding usability, host-update and account batch (`1.1.13.0` / Agent `1.3.34`, deployed 22 December 2026)
 
 **Status:** deployed. Production backend/Controller are `1.1.13.0`; Host package remains `1.1.12.0` and Agent `1.3.34` so existing Hosts were not restarted. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
 **Deployment record:** `docs/Deployment-2026-12-22-1.1.13.0.md`.

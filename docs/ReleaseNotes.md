@@ -1,4 +1,19 @@
-﻿# Host Agent 1.3.35 hotfix (Host package 1.1.15.0, deployed 23 December 2026)
+﻿# Privacy stealth, camera indicator and input latency (`1.1.16.0` / Agent `1.3.36`, deployed 25 December 2026)
+
+**Status:** deployed. Production backend/Controller and Host package are `1.1.16.0`; the per-user Agent is `1.3.36`. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
+**Deployment record:** `docs/Deployment-2026-12-25-1.1.16.0.md`.
+**Local verification:** 545 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
+
+## Total Host Privacy Mode
+- Privacy Mode now replaces all Windows system cursors with a blank cursor while the freeze-frame overlay is active. The Host sees no pointer movement at all, and the normal cursor scheme is restored when privacy ends.
+- Host camera capture is paused while Privacy Mode is active. The physical camera frame reader is released, so the camera LED/indicator switches off on cameras whose light follows the capture stream. Snapshot and clip requests are skipped, and the Controller retains the last decoded camera frame until privacy ends.
+
+## Input latency
+- Keyboard, mouse-button and wheel events are sent fire-and-forget over the session channel instead of waiting for a hub acknowledgement. This removes a full network round-trip from every key and click. Only `ReleaseAll` remains a confirmed call so emergency release stays reliable.
+
+---
+
+# Host Agent 1.3.35 hotfix (Host package 1.1.15.0, deployed 23 December 2026)
 
 **Status:** deployed. Backend/Controller remain `1.1.15.0`; Host package is now `1.1.15.0` and the per-user Agent is `1.3.35`.
 **Deployment record:** `docs/Deployment-2026-12-23-Host-1.3.35.md`.

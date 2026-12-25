@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -32,12 +32,12 @@ public sealed class ControllerConfiguration
     public string RememberedEmail { get; set; } = string.Empty;
     public ControlMode LastControlMode { get; set; } = ControlMode.Shared;
     public bool LastPrivacyScreenEnabled { get; set; } = false;
-    public string ControlModeShortcut { get; set; } = "Ctrl+Alt+M";
+    public string ControlModeShortcut { get; set; } = "Alt+M";
     public string ExitFullScreenShortcut { get; set; } = "Esc";
     public string PrivacyModeShortcut { get; set; } = "Alt+P";
-    public string AudioToggleShortcut { get; set; } = "Ctrl+Alt+A";
-    public string MicrophoneToggleShortcut { get; set; } = "Ctrl+Alt+V";
-    public string CameraToggleShortcut { get; set; } = "Ctrl+Alt+C";
+    public string AudioToggleShortcut { get; set; } = "Alt+A";
+    public string MicrophoneToggleShortcut { get; set; } = "Alt+V";
+    public string CameraToggleShortcut { get; set; } = "Alt+C";
     public string[] ShortcutCardOrder { get; set; } =
     [
         "ControlMode", "ExitFullScreen", "PrivacyMode",
@@ -194,49 +194,38 @@ public sealed class ControllerConfigStore
             changed = true;
         }
 
-        if (string.IsNullOrWhiteSpace(config.ExitFullScreenShortcut))
+        config.ExitFullScreenShortcut = NormalizeShortcut(config.ExitFullScreenShortcut, "Esc", ref changed);
+        config.PrivacyModeShortcut = NormalizeShortcut(config.PrivacyModeShortcut, "Alt+P", ref changed);
+        config.AudioToggleShortcut = NormalizeShortcut(config.AudioToggleShortcut, "Alt+A", ref changed);
+        config.MicrophoneToggleShortcut = NormalizeShortcut(config.MicrophoneToggleShortcut, "Alt+V", ref changed);
+        config.CameraToggleShortcut = NormalizeShortcut(config.CameraToggleShortcut, "Alt+C", ref changed);
+        if (string.Equals((config.ControlModeShortcut ?? string.Empty).Trim(), "Alt+P", StringComparison.OrdinalIgnoreCase))
         {
-            config.ExitFullScreenShortcut = "Esc";
+            config.ControlModeShortcut = "Alt+M";
             changed = true;
         }
-
-        if (string.IsNullOrWhiteSpace(config.PrivacyModeShortcut))
+        else
         {
-            config.PrivacyModeShortcut = "Alt+P";
-            changed = true;
-        }
-
-        if (string.IsNullOrWhiteSpace(config.AudioToggleShortcut))
-        {
-            config.AudioToggleShortcut = "Ctrl+Alt+A";
-            changed = true;
-        }
-
-        if (string.IsNullOrWhiteSpace(config.MicrophoneToggleShortcut))
-        {
-            config.MicrophoneToggleShortcut = "Ctrl+Alt+V";
-            changed = true;
-        }
-
-        if (string.IsNullOrWhiteSpace(config.CameraToggleShortcut))
-        {
-            config.CameraToggleShortcut = "Ctrl+Alt+C";
-            changed = true;
-        }
-
-        if (string.IsNullOrWhiteSpace(config.ControlModeShortcut)
-            || string.Equals(config.ControlModeShortcut.Trim(), "Alt+P", StringComparison.OrdinalIgnoreCase))
-        {
-            // Alt+P moved to the Privacy Mode shortcut; keep the old default from
-            // colliding with it while preserving a user-customised mode shortcut.
-            config.ControlModeShortcut = "Ctrl+Alt+M";
-            changed = true;
+            config.ControlModeShortcut = NormalizeShortcut(config.ControlModeShortcut, "Alt+M", ref changed);
         }
 
         if (changed)
             Save(config);
 
         return config;
+    }
+
+    private static string NormalizeShortcut(string? value, string fallback, ref bool changed)
+    {
+        var candidate = value?.Trim();
+        if (string.IsNullOrWhiteSpace(candidate)
+            || !LeoAccess.Windows.ControlShortcutParser.TryParse(candidate, out _))
+        {
+            changed = true;
+            return fallback;
+        }
+
+        return candidate;
     }
 
     private static bool IsExactLegacyBackendEndpoint(string? rawUrl) =>

@@ -86,7 +86,7 @@ public sealed class RemoteShortcutMonitor : IDisposable
     /// </summary>
     public event Action<string>? EmergencyReleaseRequested;
 
-    /// <summary>Fired globally while a remote session is active when Ctrl+Alt+Shift+D is pressed.</summary>
+    /// <summary>Fired globally while a remote session is active when Alt+D is pressed.</summary>
     public event Action? DisconnectRequested;
 
     /// <summary>
@@ -422,7 +422,7 @@ public sealed class RemoteShortcutMonitor : IDisposable
         var ctrl = _physCtrlLeft || _physCtrlRight || IsDown(ControlShortcutParser.VkControl);
         var shift = _physShiftLeft || _physShiftRight || IsDown(ControlShortcutParser.VkShift);
 
-        if (vk == 0x44 && alt && ctrl && shift)
+        if (vk == 0x44 && alt && !ctrl && !shift)
         {
             ThreadPool.QueueUserWorkItem(_ =>
             {

@@ -67,7 +67,7 @@ public static class HostWizardLauncher
             HostPreferencesStore.Save(prefs with
             {
                 QuietBackgroundMode = true,
-                ShowSystemTrayIcon = false,
+                ShowSystemTrayIcon = true,
                 UpdatedAtUtc = DateTimeOffset.UtcNow
             });
         }

@@ -38,7 +38,7 @@ public static class ControlShortcutParser
 
         if (!TryParse(normalized, out _))
         {
-            error = "Use Ctrl, Alt or Shift with a letter, number, function key, arrow, Esc, Space, Tab, Pause, Insert, Delete, Home, End, Page Up, Page Down, Backspace or Enter.";
+            error = "Use at most one modifier (Ctrl, Alt or Shift) plus one key. A shortcut may contain no more than two keys.";
             return false;
         }
 
@@ -67,13 +67,19 @@ public static class ControlShortcutParser
             return false;
         }
 
+        if ((alt ? 1 : 0) + (ctrl ? 1 : 0) + (shift ? 1 : 0) > 1)
+        {
+            error = "Use only one modifier (Ctrl, Alt or Shift) with one key.";
+            return false;
+        }
+
         if (!alt && !ctrl && !shift && !IsStandaloneSupportedKey(virtualKey))
         {
             error = "Hold Ctrl, Alt or Shift and press a key.";
             return false;
         }
 
-        var parts = new List<string>(4);
+        var parts = new List<string>(2);
         if (ctrl) parts.Add("Ctrl");
         if (alt) parts.Add("Alt");
         if (shift) parts.Add("Shift");
@@ -89,7 +95,7 @@ public static class ControlShortcutParser
             return false;
 
         var parts = shortcut.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (parts.Length == 0)
+        if (parts.Length == 0 || parts.Length > 2)
             return false;
 
         bool alt = false, ctrl = false, shift = false;
@@ -111,6 +117,9 @@ public static class ControlShortcutParser
                     return false;
             }
         }
+
+        if ((alt ? 1 : 0) + (ctrl ? 1 : 0) + (shift ? 1 : 0) > 1)
+            return false;
 
         if (!TryParseKeyToken(parts[^1], out var vk))
             return false;

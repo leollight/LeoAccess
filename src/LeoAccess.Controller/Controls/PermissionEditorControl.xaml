@@ -19,9 +19,9 @@
                 <TextBlock x:Name="TargetTitleText" FontSize="17" FontWeight="Bold"
                            Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"
                            Text="Select a target"/>
-                <TextBlock x:Name="TargetDetailText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"
-                           TextWrapping="Wrap" Margin="0,3,0,0"
-                           Text="Permission controls are disabled until a target is selected."/>
+                <TextBox x:Name="TargetDetailText" Style="{StaticResource SelectableDetailTextStyle}" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"
+                         TextWrapping="Wrap" Margin="0,3,0,0"
+                         Text="Permission controls are disabled until a target is selected."/>
             </StackPanel>
         </Border>
 
@@ -48,7 +48,7 @@
             <CheckBox Style="{StaticResource ToggleSwitchStyle}" x:Name="PermRemoteUnlockCheck" Content="Remote unlock" Margin="0,2" Checked="PermissionCapabilityCheckChanged" Unchecked="PermissionCapabilityCheckChanged"/>
 
             <Button x:Name="SavePermissionButton" Content="Save Permissions" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Click="SavePermissionButton_Click"/>
-            <TextBlock x:Name="StatusText" FontSize="11" Foreground="{DynamicResource SuccessBrush}" Visibility="Collapsed" Margin="0,8,0,0" TextWrapping="Wrap"/>
+            <TextBox x:Name="StatusText" Style="{StaticResource SelectableDetailTextStyle}" FontSize="11" Foreground="{DynamicResource SuccessBrush}" Visibility="Collapsed" Margin="0,8,0,0" TextWrapping="Wrap"/>
         </StackPanel>
     </StackPanel>
 </UserControl>

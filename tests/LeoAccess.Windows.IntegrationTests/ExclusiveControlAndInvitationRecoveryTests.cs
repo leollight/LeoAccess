@@ -255,14 +255,13 @@ public sealed class ExclusiveControlAndInvitationRecoveryTests
         Assert.True(emergencySignal.Wait(TimeSpan.FromSeconds(2)), "EmergencyReleaseWithReason must fire on Ctrl+Alt+Shift+Esc.");
         Assert.Contains(emergencyReasons, r => r.Contains("Ctrl+Alt+Shift+Esc", StringComparison.OrdinalIgnoreCase));
 
-        // 4. Verify custom configured shortcut (Ctrl+Shift+F12) also works with suppressed modifiers!
-        monitor.SetEmergencyShortcut("Ctrl+Shift+F12");
+        // 4. Verify a custom two-key shortcut (Ctrl+F12) also works with suppressed modifiers.
+        monitor.SetEmergencyShortcut("Ctrl+F12");
         emergencySignal.Reset();
         Assert.True(monitor.SetExclusive(true, TimeSpan.FromSeconds(15)));
         Assert.True(monitor.IsExclusive);
 
         Assert.True(monitor.ProcessPhysicalKeyForTest(ControlShortcutParser.VkLControl, isKeyDown: true, flags: 0));
-        Assert.True(monitor.ProcessPhysicalKeyForTest(ControlShortcutParser.VkLShift, isKeyDown: true, flags: 0));
         Assert.True(monitor.ProcessPhysicalKeyForTest(0x7B /* F12 */, isKeyDown: true, flags: 0));
 
         Assert.False(monitor.IsExclusive);

@@ -106,4 +106,17 @@ public sealed record ServerStorageDashboardDto(
     int CriticalFreePercent,
     DateTimeOffset CapturedAtUtc,
     IReadOnlyList<ServerStorageCategoryDto> Categories,
-    IReadOnlyList<ServerStorageHistoryPointDto> History);
+    IReadOnlyList<ServerStorageHistoryPointDto> History,
+    int WarningUsedPercent = 50,
+    int CriticalUsedPercent = 90);
+
+public sealed record ServerStorageCleanupRequestDto(
+    bool IncludeTemporaryFiles = true,
+    bool IncludeOldPackages = true,
+    bool IncludePreviousBackups = false);
+
+public sealed record ServerStorageCleanupResultDto(
+    long RemovedBytes,
+    int RemovedFiles,
+    int RemovedDirectories,
+    IReadOnlyList<string> Details);

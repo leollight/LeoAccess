@@ -1,4 +1,4 @@
-using System.Data;
+﻿using System.Data;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using LeoAccess.Contracts.Diagnostics;
@@ -13,7 +13,9 @@ public sealed record StorageStatus(
     double FreePercent,
     string Status,
     int WarningFreePercent,
-    int CriticalFreePercent);
+    int CriticalFreePercent,
+    int WarningUsedPercent = 50,
+    int CriticalUsedPercent = 90);
 
 /// <summary>
 /// Reports volume capacity, category breakdown (database, application, backup, temporary files),
@@ -69,11 +71,11 @@ public sealed class StorageStatusService
             var percent = free * 100.0 / total;
             var usedPercent = Math.Max(0.0, 100.0 - percent);
             var status = EvaluateStatus(usedPercent, warningUsed, criticalUsed);
-            return new StorageStatus(root, total, free, percent, status, warning, critical);
+            return new StorageStatus(root, total, free, percent, status, warning, critical, warningUsed, criticalUsed);
         }
         catch (Exception)
         {
-            return new StorageStatus(root, 0, 0, 0, "unknown", warning, critical);
+            return new StorageStatus(root, 0, 0, 0, "unknown", warning, critical, warningUsed, criticalUsed);
         }
     }
 
@@ -151,27 +153,191 @@ public sealed class StorageStatusService
             CriticalFreePercent: status.CriticalFreePercent,
             CapturedAtUtc: now,
             Categories: categories,
-            History: history);
+            History: history,
+            WarningUsedPercent: status.WarningUsedPercent,
+            CriticalUsedPercent: status.CriticalUsedPercent);
     }
 
     public Task<long> CleanTemporaryFilesAsync(CancellationToken cancellationToken = default)
     {
-        var contentRoot = SafeGetFullPath(_environment.ContentRootPath);
-        var candidates = new List<string> { Path.Combine(contentRoot, "App_Data", "Temp") };
-        var configured = _configuration.GetSection("Storage:CleanupDirectories").Get<string[]>()
-            ?? Array.Empty<string>();
-        candidates.AddRange(configured.Select(path => ResolveRelativeToRoot(contentRoot, path)));
+        var result = ClearTemporaryFiles(cancellationToken);
+        InvalidateCategoryCache();
+        return Task.FromResult(result.Bytes);
+    }
 
-        var directories = ResolveDistinctDirectories(candidates);
+    public sealed record StorageClearResult(
+        long RemovedBytes,
+        int RemovedFiles,
+        int RemovedDirectories,
+        IReadOnlyList<string> Details);
+
+    /// <summary>
+    /// Explicit, primary-administrator cleanup of app-owned storage. Never removes the
+    /// running application, the live database, configuration, or the current release feed.
+    /// </summary>
+    public Task<StorageClearResult> ClearStorageAsync(
+        bool includeTemporaryFiles,
+        bool includeOldPackages,
+        bool includePreviousBackups,
+        CancellationToken cancellationToken = default)
+    {
+        var contentRoot = SafeGetFullPath(_environment.ContentRootPath);
+        long bytes = 0;
+        var files = 0;
+        var directories = 0;
+        var details = new List<string>();
+
+        if (includeTemporaryFiles)
+        {
+            var temp = ClearTemporaryFiles(cancellationToken);
+            bytes += temp.Bytes;
+            files += temp.Files;
+            details.Add(temp.Bytes > 0
+                ? $"Removed {temp.Files} temporary file(s) ({FormatBytes(temp.Bytes)})."
+                : "No stale temporary files were found.");
+        }
+
+        if (includeOldPackages)
+        {
+            foreach (var root in new[]
+                     {
+                         Path.Combine(contentRoot, "App_Data", "HostInstaller"),
+                         Path.Combine(contentRoot, "App_Data", "ControllerPackage"),
+                         Path.Combine(contentRoot, "App_Data", "Releases")
+                     })
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!Directory.Exists(root))
+                    continue;
+
+                foreach (var dir in Directory.EnumerateDirectories(root, "*.bak-*", SearchOption.TopDirectoryOnly)
+                             .Concat(Directory.EnumerateDirectories(root, "*bak*", SearchOption.TopDirectoryOnly))
+                             .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal))
+                {
+                    var (b, f, d) = DeleteDirectoryMeasured(dir);
+                    bytes += b;
+                    files += f;
+                    directories += d;
+                }
+            }
+
+            // Deployment swaps keep previous HostInstaller/ControllerPackage/Releases trees
+            // as siblings under App_Data (HostInstaller.bak-<version>-<timestamp>).
+            var appDataRoot = Path.Combine(contentRoot, "App_Data");
+            if (Directory.Exists(appDataRoot))
+            {
+                foreach (var prefix in new[] { "HostInstaller.bak-", "ControllerPackage.bak-", "Releases.bak-" })
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    foreach (var dir in Directory.EnumerateDirectories(appDataRoot, prefix + "*", SearchOption.TopDirectoryOnly))
+                    {
+                        var (b, f, d) = DeleteDirectoryMeasured(dir);
+                        bytes += b;
+                        files += f;
+                        directories += d;
+                    }
+                }
+            }
+
+            var archives = Path.Combine(contentRoot, "App_Data", "HostInstaller", "agent-archives");
+            if (Directory.Exists(archives))
+            {
+                var currentHash = TryReadCurrentAgentHash(contentRoot);
+                foreach (var file in Directory.EnumerateFiles(archives, "*.zip", SearchOption.TopDirectoryOnly))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!string.IsNullOrWhiteSpace(currentHash)
+                        && Path.GetFileName(file).Contains(currentHash, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        var length = new FileInfo(file).Length;
+                        File.Delete(file);
+                        bytes += length;
+                        files++;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // Best effort; another process may be serving the archive.
+                    }
+                }
+            }
+
+            if (files > 0)
+                details.Add($"Removed obsolete package and agent archives ({files} file(s)).");
+        }
+
+        if (includePreviousBackups)
+        {
+            // Previous app trees are siblings of the live content root, e.g.
+            // /opt/leoaccess/app-pre-<timestamp> or app-bak-<timestamp>.
+            var parent = Directory.GetParent(contentRoot)?.FullName;
+            if (!string.IsNullOrWhiteSpace(parent) && Directory.Exists(parent))
+            {
+                foreach (var dir in Directory.EnumerateDirectories(parent, "app-pre-*", SearchOption.TopDirectoryOnly)
+                             .Concat(Directory.EnumerateDirectories(parent, "app-bak-*", SearchOption.TopDirectoryOnly))
+                             .Concat(Directory.EnumerateDirectories(parent, "app-*-bak-*", SearchOption.TopDirectoryOnly)))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!SafeToDeleteDirectory(dir, contentRoot))
+                        continue;
+                    if (DateTime.UtcNow - Directory.GetLastWriteTimeUtc(dir) < TimeSpan.FromMinutes(30))
+                        continue; // Deployment may still be finishing.
+
+                    var (b, f, d) = DeleteDirectoryMeasured(dir);
+                    bytes += b;
+                    files += f;
+                    directories += d;
+                }
+            }
+
+            foreach (var backupRoot in GetBackupCandidatePaths(contentRoot)
+                         .Select(SafeGetFullPath)
+                         .Where(Directory.Exists)
+                         .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (b, f, d) = ClearHistoricalBackupFiles(backupRoot, contentRoot);
+                bytes += b;
+                files += f;
+                directories += d;
+            }
+
+            if (files > 0 || directories > 0)
+                details.Add($"Removed previous backups and rollback snapshots ({files} file(s), {directories} folder(s)).");
+        }
+
+        InvalidateCategoryCache();
+        if (details.Count == 0)
+            details.Add("Nothing needed cleaning.");
+        return Task.FromResult(new StorageClearResult(bytes, files, directories, details));
+    }
+
+    private (long Bytes, int Files) ClearTemporaryFiles(CancellationToken cancellationToken)
+    {
+        var contentRoot = SafeGetFullPath(_environment.ContentRootPath);
         var cutoff = DateTime.UtcNow.AddHours(-1);
+        var directories = ResolveDistinctDirectories(GetTemporaryCleanupPaths(contentRoot));
         long removedBytes = 0;
+        var removedFiles = 0;
+
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            ReturnSpecialDirectories = false,
+            AttributesToSkip = FileAttributes.ReparsePoint
+        };
 
         foreach (var directory in directories)
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+                foreach (var file in Directory.EnumerateFiles(directory, "*", options))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     try
@@ -183,14 +349,11 @@ public sealed class StorageStatusService
                         var length = info.Length;
                         info.Delete();
                         removedBytes += length;
+                        removedFiles++;
                     }
-                    catch (IOException)
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
                         // A file may be actively written; leave it for the next cleanup.
-                    }
-                    catch (UnauthorizedAccessException)
-                    {
-                        // Read-only or locked file; leave it for the next cleanup.
                     }
                 }
             }
@@ -200,13 +363,239 @@ public sealed class StorageStatusService
             }
         }
 
+        return (removedBytes, removedFiles);
+    }
+
+    private void InvalidateCategoryCache()
+    {
         lock (_cacheSync)
         {
             _cachedCategories = null;
             _cachedCategoriesAtUtc = DateTimeOffset.MinValue;
         }
+    }
 
-        return Task.FromResult(removedBytes);
+    private IEnumerable<string> GetTemporaryCleanupPaths(string contentRoot)
+    {
+        yield return Path.Combine(contentRoot, "App_Data", "Temp");
+        foreach (var dir in GetAppTempDirectories(contentRoot))
+            yield return dir;
+
+        foreach (var section in new[] { "Storage:TempDirectories", "Storage:CleanupDirectories" })
+        {
+            var configured = _configuration.GetSection(section).Get<string[]>() ?? Array.Empty<string>();
+            foreach (var dir in configured)
+            {
+                if (string.IsNullOrWhiteSpace(dir))
+                    continue;
+                var resolved = ResolveRelativeToRoot(contentRoot, dir);
+                if (IsSafeTempDirectory(resolved, contentRoot))
+                    yield return resolved;
+            }
+        }
+    }
+
+    private static IEnumerable<string> GetAppTempDirectories(string contentRoot)
+    {
+        var tempRoot = SafeGetFullPath(Path.GetTempPath());
+        if (!Directory.Exists(tempRoot))
+            yield break;
+
+        foreach (var pattern in new[] { "LeoAccess*", "leoaccess-*", "Zaccess*", "zaccess-*" })
+        {
+            IEnumerable<string> matches;
+            try
+            {
+                matches = Directory.EnumerateDirectories(tempRoot, pattern, SearchOption.TopDirectoryOnly);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            foreach (var match in matches)
+            {
+                var full = SafeGetFullPath(match);
+                var root = TrimTrailingSeparator(SafeGetFullPath(contentRoot));
+                var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                if (string.Equals(full, root, comparison)
+                    || root.StartsWith(full + Path.DirectorySeparatorChar, comparison))
+                {
+                    continue;
+                }
+                yield return match;
+            }
+        }
+    }
+
+    private static bool IsSafeTempDirectory(string path, string contentRoot)
+    {
+        var full = SafeGetFullPath(path);
+        if (full.StartsWith(SafeGetFullPath(contentRoot) + Path.DirectorySeparatorChar,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var tempRoot = SafeGetFullPath(Path.GetTempPath());
+        return full.StartsWith(tempRoot + Path.DirectorySeparatorChar,
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+    }
+
+    private static bool SafeToDeleteDirectory(string directory, string contentRoot)
+    {
+        var full = TrimTrailingSeparator(SafeGetFullPath(directory));
+        var root = TrimTrailingSeparator(SafeGetFullPath(contentRoot));
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (string.Equals(full, root, comparison))
+            return false;
+        if (root.StartsWith(full + Path.DirectorySeparatorChar, comparison))
+            return false; // ancestor of the live app
+        if (full.StartsWith(Path.Combine(root, "App_Data") + Path.DirectorySeparatorChar, comparison))
+            return false; // handled separately with exact .bak folders
+        return true;
+    }
+
+    private static (long Bytes, int Files, int Directories) DeleteDirectoryMeasured(string directory)
+    {
+        long bytes = 0;
+        var files = 0;
+        var directories = 0;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+            {
+                try { bytes += new FileInfo(file).Length; files++; } catch { }
+            }
+            foreach (var dir in Directory.EnumerateDirectories(directory, "*", SearchOption.AllDirectories))
+                directories++;
+            Directory.Delete(directory, recursive: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best effort: report only what was actually removed if possible.
+        }
+
+        return (bytes, files, directories);
+    }
+
+    private static (long Bytes, int Files, int Directories) ClearHistoricalBackupFiles(string backupRoot, string contentRoot)
+    {
+        long bytes = 0;
+        var files = 0;
+        var directories = 0;
+        var root = TrimTrailingSeparator(SafeGetFullPath(backupRoot));
+        if (!SafeToDeleteDirectory(root, contentRoot))
+            return (0, 0, 0);
+
+        // Keep the newest database dump and its checksum; remove older retained dumps.
+        var dumps = Directory.EnumerateFiles(root, "*.dump", SearchOption.TopDirectoryOnly)
+            .Select(path => new FileInfo(path))
+            .OrderByDescending(info => info.LastWriteTimeUtc)
+            .ToList();
+        for (var i = 1; i < dumps.Count; i++)
+        {
+            try
+            {
+                var length = dumps[i].Length;
+                dumps[i].Delete();
+                var shaPath = dumps[i].FullName + ".sha256";
+                if (File.Exists(shaPath))
+                    File.Delete(shaPath);
+                bytes += length;
+                files += 2;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        // Remove old deployment rollback tarballs and their checksums.
+        foreach (var archive in Directory.EnumerateFiles(root, "*.tar.gz", SearchOption.TopDirectoryOnly))
+        {
+            try
+            {
+                var info = new FileInfo(archive);
+                if (DateTime.UtcNow - info.LastWriteTimeUtc < TimeSpan.FromHours(1))
+                    continue;
+                var length = info.Length;
+                info.Delete();
+                var shaPath = archive + ".sha256";
+                if (File.Exists(shaPath))
+                    File.Delete(shaPath);
+                bytes += length;
+                files++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        // The backup automation keeps daily encrypted dumps in a postgres subfolder.
+        // Retain the newest and remove older retained dumps and checksums.
+        var postgresBackups = Path.Combine(root, "postgres");
+        if (Directory.Exists(postgresBackups))
+        {
+            var encryptedDumps = Directory.EnumerateFiles(postgresBackups, "*.dump.enc", SearchOption.TopDirectoryOnly)
+                .Select(path => new FileInfo(path))
+                .OrderByDescending(info => info.LastWriteTimeUtc)
+                .ToList();
+            for (var i = 1; i < encryptedDumps.Count; i++)
+            {
+                try
+                {
+                    var length = encryptedDumps[i].Length;
+                    encryptedDumps[i].Delete();
+                    var shaPath = encryptedDumps[i].FullName + ".sha256";
+                    if (File.Exists(shaPath))
+                        File.Delete(shaPath);
+                    bytes += length;
+                    files++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+        }
+
+        // Remove .bak-* snapshots and archived deployment folders, but keep the live files.
+        foreach (var dir in Directory.EnumerateDirectories(root, "*bak*", SearchOption.TopDirectoryOnly))
+        {
+            if (!SafeToDeleteDirectory(dir, contentRoot))
+                continue;
+            var (b, f, d) = DeleteDirectoryMeasured(dir);
+            bytes += b;
+            files += f;
+            directories += d;
+        }
+
+        return (bytes, files, directories);
+    }
+
+    private static string? TryReadCurrentAgentHash(string contentRoot)
+    {
+        try
+        {
+            var manifest = Path.Combine(contentRoot, "App_Data", "HostInstaller", "host-agent-manifest.json");
+            if (!File.Exists(manifest))
+                return null;
+            using var doc = JsonDocument.Parse(File.ReadAllText(manifest));
+            return doc.RootElement.TryGetProperty("sha256", out var sha) ? sha.GetString() : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        if (bytes <= 0) return "0 B";
+        string[] units = ["B", "KB", "MB", "GB", "TB"];
+        double value = bytes;
+        var unit = 0;
+        while (value >= 1024 && unit < units.Length - 1) { value /= 1024; unit++; }
+        return $"{value:0.0} {units[unit]}";
     }
 
     private async Task<IReadOnlyList<ServerStorageCategoryDto>> ComputeCategoriesAsync(
@@ -374,13 +763,17 @@ public sealed class StorageStatusService
     private IEnumerable<string> GetTemporaryCandidatePaths(string contentRoot)
     {
         yield return Path.Combine(contentRoot, "App_Data", "Temp");
-        yield return SafeGetFullPath(Path.GetTempPath());
+        foreach (var dir in GetAppTempDirectories(contentRoot))
+            yield return dir;
 
-        var extra = _configuration.GetSection("Storage:TempDirectories").Get<string[]>() ?? Array.Empty<string>();
-        foreach (var dir in extra)
+        foreach (var section in new[] { "Storage:TempDirectories", "Storage:CleanupDirectories" })
         {
-            if (!string.IsNullOrWhiteSpace(dir))
-                yield return ResolveRelativeToRoot(contentRoot, dir);
+            var extra = _configuration.GetSection(section).Get<string[]>() ?? Array.Empty<string>();
+            foreach (var dir in extra)
+            {
+                if (!string.IsNullOrWhiteSpace(dir))
+                    yield return ResolveRelativeToRoot(contentRoot, dir);
+            }
         }
     }
 

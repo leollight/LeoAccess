@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using System.Security.Claims;
@@ -649,7 +649,7 @@ public sealed class InvitationsController : ControllerBase
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new
             {
-                error = "The Leo Access Host agent payload is not staged on this server yet."
+                error = "The Zaccess agent payload is not staged on this server yet."
             });
         }
 
@@ -765,9 +765,11 @@ public sealed class InvitationsController : ControllerBase
             return NotFound(new { error = "Invitation was not found." });
         if (!isAdmin && entity.IssuedByUserId != callerUserId && entity.OwnerUserId != callerUserId)
             return NotFound(new { error = "Invitation was not found." });
-        if (entity.RevokedAt is not null || entity.ExpiresAt <= DateTimeOffset.UtcNow)
-            return StatusCode(StatusCodes.Status410Gone, new { error = "Invitation has expired or been revoked." });
+        if (entity.RevokedAt is not null || entity.LifecycleState == InvitationLifecycleState.Revoked)
+            return StatusCode(StatusCodes.Status410Gone, new { error = "Invitation has been revoked." });
 
+        // Management views must still show the original URL of an expired link so the
+        // Controller can display it together with its "Expired Link" status.
         var rawToken = _atRest.UnprotectString(entity.ProtectedRawToken);
         if (string.IsNullOrWhiteSpace(rawToken))
             rawToken = InvitationDocumentService.TryExtractRawToken(entity.DocumentBytes);
@@ -1421,7 +1423,7 @@ public sealed class InvitationsController : ControllerBase
             {
                 return StatusCode(StatusCodes.Status503ServiceUnavailable, new
                 {
-                    error = "The standard universal Leo Access Host installer (.exe) is not staged on this server yet. Use Download ZIP or download the .rdinvite handoff file instead.",
+                    error = "The standard universal Zaccess installer (.exe) is not staged on this server yet. Use Download ZIP or download the .rdinvite handoff file instead.",
                     alternativeFormat = "zip"
                 });
             }
@@ -1660,7 +1662,7 @@ public sealed class InvitationsController : ControllerBase
 
         return Content(
             BuildErrorHtml(
-                "You declined Leo Access Host",
+                "You declined Zaccess",
                 "No files were downloaded and no changes were made to your computer. You may safely close this page."),
             "text/html; charset=utf-8");
     }
@@ -2617,7 +2619,7 @@ p {{ margin: 0; line-height: 1.6; color: #334155; }}
 <head>
 <meta charset=""utf-8""/>
 <meta name=""viewport"" content=""width=device-width, initial-scale=1""/>
-<title>LEO ACCESS Host Invitation</title>
+<title>Leo Access - Zaccess Invitation</title>
 <style>
 body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; background: radial-gradient(900px 500px at 15% 0%, #E6F4FF, transparent 60%), linear-gradient(180deg,#F3F9FF,#F0FBF7); color: #0B1B33; margin: 0; padding: 28px 16px; }}
 .card {{ max-width: 760px; margin: 20px auto; background: rgba(255,255,255,.88); border: 1px solid #D7E6F5; border-radius: 18px; overflow: hidden; box-shadow: 0 24px 70px rgba(18,59,206,.14); backdrop-filter: blur(12px); }}
@@ -2656,8 +2658,8 @@ body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif
       </div>
     </div>
     <div class=""box"">
-      <strong>How to connect using the standard Leo Access Host application</strong>
-      <p style=""margin:6px 0 0;font-size:14px;color:#475569;"">Click <strong>Download</strong> below to get the standard universal Windows Host installer (with this invitation ready for consent), or if Leo Access Host is already installed, download the lightweight <code>.rdinvite</code> file or paste your invitation link directly inside Leo Access Host.</p>
+      <strong>How to connect using the standard Zaccess application</strong>
+      <p style=""margin:6px 0 0;font-size:14px;color:#475569;"">Click <strong>Download</strong> below to get the standard universal Windows Host installer (with this invitation ready for consent), or if Zaccess is already installed, download the lightweight <code>.rdinvite</code> file or paste your invitation link directly inside Zaccess.</p>
     </div>
     {documentHtml}
     {actionsHtml}
@@ -3096,9 +3098,9 @@ Installer file      : {executableName}
 Invitation expires  : {handoff.InvitationExpiresAtUtc:u}
 
 How to install:
-1. Extract this folder and double-click {executableName} (or use your already-installed universal Leo Access Host).
+1. Extract this folder and double-click {executableName} (or use your already-installed universal Zaccess).
 2. Review the requested permissions and click Install & Enrol (accept Windows UAC if prompted).
-3. Once enrolled, Leo Access Host runs permanently as a background Windows service and reconnects automatically after restarts or offline periods.
+3. Once enrolled, Zaccess runs permanently as a background Windows service and reconnects automatically after restarts or offline periods.
 4. Uninstall anytime from Windows Settings -> Apps -> Installed apps.
 ";
 

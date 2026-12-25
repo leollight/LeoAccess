@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
@@ -63,7 +63,7 @@ public partial class QuickInviteDialog : Window
                 isReusable: isReusable);
 
             QuickInviteLinkBox.Text = _adminVm.LatestInvitationLink;
-            QuickInviteStatusText.Text = $"Expires at {DisplayTime.Format(created.Invitation.ExpiresAt)}. Copy and share this link — recipients use the standard universal Leo Access Host app.";
+            QuickInviteStatusText.Text = $"Expires at {DisplayTime.Format(created.Invitation.ExpiresAt)}. Copy and share this link — recipients use the standard universal Zaccess app.";
             QuickInviteResultCard.Visibility = Visibility.Visible;
         }
         catch (Exception ex)
@@ -130,7 +130,7 @@ public partial class QuickInviteDialog : Window
         {
             var bytes = await _adminVm.DownloadLatestInvitationHandoffFileAsync();
             await File.WriteAllBytesAsync(save.FileName, bytes);
-            QuickInviteStatusText.Text = $"Saved {Path.GetFileName(save.FileName)}. Open it with the standard universal Leo Access Host installer.";
+            QuickInviteStatusText.Text = $"Saved {Path.GetFileName(save.FileName)}. Open it with the standard universal Zaccess installer.";
         }
         catch (Exception ex)
         {

@@ -26,6 +26,7 @@ public sealed class HealthController : ControllerBase
     private readonly IConfiguration _configuration;
     private readonly ILogger<HealthController> _logger;
     private readonly StorageStatusService _storage;
+    private readonly PrimaryAdministratorService _primaryAdministrator;
 
     public HealthController(
         ApplicationDbContext db,
@@ -35,7 +36,8 @@ public sealed class HealthController : ControllerBase
         IHostEnvironment environment,
         IConfiguration configuration,
         ILogger<HealthController> logger,
-        StorageStatusService storage)
+        StorageStatusService storage,
+        PrimaryAdministratorService primaryAdministrator)
     {
         _db = db;
         _relayService = relayService;
@@ -45,6 +47,7 @@ public sealed class HealthController : ControllerBase
         _configuration = configuration;
         _logger = logger;
         _storage = storage;
+        _primaryAdministrator = primaryAdministrator;
     }
 
     [HttpGet]
@@ -109,8 +112,11 @@ public sealed class HealthController : ControllerBase
 
     [HttpGet("storage")]
     [Authorize(Policy = "AdminOnly")]
-    public IActionResult GetStorage(CancellationToken cancellationToken)
+    public async Task<IActionResult> GetStorage(CancellationToken cancellationToken)
     {
+        if (!await IsPrimaryAdministratorAsync(cancellationToken))
+            return Forbid();
+
         ApplyNoStoreHeaders();
         var status = _storage.GetStatus();
         return Ok(new
@@ -132,6 +138,9 @@ public sealed class HealthController : ControllerBase
         [FromQuery] bool refresh = false,
         CancellationToken cancellationToken = default)
     {
+        if (!await IsPrimaryAdministratorAsync(cancellationToken))
+            return Forbid();
+
         ApplyNoStoreHeaders();
         var dashboard = await _storage.GetDashboardAsync(forceRefresh: refresh, cancellationToken);
         return Ok(dashboard);
@@ -139,12 +148,44 @@ public sealed class HealthController : ControllerBase
 
     [HttpPost("storage/cleanup")]
     [Authorize(Policy = "AdminOnly")]
-    public async Task<ActionResult<object>> CleanStorageTemporaryFiles(CancellationToken cancellationToken = default)
+    public async Task<ActionResult<ServerStorageCleanupResultDto>> CleanStorageTemporaryFiles(
+        [FromBody] ServerStorageCleanupRequestDto? request = null,
+        CancellationToken cancellationToken = default)
     {
+        if (!await IsPrimaryAdministratorAsync(cancellationToken))
+            return Forbid();
+
         ApplyNoStoreHeaders();
-        var removed = await _storage.CleanTemporaryFilesAsync(cancellationToken);
-        return Ok(new { removedBytes = removed, message = "Temporary files older than one hour were removed." });
+        request ??= new ServerStorageCleanupRequestDto();
+        var result = await _storage.ClearStorageAsync(
+            request.IncludeTemporaryFiles,
+            request.IncludeOldPackages,
+            request.IncludePreviousBackups,
+            cancellationToken);
+
+        var actorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "primary-administrator";
+        _db.AuditEvents.Add(new AuditEventEntity
+        {
+            Id = Guid.NewGuid(),
+            EventType = "ServerStorageCleaned",
+            ActorEmail = actorEmail,
+            Summary = $"Primary administrator cleared server storage (temp={request.IncludeTemporaryFiles}, " +
+                      $"packages={request.IncludeOldPackages}, backups={request.IncludePreviousBackups}); " +
+                      $"removed {result.RemovedFiles} file(s), {result.RemovedDirectories} folder(s), " +
+                      $"{result.RemovedBytes} byte(s).",
+            OccurredAt = DateTimeOffset.UtcNow
+        });
+        await _db.SaveChangesAsync(cancellationToken);
+
+        return Ok(new ServerStorageCleanupResultDto(
+            result.RemovedBytes,
+            result.RemovedFiles,
+            result.RemovedDirectories,
+            result.Details));
     }
+
+    private Task<bool> IsPrimaryAdministratorAsync(CancellationToken cancellationToken) =>
+        _primaryAdministrator.IsPrimaryAsync(User, cancellationToken);
 
     [HttpGet("admin-check")]
     [Authorize(Policy = "AdminOnly")]

@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace LeoAccess.Windows;
 
 /// <summary>
-/// Lightweight Win32 Shell_NotifyIcon helper for the standard Leo Access Host Agent system tray icon.
+/// Lightweight Win32 Shell_NotifyIcon helper for the Zaccess system tray icon.
 /// </summary>
 public sealed class WindowsSystemTrayIcon : IDisposable
 {
@@ -16,6 +16,7 @@ public sealed class WindowsSystemTrayIcon : IDisposable
     private const uint LrLoadFromFile = 0x00000010;
     private const uint LrDefaultSize = 0x00000040;
     private const int IdiApplication = 32512;
+    private const int SmCxSmIcon = 49;
 
     private readonly IntPtr _hwnd;
     private readonly uint _iconId;
@@ -33,7 +34,12 @@ public sealed class WindowsSystemTrayIcon : IDisposable
 
         if (!string.IsNullOrWhiteSpace(iconPath) && File.Exists(iconPath))
         {
-            _hIcon = LoadImage(IntPtr.Zero, iconPath, ImageIcon, 16, 16, LrLoadFromFile);
+            // Load the icon at the real small-icon metric so it renders crisply at 125–200% DPI
+            // instead of being upscaled from a fixed 16px bitmap.
+            var iconSize = GetSystemMetrics(SmCxSmIcon);
+            if (iconSize <= 0)
+                iconSize = 16;
+            _hIcon = LoadImage(IntPtr.Zero, iconPath, ImageIcon, iconSize, iconSize, LrLoadFromFile);
             _ownsIconHandle = _hIcon != IntPtr.Zero;
         }
 
@@ -57,7 +63,7 @@ public sealed class WindowsSystemTrayIcon : IDisposable
 
     private NotifyIconData BuildData(string tooltip)
     {
-        var safeTip = string.IsNullOrWhiteSpace(tooltip) ? "Leo Access Host" : tooltip.Trim();
+        var safeTip = string.IsNullOrWhiteSpace(tooltip) ? "Zaccess" : tooltip.Trim();
         if (safeTip.Length > 120) safeTip = safeTip[..120];
         return new NotifyIconData
         {
@@ -117,6 +123,9 @@ public sealed class WindowsSystemTrayIcon : IDisposable
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr LoadIcon(IntPtr hInstance, IntPtr lpIconName);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int nIndex);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

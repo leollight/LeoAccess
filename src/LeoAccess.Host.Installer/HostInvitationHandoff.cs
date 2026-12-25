@@ -1,4 +1,4 @@
-using System.Net.Http;
+﻿using System.Net.Http;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
@@ -364,7 +364,7 @@ public static class HostConsentSummaryBuilder
 
         var headline = $"Allow {org} to connect to this Windows computer?";
         var invitedBy = $"Invited by: {controller} ({org})";
-        var whatInstalled = "If you agree, the standard universal Leo Access Host application will be installed on this Windows PC and registered as a permanent background Windows service so authorised sessions can connect reliably.";
+        var whatInstalled = "If you agree, the standard universal Zaccess application will be installed on this Windows PC and registered as a permanent background Windows service so authorised sessions can connect reliably.";
         var howToStop = "You remain in control: whenever someone is connected, a visible indicator shows 'Stop & Revoke', and you can uninstall anytime from Windows Settings → Apps → Installed apps.";
 
         return new HostConsentSummary(

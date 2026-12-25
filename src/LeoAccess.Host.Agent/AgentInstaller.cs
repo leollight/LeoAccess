@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Security.Principal;
 using System.IO;
 using LeoAccess.Contracts.Devices;
@@ -77,6 +77,7 @@ public static class AgentInstaller
             store.Save(config);
 
             RegisterStartAtLogon(agentExe);
+            EnsureTrayIconPreference(log);
             RegisterWatchdogTask(agentExe, log);
             RegisterElevatedInteractiveTask(agentExe, log);
             TryInstallSecureDesktopService(agentExe, log);
@@ -140,8 +141,11 @@ public static class AgentInstaller
         {
             // The per-user Agent is supervised by Task Scheduler. Stop the watchdog first
             // so it cannot relaunch the executable while the installer is replacing it.
+            // The legacy name is still present on Hosts upgraded from earlier Zaccess builds.
             SetScheduledTaskEnabled(WatchdogTaskName, enabled: false, log);
             EndScheduledTask(WatchdogTaskName, log);
+            SetScheduledTaskEnabled(LegacyWatchdogTaskName, enabled: false, log);
+            EndScheduledTask(LegacyWatchdogTaskName, log);
             EndScheduledTask(InteractiveTaskName, log);
 
             if (EventWaitHandle.TryOpenExisting(@"Local\LeoAccess.Host.Agent.Shutdown", out var shutdown))
@@ -267,7 +271,8 @@ public static class AgentInstaller
         run.SetValue("LeoAccessAgent", $"\"{agentExe}\"", RegistryValueKind.String);
     }
 
-    private const string WatchdogTaskName = "LeoAccess Host Agent Watchdog";
+    private const string WatchdogTaskName = "Zaccess Agent Watchdog";
+    private const string LegacyWatchdogTaskName = "LeoAccess Host Agent Watchdog";
     public const string InteractiveTaskName = "LeoAccessInteractiveAgent";
     private const string SecureDesktopServiceName = "LeoAccessSecureDesktop";
 
@@ -290,7 +295,7 @@ public static class AgentInstaller
 
             var binPath = "\"" + agentExe + "\" --secure-desktop-helper";
             var create = RunProcess("sc.exe",
-                $"create {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem DisplayName= \"LeoAccess Secure Desktop Helper\"");
+                $"create {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem DisplayName= \"Zaccess Secure Desktop Helper\"");
             RunProcess("sc.exe",
                 $"config {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem");
             RunProcess("sc.exe",
@@ -335,10 +340,39 @@ public static class AgentInstaller
     /// The task runs --watchdog every minute; that mode exits instantly while the Agent is
     /// alive and relaunches it when the single-instance mutex is free. No host interference.
     /// </summary>
+    /// <summary>
+    /// Older installers persisted ShowSystemTrayIcon=false when Quiet Background Mode was
+    /// selected. Zaccess now always shows its tray icon, so migrate that preference on upgrade
+    /// without touching the owner's Quiet Background Mode choice.
+    /// </summary>
+    private static void EnsureTrayIconPreference(AgentLogger log)
+    {
+        try
+        {
+            var preferences = LeoAccess.Windows.HostPreferencesStore.Load();
+            if (!preferences.ShowSystemTrayIcon)
+            {
+                LeoAccess.Windows.HostPreferencesStore.Save(preferences with
+                {
+                    ShowSystemTrayIcon = true,
+                    UpdatedAtUtc = DateTimeOffset.UtcNow
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Could not update the Zaccess tray icon preference: {ex.Message}");
+        }
+    }
+
     private static void RegisterWatchdogTask(string agentExe, AgentLogger log)
     {
         try
         {
+            // Remove the old Host-named watchdog so Task Scheduler never shows a stale
+            // "Leo Access Host" entry or runs two copies of the watchdog.
+            RunProcess("schtasks.exe", $"/Delete /F /TN \"{LegacyWatchdogTaskName}\"");
+
             var action = "\"" + agentExe + "\" --watchdog";
             var arguments = $"/Create /F /TN \"{WatchdogTaskName}\" /SC MINUTE /MO 1 /IT /TR \"{action}\"";
             using var process = Process.Start(new ProcessStartInfo("schtasks.exe", arguments)
@@ -414,7 +448,7 @@ public static class AgentInstaller
             ?? throw new InvalidOperationException("Could not open HKCU Uninstall key.");
 
         var version = typeof(AgentInstaller).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
-        uninstall.SetValue("DisplayName", "Leo Access Host", RegistryValueKind.String);
+        uninstall.SetValue("DisplayName", "Zaccess", RegistryValueKind.String);
         uninstall.SetValue("DisplayVersion", version, RegistryValueKind.String);
         uninstall.SetValue("Publisher", "DAVINCII", RegistryValueKind.String);
         uninstall.SetValue("DisplayIcon", agentExe, RegistryValueKind.String);
@@ -435,7 +469,8 @@ public static class AgentInstaller
     /// </summary>
     private static void TryProvisionFirewallRules(string agentExe, AgentLogger log)
     {
-        const string ruleName = "LEO ACCESS Host Agent";
+        const string ruleName = "ZACCESS Agent";
+        const string legacyRuleName = "LEO ACCESS Host Agent";
         string? vbsPath = null;
         try
         {
@@ -445,6 +480,7 @@ public static class AgentInstaller
                 "Option Explicit",
                 "Dim sh",
                 "Set sh = CreateObject(\"WScript.Shell\")",
+                "sh.Run \"netsh advfirewall firewall delete rule name=\"\"" + legacyRuleName + "\"\"\", 0, True",
                 "sh.Run \"netsh advfirewall firewall delete rule name=\"\"" + ruleName + "\"\"\", 0, True",
                 "sh.Run \"netsh advfirewall firewall add rule name=\"\"" + ruleName + "\"\" dir=in action=allow program=\"\"" + agentExe + "\"\" enable=yes profile=any\", 0, True",
                 "sh.Run \"netsh advfirewall firewall add rule name=\"\"" + ruleName + "\"\" dir=out action=allow program=\"\"" + agentExe + "\"\" enable=yes profile=any\", 0, True"

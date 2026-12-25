@@ -115,6 +115,108 @@ public sealed class StorageDashboardTests
         }
     }
 
+    [Fact]
+    public async Task ClearStorage_RemovesStaleTreesAndBackups_ButKeepsLiveApplicationAndNewestBackup()
+    {
+        var parent = Path.Combine(Path.GetTempPath(), $"leoaccess-clear-{Guid.NewGuid():N}");
+        var root = Path.Combine(parent, "app");
+        var oldApp = Path.Combine(parent, "app-pre-11161-20261225T000000Z");
+        var backups = Path.Combine(parent, "backups");
+        var appData = Path.Combine(root, "App_Data");
+        var temp = Path.Combine(appData, "Temp");
+        var hostInstaller = Path.Combine(appData, "HostInstaller");
+        var archives = Path.Combine(hostInstaller, "agent-archives");
+        var oldBak = Path.Combine(hostInstaller, "HostInstaller.bak-11161-20261225T000000Z");
+        var siblingBak = Path.Combine(appData, "HostInstaller.bak-1337-20261225T000000Z");
+        Directory.CreateDirectory(temp);
+        Directory.CreateDirectory(archives);
+        Directory.CreateDirectory(oldBak);
+        Directory.CreateDirectory(siblingBak);
+        Directory.CreateDirectory(oldApp);
+        Directory.CreateDirectory(backups);
+        Directory.CreateDirectory(root);
+
+        try
+        {
+            var liveDll = Path.Combine(root, "LeoAccess.Backend.dll");
+            await File.WriteAllBytesAsync(liveDll, new byte[256]);
+            var staleTemp = Path.Combine(temp, "stale.bin");
+            await File.WriteAllBytesAsync(staleTemp, new byte[128]);
+            File.SetLastWriteTimeUtc(staleTemp, DateTime.UtcNow.AddHours(-2));
+
+            var currentHash = "currentagenthash";
+            await File.WriteAllTextAsync(
+                Path.Combine(hostInstaller, "host-agent-manifest.json"),
+                $"{{\"sha256\":\"{currentHash}\"}}");
+            var currentArchive = Path.Combine(archives, $"LeoAccess.Host.Agent-{currentHash}.zip");
+            var oldArchive = Path.Combine(archives, "LeoAccess.Host.Agent-oldhash.zip");
+            await File.WriteAllBytesAsync(currentArchive, new byte[64]);
+            await File.WriteAllBytesAsync(oldArchive, new byte[64]);
+            await File.WriteAllBytesAsync(Path.Combine(oldBak, "old.bin"), new byte[64]);
+            await File.WriteAllBytesAsync(Path.Combine(siblingBak, "old.bin"), new byte[64]);
+            await File.WriteAllBytesAsync(Path.Combine(oldApp, "old.dll"), new byte[64]);
+            Directory.SetLastWriteTimeUtc(oldApp, DateTime.UtcNow.AddHours(-2));
+
+            var oldDump = Path.Combine(backups, "leoaccess_prod-old.dump");
+            var newDump = Path.Combine(backups, "leoaccess_prod-new.dump");
+            await File.WriteAllBytesAsync(oldDump, new byte[512]);
+            await File.WriteAllBytesAsync(newDump, new byte[1024]);
+            await File.WriteAllTextAsync(oldDump + ".sha256", "old");
+            await File.WriteAllTextAsync(newDump + ".sha256", "new");
+            File.SetLastWriteTimeUtc(oldDump, DateTime.UtcNow.AddDays(-2));
+
+            var oldRollback = Path.Combine(backups, "controller-packages-pre-old.tar.gz");
+            var newRollback = Path.Combine(backups, "app-bin-pre-new.tar.gz");
+            await File.WriteAllBytesAsync(oldRollback, new byte[512]);
+            await File.WriteAllBytesAsync(newRollback, new byte[512]);
+            File.SetLastWriteTimeUtc(oldRollback, DateTime.UtcNow.AddHours(-2));
+
+            var postgresBackups = Path.Combine(backups, "postgres");
+            Directory.CreateDirectory(postgresBackups);
+            var oldEncrypted = Path.Combine(postgresBackups, "leoaccess_prod-old.dump.enc");
+            var newEncrypted = Path.Combine(postgresBackups, "leoaccess_prod-new.dump.enc");
+            await File.WriteAllBytesAsync(oldEncrypted, new byte[256]);
+            await File.WriteAllBytesAsync(newEncrypted, new byte[256]);
+            await File.WriteAllTextAsync(oldEncrypted + ".sha256", "old");
+            await File.WriteAllTextAsync(newEncrypted + ".sha256", "new");
+            File.SetLastWriteTimeUtc(oldEncrypted, DateTime.UtcNow.AddDays(-2));
+
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Storage:BackupDirectories:0"] = backups
+                })
+                .Build();
+
+            var service = new StorageStatusService(new TestHostEnvironment(root), configuration);
+            var result = await service.ClearStorageAsync(
+                includeTemporaryFiles: true,
+                includeOldPackages: true,
+                includePreviousBackups: true);
+
+            Assert.True(result.RemovedBytes > 0);
+            Assert.True(File.Exists(liveDll), "The live application must be preserved.");
+            Assert.False(File.Exists(staleTemp), "Stale temporary files must be removed.");
+            Assert.False(Directory.Exists(oldBak), "Obsolete package backups must be removed.");
+            Assert.False(Directory.Exists(siblingBak), "Sibling deployment backup trees must be removed.");
+            Assert.False(Directory.Exists(oldApp), "Old application trees must be removed.");
+            Assert.False(File.Exists(oldArchive), "Obsolete Agent archives must be removed.");
+            Assert.True(File.Exists(currentArchive), "The current Agent archive must be preserved.");
+            Assert.False(File.Exists(oldDump), "Historical database dumps must be removed.");
+            Assert.False(File.Exists(oldDump + ".sha256"), "Historical dump checksums must be removed.");
+            Assert.True(File.Exists(newDump), "The newest database dump must be preserved.");
+            Assert.True(File.Exists(newDump + ".sha256"), "The newest dump checksum must be preserved.");
+            Assert.False(File.Exists(oldRollback), "Old deployment rollback tarballs must be removed.");
+            Assert.True(File.Exists(newRollback), "A recently created rollback tarball must be preserved.");
+            Assert.False(File.Exists(oldEncrypted), "Older encrypted backups must be removed.");
+            Assert.True(File.Exists(newEncrypted), "The newest encrypted backup must be preserved.");
+        }
+        finally
+        {
+            try { Directory.Delete(parent, recursive: true); } catch { }
+        }
+    }
+
     private sealed class TestHostEnvironment(string contentRootPath) : IHostEnvironment
     {
         public string EnvironmentName { get; set; } = Environments.Development;

@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO.Pipes;
 using System.Net;
 using System.Net.Http.Headers;
@@ -304,7 +304,7 @@ public sealed class HostWorker : BackgroundService
     {
         State = HostServiceRuntimeState.Starting;
         _logger.LogInformation(
-            "LeoAccess Host Service starting for DeviceId={DeviceId}, Backend={Backend}, Pipe={PipeName}.",
+            "Zaccess Service starting for DeviceId={DeviceId}, Backend={Backend}, Pipe={PipeName}.",
             _config.DeviceId,
             _config.BackendBaseUrl,
             _options.PipeName);
@@ -369,7 +369,7 @@ public sealed class HostWorker : BackgroundService
         NetworkChange.NetworkAddressChanged -= _networkAddressChangedHandler;
         _powerWatcher?.Dispose();
         State = HostServiceRuntimeState.Stopping;
-        _logger.LogInformation("LeoAccess Host Service stopping gracefully...");
+        _logger.LogInformation("Zaccess Service stopping gracefully...");
 
         using var boundedShutdownCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         boundedShutdownCts.CancelAfter(_options.ShutdownStatusTimeout);
@@ -437,7 +437,7 @@ public sealed class HostWorker : BackgroundService
         if (State != HostServiceRuntimeState.Faulted)
             State = HostServiceRuntimeState.Stopped;
 
-        _logger.LogInformation("LeoAccess Host Service stopped cleanly (State={State}).", State);
+        _logger.LogInformation("Zaccess Service stopped cleanly (State={State}).", State);
     }
 
     public override void Dispose()

@@ -311,10 +311,55 @@ public sealed class WindowsSecurityAndHostIntegrationTests
 
     [Fact]
     [Trait("Category", "WindowsIntegration")]
+    public void ZaccessBranding_UsesTheSameMultiResolutionIconForHostAndController()
+    {
+        var repoRoot = FindRepoRoot();
+        var controllerIcon = Path.Combine(repoRoot, "src", "LeoAccess.Controller", "Assets", "zaccess.ico");
+        var agentIcon = Path.Combine(repoRoot, "src", "LeoAccess.Host.Agent", "Assets", "zaccess.ico");
+        var installerIcon = Path.Combine(repoRoot, "src", "LeoAccess.Host.Installer", "Assets", "zaccess.ico");
+        var serviceIcon = Path.Combine(repoRoot, "src", "LeoAccess.Host.Service", "Assets", "zaccess.ico");
+
+        foreach (var iconPath in new[] { controllerIcon, agentIcon, installerIcon, serviceIcon })
+            Assert.True(File.Exists(iconPath), $"Missing Zaccess icon: {iconPath}");
+
+        var iconBytes = File.ReadAllBytes(controllerIcon);
+        Assert.Equal(iconBytes, File.ReadAllBytes(agentIcon));
+        Assert.Equal(iconBytes, File.ReadAllBytes(installerIcon));
+        Assert.Equal(iconBytes, File.ReadAllBytes(serviceIcon));
+
+        // ICONDIR: reserved(2) + type(2) + count(2), then 16-byte entries.
+        Assert.Equal(0, BitConverter.ToUInt16(iconBytes, 0));
+        Assert.Equal(1, BitConverter.ToUInt16(iconBytes, 2));
+        var imageCount = BitConverter.ToUInt16(iconBytes, 4);
+        Assert.True(imageCount >= 5, "The tray icon must contain multiple native sizes for DPI-correct rendering.");
+        var sizes = new List<int>();
+        for (var i = 0; i < imageCount; i++)
+        {
+            var width = iconBytes[6 + (i * 16)];
+            sizes.Add(width == 0 ? 256 : width);
+        }
+        Assert.Contains(16, sizes);
+        Assert.Contains(32, sizes);
+        Assert.Contains(256, sizes);
+
+        var controllerProject = System.Xml.Linq.XDocument.Load(
+            Path.Combine(repoRoot, "src", "LeoAccess.Controller", "LeoAccess.Controller.csproj"));
+        var agentProject = System.Xml.Linq.XDocument.Load(
+            Path.Combine(repoRoot, "src", "LeoAccess.Host.Agent", "LeoAccess.Host.Agent.csproj"));
+        Assert.Equal("Assets\\zaccess.ico",
+            controllerProject.Descendants("ApplicationIcon").Single().Value);
+        Assert.Equal("Assets\\zaccess.ico",
+            agentProject.Descendants("ApplicationIcon").Single().Value);
+        Assert.Equal("Zaccess", agentProject.Descendants("AssemblyTitle").Single().Value);
+        Assert.Equal("Zaccess", agentProject.Descendants("Product").Single().Value);
+    }
+
+    [Fact]
+    [Trait("Category", "WindowsIntegration")]
     public void HostInstaller_ServiceConfigurationAndValidation_EnforceLeastPrivilegeDependenciesAndRecovery()
     {
         Assert.Equal("LeoAccessHostService", HostInstallationEngine.ServiceName);
-        Assert.Equal("LeoAccess Unattended Host Service", HostInstallationEngine.ServiceDisplayName);
+        Assert.Equal("Zaccess Background Service", HostInstallationEngine.ServiceDisplayName);
         Assert.Equal("LocalSystem", HostInstallationEngine.NormalizeServiceAccount(null));
         Assert.Equal("LocalSystem", HostInstallationEngine.NormalizeServiceAccount("NT AUTHORITY\\SYSTEM"));
         Assert.Equal(@"NT AUTHORITY\LocalService", HostInstallationEngine.NormalizeServiceAccount("LocalService"));
@@ -768,7 +813,7 @@ public sealed class WindowsSecurityAndHostIntegrationTests
         Assert.False(actions.AnyActionCalled);
         Assert.False(Directory.Exists(tempInstallDir));
         var output = stdout.ToString();
-        Assert.Contains("LeoAccess Host Installer", output);
+        Assert.Contains("Zaccess Installer", output);
         Assert.Contains("--bootstrap <path>", output);
         Assert.Contains("--uninstall", output);
         Assert.Contains("--help, -h", output);

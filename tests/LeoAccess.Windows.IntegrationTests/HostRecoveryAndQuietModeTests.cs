@@ -73,10 +73,10 @@ public sealed class HostRecoveryAndQuietModeTests
         {
             var prefsPath = Path.Combine(tempDir, "host-preferences.json");
 
-            // Default is QuietBackgroundMode = true, ShowSystemTrayIcon = false
+            // Default is QuietBackgroundMode = true with the Zaccess tray icon visible.
             var def = HostPreferencesStore.Load(prefsPath);
             Assert.True(def.QuietBackgroundMode);
-            Assert.False(def.ShowSystemTrayIcon);
+            Assert.True(def.ShowSystemTrayIcon);
 
             // Owner disables Quiet Mode
             HostPreferencesStore.Save(new HostOwnerPreferences(

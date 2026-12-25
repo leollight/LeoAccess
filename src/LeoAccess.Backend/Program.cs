@@ -131,6 +131,7 @@ builder.Services.AddSingleton<AtRestProtector>();
 builder.Services.AddSingleton<DocumentConversionService>();
                 builder.Services.AddSingleton<InvitationDocumentService>();
 builder.Services.AddScoped<ServerMigrationService>();
+builder.Services.AddScoped<PrimaryAdministratorService>();
 builder.Services.AddSingleton<ISystemDiagnosticsService, SystemDiagnosticsService>();
 builder.Services.AddSingleton<StaleSessionCleanupService>();
 builder.Services.AddSingleton<IStaleSessionCleanupService>(sp => sp.GetRequiredService<StaleSessionCleanupService>());

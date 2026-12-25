@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Reflection;
 using System.Text.Json;
@@ -148,7 +148,7 @@ if (args.Length > 0 && args[0].Equals("reset-identity", StringComparison.Ordinal
 using var serviceMutex = new Mutex(initiallyOwned: true, name: @"Global\LeoAccess.Host.Service.SingleInstance", out var createdServiceMutex);
 if (!createdServiceMutex)
 {
-    Console.Error.WriteLine("Another LeoAccess Host Service instance is already running on this machine.");
+    Console.Error.WriteLine("Another Zaccess Service instance is already running on this machine.");
     return 1;
 }
 
@@ -209,7 +209,7 @@ try
 }
 catch (Exception ex)
 {
-    startupLogger.LogCritical(ex, "LeoAccess Host Service terminated unexpectedly; Windows Service recovery will handle restart.");
+    startupLogger.LogCritical(ex, "Zaccess Service terminated unexpectedly; Windows Service recovery will handle restart.");
     return 1;
 }
 

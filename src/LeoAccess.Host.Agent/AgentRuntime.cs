@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -75,6 +75,9 @@ public sealed class AgentRuntime
     private ReleaseUpdateService.StagedUpdateResult? _pendingHostUpdate;
     private DateTimeOffset _lastUpdateCheckUtc = DateTimeOffset.MinValue;
     private volatile bool _updateRestartInitiated;
+    private Thread? _trayThread;
+    private LeoAccess.Windows.WindowsSystemTrayIcon? _trayIcon;
+    private System.Windows.Threading.Dispatcher? _trayDispatcher;
 
     public AgentRuntime(AgentOptions options, AgentLogger log)
     {
@@ -89,6 +92,7 @@ public sealed class AgentRuntime
         {
             _store.EnsureDirectories();
             _config = _store.Load();
+            StartTrayIconIfConfigured();
 
             if (!string.IsNullOrWhiteSpace(_options.ServerUrl))
                 _config.BackendBaseUrl = _options.ServerUrl.TrimEnd('/');
@@ -189,6 +193,63 @@ public sealed class AgentRuntime
         catch (Exception ex)
         {
             _log.Error($"Fatal agent error: {ex}");
+        }
+        finally
+        {
+            StopTrayIcon();
+        }
+    }
+
+    private void StopTrayIcon()
+    {
+        try { _trayIcon?.Dispose(); } catch { }
+        try { _trayDispatcher?.InvokeShutdown(); } catch { }
+        _trayIcon = null;
+        _trayDispatcher = null;
+    }
+
+    private void StartTrayIconIfConfigured()
+    {
+        try
+        {
+            if (!OperatingSystem.IsWindows() || !HostPreferencesStore.Load().ShowSystemTrayIcon)
+                return;
+
+            _trayThread = new Thread(TrayThreadMain)
+            {
+                IsBackground = true,
+                Name = "ZaccessTray"
+            };
+            _trayThread.SetApartmentState(ApartmentState.STA);
+            _trayThread.Start();
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Zaccess tray icon could not start: {ex.Message}");
+        }
+    }
+
+    private void TrayThreadMain()
+    {
+        try
+        {
+            var parameters = new System.Windows.Interop.HwndSourceParameters("ZaccessTray")
+            {
+                Width = 1,
+                Height = 1,
+                WindowStyle = 0
+            };
+            using var source = new System.Windows.Interop.HwndSource(parameters);
+            var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "zaccess.ico");
+            if (!File.Exists(iconPath))
+                iconPath = Path.Combine(AppContext.BaseDirectory, "zaccess.ico");
+            _trayIcon = new LeoAccess.Windows.WindowsSystemTrayIcon(source.Handle, iconPath, "Zaccess");
+            _trayDispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            System.Windows.Threading.Dispatcher.Run();
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Zaccess tray icon stopped: {ex.Message}");
         }
     }
 
@@ -1529,15 +1590,18 @@ public sealed class AgentRuntime
 
             try
             {
-                using var watchdog = Process.Start(new ProcessStartInfo(
-                    "schtasks.exe",
-                    "/Delete /F /TN \"LeoAccess Host Agent Watchdog\"")
+                foreach (var taskName in new[] { "Zaccess Agent Watchdog", "LeoAccess Host Agent Watchdog", "LeoAccessInteractiveAgent" })
                 {
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    WindowStyle = ProcessWindowStyle.Hidden
-                });
-                watchdog?.WaitForExit(10000);
+                    using var watchdog = Process.Start(new ProcessStartInfo(
+                        "schtasks.exe",
+                        $"/Delete /F /TN \"{taskName}\"")
+                    {
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        WindowStyle = ProcessWindowStyle.Hidden
+                    });
+                    watchdog?.WaitForExit(10000);
+                }
             }
             catch
             {

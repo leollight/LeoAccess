@@ -41,9 +41,9 @@ public sealed class RemoteOverlayWindow : Window
     private bool _privacyActive;
     private string _exitFullScreenShortcut = "Esc";
     private string _privacyModeShortcut = "Alt+P";
-    private string _audioToggleShortcut = "Ctrl+Alt+A";
-    private string _microphoneToggleShortcut = "Ctrl+Alt+V";
-    private string _cameraToggleShortcut = "Ctrl+Alt+C";
+    private string _audioToggleShortcut = "Alt+A";
+    private string _microphoneToggleShortcut = "Alt+V";
+    private string _cameraToggleShortcut = "Alt+C";
 
     public event Action<Point, Size>? PointerMoved;
     public event Action<bool>? PointerInsideVideoChanged;
@@ -100,9 +100,9 @@ public sealed class RemoteOverlayWindow : Window
     public void SetShortcuts(
         string exitFullScreenShortcut,
         string privacyModeShortcut,
-        string audioToggleShortcut = "Ctrl+Alt+A",
-        string microphoneToggleShortcut = "Ctrl+Alt+V",
-        string cameraToggleShortcut = "Ctrl+Alt+C")
+        string audioToggleShortcut = "Alt+A",
+        string microphoneToggleShortcut = "Alt+V",
+        string cameraToggleShortcut = "Alt+C")
     {
         _exitFullScreenShortcut = string.IsNullOrWhiteSpace(exitFullScreenShortcut)
             ? "Esc"
@@ -111,13 +111,13 @@ public sealed class RemoteOverlayWindow : Window
             ? "Alt+P"
             : privacyModeShortcut.Trim();
         _audioToggleShortcut = string.IsNullOrWhiteSpace(audioToggleShortcut)
-            ? "Ctrl+Alt+A"
+            ? "Alt+A"
             : audioToggleShortcut.Trim();
         _microphoneToggleShortcut = string.IsNullOrWhiteSpace(microphoneToggleShortcut)
-            ? "Ctrl+Alt+V"
+            ? "Alt+V"
             : microphoneToggleShortcut.Trim();
         _cameraToggleShortcut = string.IsNullOrWhiteSpace(cameraToggleShortcut)
-            ? "Ctrl+Alt+C"
+            ? "Alt+C"
             : cameraToggleShortcut.Trim();
     }
 

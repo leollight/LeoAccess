@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
@@ -9,11 +9,14 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyTitle>Zaccess</AssemblyTitle>
+    <Product>Zaccess</Product>
     <AssemblyName>LeoAccess.Host.Installer</AssemblyName>
-    <ApplicationIcon>Assets\leo-access.ico</ApplicationIcon>
+    <ApplicationIcon>Assets\zaccess.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets\leo-access.ico" />
+    <Resource Include="Assets\zaccess.ico" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="System.IO" />

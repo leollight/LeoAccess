@@ -2800,9 +2800,14 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             .Where(t => !summaryIds.Contains(t.Id))
             .Select(MapInvitationToken));
 
+        // A rejected pending Host must disappear from the invitation queues entirely.
+        // Keep the audit/lifecycle record on the server, but do not show it as pending,
+        // active, or recently responded on the Controller.
+        var visible = mapped.Where(i => !IsRejectedInvitation(i)).ToList();
+
         // Sent/Recent Invitations only include computers that have started installation or
         // returned enrolment/connection information. Merely-created links live in the Links table.
-        var allInvitations = mapped
+        var allInvitations = visible
             .OrderByDescending(i => i.CreatedAt == default ? i.ExpiresAt : i.CreatedAt)
             .ThenByDescending(i => i.Id)
             .ToList();
@@ -2823,7 +2828,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             OverviewRecentInvitations.Add(item);
 
         var now = DateTimeOffset.UtcNow;
-        var allLinks = mapped
+        var allLinks = visible
             .OrderByDescending(i => i.CreatedAt == default ? i.ExpiresAt : i.CreatedAt)
             .ThenByDescending(i => i.Id)
             .ToList();
@@ -2840,6 +2845,12 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
         OnPropertyChanged(nameof(InvitationsEmptyMessage));
     }
+
+    private static bool IsRejectedInvitation(InvitationViewItem item) =>
+        item.LifecycleState == InvitationLifecycleState.Failed
+        && (item.LifecycleStatusText.Contains("reject", StringComparison.OrdinalIgnoreCase)
+            || item.Status.Contains("reject", StringComparison.OrdinalIgnoreCase)
+            || item.HostStatusText.Contains("reject", StringComparison.OrdinalIgnoreCase));
 
     internal static readonly TimeSpan InstallationProcessingIndicatorDelay = TimeSpan.FromSeconds(45);
     internal static readonly TimeSpan InstallationNoResponseThreshold = TimeSpan.FromMinutes(3);

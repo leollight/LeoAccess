@@ -3,13 +3,13 @@ using System.Text.Json;
 namespace LeoAccess.Windows;
 
 /// <summary>
-/// Non-secret computer-owner preferences for LeoAccess Host.
+/// Non-secret computer-owner preferences for Zaccess.
 /// Stored separately from HostSecrets so the interactive desktop Agent can read
 /// owner-controlled Quiet Background Mode settings without relaxing secret ACLs.
 /// </summary>
 public sealed record HostOwnerPreferences(
     bool QuietBackgroundMode = true,
-    bool ShowSystemTrayIcon = false,
+    bool ShowSystemTrayIcon = true,
     DateTimeOffset? UpdatedAtUtc = null);
 
 public static class HostPreferencesStore

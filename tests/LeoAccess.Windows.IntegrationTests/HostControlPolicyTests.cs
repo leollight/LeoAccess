@@ -231,8 +231,11 @@ public sealed class HostControlPolicyTests
         Assert.Equal("Esc", escFormatted);
 
         Assert.True(LeoAccess.Controller.Services.RemoteShortcutMonitor.TryFormatShortcut(
-            0x7B, alt: false, ctrl: true, shift: true, out var ctrlShiftF12, out _));
-        Assert.Equal("Ctrl+Shift+F12", ctrlShiftF12);
+            0x7B, alt: false, ctrl: true, shift: false, out var ctrlF12, out _));
+        Assert.Equal("Ctrl+F12", ctrlF12);
+        Assert.False(LeoAccess.Controller.Services.RemoteShortcutMonitor.TryFormatShortcut(
+            0x7B, alt: false, ctrl: true, shift: true, out _, out var tooManyKeys));
+        Assert.Contains("only one modifier", tooManyKeys, StringComparison.OrdinalIgnoreCase);
 
         Assert.False(LeoAccess.Controller.Services.RemoteShortcutMonitor.TryFormatShortcut(
             0x50, alt: false, ctrl: false, shift: false, out _, out var bareError));
@@ -482,9 +485,9 @@ public sealed class HostControlPolicyTests
             var config = store.Load();
             Assert.Equal(LeoAccess.Contracts.Input.ControlMode.Shared, config.LastControlMode);
 
-            Assert.Equal("Ctrl+Alt+A", config.AudioToggleShortcut);
-            Assert.Equal("Ctrl+Alt+V", config.MicrophoneToggleShortcut);
-            Assert.Equal("Ctrl+Alt+C", config.CameraToggleShortcut);
+            Assert.Equal("Alt+A", config.AudioToggleShortcut);
+            Assert.Equal("Alt+V", config.MicrophoneToggleShortcut);
+            Assert.Equal("Alt+C", config.CameraToggleShortcut);
             var defaults = new[]
             {
                 config.ControlModeShortcut,
@@ -500,8 +503,8 @@ public sealed class HostControlPolicyTests
                     shortcut, out _, out var shortcutError), shortcutError);
 
             config.LastControlMode = LeoAccess.Contracts.Input.ControlMode.Exclusive;
-            config.ControlModeShortcut = "Ctrl+Shift+F12";
-            config.AudioToggleShortcut = "Ctrl+Shift+F9";
+            config.ControlModeShortcut = "Alt+F12";
+            config.AudioToggleShortcut = "Ctrl+F9";
             config.ShortcutCardOrder =
             [
                 "CameraToggle", "ControlMode", "ExitFullScreen", "PrivacyMode",
@@ -511,8 +514,8 @@ public sealed class HostControlPolicyTests
 
             var reloaded = store.Load();
             Assert.Equal(LeoAccess.Contracts.Input.ControlMode.Exclusive, reloaded.LastControlMode);
-            Assert.Equal("Ctrl+Shift+F12", reloaded.ControlModeShortcut);
-            Assert.Equal("Ctrl+Shift+F9", reloaded.AudioToggleShortcut);
+            Assert.Equal("Alt+F12", reloaded.ControlModeShortcut);
+            Assert.Equal("Ctrl+F9", reloaded.AudioToggleShortcut);
             Assert.Equal("CameraToggle", reloaded.ShortcutCardOrder[0]);
             Assert.Null(typeof(LeoAccess.Controller.Services.ControllerConfiguration)
                 .GetProperty("EmergencyReleaseShortcut"));

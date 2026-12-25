@@ -10,6 +10,7 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -104,9 +105,9 @@ public partial class MainWindow : Window
     private bool _pendingPolicyActive;
     private string _exitFullScreenShortcut = "Esc";
     private string _privacyModeShortcut = "Alt+P";
-    private string _audioToggleShortcut = "Ctrl+Alt+A";
-    private string _microphoneToggleShortcut = "Ctrl+Alt+V";
-    private string _cameraToggleShortcut = "Ctrl+Alt+C";
+    private string _audioToggleShortcut = "Alt+A";
+    private string _microphoneToggleShortcut = "Alt+V";
+    private string _cameraToggleShortcut = "Alt+C";
     private bool _securityPromptNoticeActive;
     private DispatcherTimer? _inputHeartbeatTimer;
     private RemoteShortcutMonitor? _shortcutMonitor;
@@ -395,7 +396,7 @@ public partial class MainWindow : Window
                 if (_adminVm.CanManageInvitations)
                     await _adminVm.RefreshInvitationsAsync();
 
-                if (SettingsView.Visibility == Visibility.Visible && _adminVm.IsAdmin)
+                if (_sessionClient.SignedInIsPrimaryAdministrator)
                     await RefreshStorageDashboardAsync(forceRefresh: false);
 
                 if (UsersView.Visibility == Visibility.Visible
@@ -648,7 +649,7 @@ public partial class MainWindow : Window
                 _activeHostDisplayName,
                 UserFriendlyErrorMapper.ToFriendlyMessage(reason)));
             ResetDiagnosticsHud($"Session ended ({reason})");
-            PreviewMetaText.Text = "Session ended.";
+            PreviewMetaText.Text = string.Empty;
             LockFilesForSessionEnd();
             SyncChromeFromViewModel();
         });
@@ -659,9 +660,7 @@ public partial class MainWindow : Window
                 return;
             if (_sessionClient.ActiveSessionId is not Guid activeId || diag.SessionId != activeId || diag.SessionId != _activeSessionId)
                 return;
-            PreviewMetaText.Text = string.IsNullOrWhiteSpace(diag.LastError)
-                ? string.Empty
-                : "Connected | screen capture warning";
+            PreviewMetaText.Text = string.Empty;
         });
 
         _sessionClient.CapturedFrameReceived += frame => BeginUi(() =>
@@ -699,7 +698,7 @@ public partial class MainWindow : Window
 
                 _videoRenderer.SubmitPreview(bmp);
                 _lastRenderedFrameUtc = nowUtc;
-                PreviewMetaText.Text = "Connected | live desktop";
+                PreviewMetaText.Text = string.Empty;
                 if (firstRenderedFrame)
                 {
                     // The Host preview is a real live picture of the screen. Treat the first
@@ -1581,6 +1580,7 @@ public partial class MainWindow : Window
     private void SyncChromeFromViewModel()
     {
         var isAdmin = _adminVm.IsAdmin;
+        var isPrimary = isAdmin && _sessionClient.SignedInIsPrimaryAdministrator;
         var canInvite = _adminVm.CanManageInvitations;
         var isSignedIn = _adminVm.IsSignedIn;
         SyncFileEncryptionUi();
@@ -1642,12 +1642,12 @@ public partial class MainWindow : Window
 
         NavSignOutButton.Visibility = isSignedIn ? Visibility.Visible : Visibility.Collapsed;
         NavSignOutButton.IsEnabled = isSignedIn;
-        ServerSettingsSection.Visibility = isAdmin && _serverSettingsPageOpen ? Visibility.Visible : Visibility.Collapsed;
-        ServerMigrationSection.Visibility = isAdmin && _serverMigrationPageOpen ? Visibility.Visible : Visibility.Collapsed;
-        SettingsHomePanel.Visibility = !isAdmin || (!_serverSettingsPageOpen && !_serverMigrationPageOpen)
+        ServerSettingsSection.Visibility = isPrimary && _serverSettingsPageOpen ? Visibility.Visible : Visibility.Collapsed;
+        ServerMigrationSection.Visibility = isPrimary && _serverMigrationPageOpen ? Visibility.Visible : Visibility.Collapsed;
+        SettingsHomePanel.Visibility = !isPrimary || (!_serverSettingsPageOpen && !_serverMigrationPageOpen)
             ? Visibility.Visible
             : Visibility.Collapsed;
-        ServerNetworkCard.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
+        ServerNetworkCard.Visibility = isPrimary ? Visibility.Visible : Visibility.Collapsed;
         var settingsSubpageOpen = _serverSettingsPageOpen || _serverMigrationPageOpen;
         AdminDiagnosticsCard.Visibility = isAdmin && !settingsSubpageOpen ? Visibility.Visible : Visibility.Collapsed;
         EmailConfigurationCard.Visibility = isAdmin && !settingsSubpageOpen ? Visibility.Visible : Visibility.Collapsed;
@@ -1670,8 +1670,10 @@ public partial class MainWindow : Window
         FundingAuditDescriptionText.Text = _adminVm.IsPrimaryAdministrator
             ? "All administrator funding transactions, including the administrator and recipient account."
             : "Funding transactions performed by the administrator account.";
-        ServerSettingsTile.Visibility = isAdmin ? Visibility.Visible : Visibility.Collapsed;
-        ServerMigrationSection.Visibility = isAdmin ? ServerMigrationSection.Visibility : Visibility.Collapsed;
+        ServerSettingsTile.Visibility = isPrimary ? Visibility.Visible : Visibility.Collapsed;
+        ServerMigrationSection.Visibility = isPrimary ? ServerMigrationSection.Visibility : Visibility.Collapsed;
+        if (!isPrimary)
+            HeaderStorageWarningBorder.Visibility = Visibility.Collapsed;
         if (isAdmin && _adminVm.ServerMigrationStatus is { } mig)
         {
             MigrationCurrentStatusText.Text =
@@ -1811,7 +1813,15 @@ public partial class MainWindow : Window
     {
         if (e.OriginalSource is not DependencyObject source)
             return;
-        if (FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
+        if (_adminVm.CurrentSection == AdminNavSection.Invitations
+            && FindVisualParent<DataGridRow>(source) is null)
+        {
+            // On the Invitations page, ordinary clicks in the composer, preview, empty
+            // space or scrollbars must never clear the selected link/connection preview.
+            return;
+        }
+        if (IsInsideProtectedDetailPanel(source)
+            || FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
             || FindVisualParent<System.Windows.Controls.Primitives.DataGridColumnHeader>(source) is not null
             || FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source) is not null
             || FindVisualParent<System.Windows.Controls.Primitives.TextBoxBase>(source) is not null
@@ -1851,7 +1861,13 @@ public partial class MainWindow : Window
     {
         if (e.OriginalSource is not DependencyObject source)
             return;
-        if (FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
+        if (_adminVm.CurrentSection == AdminNavSection.Invitations
+            && FindVisualParent<DataGridRow>(source) is null)
+        {
+            return;
+        }
+        if (IsInsideProtectedDetailPanel(source)
+            || FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
             || FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source) is not null
             || FindVisualParent<System.Windows.Controls.Primitives.TextBoxBase>(source) is not null
             || FindVisualParent<ComboBox>(source) is not null
@@ -1875,6 +1891,21 @@ public partial class MainWindow : Window
             return;
         }
         ClearSelectionsExcept(null, null);
+    }
+
+    private bool IsInsideProtectedDetailPanel(DependencyObject source) =>
+        IsVisualWithin(source, HostDetailsPanel) || IsVisualWithin(source, AccountDetailsPanel);
+
+    private static bool IsVisualWithin(DependencyObject source, DependencyObject? ancestor)
+    {
+        if (ancestor is null)
+            return false;
+        for (var current = source; current is not null; current = VisualTreeHelper.GetParent(current))
+        {
+            if (ReferenceEquals(current, ancestor))
+                return true;
+        }
+        return false;
     }
 
     private void ClearSelectionsExcept(DataGrid? keepGrid, ListBox? keepList)
@@ -3089,17 +3120,66 @@ public partial class MainWindow : Window
             && e.Data.GetData(typeof(Border)) is Border source
             && !ReferenceEquals(source, target))
         {
+            var grid = FindVisualParent<Grid>(source) ?? FindVisualParent<Grid>(target);
+            var sourceFrom = grid is null ? default : source.TranslatePoint(new Point(0, 0), grid);
+            var targetFrom = grid is null ? default : target.TranslatePoint(new Point(0, 0), grid);
+
             var sourceRow = Grid.GetRow(source);
             var sourceColumn = Grid.GetColumn(source);
             Grid.SetRow(source, Grid.GetRow(target));
             Grid.SetColumn(source, Grid.GetColumn(target));
             Grid.SetRow(target, sourceRow);
             Grid.SetColumn(target, sourceColumn);
+
+            if (grid is not null)
+            {
+                grid.UpdateLayout();
+                AnimateShortcutCardSwap(source, grid, sourceFrom);
+                AnimateShortcutCardSwap(target, grid, targetFrom);
+            }
+
             PersistShortcutCardOrder();
             ShortcutSettingsStatusText.Foreground = (Brush)FindResource("SuccessBrush");
             ShortcutSettingsStatusText.Text = "Shortcut boxes swapped.";
         }
         e.Handled = true;
+    }
+
+    private static void AnimateShortcutCardSwap(Border card, Grid grid, Point oldPosition)
+    {
+        var newPosition = card.TranslatePoint(new Point(0, 0), grid);
+        var offsetX = oldPosition.X - newPosition.X;
+        var offsetY = oldPosition.Y - newPosition.Y;
+        if (Math.Abs(offsetX) < 0.5 && Math.Abs(offsetY) < 0.5)
+            return;
+
+        // The Grid position has already changed. Slide the card from its old visual
+        // position into the new slot, and slide the other card back the opposite way.
+        var transform = new TranslateTransform(offsetX, offsetY);
+        card.RenderTransform = transform;
+        var oldZIndex = Panel.GetZIndex(card);
+        Panel.SetZIndex(card, 20);
+
+        var easing = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var duration = TimeSpan.FromMilliseconds(320);
+        var animateX = new DoubleAnimation(0, duration)
+        {
+            EasingFunction = easing,
+            FillBehavior = FillBehavior.Stop
+        };
+        var animateY = new DoubleAnimation(0, duration)
+        {
+            EasingFunction = easing,
+            FillBehavior = FillBehavior.Stop
+        };
+        animateY.Completed += (_, _) =>
+        {
+            card.RenderTransform = Transform.Identity;
+            Panel.SetZIndex(card, oldZIndex);
+        };
+
+        transform.BeginAnimation(TranslateTransform.XProperty, animateX, HandoffBehavior.SnapshotAndReplace);
+        transform.BeginAnimation(TranslateTransform.YProperty, animateY, HandoffBehavior.SnapshotAndReplace);
     }
 
     private void RecordShortcut(TextBox box, KeyEventArgs e)
@@ -4968,6 +5048,7 @@ public partial class MainWindow : Window
     }
 
     private bool _suppressFileEncryptionUi;
+    private bool _fileEncryptionSetupPending;
 
     private void LockFilesForSessionEnd()
     {
@@ -4997,18 +5078,22 @@ public partial class MainWindow : Window
             var configured = _fileProtection.IsGlobalConfigured;
             var enabled = _fileProtection.IsGlobalEnabled;
             var unlocked = _fileProtection.IsGlobalUnlocked;
-            FileEncryptionToggle.IsChecked = enabled;
+            var showPinPanel = enabled || _fileEncryptionSetupPending;
+            FileEncryptionToggle.IsChecked = showPinPanel;
+            FileEncryptionPinPanel.Visibility = showPinPanel ? Visibility.Visible : Visibility.Collapsed;
             FileEncryptionCurrentPinPanel.Visibility = configured ? Visibility.Visible : Visibility.Collapsed;
             FileEncryptionNewPinLabel.Text = configured ? "New PIN" : "PIN";
             FileEncryptionSetPinButton.Content = configured ? "Change PIN" : "Set PIN";
             FileEncryptionUnlockFolderButton.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
-            FileEncryptionStatusText.Text = !configured
-                ? "File encryption is off. Toggle it on, enter a four-digit PIN, then select Set PIN."
-                : enabled
-                    ? unlocked
-                        ? "File encryption is on. Files are unlocked for this session."
-                        : "File encryption is on. Enter the current PIN to change it, or open Files to unlock them."
-                    : "File encryption is off. Enter the current PIN to change it, or toggle it on.";
+            FileEncryptionStatusText.Text = !showPinPanel
+                ? "File encryption is off."
+                : !configured
+                    ? "Enter a four-digit PIN."
+                    : enabled
+                        ? unlocked
+                            ? "File encryption is on. Files are unlocked for this session."
+                            : "File encryption is on. Enter the current PIN to change it, or open Files to unlock them."
+                        : "File encryption is off. Enter the current PIN to change it, or toggle it on.";
         }
         finally
         {
@@ -5024,7 +5109,8 @@ public partial class MainWindow : Window
         {
             if (!_fileProtection.IsGlobalConfigured)
             {
-                FileEncryptionStatusText.Text = "Enter a four-digit PIN, then select Set PIN.";
+                _fileEncryptionSetupPending = true;
+                FileEncryptionStatusText.Text = "Enter a four-digit PIN.";
                 SyncFileEncryptionUi();
                 return;
             }
@@ -5040,7 +5126,8 @@ public partial class MainWindow : Window
                     SyncFileEncryptionUi();
                     return;
                 }
-                FileEncryptionStatusText.Text = "Enter a four-digit PIN, then select Set PIN.";
+                _fileEncryptionSetupPending = true;
+                FileEncryptionStatusText.Text = "Enter a four-digit PIN.";
                 SyncFileEncryptionUi();
                 return;
             }
@@ -5058,6 +5145,7 @@ public partial class MainWindow : Window
         }
         else
         {
+            _fileEncryptionSetupPending = false;
             if (!_fileProtection.IsGlobalConfigured)
             {
                 SyncFileEncryptionUi();
@@ -5168,12 +5256,30 @@ public partial class MainWindow : Window
             ShowInlineFeedback(FileEncryptionStatusText, result.Error ?? "Could not set the PIN.", InlineFeedbackKind.Error);
             return;
         }
+        _fileEncryptionSetupPending = false;
         var protectedFiles = _galleryService.ProtectAllExistingFiles();
         var protectedKeylogs = _localKeylogs.ProtectAllExisting(_galleryService.AccountCode);
         SyncFileEncryptionUi();
         ShowInlineFeedback(FileEncryptionStatusText,
             $"{result.Message} {protectedFiles.Message} {protectedKeylogs.Message}", InlineFeedbackKind.Success);
         RefreshGallery();
+    }
+
+    private void FileEncryptionCancelButton_Click(object sender, RoutedEventArgs e)
+    {
+        FileEncryptionCurrentPinBox.Clear();
+        FileEncryptionPinBox.Clear();
+        if (!_fileProtection.IsGlobalConfigured)
+        {
+            _fileEncryptionSetupPending = false;
+            FileEncryptionStatusText.Text = "File encryption is off.";
+            SyncFileEncryptionUi();
+            return;
+        }
+
+        FileEncryptionStatusText.Text = _fileProtection.IsGlobalEnabled
+            ? "PIN entry cleared."
+            : "File encryption is off.";
     }
 
     private void FileEncryptionUnlockFolderButton_Click(object sender, RoutedEventArgs e)
@@ -6665,7 +6771,9 @@ public partial class MainWindow : Window
                 _ = RefreshTestComputerStatusAsync();
                 return;
             }
-            _controlMode = _preferredControlMode;
+            _controlMode = _preferredPrivacyScreenEnabled
+                ? ControlMode.Exclusive
+                : _preferredControlMode;
             SetControlModeSelection(_controlMode);
             _privacyScreenEnabled = _preferredPrivacyScreenEnabled;
             SetPrivacySelection(_privacyScreenEnabled);
@@ -7061,6 +7169,8 @@ public partial class MainWindow : Window
         _invitePreviewDocumentPath = null;
         InviteDocumentLinkPanel.Visibility = Visibility.Collapsed;
         InviteMeetingLinkPanel.Visibility = Visibility.Collapsed;
+        InvitationLinkExpiryStatusText.Visibility = Visibility.Collapsed;
+        InvitationLinkExpiryStatusText.Text = string.Empty;
         InvitationLinkEditSavePanel.Visibility = Visibility.Collapsed;
         SaveInvitationLinkPermissionsButton.Visibility = Visibility.Collapsed;
         InviteLinkEmptyHintText.Visibility = Visibility.Visible;
@@ -7513,9 +7623,18 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Clicking the empty area of a list clears any selection, preview and actions.
         _dragSelectActive = false;
         _dragSelectAnchorRow = null;
+        if (ReferenceEquals(grid, InvitationsList)
+            || ReferenceEquals(grid, InvitationLinksGrid)
+            || ReferenceEquals(grid, OverviewInvitationsList))
+        {
+            // The Invitations preview is stable until the user picks another item.
+            _ = Dispatcher.BeginInvoke(RestoreSelections, DispatcherPriority.Background);
+            return;
+        }
+
+        // Clicking the empty area of other lists clears their selection, preview and actions.
         grid.UnselectAll();
     }
 
@@ -7689,11 +7808,11 @@ public partial class MainWindow : Window
         }
         else
         {
-            _selectedInvitationIsConnection = false;
-            _selectedInvitationId = null;
-            _selectedInvitationKey = null;
-            ClearInvitationComposerFields();
-            ClearInvitationPreview();
+            // A DataGrid rebuild (live refresh) or a click on empty space can produce a
+            // transient empty selection. Keep the selected invitation and preview alive;
+            // only an explicit selection change, multi-select or navigation clears it.
+            if (_selectedInvitationKey is not null)
+                _ = Dispatcher.BeginInvoke(RestoreSelections, DispatcherPriority.Background);
         }
     }
 
@@ -7716,11 +7835,9 @@ public partial class MainWindow : Window
         }
         else
         {
-            _selectedInvitationIsConnection = false;
-            _selectedInvitationId = null;
-            _selectedInvitationLinkKey = null;
-            ClearInvitationComposerFields();
-            ClearInvitationPreview();
+            // Preserve the link preview across collection refreshes and empty-area clicks.
+            if (_selectedInvitationLinkKey is not null)
+                _ = Dispatcher.BeginInvoke(RestoreSelections, DispatcherPriority.Background);
         }
     }
 
@@ -7729,17 +7846,21 @@ public partial class MainWindow : Window
         _suppressInvitationPermissionUi = true;
         try
         {
+        var previousInvitationId = _selectedInvitationId;
         _selectedInvitationId = invitation.Id;
         _selectedInvitationKind = invitation.LinkKind;
         ApplyCreateInvitationKindUi(invitation.LinkKind);
         ShowInvitationPreviewKind(invitation.LinkKind);
         InviteLinkEmptyHintText.Visibility = Visibility.Collapsed;
-        GeneratedInviteLinkBox.Text = string.Empty;
+        if (previousInvitationId != invitation.Id)
+            GeneratedInviteLinkBox.Text = string.Empty;
         InviteBuildSuccessText.Visibility = Visibility.Collapsed;
         InviteBuildProgressPanel.Visibility = Visibility.Collapsed;
         DownloadDocmPanel.Visibility = Visibility.Collapsed;
 
         ApplySelectedInvitationPermissions(invitation);
+        InviteAutoApproveCheck.IsChecked = invitation.AutoApprove;
+        InviteAutoApproveCheck.IsEnabled = !isConnection;
         var expiryDays = Math.Max(1, (int)Math.Ceiling((invitation.ExpiresAt - DateTimeOffset.UtcNow).TotalDays));
         InviteExpiryDaysBox.Text = expiryDays.ToString();
         _invitationExpirySnapshot = expiryDays.ToString();
@@ -7804,12 +7925,23 @@ public partial class MainWindow : Window
             {
                 GeneratedInviteLinkBox.Text = saved.InvitationUrl.TrimEnd('/')
                     + InvitationLinkKinds.UrlSuffix(saved.LinkKind);
+                var revoked = string.Equals(invitation.Status, "Revoked", StringComparison.OrdinalIgnoreCase);
+                var expired = saved.ExpiresAt <= DateTimeOffset.UtcNow;
+                InvitationLinkExpiryStatusText.Visibility = Visibility.Visible;
+                InvitationLinkExpiryStatusText.Text = revoked
+                    ? "Revoked Link"
+                    : expired
+                        ? "Expired Link"
+                        : $"Link valid until {DisplayTime.Format(saved.ExpiresAt)}";
+                InvitationLinkExpiryStatusText.Foreground = (Brush)FindResource(
+                    revoked || expired ? "DangerBrush" : "MutedTextBrush");
                 InviteMeetingLinkPanel.Visibility = Visibility.Visible;
                 InviteDocumentLinkPanel.Visibility = Visibility.Collapsed;
                 DownloadDocmPanel.Visibility = Visibility.Collapsed;
             }
             else
             {
+                InvitationLinkExpiryStatusText.Visibility = Visibility.Collapsed;
                 InviteMeetingLinkPanel.Visibility = Visibility.Collapsed;
                 InviteDocumentLinkPanel.Visibility = Visibility.Visible;
                 DownloadDocmPanel.Visibility = saved.HasDocument ? Visibility.Visible : Visibility.Collapsed;
@@ -9409,9 +9541,8 @@ public partial class MainWindow : Window
         var safeLastError = string.IsNullOrWhiteSpace(snapshot.LastError)
             ? null
             : (isAdmin ? snapshot.LastError : AuditSecretRedactor.RedactIpAddresses(AuditSecretRedactor.Sanitize(snapshot.LastError)));
-        PreviewMetaText.Text = string.IsNullOrWhiteSpace(safeLastError)
-            ? "Connected | live desktop"
-            : "Connected | connection warning";
+        // The lower status strip already shows the single authoritative connection state.
+        PreviewMetaText.Text = string.Empty;
     }
 
     private void ResetDiagnosticsHud(string status)
@@ -9994,7 +10125,7 @@ public partial class MainWindow : Window
 
     private async void StorageDashboardCleanupButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!_adminVm.IsAdmin)
+        if (!_adminVm.IsAdmin || !_sessionClient.SignedInIsPrimaryAdministrator)
             return;
 
         StorageDashboardCleanupButton.IsEnabled = false;
@@ -10012,14 +10143,64 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void ClearServerStorageButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_adminVm.IsAdmin || !_sessionClient.SignedInIsPrimaryAdministrator)
+            return;
+
+        if (!_confirmationService.Confirm(
+                "Clear Server Storage",
+                "Remove stale temporary files, obsolete package/agent archives, old deployment folders and previous backups?\n\n" +
+                "The live application, live database, current release packages and the newest database backup are preserved.",
+                isDestructive: true))
+        {
+            return;
+        }
+
+        ClearServerStorageButton.IsEnabled = false;
+        StorageDashboardStatusText.Visibility = Visibility.Visible;
+        StorageDashboardStatusText.Foreground = (Brush)FindResource("MutedTextBrush");
+        StorageDashboardStatusText.Text = "Clearing server storage...";
+        try
+        {
+            var result = await _sessionClient.ClearServerStorageAsync(
+                new ServerStorageCleanupRequestDto(
+                    IncludeTemporaryFiles: true,
+                    IncludeOldPackages: true,
+                    IncludePreviousBackups: true));
+            if (result is null)
+            {
+                StorageDashboardStatusText.Foreground = (Brush)FindResource("DangerBrush");
+                StorageDashboardStatusText.Text = "Clear Storage failed. Only the Primary Administrator can run it.";
+                return;
+            }
+
+            SetActivityStatus(
+                $"Server storage cleared: {FormatStorageBytes(result.RemovedBytes)} recovered " +
+                $"({result.RemovedFiles} file(s), {result.RemovedDirectories} folder(s)). " +
+                string.Join(" ", result.Details));
+            await RefreshStorageDashboardAsync(forceRefresh: true);
+        }
+        catch (Exception ex)
+        {
+            StorageDashboardStatusText.Foreground = (Brush)FindResource("DangerBrush");
+            StorageDashboardStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+        finally
+        {
+            ClearServerStorageButton.IsEnabled = true;
+        }
+    }
+
     private async Task RefreshStorageDashboardAsync(bool forceRefresh)
     {
         if (StorageDashboardCard is null || _storageDashboardLoading)
             return;
 
-        if (!_adminVm.IsAdmin)
+        if (!_adminVm.IsAdmin || !_sessionClient.SignedInIsPrimaryAdministrator)
         {
             StorageDashboardCard.Visibility = Visibility.Collapsed;
+            HeaderStorageWarningBorder.Visibility = Visibility.Collapsed;
             return;
         }
         StorageDashboardCard.Visibility = Visibility.Visible;
@@ -10046,6 +10227,7 @@ public partial class MainWindow : Window
             if (dashboard is null)
             {
                 StorageDashboardContent.Visibility = Visibility.Collapsed;
+                UpdateHeaderStorageWarning(null);
                 StorageDashboardStatusText.Foreground = (Brush)FindResource("DangerBrush");
                 StorageDashboardStatusText.Text =
                     "Server storage is unavailable. The connected server may not expose the storage dashboard endpoint yet.";
@@ -10057,6 +10239,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             StorageDashboardContent.Visibility = Visibility.Collapsed;
+            UpdateHeaderStorageWarning(null);
             StorageDashboardStatusText.Foreground = (Brush)FindResource("DangerBrush");
             StorageDashboardStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
         }
@@ -10076,20 +10259,24 @@ public partial class MainWindow : Window
         StorageFreeValueText.Text = FormatStorageBytes(dashboard.AvailableBytes);
         StorageTotalValueText.Text = FormatStorageBytes(dashboard.TotalBytes);
         StorageUsedProgressBar.Value = usedPercent;
-        StorageUsedPercentText.Text = $"{usedPercent:F1}% used";
+        StorageUsedPercentText.Text = $"{usedPercent:F1}%";
         StorageCapturedAtText.Text =
             $"Sampled {DisplayTime.Format(dashboard.CapturedAtUtc)} · {dashboard.VolumeRoot}";
 
+        var warningUsed = dashboard.WarningUsedPercent > 0 ? dashboard.WarningUsedPercent : 50;
+        var criticalUsed = dashboard.CriticalUsedPercent > warningUsed ? dashboard.CriticalUsedPercent : 90;
+        var highUsed = warningUsed + Math.Max(1, (criticalUsed - warningUsed) / 2);
         var (alertText, alertBrush) = usedPercent switch
         {
-            >= 90 => ($"Critical: {usedPercent:F1}% used; {FormatStorageBytes(dashboard.AvailableBytes)} free. Free space is required now.", "DangerBrush"),
-            >= 80 => ($"High: {usedPercent:F1}% used; {FormatStorageBytes(dashboard.AvailableBytes)} free. Plan cleanup before deploying.", "WarningTextBrush"),
-            >= 50 => ($"Warning: {usedPercent:F1}% used; {FormatStorageBytes(dashboard.AvailableBytes)} free. Review backups and temporary files.", "WarningTextBrush"),
+            _ when usedPercent >= criticalUsed => ($"Critical: {usedPercent:F1}% used; {FormatStorageBytes(dashboard.AvailableBytes)} free. Free space is required now.", "DangerBrush"),
+            _ when usedPercent >= highUsed => ($"High: {usedPercent:F1}% used; {FormatStorageBytes(dashboard.AvailableBytes)} free. Plan cleanup before deploying.", "WarningTextBrush"),
+            _ when usedPercent >= warningUsed => ($"Warning: {usedPercent:F1}% used; {FormatStorageBytes(dashboard.AvailableBytes)} free. Review backups and temporary files.", "WarningTextBrush"),
             _ => ($"Healthy: {usedPercent:F1}% used; {FormatStorageBytes(dashboard.AvailableBytes)} free.", "SuccessBrush")
         };
         StorageAlertText.Text = alertText;
         StorageAlertText.Foreground = (Brush)FindResource(alertBrush);
         StorageUsedProgressBar.Foreground = (Brush)FindResource(alertBrush);
+        UpdateHeaderStorageWarning(dashboard);
 
         RenderStoragePie(usedPercent);
 
@@ -10190,16 +10377,51 @@ public partial class MainWindow : Window
             StoragePieCanvas.Children.Add(slice);
         }
 
+        var freePercent = Math.Clamp(100.0 - usedPercent, 0.0, 100.0);
+        var usedAngle = usedPercent * 3.6;
+        var usedMid = (-90.0 + usedAngle / 2.0) * Math.PI / 180.0;
+        var freeMid = (-90.0 + usedAngle + (360.0 - usedAngle) / 2.0) * Math.PI / 180.0;
+        AddPiePercentLabel($"{usedPercent:F0}%", usedMid, usedPercent < 8 ? 0.38 : 0.56);
+        AddPiePercentLabel($"{freePercent:F0}%", freeMid, freePercent < 8 ? 0.38 : 0.56);
+    }
+
+    private void AddPiePercentLabel(string text, double midAngle, double radiusScale)
+    {
+        const double cx = 75, cy = 58, rx = 64, ry = 44;
         var label = new TextBlock
         {
-            Text = $"{usedPercent:F0}% used",
-            FontSize = 11,
+            Text = text,
+            FontSize = 15,
             FontWeight = FontWeights.Bold,
-            Foreground = new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A))
+            Foreground = Brushes.White,
+            TextAlignment = TextAlignment.Center
         };
-        Canvas.SetLeft(label, 48);
-        Canvas.SetTop(label, 90);
+        label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var x = cx + rx * radiusScale * Math.Cos(midAngle);
+        var y = cy + ry * radiusScale * Math.Sin(midAngle);
+        Canvas.SetLeft(label, x - label.DesiredSize.Width / 2.0);
+        Canvas.SetTop(label, y - label.DesiredSize.Height / 2.0);
         StoragePieCanvas.Children.Add(label);
+    }
+
+    private void UpdateHeaderStorageWarning(ServerStorageDashboardDto? dashboard)
+    {
+        if (HeaderStorageWarningBorder is null || HeaderStorageWarningText is null)
+            return;
+
+        var show = _sessionClient.SignedInIsPrimaryAdministrator
+            && dashboard is { Status: "warning" or "critical" };
+        HeaderStorageWarningBorder.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (!show || dashboard is null)
+            return;
+
+        var used = Math.Clamp(dashboard.UsedPercent, 0.0, 100.0);
+        HeaderStorageWarningText.Text =
+            dashboard.Status == "critical"
+                ? $"Server storage CRITICAL: {used:F1}% used, {FormatStorageBytes(dashboard.AvailableBytes)} free. Clear storage now."
+                : $"Server storage warning: {used:F1}% used, {FormatStorageBytes(dashboard.AvailableBytes)} free. Review backups and temporary files.";
+        HeaderStorageWarningText.Foreground = (Brush)FindResource(
+            dashboard.Status == "critical" ? "DangerBrush" : "WarningTextBrush");
     }
 
     private static string FormatStorageBytes(long bytes)
@@ -10585,12 +10807,22 @@ public partial class MainWindow : Window
             return;
 
         var requested = PrivacyScreenToggle.IsChecked == true;
+        if (requested)
+        {
+            // Privacy Mode requires Exclusive Control on the Host. Reflect the mode in the
+            // dropdown immediately and persist it, not only after the Host acknowledgement.
+            _controlMode = ControlMode.Exclusive;
+            _preferredControlMode = ControlMode.Exclusive;
+            SavePreferredControlMode(ControlMode.Exclusive);
+            SetControlModeSelection(ControlMode.Exclusive);
+        }
+
         if (_activeSessionId is null)
         {
             SavePreferredPrivacyScreen(requested);
             SetPrivacySelection(requested);
             SetActivityStatus(requested
-                ? "Privacy Mode will activate after the connection is established."
+                ? "Privacy Mode will activate with Exclusive Control after the connection is established."
                 : "Privacy Mode disabled for the next connection.");
             return;
         }
@@ -10602,6 +10834,13 @@ public partial class MainWindow : Window
     {
         if (_activeSessionId is not Guid sid)
         {
+            if (requested)
+            {
+                _controlMode = ControlMode.Exclusive;
+                _preferredControlMode = ControlMode.Exclusive;
+                SavePreferredControlMode(ControlMode.Exclusive);
+                SetControlModeSelection(ControlMode.Exclusive);
+            }
             _privacyScreenEnabled = requested;
             SavePreferredPrivacyScreen(requested);
             SetPrivacySelection(requested);
@@ -10614,6 +10853,7 @@ public partial class MainWindow : Window
         _controlModeChanging = true;
         try
         {
+            var previousMode = _controlMode;
             var activeControl = _remoteControlActive;
             var mode = activeControl ? _controlMode : ControlMode.Shared;
             var requestControlActive = activeControl;
@@ -10634,6 +10874,8 @@ public partial class MainWindow : Window
             if (ack is null || (requestControlActive && (!ack.ControlActive || (mode == ControlMode.Exclusive && !ack.ExclusiveEnforced))))
             {
                 _privacyScreenEnabled = previousPrivacy;
+                _controlMode = previousMode;
+                SetControlModeSelection(previousMode);
                 SetPrivacySelection(previousPrivacy);
                 UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
                 SetActivityStatus(ack?.Error is { Length: > 0 } error
@@ -10652,6 +10894,8 @@ public partial class MainWindow : Window
             if (requested && !ack.PrivacyScreenActive)
             {
                 _privacyScreenEnabled = previousPrivacy;
+                _controlMode = previousMode;
+                SetControlModeSelection(previousMode);
                 SetPrivacySelection(previousPrivacy);
                 UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
                 SetActivityStatus(ack.Error is { Length: > 0 } privacyError
@@ -10997,6 +11241,11 @@ public partial class MainWindow : Window
     {
         if (PrivacyModeWatermark is not null)
             PrivacyModeWatermark.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+
+        // Privacy Mode can only run in Exclusive Control; keep the visible permission
+        // dropdown aligned whenever privacy is shown as active.
+        if (selected)
+            SetControlModeSelection(ControlMode.Exclusive);
 
         // Privacy Mode blanks the captured Host cursor, so switch between the local pointer
         // (visible during privacy) and the captured Host pointer immediately on every toggle.
@@ -12229,7 +12478,7 @@ public partial class MainWindow : Window
 
     private void OpenServerSettingsButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!_adminVm.IsAdmin)
+        if (!_adminVm.IsAdmin || !_sessionClient.SignedInIsPrimaryAdministrator)
             return;
         _serverSettingsPageOpen = true;
         _serverMigrationPageOpen = false;
@@ -12256,7 +12505,7 @@ public partial class MainWindow : Window
 
     private void OpenServerMigrationButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!_adminVm.IsAdmin)
+        if (!_adminVm.IsAdmin || !_sessionClient.SignedInIsPrimaryAdministrator)
             return;
         _serverSettingsPageOpen = false;
         _serverMigrationPageOpen = true;

@@ -4,7 +4,7 @@
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
         xmlns:controls="clr-namespace:LeoAccess.Controller.Controls"
         Title="LEO ACCESS"
-        Icon="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access.ico"
+        Icon="pack://application:,,,/LeoAccess.Controller;component/Assets/zaccess.ico"
         Height="820" Width="1320" MinHeight="640" MinWidth="1280"
         FontFamily="Segoe UI Variable Text, Segoe UI"
         Background="{DynamicResource AppBackgroundBrush}"
@@ -266,13 +266,11 @@
                                    Margin="0,0,8,0"
                                    RenderOptions.BitmapScalingMode="HighQuality"/>
                             <StackPanel VerticalAlignment="Bottom" Margin="0,0,0,2">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom">
-                                    <Image x:Name="HeaderWordmarkImage" Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-wordmark.png"
-                                           Height="28" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Bottom" RenderOptions.BitmapScalingMode="HighQuality" Margin="0"/>
-                                    <Border x:Name="HeaderRoleCapsuleBorder" Background="#1D4ED8" CornerRadius="11" Padding="9,3" Margin="10,3,0,0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="HeaderRoleCapsuleText" Text="REGULAR" Foreground="White" FontSize="9.5" FontWeight="Bold"/>
-                                    </Border>
-                                </StackPanel>
+                                <Border x:Name="HeaderRoleCapsuleBorder" Background="#1D4ED8" CornerRadius="11" Padding="9,3" Margin="2,0,0,4" HorizontalAlignment="Left">
+                                    <TextBlock x:Name="HeaderRoleCapsuleText" Text="REGULAR" Foreground="White" FontSize="9.5" FontWeight="Bold"/>
+                                </Border>
+                                <Image x:Name="HeaderWordmarkImage" Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-wordmark.png"
+                                       Height="28" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Bottom" RenderOptions.BitmapScalingMode="HighQuality" Margin="0"/>
                                 <TextBlock x:Name="ConfigStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="2,2,0,0"/>
                             </StackPanel>
                         </StackPanel>
@@ -326,6 +324,18 @@
                             <Button x:Name="RefreshAllButton" Content="Refresh" Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Margin="0,0,8,0" Click="RefreshAllButton_Click"/>
                         </StackPanel>
                     </Grid>
+                </Border>
+
+                <Border x:Name="HeaderStorageWarningBorder" Grid.Row="1" Visibility="Collapsed"
+                        Background="{DynamicResource WarningBgBrush}" BorderBrush="{DynamicResource WarningBorderBrush}"
+                        BorderThickness="0,0,0,1" Padding="16,7">
+                    <DockPanel>
+                        <Button x:Name="HeaderStorageWarningActionButton" DockPanel.Dock="Right" Content="Open Server"
+                                Style="{StaticResource SecondaryButtonStyle}" Padding="10,3" Margin="10,0,0,0"
+                                Click="OpenServerSettingsButton_Click"/>
+                        <TextBlock x:Name="HeaderStorageWarningText" FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource WarningTextBrush}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </DockPanel>
                 </Border>
 
                 <Popup x:Name="NotificationPopup" PlacementTarget="{Binding ElementName=NotificationBellButton}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
@@ -760,7 +770,7 @@
                                     <Ellipse x:Name="ConnectionStatusDot" Width="9" Height="9" Fill="#64748B" Margin="0,0,7,0" VerticalAlignment="Center"/>
                                     <TextBlock x:Name="ConnectionStatusHeadlineText" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Text="Offline" VerticalAlignment="Center"/>
                                     <TextBlock x:Name="ConnectionHostIpText" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource PrimaryBrush}" Margin="14,0,0,0" VerticalAlignment="Center" Text="Host IP: -"/>
-                                    <TextBlock x:Name="PreviewMetaText" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="14,0,0,0" Text=""/>
+                                    <TextBlock x:Name="PreviewMetaText" Visibility="Collapsed" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="14,0,0,0" Text=""/>
                                     <TextBlock x:Name="ConnectionStatusDetailText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="12,0,0,0" Text=""/>
                                 </WrapPanel>
                             </StackPanel>
@@ -1032,8 +1042,10 @@
                                         <Button x:Name="RenameHostPanelButton" Content="Rename" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="RenameHostPanelButton_Click"/>
                                         <Button x:Name="DeleteHostPanelButton" Content="Delete Host" Style="{StaticResource DangerButtonStyle}" Margin="0,0,6,6" Click="DeleteHostPanelButton_Click"/>
                                     </WrapPanel>
-                                    <TextBlock x:Name="SelectedDeviceDetailsText" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"
-                                               Text="Select a computer to inspect its details, status, and actions."/>
+                                    <TextBox x:Name="SelectedDeviceDetailsText" Style="{StaticResource SelectableDetailTextStyle}"
+                                             FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"
+                                             VerticalScrollBarVisibility="Auto" MaxHeight="300"
+                                             Text="Select a computer to inspect its details, status, and actions."/>
 
                                     <Separator Margin="0,10"/>
 
@@ -1190,7 +1202,8 @@
 
                                             <StackPanel x:Name="InviteMeetingLinkPanel" Visibility="Collapsed">
                                                 <TextBlock Text="Meeting URL" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,6"/>
-                                                <TextBox x:Name="GeneratedInviteLinkBox" IsReadOnly="True" FontFamily="Consolas" Margin="0,0,0,8"/>
+                                                <TextBox x:Name="GeneratedInviteLinkBox" IsReadOnly="True" FontFamily="Consolas" Margin="0,0,0,6"/>
+                                                <TextBlock x:Name="InvitationLinkExpiryStatusText" Visibility="Collapsed" FontSize="11.5" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
                                                 <Button x:Name="CopyInvitationLinkButton" Content="Copy Invites" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" Click="CopyInvitationLinkButton_Click"/>
                                                 <TextBlock x:Name="InvitationLinkStatusText" Visibility="Collapsed" FontSize="11.5" TextWrapping="Wrap" Margin="0,8,0,0"/>
                                             </StackPanel>
@@ -1330,11 +1343,11 @@
                                         <StackPanel>
                                             <DockPanel Margin="0,0,0,10">
                                                 <Border x:Name="AccountStatusBadge" DockPanel.Dock="Right" Background="{DynamicResource SuccessBgBrush}" BorderBrush="{DynamicResource SuccessBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="10,4" VerticalAlignment="Center">
-                                                    <TextBlock x:Name="AccountStatusText" Text="ACTIVE" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}"/>
+                                                    <TextBox x:Name="AccountStatusText" Style="{StaticResource SelectableDetailTextStyle}" Text="ACTIVE" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}" TextWrapping="NoWrap" TextAlignment="Center"/>
                                                 </Border>
                                                 <StackPanel>
-                                                    <TextBlock x:Name="AccountUsernameText" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                                    <TextBlock x:Name="AccountEmailText" FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,0"/>
+                                                    <TextBox x:Name="AccountUsernameText" Style="{StaticResource SelectableDetailTextStyle}" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="NoWrap"/>
+                                                    <TextBox x:Name="AccountEmailText" Style="{StaticResource SelectableDetailTextStyle}" FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="NoWrap" Margin="0,2,0,0"/>
                                                 </StackPanel>
                                             </DockPanel>
                                             <Grid>
@@ -1345,23 +1358,23 @@
                                                 </Grid.ColumnDefinitions>
                                                 <StackPanel Grid.Column="0">
                                                     <TextBlock Text="ACCOUNT ID" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource MutedTextBrush}"/>
-                                                    <TextBlock x:Name="AccountIdText" FontFamily="Consolas" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                                    <TextBox x:Name="AccountIdText" Style="{StaticResource SelectableDetailTextStyle}" FontFamily="Consolas" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,3,0,0"/>
                                                 </StackPanel>
                                                 <StackPanel Grid.Column="1">
                                                     <TextBlock Text="ROLE" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource MutedTextBrush}"/>
                                                     <Border x:Name="AccountRoleCapsuleBorder" Background="#1D4ED8" CornerRadius="10" Padding="9,3" HorizontalAlignment="Left" Margin="0,4,0,0">
-                                                        <TextBlock x:Name="AccountRoleText" FontSize="10.5" FontWeight="Bold" Foreground="White"/>
+                                                        <TextBox x:Name="AccountRoleText" Style="{StaticResource SelectableDetailTextStyle}" FontSize="10.5" FontWeight="Bold" Foreground="White" TextWrapping="NoWrap" TextAlignment="Center"/>
                                                     </Border>
                                                 </StackPanel>
                                                 <StackPanel Grid.Column="2">
                                                     <TextBlock Text="MEMBER SINCE" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource MutedTextBrush}"/>
-                                                    <TextBlock x:Name="AccountMemberSinceText" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,3,0,0"/>
+                                                    <TextBox x:Name="AccountMemberSinceText" Style="{StaticResource SelectableDetailTextStyle}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="NoWrap" Margin="0,3,0,0"/>
                                                 </StackPanel>
                                             </Grid>
                                             <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                                                 <TextBlock Text="Status" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,6,0"/>
-                                                <TextBlock x:Name="AccountPresenceStatusText" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,18,0"/>
-                                                <TextBlock x:Name="AccountLastKnownIpText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" Text="IP: Not observed"/>
+                                                <TextBox x:Name="AccountPresenceStatusText" Style="{StaticResource SelectableDetailTextStyle}" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="NoWrap" Margin="0,0,18,0"/>
+                                                <TextBox x:Name="AccountLastKnownIpText" Style="{StaticResource SelectableDetailTextStyle}" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="NoWrap" Text="IP: Not observed"/>
                                             </StackPanel>
                                         </StackPanel>
                                     </Border>
@@ -1375,7 +1388,7 @@
                                             </StackPanel>
                                             <StackPanel>
                                                 <TextBlock Text="USER LEON BALANCE" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource MutedTextBrush}"/>
-                                                <TextBlock x:Name="AccountLeonBalanceText" Text="&#x264C; 0" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource LeonGoldBrush}" Margin="0,2,0,0"/>
+                                                <TextBox x:Name="AccountLeonBalanceText" Style="{StaticResource SelectableDetailTextStyle}" Text="&#x264C; 0" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource LeonGoldBrush}" TextWrapping="NoWrap" Margin="0,2,0,0"/>
                                             </StackPanel>
                                         </DockPanel>
                                     </Border>
@@ -1391,7 +1404,7 @@
                                                 <Button x:Name="RestoreAccountButton" Content="Restore Account" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="RestoreAccountButton_Click"/>
                                                 <Button x:Name="DeleteUserButton" Content="Delete Account" Style="{StaticResource DangerButtonStyle}" Margin="0,0,6,6" Click="DeleteUserButton_Click"/>
                                             </WrapPanel>
-                                            <TextBlock x:Name="UserActionStatusText" FontSize="11.5" Foreground="{DynamicResource SuccessBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                            <TextBox x:Name="UserActionStatusText" Style="{StaticResource SelectableDetailTextStyle}" FontSize="11.5" Foreground="{DynamicResource SuccessBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                             <Separator Margin="0,10"/>
                                             <controls:PermissionEditorControl x:Name="AccountPermissionEditor" Visibility="Collapsed"/>
                                         </StackPanel>
@@ -1413,7 +1426,7 @@
                                                     <controls:CenteredTextColumn Header="Operating System" Binding="{Binding OperatingSystem}" Width="1.5*"/>
                                                 </DataGrid.Columns>
                                             </controls:CenteredDataGrid>
-                                            <TextBlock x:Name="SelectedHostDetailsText" FontFamily="Consolas" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,8,0,0" Text="Select a Host to inspect its details."/>
+                                            <TextBox x:Name="SelectedHostDetailsText" Style="{StaticResource SelectableDetailTextStyle}" FontFamily="Consolas" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,8,0,0" Text="Select a Host to inspect its details."/>
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
@@ -1673,9 +1686,9 @@
                         <Border x:Name="FileEncryptionCard" Style="{StaticResource SectionCardStyle}" Margin="0,0,0,12">
                             <StackPanel>
                                 <TextBlock Text="File Encryption" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
-                                <TextBlock Text="Protect saved Files with a four-digit PIN. The PIN is required once per session and before external folder access." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                <TextBlock Text="Protect saved Files with a four-digit PIN." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
                                 <CheckBox x:Name="FileEncryptionToggle" Style="{StaticResource ToggleSwitchStyle}" Content="Enable File Encryption" Checked="FileEncryptionToggle_Changed" Unchecked="FileEncryptionToggle_Changed"/>
-                                <StackPanel x:Name="FileEncryptionPinPanel" Margin="0,10,0,0">
+                                <StackPanel x:Name="FileEncryptionPinPanel" Visibility="Collapsed" Margin="0,10,0,0">
                                     <StackPanel x:Name="FileEncryptionCurrentPinPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,0,8">
                                         <TextBlock Text="Current PIN" Width="92" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
                                         <PasswordBox x:Name="FileEncryptionCurrentPinBox" Width="120" Height="34" MaxLength="4" PasswordChar="●" ToolTip="Current four-digit PIN"/>
@@ -1684,6 +1697,7 @@
                                         <TextBlock x:Name="FileEncryptionNewPinLabel" Text="PIN" Width="92" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
                                         <PasswordBox x:Name="FileEncryptionPinBox" Width="120" Height="34" MaxLength="4" PasswordChar="●" Margin="0,0,8,0" ToolTip="Four-digit PIN"/>
                                         <Button x:Name="FileEncryptionSetPinButton" Content="Set PIN" Style="{StaticResource PrimaryButtonStyle}" Padding="12,5" Margin="0,0,8,0" Click="FileEncryptionSetPinButton_Click"/>
+                                        <Button x:Name="FileEncryptionCancelButton" Content="Cancel" Style="{StaticResource SecondaryButtonStyle}" Padding="12,5" Margin="0,0,8,0" Click="FileEncryptionCancelButton_Click"/>
                                         <Button x:Name="FileEncryptionUnlockFolderButton" Content="Unlock Files Folder" Style="{StaticResource SecondaryButtonStyle}" Padding="12,5" Click="FileEncryptionUnlockFolderButton_Click"/>
                                     </StackPanel>
                                 </StackPanel>
@@ -1746,7 +1760,7 @@
                                     <Border x:Name="DisconnectShortcutCard" Grid.Row="2" Grid.Column="0" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
                                         <StackPanel>
                                             <TextBlock Text="Disconnect session" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                            <TextBox x:Name="DisconnectShortcutBox" Text="Ctrl+Alt+Shift+D" MinWidth="150" Height="34" HorizontalAlignment="Stretch" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Global shortcut; works while the Remote Screen or detached viewer is minimised"/>
+                                            <TextBox x:Name="DisconnectShortcutBox" Text="Alt+D" MinWidth="150" Height="34" HorizontalAlignment="Stretch" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Global shortcut; works while the Remote Screen or detached viewer is minimised"/>
                                         </StackPanel>
                                     </Border>
                                 </Grid>
@@ -1800,18 +1814,19 @@
                         <StackPanel x:Name="ServerSettingsSection" Visibility="Collapsed">
                             <DockPanel Margin="0,0,0,10">
                                 <Button x:Name="ServerSettingsBackButton" DockPanel.Dock="Right" Content="Back to Settings" Style="{StaticResource SecondaryButtonStyle}" Click="ServerSettingsBackButton_Click"/>
-                                <TextBlock Text="Server connection, storage, and signed migration settings. Visible to administrators only." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                <TextBlock Text="Server connection, storage, and signed migration settings. Visible to the Primary Administrator only." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" VerticalAlignment="Center"/>
                             </DockPanel>
                         <!-- Server storage dashboard: capacity, per-category usage, and rolling history. -->
                         <Border x:Name="StorageDashboardCard" Style="{StaticResource SectionCardStyle}" Margin="0,0,0,12">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,8">
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
-                                        <Button x:Name="StorageDashboardCleanupButton" Content="Clean Temporary Files" Style="{StaticResource SecondaryButtonStyle}" Click="StorageDashboardCleanupButton_Click"/>
+                                        <Button x:Name="StorageDashboardCleanupButton" Content="Clean Temporary Files" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="StorageDashboardCleanupButton_Click"/>
+                                        <Button x:Name="ClearServerStorageButton" Content="Clear Storage" Style="{StaticResource DangerButtonStyle}" Click="ClearServerStorageButton_Click"/>
                                     </StackPanel>
                                     <StackPanel>
                                         <TextBlock Text="Server Storage" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
-                                        <TextBlock Text="Capacity, database, application, backup, temporary, and operating-system storage reported by the connected server. A warning is shown when usage is above 50%." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
+                                        <TextBlock Text="Capacity, database, application, backup, temporary, and operating-system storage. Primary Administrator only. Clear Storage removes stale temp files, obsolete packages, and previous backups while preserving the live app and database." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </DockPanel>
 
@@ -1843,9 +1858,17 @@
                                                 <TextBlock x:Name="StorageTotalValueText" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Text="—"/>
                                             </StackPanel>
                                         </Border>
-                                        <Viewbox Grid.Column="3" Width="150" Height="126" Stretch="Uniform" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                            <Canvas x:Name="StoragePieCanvas" Width="150" Height="126"/>
-                                        </Viewbox>
+                                        <StackPanel Grid.Column="3" Width="170" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,2">
+                                                <Border Width="9" Height="9" Background="#DC2626" CornerRadius="2" VerticalAlignment="Center"/>
+                                                <TextBlock Text="Used Storage" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="5,0,12,0" VerticalAlignment="Center"/>
+                                                <Border Width="9" Height="9" Background="#16A34A" CornerRadius="2" VerticalAlignment="Center"/>
+                                                <TextBlock Text="Free Storage" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="5,0,0,0" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <Viewbox Width="150" Height="126" Stretch="Uniform" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                <Canvas x:Name="StoragePieCanvas" Width="150" Height="126"/>
+                                            </Viewbox>
+                                        </StackPanel>
                                     </Grid>
 
                                     <Grid Margin="0,0,0,4">
@@ -2018,7 +2041,7 @@
                                 <StackPanel>
                                     <TextBlock Text="Quick Fixes" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
                                     <TextBlock FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" LineHeight="20"
-                                               Text="1. Computer unavailable: check the Host state and that the Windows PC is powered on and online.&#x0a;2. Cannot click or type: move the pointer into the remote screen; input activates automatically. Move it out to return to local control. The configured shortcut switches Shared/Exclusive Control without ending the view.&#x0a;3. Camera or microphone unavailable: choose Camera and confirm the combined Camera &amp; Audio permission is allowed.&#x0a;4. Privacy Mode: switch it on from the Remote Screen or detached viewer. It switches to Exclusive Control and freezes the physical Host display; switch it off or disconnect to restore the display.&#x0a;5. Disconnect shortcut: press Ctrl+Alt+Shift+D to end the remote session from anywhere, including when the main window or remote viewer is minimised.&#x0a;6. Local PC: select it in the Remote Screen Host dropdown. The first Connect may ask to download the Host agent; progress appears at the top.&#x0a;7. Top Up: use Top Up on Overview, then Email Admin or WhatsApp. Your username is filled in automatically."/>
+                                               Text="1. Computer unavailable: check the Host state and that the Windows PC is powered on and online.&#x0a;2. Cannot click or type: move the pointer into the remote screen; input activates automatically. Move it out to return to local control. The configured shortcut switches Shared/Exclusive Control without ending the view.&#x0a;3. Camera or microphone unavailable: choose Camera and confirm the combined Camera &amp; Audio permission is allowed.&#x0a;4. Privacy Mode: switch it on from the Remote Screen or detached viewer. It switches to Exclusive Control and freezes the physical Host display; switch it off or disconnect to restore the display.&#x0a;5. Disconnect shortcut: press Alt+D to end the remote session from anywhere, including when the main window or remote viewer is minimised.&#x0a;6. Local PC: select it in the Remote Screen Host dropdown. The first Connect may ask to download the Host agent; progress appears at the top.&#x0a;7. Top Up: use Top Up on Overview, then Email Admin or WhatsApp. Your username is filled in automatically."/>
                                 </StackPanel>
                             </Border>
 

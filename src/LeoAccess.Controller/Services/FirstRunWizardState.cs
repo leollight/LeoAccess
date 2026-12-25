@@ -1,4 +1,4 @@
-using LeoAccess.Contracts.Permissions;
+﻿using LeoAccess.Contracts.Permissions;
 
 namespace LeoAccess.Controller.Services;
 
@@ -84,7 +84,7 @@ public sealed class FirstRunWizardState
                    "• Screen viewing can be shared with approved people.\n" +
                    "• Mouse and keyboard control only work when enabled and can be stopped immediately on the computer.\n" +
                    "• System audio is optional; the microphone remains blocked by default.\n" +
-                   "• You can stop and revoke access at any time from the LeoAccess Host window.";
+                   "• You can stop and revoke access at any time from the Zaccess window.";
         }
 
         return "When controlling other computers from here:\n" +

@@ -1,4 +1,43 @@
-﻿# Stealth pointer and borderless Host capture (`1.1.16.1` / Agent `1.3.37`, deployed 25 December 2026)
+﻿# Access, storage and Zaccess improvements (`1.1.16.2` / Host Agent `1.3.38`, deployed 25 December 2026)
+
+**Status:** deployed. Production backend/Controller and Host package are `1.1.16.2`; the per-user Host Agent is `1.3.38`. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
+**Deployment record:** `docs/Deployment-2026-12-25-1.1.16.2.md`.
+**Local verification:** 550 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
+
+## Host invitations and approval
+- Auto Approve Host ON now approves a new Host automatically; it no longer remains in Awaiting Approval.
+- Auto Approve Host OFF keeps a new Host pending and blocks connection until an Administrator approves it. First-time pending Hosts now appear through the pending-device API.
+- Rejected invitations are filtered out of every active invitation list.
+
+## Remote control and privacy
+- Turning Privacy Mode ON immediately selects and applies Exclusive Control, including before a session is connected.
+- File Encryption keeps the PIN controls hidden while disabled and reveals the four-digit PIN/Set PIN/Cancel controls when enabled. The two obsolete instruction strings were removed.
+- Keyboard shortcuts are limited to two keys; old three-key defaults are migrated. Dragging a shortcut card to another position animates the 320 ms swap and persists the new order.
+- The duplicate Remote Screen status display and “Connected | live desktop” text were removed; one authoritative connection-status strip remains.
+
+## Detail panels and lists
+- Host and account detail panels keep their selection when the panel, its scrollbars, or its action controls are clicked.
+- Detail fields and Leon/Funding history are selectable read-only text with Windows drag selection, Ctrl+C, and right-click Copy.
+- Invitation previews persist until the selection actually changes or the user leaves the page.
+- Meeting links display their real URL and show “Expired Link” beneath it based on the link’s actual expiry.
+
+## Header and Zaccess branding
+- The role badge now sits above the wordmark, freeing the header for notifications and the global storage warning.
+- The Host application, service display names, shortcuts, uninstall labels and Windows resources use the Zaccess name. Assembly and executable names remain unchanged for upgrade compatibility.
+- Both applications use the same multi-resolution black-square/white-L icon. The Host Agent now owns a real system-tray icon at the Windows small-icon size, including migration from the old Host-named watchdog task.
+
+## Server storage and Primary Administrator
+- The storage dashboard reports the configured warning/critical thresholds, accurate percentages and app-owned temporary files.
+- Clear Storage performs real cleanup: stale temp files, obsolete package/agent archives, old app trees and historical backups are removed while the live app, live database, current release packages and newest backup are preserved. The UI confirms the operation and reports recovered bytes/files/folders.
+- The Server section, storage dashboard, storage cleanup, relay configuration and signed server migration are restricted to the Primary Administrator in both the UI and the API. Secondary Administrators receive 403 Forbidden.
+
+## Verification
+- The full local suite covers the 19 requested acceptance scenarios, including invitation approval/rejection, Privacy Mode/Exclusive Control, encryption PIN visibility, two-key shortcut swapping, detail-panel selection/copy, meeting expiry, invitation preview stability, header layout, single connection status, Zaccess icon/tray assets, storage cleanup, pie labels, temporary-file reporting, Primary-Administrator API boundaries and the global storage warning.
+- Production package hashes and the storage cleanup result are recorded in the deployment record.
+
+---
+
+# Stealth pointer and borderless Host capture (`1.1.16.1` / Agent `1.3.37`, deployed 25 December 2026)
 
 **Status:** deployed. Production backend/Controller and Host package are `1.1.16.1`; the per-user Agent is `1.3.37`. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
 **Deployment record:** `docs/Deployment-2026-12-25-1.1.16.1.md`.

@@ -79,6 +79,7 @@ public sealed class DevicesController : ControllerBase
     public async Task<ActionResult<IReadOnlyList<DeviceDto>>> GetDevices(
         [FromQuery] string? scope = null,
         [FromQuery] Guid? ownerUserId = null,
+        [FromQuery] bool includePending = false,
         CancellationToken cancellationToken = default)
     {
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
@@ -91,10 +92,10 @@ public sealed class DevicesController : ControllerBase
 
         if (!isAdmin)
         {
-            // Ordinary accounts see only approved Hosts they invited (ownership is assigned
-            // from their invitation) and that have not been revoked.
+            // Ordinary accounts see the Hosts they invited. The awaiting-approval queue
+            // needs unapproved (pending) Hosts too, while normal Connect lists only use approved ones.
             query = query.Where(d =>
-                d.OwnerUserId == callerId && d.IsApproved && !d.IsRevoked);
+                d.OwnerUserId == callerId && !d.IsRevoked && (d.IsApproved || includePending));
         }
         else if (ownerUserId.HasValue && ownerUserId.Value != Guid.Empty)
         {

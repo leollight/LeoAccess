@@ -231,7 +231,8 @@ public sealed class RemoteCursorRenderingTests
                 var status = (FrameworkElement)GetField(window, "PreviewMetaText")!;
                 Assert.False(IsVisualDescendantOf(status, topPanel));
                 Assert.True(IsVisualDescendantOf(status, lowerPanel),
-                    "Connection status must live in the lower status panel.");
+                    "The single connection status must live in the lower status panel.");
+                Assert.Equal(Visibility.Collapsed, status.Visibility);
             }
             finally
             {
@@ -390,6 +391,76 @@ public sealed class RemoteCursorRenderingTests
                 Assert.Equal(LeoAccess.Contracts.Input.ControlMode.Exclusive, (LeoAccess.Contracts.Input.ControlMode)GetField(window, "_controlMode")!);
                 var modeCombo = (System.Windows.Controls.ComboBox)GetField(window, "ControlModeComboBox")!;
                 Assert.Equal(1, modeCombo.SelectedIndex);
+            }
+            finally
+            {
+                window.Close();
+                try { File.Delete(temp); } catch { }
+                try { File.Delete(temp + ".key.dat"); } catch { }
+            }
+
+            return Task.CompletedTask;
+        });
+    }
+
+    [Fact]
+    public async Task DetailPanels_UseSelectableTextBoxes_AndEncryptionPinPanelOnlyShowsWhenNeeded()
+    {
+        await RunOnStaAsync(() =>
+        {
+            var temp = Path.Combine(Path.GetTempPath(), $"leoaccess-details-{Guid.NewGuid():N}.json");
+            var store = new ControllerConfigStore(temp);
+            var client = new SessionClient(store);
+            var window = new MainWindow(client, store, new NoopClipboard(), new AlwaysConfirm(), new StubStepUp());
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+
+                foreach (var name in new[]
+                         {
+                             "SelectedDeviceDetailsText",
+                             "SelectedHostDetailsText",
+                             "AccountUsernameText",
+                             "AccountEmailText",
+                             "AccountIdText",
+                             "AccountLeonBalanceText"
+                         })
+                {
+                    var field = GetField(window, name);
+                    var textBox = Assert.IsType<System.Windows.Controls.TextBox>(field);
+                    Assert.True(textBox.IsReadOnly, $"{name} must remain read-only.");
+                    Assert.Equal(0, textBox.BorderThickness.Left);
+                }
+
+                var panel = (FrameworkElement)GetField(window, "FileEncryptionPinPanel")!;
+                var protection = GetField(window, "_fileProtection")!;
+                var configured = (bool)(protection.GetType().GetProperty("IsGlobalConfigured")?.GetValue(protection) ?? false);
+                if (!configured)
+                {
+                    Assert.Equal(Visibility.Collapsed, panel.Visibility);
+                    SetField(window, "_fileEncryptionSetupPending", true);
+                    typeof(MainWindow).GetMethod("SyncFileEncryptionUi", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .Invoke(window, null);
+                    Assert.Equal(Visibility.Visible, panel.Visibility);
+                    SetField(window, "_fileEncryptionSetupPending", false);
+                    typeof(MainWindow).GetMethod("SyncFileEncryptionUi", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .Invoke(window, null);
+                    Assert.Equal(Visibility.Collapsed, panel.Visibility);
+                }
+
+                var history = new FundingHistoryWindow(
+                    Array.Empty<LeoAccess.Contracts.Credits.HostCreditTransactionDto>(), 0);
+                try
+                {
+                    var selectable = (System.Windows.Controls.TextBox)GetField(history, "FundingHistorySelectableText")!;
+                    Assert.True(selectable.IsReadOnly);
+                    Assert.Equal(0, selectable.BorderThickness.Left);
+                }
+                finally
+                {
+                    history.Close();
+                }
             }
             finally
             {

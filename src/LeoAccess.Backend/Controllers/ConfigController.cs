@@ -22,6 +22,7 @@ public sealed class ConfigController : ControllerBase
     private readonly ControlPlaneNotifier _notifier;
     private readonly ServerMigrationService _migrationService;
     private readonly AdministratorContactStore _administratorContacts;
+    private readonly PrimaryAdministratorService _primaryAdministrator;
 
     public ConfigController(
         ApplicationDbContext db,
@@ -30,7 +31,8 @@ public sealed class ConfigController : ControllerBase
         IEffectiveRelayService relayService,
         ControlPlaneNotifier notifier,
         ServerMigrationService migrationService,
-        AdministratorContactStore administratorContacts)
+        AdministratorContactStore administratorContacts,
+        PrimaryAdministratorService primaryAdministrator)
     {
         _db = db;
         _environment = environment;
@@ -39,6 +41,7 @@ public sealed class ConfigController : ControllerBase
         _notifier = notifier;
         _migrationService = migrationService;
         _administratorContacts = administratorContacts;
+        _primaryAdministrator = primaryAdministrator;
     }
 
     [HttpGet("administrator-contact")]
@@ -162,6 +165,9 @@ public sealed class ConfigController : ControllerBase
         [FromBody] UpdateRelaySettingsDto request,
         CancellationToken cancellationToken)
     {
+        if (!await _primaryAdministrator.IsPrimaryAsync(User, cancellationToken))
+            return Forbid();
+
         var setting = await _db.DeploymentSettings.FirstOrDefaultAsync(x => x.Id == 1, cancellationToken);
         if (setting is null)
         {

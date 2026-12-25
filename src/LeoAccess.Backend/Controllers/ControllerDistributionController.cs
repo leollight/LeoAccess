@@ -1,4 +1,4 @@
-using System.IO.Compression;
+﻿using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -483,7 +483,7 @@ Downloading the Controller never grants Host access automatically.
 
         var actionHtml = packageValid
             ? @"<form method=""post"" action=""/api/downloads/host/package"">
-                    <button type=""submit"" class=""btn"">Download Leo Access Host Agent for Windows</button>
+                    <button type=""submit"" class=""btn"">Download Zaccess Agent for Windows</button>
                 </form>
                 <p class=""meta"">Verify integrity via <code>GET /api/downloads/host/manifest</code>. The per-user Host Agent is the supported Host; open your invitation document/link to enrol it.</p>"
             : $@"<div class=""warn"">Standard Host setup package is not currently staged: {WebUtility.HtmlEncode(packageError)}</div>";
@@ -516,7 +516,7 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
   <div class=""box"">
     <h2>How It Works</h2>
     <ul>
-      <li>Install the standard Leo Access Host once on the computer to be accessed.</li>
+      <li>Install the standard Zaccess once on the computer to be accessed.</li>
       <li>Paste or open the unique invitation link sent by your Administrator or Controller.</li>
       <li>Review requested permissions explicitly and accept or decline at any time.</li>
       <li>Your machine retains its permanent registration across restarts and automatically reconnects when online.</li>

@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
@@ -13,7 +13,7 @@ using LeoAccess.Windows;
 namespace LeoAccess.Controller.Services;
 
 /// <summary>
-/// Runs a real LEO ACCESS Host agent in an isolated per-user root on this PC, enrols it through a
+/// Runs a real ZACCESS agent in an isolated per-user root on this PC, enrols it through a
 /// normal one-use invitation and exposes it as the Settings test computer. The agent is downloaded
 /// from the configured backend the first time, then reused. Everything (screen capture, WebRTC,
 /// input, camera, audio, keylog, cursor) is the same production path as a real remote Host.

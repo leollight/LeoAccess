@@ -6,9 +6,13 @@
     <Nullable>enable</Nullable>
     <UseWindowsForms>false</UseWindowsForms>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyTitle>Zaccess</AssemblyTitle>
+    <Product>Zaccess</Product>
     <AssemblyName>LeoAccess.Host.Service</AssemblyName>
+    <ApplicationIcon>Assets\zaccess.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <Resource Include="Assets\zaccess.ico" />
     <InternalsVisibleTo Include="LeoAccess.Windows.IntegrationTests" />
   </ItemGroup>
   <ItemGroup>

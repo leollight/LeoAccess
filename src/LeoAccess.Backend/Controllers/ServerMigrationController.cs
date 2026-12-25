@@ -1,4 +1,4 @@
-using System.Security.Claims;
+﻿using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using LeoAccess.Backend.Services;
@@ -11,10 +11,12 @@ namespace LeoAccess.Backend.Controllers;
 public sealed class ServerMigrationController : ControllerBase
 {
     private readonly ServerMigrationService _migrationService;
+    private readonly PrimaryAdministratorService _primaryAdministrator;
 
-    public ServerMigrationController(ServerMigrationService migrationService)
+    public ServerMigrationController(ServerMigrationService migrationService, PrimaryAdministratorService primaryAdministrator)
     {
         _migrationService = migrationService;
+        _primaryAdministrator = primaryAdministrator;
     }
 
     private string CurrentOrigin => $"{Request.Scheme}://{Request.Host}".TrimEnd('/');
@@ -23,6 +25,7 @@ public sealed class ServerMigrationController : ControllerBase
     [Authorize]
     public async Task<ActionResult<SignedServerConfigDto>> GetSignedConfig(CancellationToken cancellationToken)
     {
+        if (!await _primaryAdministrator.IsPrimaryAsync(User, cancellationToken)) return Forbid();
         var signed = await _migrationService.BuildSignedConfigAsync(CurrentOrigin, cancellationToken);
         return Ok(signed);
     }
@@ -31,6 +34,7 @@ public sealed class ServerMigrationController : ControllerBase
     [Authorize(Policy = "AdminOnly")]
     public async Task<ActionResult<ServerMigrationStatusDto>> GetStatus(CancellationToken cancellationToken)
     {
+        if (!await _primaryAdministrator.IsPrimaryAsync(User, cancellationToken)) return Forbid();
         var status = await _migrationService.GetStatusAsync(CurrentOrigin, cancellationToken);
         return Ok(status);
     }
@@ -41,6 +45,7 @@ public sealed class ServerMigrationController : ControllerBase
         [FromBody] TestServerEndpointRequestDto request,
         CancellationToken cancellationToken)
     {
+        if (!await _primaryAdministrator.IsPrimaryAsync(User, cancellationToken)) return Forbid();
         var result = await _migrationService.TestReplacementEndpointAsync(request?.TargetBackendBaseUrl ?? string.Empty, cancellationToken);
         return Ok(result);
     }
@@ -51,6 +56,7 @@ public sealed class ServerMigrationController : ControllerBase
         [FromBody] StageServerMigrationRequestDto request,
         CancellationToken cancellationToken)
     {
+        if (!await _primaryAdministrator.IsPrimaryAsync(User, cancellationToken)) return Forbid();
         var actor = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
         var (statusCode, error, status) = await _migrationService.StageMigrationAsync(
             request?.ReplacementBackendBaseUrl ?? string.Empty,
@@ -69,6 +75,7 @@ public sealed class ServerMigrationController : ControllerBase
         [FromBody] CommitOrRollbackMigrationRequestDto? request,
         CancellationToken cancellationToken)
     {
+        if (!await _primaryAdministrator.IsPrimaryAsync(User, cancellationToken)) return Forbid();
         var actor = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
         var (statusCode, error, status) = await _migrationService.CommitMigrationAsync(
             request?.Reason,
@@ -86,6 +93,7 @@ public sealed class ServerMigrationController : ControllerBase
         [FromBody] CommitOrRollbackMigrationRequestDto? request,
         CancellationToken cancellationToken)
     {
+        if (!await _primaryAdministrator.IsPrimaryAsync(User, cancellationToken)) return Forbid();
         var actor = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
         var (statusCode, error, status) = await _migrationService.RollbackMigrationAsync(
             request?.Reason,

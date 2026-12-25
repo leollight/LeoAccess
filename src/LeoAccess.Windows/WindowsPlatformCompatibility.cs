@@ -434,7 +434,7 @@ public static class WindowsPlatformCompatibility
         {
             return (
                 false,
-                "Detected 32-bit Windows (x86). This LeoAccess Host package targets 64-bit Windows (x64) and cannot run on 32-bit operating systems.");
+                "Detected 32-bit Windows (x86). This Zaccess package targets 64-bit Windows (x64) and cannot run on 32-bit operating systems.");
         }
 
         if (snapshot.OsArchitecture != Architecture.X64)

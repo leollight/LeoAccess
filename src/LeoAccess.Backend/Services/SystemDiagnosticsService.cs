@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net.Sockets;
 using System.Reflection;
@@ -762,7 +762,7 @@ public sealed class SystemDiagnosticsService : ISystemDiagnosticsService
             DiagnosticCheckStatus.Warning,
             "Authenticode code signing enforcement is currently optional on the staged universal package.",
             "Unsigned Windows executables may trigger browser or Windows Defender SmartScreen prompts.",
-            "Sign the standard Leo Access Host and LEO ACCESS installers during release packaging using Sign-ReleaseArtifacts.ps1.");
+            "Sign the standard Zaccess and LEO ACCESS installers during release packaging using Sign-ReleaseArtifacts.ps1.");
     }
 
     private string ResolveDefaultInstallerDirectory()

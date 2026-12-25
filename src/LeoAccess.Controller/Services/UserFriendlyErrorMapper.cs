@@ -67,9 +67,10 @@ public static partial class UserFriendlyErrorMapper
 
         if (sanitized.Contains("PendingApproval", StringComparison.OrdinalIgnoreCase)
             || sanitized.Contains("waiting for approval", StringComparison.OrdinalIgnoreCase)
-            || sanitized.Contains("must be approved", StringComparison.OrdinalIgnoreCase))
+            || sanitized.Contains("must be approved", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("not approved", StringComparison.OrdinalIgnoreCase))
         {
-            return "This computer is registered and awaiting approval before you can connect.";
+            return "This computer is awaiting approval. Open Awaiting Approval and approve the Host before connecting.";
         }
 
         if (sanitized.Contains("AuthorisationRejected", StringComparison.OrdinalIgnoreCase)

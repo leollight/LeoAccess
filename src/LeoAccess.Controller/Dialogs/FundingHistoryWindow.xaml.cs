@@ -20,6 +20,19 @@ public partial class FundingHistoryWindow : Window
         CreditsEmptyText.Visibility = credits.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         DebitsEmptyText.Visibility = debits.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         FundingHistorySummaryText.Text = $"Leon History  \u00B7  Balance \u264C {currentBalance} Leon";
+
+        // A real selectable text surface, separate from the DataGrids, so transaction
+        // details can be highlighted with the mouse and copied with Ctrl+C.
+        FundingHistorySelectableText.Text = string.Join(Environment.NewLine,
+            rows.OrderByDescending(t => t.CreatedAt)
+                .Select(t => string.Join(" | ",
+                    Services.DisplayTime.Format(t.CreatedAt),
+                    t.Delta > 0 ? "CREDIT" : "DEBIT",
+                    $"Amount {t.AmountDisplay}",
+                    $"Balance {t.BalanceDisplay}",
+                    $"Host {t.HostDisplay}",
+                    $"Admin {t.AdminNameDisplay}",
+                    $"Reference {t.ReferenceDisplay}")));
     }
 
     private void QueryDisplay_Click(object sender, MouseButtonEventArgs e)

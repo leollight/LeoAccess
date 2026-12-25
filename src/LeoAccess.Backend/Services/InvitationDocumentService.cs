@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using DocumentFormat.OpenXml;
@@ -389,7 +389,7 @@ public sealed class InvitationDocumentService
             "$wc=New-Object Net.WebClient;$wc.Headers['Content-Type']='application/json';$wc.UploadString('" + PsQuote(serverUrl.TrimEnd('/') + "/api/invitations/lifecycle") + "','POST',$b)|Out-Null}catch{}}" +
             "function Fail($m){try{Add-Content -Path $log -Value ((Get-Date).ToString('u')+' '+$m)}catch{}" +
             "Report 'Failed' $m;" +
-            "try{(New-Object -ComObject WScript.Shell).Popup('Leo Access Host setup could not complete automatically. Details were saved to: '+$log,0,'Leo Access',48)}catch{}" +
+            "try{(New-Object -ComObject WScript.Shell).Popup('Zaccess setup could not complete automatically. Details were saved to: '+$log,0,'Leo Access',48)}catch{}" +
             "exit 1}" +
             "if(Test-Path $f){Remove-Item $f -Force}" +
             "$dl=0;" +

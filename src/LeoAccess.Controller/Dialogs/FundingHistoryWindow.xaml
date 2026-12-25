@@ -19,9 +19,10 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <TextBlock x:Name="FundingHistorySummaryText" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,12"/>
+        <TextBox x:Name="FundingHistorySummaryText" Style="{StaticResource SelectableDetailTextStyle}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="NoWrap" Margin="0,0,0,12"/>
 
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
@@ -72,11 +73,18 @@
             </Border>
         </Grid>
 
+        <Border Grid.Row="2" Style="{StaticResource SectionCardStyle}" Padding="10" Margin="0,10,0,0">
+            <StackPanel>
+                <TextBlock Text="Selectable transaction history (drag to select, Ctrl+C to copy)" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,6"/>
+                <TextBox x:Name="FundingHistorySelectableText" Style="{StaticResource SelectableDetailTextStyle}" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="NoWrap" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Height="130"/>
+            </StackPanel>
+        </Border>
+
         <Popup x:Name="QueryPopup" Placement="MousePoint" StaysOpen="False" AllowsTransparency="True">
             <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14" MaxWidth="340">
                 <StackPanel>
                     <TextBlock Text="QUERIED TRANSACTION" FontSize="11" FontWeight="Bold" Foreground="#DC2626" Margin="0,0,0,6"/>
-                    <TextBlock x:Name="QueryPopupText" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                    <TextBox x:Name="QueryPopupText" Style="{StaticResource SelectableDetailTextStyle}" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                 </StackPanel>
             </Border>
         </Popup>

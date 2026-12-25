@@ -17,7 +17,7 @@
     <Border Style="{StaticResource CardStyle}" Margin="16">
         <StackPanel>
             <TextBlock Text="QUERIED" FontSize="16" FontWeight="Bold" Foreground="#DC2626" Margin="0,0,0,8"/>
-            <TextBlock x:Name="DetailText" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" LineHeight="20"/>
+            <TextBox x:Name="DetailText" Style="{StaticResource SelectableDetailTextStyle}" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"/>
         </StackPanel>
     </Border>
 </Window>

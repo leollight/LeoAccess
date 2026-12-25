@@ -413,26 +413,33 @@ public sealed class SessionClient : IAsyncDisposable
 
     public async Task<long> CleanServerStorageTemporaryFilesAsync(CancellationToken ct = default)
     {
+        var result = await ClearServerStorageAsync(
+            new ServerStorageCleanupRequestDto(
+                IncludeTemporaryFiles: true,
+                IncludeOldPackages: false,
+                IncludePreviousBackups: false),
+            ct);
+        return result?.RemovedBytes ?? 0;
+    }
+
+    public async Task<ServerStorageCleanupResultDto?> ClearServerStorageAsync(
+        ServerStorageCleanupRequestDto request,
+        CancellationToken ct = default)
+    {
         if (string.IsNullOrWhiteSpace(_backendBaseUrl) || !IsSignedIn)
-            return 0;
+            return null;
 
         try
         {
-            using var res = await SendAuthorizedAsync(
+            return await SendJsonAuthorizedAsync<ServerStorageCleanupResultDto>(
                 HttpMethod.Post,
-                $"{_backendBaseUrl.TrimEnd('/')}/api/health/storage/cleanup",
+                "/api/health/storage/cleanup",
+                request,
                 ct);
-            if (!res.IsSuccessStatusCode)
-                return 0;
-
-            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
-            return doc.RootElement.TryGetProperty("removedBytes", out var removed)
-                ? removed.GetInt64()
-                : 0L;
         }
         catch
         {
-            return 0;
+            return null;
         }
     }
 
@@ -1421,7 +1428,7 @@ public sealed class SessionClient : IAsyncDisposable
 
     public async Task<IReadOnlyList<DeviceDto>> GetAuthorisedDevicesAsync(CancellationToken ct = default)
     {
-        using var res = await SendAuthorizedAsync(HttpMethod.Get, $"{_backendBaseUrl}/api/devices", ct);
+        using var res = await SendAuthorizedAsync(HttpMethod.Get, $"{_backendBaseUrl}/api/devices?includePending=true", ct);
         res.EnsureSuccessStatusCode();
         return await res.Content.ReadFromJsonAsync<List<DeviceDto>>(JsonOptions, ct) ?? new List<DeviceDto>();
     }
@@ -1544,7 +1551,7 @@ public sealed class SessionClient : IAsyncDisposable
     public Task<TestServerEndpointResultDto> TestServerEndpointAsync(string targetBackendBaseUrl, CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<TestServerEndpointResultDto>(
             HttpMethod.Post,
-            "/api/server-migration/test",
+            "/api/server-migration/test-endpoint",
             new TestServerEndpointRequestDto(targetBackendBaseUrl),
             ct);
 

@@ -368,7 +368,7 @@ public sealed class Stage2GProductPolishTests
                             {
                                 // Advanced Diagnostics HUD hidden by default in Stage 2G
                                 Assert.Equal(Visibility.Collapsed, ctrlWindow.DiagnosticsHudPanel.Visibility);
-                                Assert.Equal("Advanced Diagnostics: Off", ctrlWindow.ToggleHudButton.Content);
+                                Assert.Equal("Diagnostics: Off", ctrlWindow.ToggleHudButton.Content);
 
                                 // Theme toggle persists Dark preference cleanly (Settings Appearance card removed; top header toggle controls theme)
                                 ctrlWindow.ToggleTheme(AppThemeMode.Dark);

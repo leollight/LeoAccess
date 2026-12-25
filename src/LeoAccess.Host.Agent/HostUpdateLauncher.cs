@@ -90,8 +90,10 @@ public static class HostUpdateLauncher
         var payloadExe = Path.Combine(payload, executableName);
         var backupExe = $"{targetExe}.backup-{Guid.NewGuid():N}";
         var payloadIcon = Path.Combine(payload, "Assets", "zaccess.ico");
+        var payloadBrandIcon = Path.Combine(payload, "Assets", "leo-access.ico");
         var targetAssets = Path.Combine(target, "Assets");
         var targetIcon = Path.Combine(targetAssets, "zaccess.ico");
+        var targetBrandIcon = Path.Combine(targetAssets, "leo-access.ico");
         var relaunchArgs = string.IsNullOrWhiteSpace(serverUrl)
             ? string.Empty
             : $" --server \"{Escape(serverUrl.Trim())}\"";
@@ -118,6 +120,11 @@ public static class HostUpdateLauncher
         {
             script.AppendLine($"if not exist \"{Escape(targetAssets)}\" mkdir \"{Escape(targetAssets)}\" >nul 2>&1");
             script.AppendLine($"copy /y \"{Escape(payloadIcon)}\" \"{Escape(targetIcon)}\" >nul 2>&1");
+        }
+        if (File.Exists(payloadBrandIcon))
+        {
+            script.AppendLine($"if not exist \"{Escape(targetAssets)}\" mkdir \"{Escape(targetAssets)}\" >nul 2>&1");
+            script.AppendLine($"copy /y \"{Escape(payloadBrandIcon)}\" \"{Escape(targetBrandIcon)}\" >nul 2>&1");
         }
         script.AppendLine($"if exist \"{Escape(backupExe)}\" del /f /q \"{Escape(backupExe)}\" >nul 2>&1");
         script.AppendLine($"start \"\" \"{Escape(targetExe)}\"{relaunchArgs}");

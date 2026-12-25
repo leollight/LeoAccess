@@ -53,7 +53,7 @@ public sealed record HostCreditTransactionDto(
     public string StatusDisplay => IsQueried ? "Reversed" : "Completed";
 
     [JsonIgnore]
-    public string AmountDisplay => $"{Delta} Leon";
+    public string AmountDisplay => $"{(IsQueried && Delta > 0 ? -Delta : Delta)} Leon";
 
     [JsonIgnore]
     public string BalanceDisplay => $"{BalanceAfter} Leon";
@@ -103,7 +103,9 @@ public sealed record AdminFundingAuditDto(
         : AccountIdentity.DisplayAccountLabel(ActorUsername ?? ActorEmail);
 
     [JsonIgnore]
-    public string AmountDisplay => $"{Amount} Leon";
+    public string AmountDisplay => IsReversed
+        ? $"{-Math.Abs(Amount)} Leon"
+        : $"{Amount} Leon";
 
     [JsonIgnore]
     public string DateDisplay => DisplayStamp.ToString("dd/MM/yyyy");

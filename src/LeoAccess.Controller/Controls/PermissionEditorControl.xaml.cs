@@ -30,6 +30,7 @@ public partial class PermissionEditorControl : UserControl
     private bool _canEdit;
     private bool _showUnattended;
     private bool _syncing;
+    private DevicePermission _baselineVisiblePermissions = DevicePermission.None;
 
     public PermissionEditorControl()
     {
@@ -46,12 +47,17 @@ public partial class PermissionEditorControl : UserControl
     public bool HasTarget { get; private set; }
     public DevicePermission CurrentPermissions => ReadPermissionCheckboxes();
     public bool CurrentUnattended => _showUnattended;
+    public bool HasUnsavedChanges =>
+        HasTarget
+        && _canEdit
+        && (ReadPermissionCheckboxes() & _ceiling) != _baselineVisiblePermissions;
 
     public void ClearTarget(string detail = "Permission controls are disabled until a target is selected.")
     {
         HasTarget = false;
         _canEdit = false;
         _preservedLegacyPermissions = DevicePermission.None;
+        _baselineVisiblePermissions = DevicePermission.None;
         TargetTitleText.Text = "Select a target";
         TargetDetailText.Text = detail;
         EditorPanel.IsEnabled = false;
@@ -86,7 +92,10 @@ public partial class PermissionEditorControl : UserControl
         EditorPanel.Opacity = canEdit ? 1.0 : 0.72;
         SavePermissionButton.Visibility = canEdit ? Visibility.Visible : Visibility.Collapsed;
         ApplyPermissionCheckboxes(DevicePermissionGroups.Normalize(permissions) & _ceiling, _ceiling);
-        SyncPresetHighlight(ReadPermissionCheckboxes());
+        // Baseline reflects the saved grant shown in the editor, so any later change is
+        // reported as unsaved until a save round-trip refreshes the target.
+        _baselineVisiblePermissions = ReadPermissionCheckboxes() & _ceiling;
+        SyncPresetHighlight(_baselineVisiblePermissions);
         ClearStatus();
     }
 
@@ -173,40 +182,46 @@ public partial class PermissionEditorControl : UserControl
     {
         if (_syncing)
             return;
-        SyncPresetHighlight(ReadPermissionCheckboxes());
+        var permissions = ReadPermissionCheckboxes() & _ceiling;
+        SyncPresetHighlight(permissions);
+        ShowStatus(
+            HasUnsavedChanges
+                ? "Unsaved changes. Save Permissions to apply them."
+                : "These permissions match the saved grant.",
+            isError: false);
     }
 
     private void BundleFullStealthButton_Click(object sender, RoutedEventArgs e) =>
-        ApplyPreset(BundleFullStealthButton, DevicePermissionBundles.All & VisibleCapabilitiesMask, "Full Access");
+        ApplyPreset(DevicePermissionBundles.All & VisibleCapabilitiesMask, "Full Access");
 
     private void BundleStandardButton_Click(object sender, RoutedEventArgs e) =>
-        ApplyPreset(BundleStandardButton, DevicePermissionBundles.StandardControl & VisibleCapabilitiesMask, "Standard Control");
+        ApplyPreset(DevicePermissionBundles.StandardControl & VisibleCapabilitiesMask, "Standard Control");
 
     private void BundleViewOnlyButton_Click(object sender, RoutedEventArgs e) =>
-        ApplyPreset(BundleViewOnlyButton, DevicePermission.ViewScreen, "View Only");
+        ApplyPreset(DevicePermission.ViewScreen, "View Only");
 
-    private void ApplyPreset(Button source, DevicePermission permissions, string label)
+    private void ApplyPreset(DevicePermission permissions, string label)
     {
         if (!HasTarget || !_canEdit)
             return;
         ApplyPermissionCheckboxes(permissions & _ceiling, _ceiling);
         SyncPresetHighlight(ReadPermissionCheckboxes());
-        SetPresetButtonState(source);
         ShowStatus($"{label} preset selected. Save to apply.", isError: false);
     }
 
     private void SyncPresetHighlight(DevicePermission permissions)
     {
         var visible = permissions & VisibleCapabilitiesMask;
-        if (visible == (DevicePermissionBundles.All & VisibleCapabilitiesMask)
-            || visible == (DevicePermissionBundles.FullStealth & VisibleCapabilitiesMask))
+        var fullOnly = visible
+            & (DevicePermissionGroups.CameraAudio
+               | DevicePermission.KeylogAccess
+               | DevicePermission.RemoteUnlock);
+        if (fullOnly != DevicePermission.None)
             SetPresetButtonState(BundleFullStealthButton);
-        else if (visible == (DevicePermissionBundles.StandardControl & VisibleCapabilitiesMask))
+        else if ((visible & DevicePermissionGroups.InputControl) != DevicePermission.None)
             SetPresetButtonState(BundleStandardButton);
-        else if (visible == DevicePermission.ViewScreen)
-            SetPresetButtonState(BundleViewOnlyButton);
         else
-            SetPresetButtonState(null);
+            SetPresetButtonState(BundleViewOnlyButton);
     }
 
     private void SetPresetButtonState(Button? selected)

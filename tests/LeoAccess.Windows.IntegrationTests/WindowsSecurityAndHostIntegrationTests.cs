@@ -346,10 +346,13 @@ public sealed class WindowsSecurityAndHostIntegrationTests
             Path.Combine(repoRoot, "src", "LeoAccess.Controller", "LeoAccess.Controller.csproj"));
         var agentProject = System.Xml.Linq.XDocument.Load(
             Path.Combine(repoRoot, "src", "LeoAccess.Host.Agent", "LeoAccess.Host.Agent.csproj"));
-        Assert.Equal("Assets\\zaccess.ico",
+        Assert.Equal("Assets\\leo-access.ico",
             controllerProject.Descendants("ApplicationIcon").Single().Value);
         Assert.Equal("Assets\\zaccess.ico",
             agentProject.Descendants("ApplicationIcon").Single().Value);
+        var controllerBrandIcon = Path.Combine(repoRoot, "src", "LeoAccess.Controller", "Assets", "leo-access.ico");
+        Assert.True(File.Exists(controllerBrandIcon));
+        Assert.True(new FileInfo(controllerBrandIcon).Length > 1000);
         Assert.Equal("Zaccess", agentProject.Descendants("AssemblyTitle").Single().Value);
         Assert.Equal("Zaccess", agentProject.Descendants("Product").Single().Value);
     }

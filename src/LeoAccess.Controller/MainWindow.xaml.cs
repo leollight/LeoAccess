@@ -1,6 +1,7 @@
 ﻿using System.IO;
 using System.Net.Http;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -121,12 +122,14 @@ public partial class MainWindow : Window
     private int _remoteVideoWidth = 1280;
     private int _remoteVideoHeight = 720;
     private HostCursorPositionDto? _lastHostCursor;
+    private DispatcherTimer? _hostPointerStaleTimer;
     private string _hostCursorDiagnostic = "none";
     private string _activeHostDisplayName = "Remote computer";
     private AppThemeMode _currentTheme = AppThemeMode.Light;
     private ReleaseManifestDto? _pendingUpdateManifest;
     private bool _startupUpdateCheckDone;
     private long _lastMouseMoveSentTicks;
+    private readonly HashSet<int> _textInputKeys = [];
     private RemoteInputDiagnosticsDto? _lastInputDiag;
     private CaptureDiagnosticsDto? _lastCaptureDiag;
     private bool _isClosing;
@@ -173,6 +176,8 @@ public partial class MainWindow : Window
     private Task? _invitePreviewInitTask;
     private bool _invitePreviewReady;
     private string? _invitePreviewDocumentPath;
+    private Guid? _invitePreviewLoadedId;
+    private Guid? _invitePreviewLoadingId;
     private string? _pendingFundingIdempotencyKey;
     private DispatcherTimer? _activityToastTimer;
     private DispatcherTimer? _activationKeyHideTimer;
@@ -186,6 +191,8 @@ public partial class MainWindow : Window
     private string _invitationExpirySnapshot = string.Empty;
     private bool _suppressInvitationPermissionUi;
     private bool _selectedInvitationIsConnection;
+    private string _administratorContactEmailSnapshot = string.Empty;
+    private string _administratorContactWhatsAppSnapshot = string.Empty;
     private string? _lastSuccessfulServerTestUrl;
     private bool _updateCheckInProgress;
     private bool _updateApplyInProgress;
@@ -1095,6 +1102,7 @@ public partial class MainWindow : Window
 
     private Action? _topNotificationPrimaryAction;
     private DispatcherTimer? _topNotificationTimer;
+    private bool _topNotificationExpanded;
 
     private static TopNotificationKind ClassifyStatus(string text)
     {
@@ -1136,7 +1144,12 @@ public partial class MainWindow : Window
 
         _topNotificationTimer?.Stop();
         _topNotificationPrimaryAction = primaryAction;
+        _topNotificationExpanded = false;
         TopNotificationText.Text = text;
+        TopNotificationText.TextWrapping = TextWrapping.NoWrap;
+        TopNotificationText.TextTrimming = TextTrimming.CharacterEllipsis;
+        TopNotificationBorder.Cursor = Cursors.Hand;
+        TopNotificationBorder.ToolTip = "Click the message to expand it";
 
         var (background, border, foreground) = kind switch
         {
@@ -1150,7 +1163,6 @@ public partial class MainWindow : Window
 
         TopNotificationPrimaryButton.Content = primaryLabel ?? "Continue";
         TopNotificationPrimaryButton.Visibility = primaryAction is null ? Visibility.Collapsed : Visibility.Visible;
-        TopNotificationCloseButton.Content = primaryAction is null ? "Dismiss" : "Close";
         TopNotificationBorder.Visibility = Visibility.Visible;
 
         if (autoDismiss && primaryAction is null)
@@ -1163,9 +1175,27 @@ public partial class MainWindow : Window
         }
     }
 
+    private void TopNotificationBorder_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_topNotificationExpanded || TopNotificationBorder.Visibility != Visibility.Visible)
+            return;
+
+        // Long messages start collapsed; one click reveals the full text and cancels the
+        // auto-dismiss timer so it stays readable until the user closes or actions it.
+        _topNotificationExpanded = true;
+        _topNotificationTimer?.Stop();
+        TopNotificationText.TextWrapping = TextWrapping.Wrap;
+        TopNotificationText.TextTrimming = TextTrimming.None;
+        TopNotificationBorder.Cursor = Cursors.Arrow;
+        TopNotificationBorder.ToolTip = null;
+        e.Handled = true;
+    }
+
     private void OnTopNotificationTimerTick(object? sender, EventArgs e)
     {
         _topNotificationTimer?.Stop();
+        if (_topNotificationExpanded)
+            return;
         TopNotificationBorder.Visibility = Visibility.Collapsed;
     }
 
@@ -1173,6 +1203,7 @@ public partial class MainWindow : Window
     {
         _topNotificationTimer?.Stop();
         _topNotificationPrimaryAction = null;
+        _topNotificationExpanded = false;
         TopNotificationBorder.Visibility = Visibility.Collapsed;
     }
 
@@ -1180,9 +1211,13 @@ public partial class MainWindow : Window
     {
         var action = _topNotificationPrimaryAction;
         _topNotificationPrimaryAction = null;
+        _topNotificationExpanded = false;
+        TopNotificationTimerStop();
         TopNotificationBorder.Visibility = Visibility.Collapsed;
         action?.Invoke();
     }
+
+    private void TopNotificationTimerStop() => _topNotificationTimer?.Stop();
 
     private void SetActivityStatus(string? text)
     {
@@ -1503,6 +1538,43 @@ public partial class MainWindow : Window
         AdminFundingAuditGrid.ItemsSource = query.ToList();
     }
 
+    private void CopyAdminFundingAuditButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (AdminFundingAuditGrid is null)
+            return;
+        var selected = AdminFundingAuditGrid.SelectedItems.OfType<AdminFundingAuditDto>().ToList();
+        var rows = (selected.Count > 0
+                ? selected
+                : AdminFundingAuditGrid.Items.OfType<AdminFundingAuditDto>())
+            .ToList();
+        if (rows.Count == 0)
+        {
+            SetActivityStatus("No funding transactions to copy.");
+            return;
+        }
+
+        static string Clean(string value) =>
+            value.Replace('\t', ' ').Replace("\r", string.Empty).Replace("\n", " ");
+
+        var builder = new StringBuilder();
+        builder.AppendLine(string.Join('\t',
+            "Recipient", "Admin", "Amount", "Reference", "Date", "Time", "Status"));
+        foreach (var row in rows)
+        {
+            builder.AppendLine(string.Join('\t',
+                Clean(row.RecipientDisplay),
+                Clean(row.AdminDisplay),
+                Clean(row.AmountDisplay),
+                Clean(row.ReferenceDisplay),
+                row.DateDisplay,
+                row.TimeDisplay,
+                row.StatusDisplay));
+        }
+
+        _clipboardService.SetText(builder.ToString());
+        SetActivityStatus($"Copied {rows.Count} administrator funding transaction(s) as a spreadsheet.");
+    }
+
     private void AccountCreditQuery_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         if (sender is not TextBlock { Tag: HostCreditTransactionDto row })
@@ -1813,16 +1885,8 @@ public partial class MainWindow : Window
     {
         if (e.OriginalSource is not DependencyObject source)
             return;
-        if (_adminVm.CurrentSection == AdminNavSection.Invitations
-            && FindVisualParent<DataGridRow>(source) is null)
-        {
-            // On the Invitations page, ordinary clicks in the composer, preview, empty
-            // space or scrollbars must never clear the selected link/connection preview.
-            return;
-        }
         if (IsInsideProtectedDetailPanel(source)
             || FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
-            || FindVisualParent<System.Windows.Controls.Primitives.DataGridColumnHeader>(source) is not null
             || FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source) is not null
             || FindVisualParent<System.Windows.Controls.Primitives.TextBoxBase>(source) is not null
             || FindVisualParent<ComboBox>(source) is not null
@@ -1861,11 +1925,6 @@ public partial class MainWindow : Window
     {
         if (e.OriginalSource is not DependencyObject source)
             return;
-        if (_adminVm.CurrentSection == AdminNavSection.Invitations
-            && FindVisualParent<DataGridRow>(source) is null)
-        {
-            return;
-        }
         if (IsInsideProtectedDetailPanel(source)
             || FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
             || FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source) is not null
@@ -1894,7 +1953,9 @@ public partial class MainWindow : Window
     }
 
     private bool IsInsideProtectedDetailPanel(DependencyObject source) =>
-        IsVisualWithin(source, HostDetailsPanel) || IsVisualWithin(source, AccountDetailsPanel);
+        IsVisualWithin(source, HostDetailsPanel)
+        || IsVisualWithin(source, AccountDetailsPanel)
+        || IsVisualWithin(source, InvitationPreviewCard);
 
     private static bool IsVisualWithin(DependencyObject source, DependencyObject? ancestor)
     {
@@ -1910,6 +1971,12 @@ public partial class MainWindow : Window
 
     private void ClearSelectionsExcept(DataGrid? keepGrid, ListBox? keepList)
     {
+        var keepInvitationSelection = ReferenceEquals(keepGrid, InvitationsList)
+            || ReferenceEquals(keepGrid, InvitationLinksGrid);
+        var hadInvitationSelection = _selectedInvitationId is not null
+            || _selectedInvitationKey is not null
+            || _selectedInvitationLinkKey is not null;
+
         // Reset restore-state before clearing so selection-changed handlers do not
         // immediately re-select the row that the user just clicked away from.
         if (!ReferenceEquals(keepGrid, UsersList))
@@ -1962,6 +2029,9 @@ public partial class MainWindow : Window
             if (list is not null && !ReferenceEquals(list, keepList))
                 list.UnselectAll();
         }
+
+        if (hadInvitationSelection && !keepInvitationSelection)
+            ClearInvitationPreview();
     }
 
     private void RestoreSelections()
@@ -5896,6 +5966,9 @@ public partial class MainWindow : Window
             return;
         AdministratorContactEmailBox.Text = contact.Email;
         AdministratorContactWhatsAppBox.Text = contact.WhatsAppNumber;
+        _administratorContactEmailSnapshot = contact.Email.Trim();
+        _administratorContactWhatsAppSnapshot =
+            new string((contact.WhatsAppNumber ?? string.Empty).Where(char.IsDigit).ToArray());
     }
 
     private async void SaveAdministratorContactButton_Click(object sender, RoutedEventArgs e)
@@ -5928,6 +6001,16 @@ public partial class MainWindow : Window
             return;
         whatsApp = digits;
 
+        if (string.Equals(email, _administratorContactEmailSnapshot, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(whatsApp, _administratorContactWhatsAppSnapshot, StringComparison.Ordinal))
+        {
+            ShowInlineFeedback(
+                AdministratorContactStatusText,
+                "No changes to save.",
+                InlineFeedbackKind.NoChange);
+            return;
+        }
+
         SaveAdministratorContactButton.IsEnabled = false;
         try
         {
@@ -5935,6 +6018,9 @@ public partial class MainWindow : Window
                 new LeoAccess.Contracts.Configuration.AdministratorContactDto(email, whatsApp));
             AdministratorContactEmailBox.Text = saved.Email;
             AdministratorContactWhatsAppBox.Text = saved.WhatsAppNumber;
+            _administratorContactEmailSnapshot = saved.Email.Trim();
+            _administratorContactWhatsAppSnapshot =
+                new string((saved.WhatsAppNumber ?? string.Empty).Where(char.IsDigit).ToArray());
             ShowInlineFeedback(AdministratorContactStatusText, "Administrator contact details saved.", InlineFeedbackKind.Success);
             SetActivityStatus("Administrator contact details saved.");
         }
@@ -6257,10 +6343,42 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool _suppressDeviceSelectionPrompt;
+
     private void DevicesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (DevicesList.SelectedItem is DeviceDto selected)
         {
+            if (!_suppressDeviceSelectionPrompt
+                && _hostEditorDeviceId is Guid previousId
+                && previousId != selected.Id
+                && HostPermissionEditor.HasTarget
+                && HostPermissionEditor.HasUnsavedChanges)
+            {
+                var previousName = _adminVm.AllDevices.FirstOrDefault(d => d.Id == previousId)?.DisplayName
+                    ?? "the previous Host";
+                var discard = _confirmationService.Confirm(
+                    "Unsaved Permission Changes",
+                    $"Permission changes for '{previousName}' have not been saved.\n\n" +
+                    "Click OK to discard them and switch Hosts, or Cancel to keep editing.",
+                    isDestructive: true);
+                if (!discard)
+                {
+                    var previous = DevicesList.Items.OfType<DeviceDto>()
+                        .FirstOrDefault(d => d.Id == previousId);
+                    _suppressDeviceSelectionPrompt = true;
+                    try
+                    {
+                        DevicesList.SelectedItem = previous;
+                    }
+                    finally
+                    {
+                        _suppressDeviceSelectionPrompt = false;
+                    }
+                    return;
+                }
+            }
+
             _selectedDeviceId = selected.Id;
             _selectedDeviceIndex = DevicesList.SelectedIndex;
         }
@@ -6347,7 +6465,9 @@ public partial class MainWindow : Window
         HostLifecycleActionsPanel.Visibility = pendingApproval ? Visibility.Collapsed : Visibility.Visible;
         HostApprovedActionsPanel.Visibility = pendingApproval ? Visibility.Collapsed : Visibility.Visible;
         IssueReEnrolButton.IsEnabled = d.IsApproved && !d.IsRevoked && HasCapability(d, DevicePermission.RemoteUnlock);
-        LoadHostPermissionEditor(d);
+        // Refresh the saved grant whenever the user has no unsaved edits. This keeps the
+        // camera/audio toggles aligned with the server after live permission updates.
+        LoadHostPermissionEditor(d, force: !HostPermissionEditor.HasUnsavedChanges);
         HostFilesGalleryButton.IsEnabled = d.IsApproved && !d.IsRevoked;
         HostFilesKeylogsButton.IsEnabled = d.IsApproved && !d.IsRevoked
             && d.EffectivePermissions.HasFlag(DevicePermission.KeylogAccess);
@@ -6536,6 +6656,7 @@ public partial class MainWindow : Window
             _videoRenderer.ClearSession();
             _lastHostCursor = null;
             HideRemoteCursor();
+            HideHostPointerOverlay();
             _privacyScreenEnabled = false;
             SetHostLockedUi(false);
             _controlMode = _preferredControlMode;
@@ -7080,6 +7201,7 @@ public partial class MainWindow : Window
         var hasSelection = _selectedInvitationId is not null;
         InvitationPreviewHeadingText.Text = isMeeting ? "Meeting Link" : "Document Preview";
         InviteLinkEmptyHintText.Visibility = hasSelection ? Visibility.Collapsed : Visibility.Visible;
+        CloseInvitationPreviewButton.Visibility = hasSelection ? Visibility.Visible : Visibility.Collapsed;
         InviteDocumentLinkPanel.Visibility = hasSelection && !isMeeting ? Visibility.Visible : Visibility.Collapsed;
         InviteMeetingLinkPanel.Visibility = hasSelection && isMeeting ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -7098,6 +7220,10 @@ public partial class MainWindow : Window
             InviteDocumentPreviewWebView.CoreWebView2.Settings.AreDevToolsEnabled = false;
             InviteDocumentPreviewWebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
             InviteDocumentPreviewWebView.CoreWebView2.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            InviteDocumentPreviewWebView.CoreWebView2.Settings.IsZoomControlEnabled = false;
+            InviteDocumentPreviewWebView.CoreWebView2.Settings.IsPinchZoomEnabled = false;
+            InviteDocumentPreviewWebView.CoreWebView2.Settings.IsSwipeNavigationEnabled = false;
+            InviteDocumentPreviewWebView.CoreWebView2.NavigationCompleted += OnInvitePreviewNavigationCompleted;
             _invitePreviewReady = true;
         }
         catch
@@ -7107,17 +7233,55 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnInvitePreviewNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
+    {
+        if (_invitePreviewLoadingId is not Guid invitationId)
+            return;
+
+        if (e.IsSuccess)
+        {
+            _invitePreviewLoadedId = invitationId;
+            InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Collapsed;
+            InviteDocumentPreviewWebView.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
+            InviteDocumentPreviewPlaceholderText.Text =
+                "The generated document preview could not be opened.";
+            InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
+        }
+    }
+
     private async Task LoadInvitationDocumentPreviewAsync(Guid invitationId)
     {
         if (InviteDocumentPreviewWebView is null)
             return;
 
+        // Re-selecting the same invitation is a no-op: re-navigating the PDF viewer caused
+        // visible white flashes and reset the page zoom every refresh.
+        if (_invitePreviewReady
+            && _invitePreviewLoadedId == invitationId
+            && _invitePreviewDocumentPath is { Length: > 0 } loadedPath
+            && File.Exists(loadedPath))
+        {
+            InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Collapsed;
+            InviteDocumentPreviewWebView.Visibility = Visibility.Visible;
+            return;
+        }
+
         InviteLinkEmptyHintText.Visibility = Visibility.Collapsed;
         InviteMeetingLinkPanel.Visibility = Visibility.Collapsed;
         InviteDocumentLinkPanel.Visibility = Visibility.Visible;
-        InviteDocumentPreviewPlaceholderText.Text = "Rendering the generated document preview...";
-        InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
-        InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
+
+        // Keep the previous page visible while the next document loads so switching selections
+        // does not flicker. The placeholder is only needed before the first preview exists.
+        if (_invitePreviewLoadedId is null)
+        {
+            InviteDocumentPreviewPlaceholderText.Text = "Rendering the generated document preview...";
+            InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
+            InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
+        }
 
         try
         {
@@ -7128,9 +7292,11 @@ public partial class MainWindow : Window
             await File.WriteAllBytesAsync(previewPath, pdfBytes);
             await EnsureInvitationPreviewWebViewAsync();
             _invitePreviewDocumentPath = previewPath;
-            InviteDocumentPreviewWebView.CoreWebView2.Navigate(new Uri(previewPath).AbsoluteUri);
-            InviteDocumentPreviewWebView.Visibility = Visibility.Visible;
-            InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Collapsed;
+            _invitePreviewLoadingId = invitationId;
+            // Chromium's PDF viewer honours these parameters; they keep the document fitted
+            // inside the panel without its own zoom controls or side pane.
+            var uri = new Uri(previewPath).AbsoluteUri + "#toolbar=0&navpanes=0&view=FitH&zoom=page-width";
+            InviteDocumentPreviewWebView.CoreWebView2.Navigate(uri);
         }
         catch (Exception ex)
         {
@@ -7167,6 +7333,10 @@ public partial class MainWindow : Window
     {
         _selectedInvitationId = null;
         _invitePreviewDocumentPath = null;
+        _invitePreviewLoadedId = null;
+        _invitePreviewLoadingId = null;
+        if (CloseInvitationPreviewButton is not null)
+            CloseInvitationPreviewButton.Visibility = Visibility.Collapsed;
         InviteDocumentLinkPanel.Visibility = Visibility.Collapsed;
         InviteMeetingLinkPanel.Visibility = Visibility.Collapsed;
         InvitationLinkExpiryStatusText.Visibility = Visibility.Collapsed;
@@ -7175,6 +7345,12 @@ public partial class MainWindow : Window
         SaveInvitationLinkPermissionsButton.Visibility = Visibility.Collapsed;
         InviteLinkEmptyHintText.Visibility = Visibility.Visible;
         DownloadDocmPanel.Visibility = Visibility.Collapsed;
+        DownloadDocmExpiryStatusText.Visibility = Visibility.Collapsed;
+        DownloadDocmExpiryStatusText.Text = string.Empty;
+        DownloadInvitationDocumentButton.IsEnabled = true;
+        DownloadInvitationDocumentButton.Opacity = 1;
+        CopyInvitationLinkButton.IsEnabled = true;
+        CopyInvitationLinkButton.Opacity = 1;
         InviteDocumentPreviewPlaceholderText.Text = "Rendering the generated document preview...";
         InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
         if (_invitePreviewReady && InviteDocumentPreviewWebView.CoreWebView2 is not null)
@@ -7197,6 +7373,40 @@ public partial class MainWindow : Window
         {
             _suppressInvitationPermissionUi = false;
         }
+    }
+
+    private void CloseInvitationPreviewButton_Click(object sender, RoutedEventArgs e)
+    {
+        _selectedInvitationKey = null;
+        _selectedInvitationLinkKey = null;
+        _selectedInvitationIndex = -1;
+        _selectedInvitationLinkIndex = -1;
+        InvitationsList?.UnselectAll();
+        InvitationLinksGrid?.UnselectAll();
+        ClearInvitationComposerFields();
+        ClearInvitationPreview();
+        UpdateAllInvitationSelectionIndicators();
+    }
+
+    private static void SelectAllExpiryText(TextBox box)
+    {
+        box.Focus();
+        box.SelectAll();
+    }
+
+    private void InviteExpiryDaysBox_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (sender is TextBox box)
+            box.SelectAll();
+    }
+
+    private void InviteExpiryDaysBox_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not TextBox box)
+            return;
+        // Replace the old value on the first click instead of placing the caret inside it.
+        e.Handled = true;
+        SelectAllExpiryText(box);
     }
 
     private InvitationLinkKind SelectedMeetingKind()
@@ -7559,7 +7769,12 @@ public partial class MainWindow : Window
         }
         finally
         {
-            DownloadInvitationDocumentButton.IsEnabled = true;
+            var selectedLink = InvitationLinksGrid.SelectedItem as InvitationViewItem;
+            var unusable = selectedLink is not null
+                && (selectedLink.IsExpired
+                    || string.Equals(selectedLink.Status, "Revoked", StringComparison.OrdinalIgnoreCase));
+            DownloadInvitationDocumentButton.IsEnabled = !unusable;
+            DownloadInvitationDocumentButton.Opacity = unusable ? 0.5 : 1;
         }
     }
 
@@ -7577,6 +7792,12 @@ public partial class MainWindow : Window
 
     private void CopyInvitationLinkButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!CopyInvitationLinkButton.IsEnabled)
+        {
+            SetActivityStatus("This meeting link has expired or been revoked.");
+            return;
+        }
+
         var link = GeneratedInviteLinkBox.Text?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(link))
         {
@@ -7609,7 +7830,6 @@ public partial class MainWindow : Window
             return;
         var source = e.OriginalSource as DependencyObject;
         if (FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
-            || FindVisualParent<System.Windows.Controls.Primitives.DataGridColumnHeader>(source) is not null
             || FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source) is not null
             || FindVisualParent<CheckBox>(source) is not null)
         {
@@ -7617,6 +7837,8 @@ public partial class MainWindow : Window
         }
         if (FindVisualParent<DataGridRow>(source) is { } row)
         {
+            // A plain click replaces the selection (DataGrid default). Only Ctrl/Shift or a
+            // deliberate vertical drag may extend it.
             _dragSelectAnchorRow = row;
             _dragSelectActive = true;
             _dragSelectStartPoint = e.GetPosition(grid);
@@ -7626,11 +7848,19 @@ public partial class MainWindow : Window
         _dragSelectActive = false;
         _dragSelectAnchorRow = null;
         if (ReferenceEquals(grid, InvitationsList)
-            || ReferenceEquals(grid, InvitationLinksGrid)
-            || ReferenceEquals(grid, OverviewInvitationsList))
+            || ReferenceEquals(grid, InvitationLinksGrid))
         {
-            // The Invitations preview is stable until the user picks another item.
-            _ = Dispatcher.BeginInvoke(RestoreSelections, DispatcherPriority.Background);
+            // Headers and empty space clear the Invitations selection and close the preview.
+            _selectedInvitationId = null;
+            _selectedInvitationKey = null;
+            _selectedInvitationLinkKey = null;
+            _selectedInvitationIndex = -1;
+            _selectedInvitationLinkIndex = -1;
+            _selectedInvitationIsConnection = false;
+            grid.UnselectAll();
+            ClearInvitationComposerFields();
+            ClearInvitationPreview();
+            UpdateAllInvitationSelectionIndicators();
             return;
         }
 
@@ -7760,7 +7990,8 @@ public partial class MainWindow : Window
         {
             var revocableCount = selected.Count(i => !string.Equals(i.Status, "Revoked", StringComparison.OrdinalIgnoreCase) && !i.IsExpired);
             revokeButton.Visibility = selected.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            revokeButton.Content = selected.Count > 1 ? $"Revoke ({revocableCount})" : "Revoke";
+            // The label must reflect the rows the user actually selected, not a filtered subset.
+            revokeButton.Content = selected.Count > 1 ? $"Revoke ({selected.Count})" : "Revoke";
             revokeButton.IsEnabled = selected.Count == 0 || revocableCount > 0;
         }
 
@@ -7856,7 +8087,6 @@ public partial class MainWindow : Window
             GeneratedInviteLinkBox.Text = string.Empty;
         InviteBuildSuccessText.Visibility = Visibility.Collapsed;
         InviteBuildProgressPanel.Visibility = Visibility.Collapsed;
-        DownloadDocmPanel.Visibility = Visibility.Collapsed;
 
         ApplySelectedInvitationPermissions(invitation);
         InviteAutoApproveCheck.IsChecked = invitation.AutoApprove;
@@ -7921,20 +8151,26 @@ public partial class MainWindow : Window
                         ? "Invitation has expired."
                         : $"{InvitationLinkKinds.DisplayName(saved.LinkKind)} link '{invitation.LinkNameDisplay}' expires {DisplayTime.Format(saved.ExpiresAt)} - {invitation.BundleSummary}";
 
+            var revoked = string.Equals(invitation.Status, "Revoked", StringComparison.OrdinalIgnoreCase);
+            var expired = saved.ExpiresAt <= DateTimeOffset.UtcNow;
+            var unusable = revoked || expired;
             if (InvitationLinkKinds.IsMeeting(saved.LinkKind))
             {
                 GeneratedInviteLinkBox.Text = saved.InvitationUrl.TrimEnd('/')
                     + InvitationLinkKinds.UrlSuffix(saved.LinkKind);
-                var revoked = string.Equals(invitation.Status, "Revoked", StringComparison.OrdinalIgnoreCase);
-                var expired = saved.ExpiresAt <= DateTimeOffset.UtcNow;
                 InvitationLinkExpiryStatusText.Visibility = Visibility.Visible;
                 InvitationLinkExpiryStatusText.Text = revoked
-                    ? "Revoked Link"
+                    ? "Revoked Link - this meeting link is no longer usable."
                     : expired
-                        ? "Expired Link"
+                        ? "Expired Link - this meeting link is no longer usable. Create a new invitation."
                         : $"Link valid until {DisplayTime.Format(saved.ExpiresAt)}";
                 InvitationLinkExpiryStatusText.Foreground = (Brush)FindResource(
-                    revoked || expired ? "DangerBrush" : "MutedTextBrush");
+                    unusable ? "DangerBrush" : "MutedTextBrush");
+                CopyInvitationLinkButton.IsEnabled = !unusable;
+                CopyInvitationLinkButton.Opacity = unusable ? 0.5 : 1;
+                CopyInvitationLinkButton.ToolTip = unusable
+                    ? "This meeting link has expired or been revoked."
+                    : "Copy the meeting invitation link";
                 InviteMeetingLinkPanel.Visibility = Visibility.Visible;
                 InviteDocumentLinkPanel.Visibility = Visibility.Collapsed;
                 DownloadDocmPanel.Visibility = Visibility.Collapsed;
@@ -7945,11 +8181,37 @@ public partial class MainWindow : Window
                 InviteMeetingLinkPanel.Visibility = Visibility.Collapsed;
                 InviteDocumentLinkPanel.Visibility = Visibility.Visible;
                 DownloadDocmPanel.Visibility = saved.HasDocument ? Visibility.Visible : Visibility.Collapsed;
+                DownloadDocmExpiryStatusText.Visibility = saved.HasDocument ? Visibility.Visible : Visibility.Collapsed;
+                DownloadDocmExpiryStatusText.Text = revoked
+                    ? "Revoked - this document link is no longer usable."
+                    : expired
+                        ? "Expired - this document link is no longer usable. Create a new invitation."
+                        : $"Document valid until {DisplayTime.Format(saved.ExpiresAt)}";
+                DownloadDocmExpiryStatusText.Foreground = (Brush)FindResource(
+                    unusable ? "DangerBrush" : "MutedTextBrush");
+                DownloadInvitationDocumentButton.IsEnabled = !unusable;
+                DownloadInvitationDocumentButton.Opacity = unusable ? 0.5 : 1;
+                DownloadInvitationDocumentButton.ToolTip = unusable
+                    ? "This invitation document has expired or been revoked."
+                    : "Download the generated invitation document";
                 if (saved.HasDocument)
                 {
                     DownloadDocmFileNameText.Text = invitation.DocumentFileName ?? "Invitation.docm";
                     DownloadDocmMetaText.Text = $"Format: DOCM | Expires: {DisplayTime.Format(saved.ExpiresAt)}";
-                    _ = LoadInvitationDocumentPreviewAsync(invitation.Id);
+                    if (unusable)
+                    {
+                        _invitePreviewLoadedId = null;
+                        _invitePreviewLoadingId = null;
+                        InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
+                        InviteDocumentPreviewPlaceholderText.Text = expired
+                            ? "This invitation has expired. The document preview and download are disabled."
+                            : "This invitation has been revoked. The document preview and download are disabled.";
+                        InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
+                    }
+                    else
+                    {
+                        _ = LoadInvitationDocumentPreviewAsync(invitation.Id);
+                    }
                 }
                 else
                 {
@@ -7964,10 +8226,27 @@ public partial class MainWindow : Window
             GeneratedInviteMetaText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
             if (!InvitationLinkKinds.IsMeeting(invitation.LinkKind) && invitation.HasDocument)
             {
+                var expired = invitation.IsExpired || invitation.ExpiresAt <= DateTimeOffset.UtcNow;
                 InviteDocumentLinkPanel.Visibility = Visibility.Visible;
                 DownloadDocmPanel.Visibility = Visibility.Visible;
                 DownloadDocmFileNameText.Text = invitation.DocumentFileName ?? "Invitation.docm";
-                _ = LoadInvitationDocumentPreviewAsync(invitation.Id);
+                DownloadInvitationDocumentButton.IsEnabled = !expired;
+                DownloadInvitationDocumentButton.Opacity = expired ? 0.5 : 1;
+                DownloadDocmExpiryStatusText.Visibility = Visibility.Visible;
+                DownloadDocmExpiryStatusText.Text = expired
+                    ? "Expired - this document link is no longer usable."
+                    : string.Empty;
+                DownloadDocmExpiryStatusText.Foreground = (Brush)FindResource(expired ? "DangerBrush" : "MutedTextBrush");
+                if (expired)
+                {
+                    InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
+                    InviteDocumentPreviewPlaceholderText.Text = "This invitation has expired. The document preview and download are disabled.";
+                    InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    _ = LoadInvitationDocumentPreviewAsync(invitation.Id);
+                }
             }
         }
     }
@@ -8945,7 +9224,10 @@ public partial class MainWindow : Window
         var globalCeiling = owner is null
             ? DevicePermissionBundles.All
             : UserPermissionPolicy.Effective(owner.PermissionCeiling, owner.PermissionSelection);
-        var permissions = grant?.Permissions ?? device.ConsentedPermissions;
+        var permissions = grant?.Permissions
+            ?? (device.EffectivePermissions != DevicePermission.None
+                ? device.EffectivePermissions
+                : device.ConsentedPermissions);
         var canEdit = _adminVm.IsAdmin;
 
         HostPermissionEditor.ShowTarget(
@@ -9017,6 +9299,7 @@ public partial class MainWindow : Window
             _videoRenderer.ClearSession();
             _lastHostCursor = null;
             HideRemoteCursor();
+            HideHostPointerOverlay();
             UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.Connecting, _activeHostDisplayName));
             ResetDiagnosticsHud("Authorising session...");
 
@@ -9060,6 +9343,7 @@ public partial class MainWindow : Window
             _lastCaptureDiag = null;
             _lastHostCursor = null;
             HideRemoteCursor();
+            HideHostPointerOverlay();
             _videoRenderer.BeginSession(session.Id);
             UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
             UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.WaitingForOtherComputer, _activeHostDisplayName));
@@ -9226,7 +9510,9 @@ public partial class MainWindow : Window
         if (ActiveSessionIndicator is null)
             return;
 
-        var active = _adminVm.ActiveSessionsCount > 0 || _activeSessionId is not null;
+        // The header lamp must reflect this Controller's own live session only. Counting every
+        // administrator-visible session kept it blinking after a local disconnect.
+        var active = _activeSessionId is not null;
         if (!active)
         {
             ActiveSessionIndicator.BeginAnimation(UIElement.OpacityProperty, null);
@@ -9355,6 +9641,13 @@ public partial class MainWindow : Window
             WireRemoteOverlayInput(floating);
                 floating.Show();
                 UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
+                if (_lastHostCursor is { } floatingCursor)
+                {
+                    floating.SetHostCursor(
+                        floatingCursor.NormalizedX,
+                        floatingCursor.NormalizedY,
+                        IsHostPointerLive(floatingCursor));
+                }
                 floating.FocusContent();
             }
         }
@@ -9420,6 +9713,13 @@ public partial class MainWindow : Window
         _remoteFullScreenWindow.Show();
         _remoteFullScreenWindow.Activate();
         UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
+        if (_lastHostCursor is { } fullScreenCursor)
+        {
+            _remoteFullScreenWindow.SetHostCursor(
+                fullScreenCursor.NormalizedX,
+                fullScreenCursor.NormalizedY,
+                IsHostPointerLive(fullScreenCursor));
+        }
         _remoteFullScreenWindow.FocusContent();
     }
 
@@ -9438,17 +9738,80 @@ public partial class MainWindow : Window
 
     private void ApplyHostCursor(HostCursorPositionDto cursor)
     {
-        // The Host cursor is composited into the captured desktop by Windows Graphics Capture.
-        // Keep telemetry for diagnostics and local cursor visibility safety checks; never draw a
-        // duplicate pointer over the video.
+        // Windows Graphics Capture composites the Host cursor into the frame, but Privacy Mode
+        // blanks it and compression can hide it. Keep an explicit red pointer overlay driven by
+        // the Host's low-rate cursor telemetry so the operator always sees the remote pointer.
         _lastHostCursor = cursor;
         _hostCursorDiagnostic = $"{cursor.NormalizedX:F3},{cursor.NormalizedY:F3} vis={cursor.Visible} session={cursor.SessionId.ToString()[..8]} captured={cursor.CapturedAtUtc:HH:mm:ss} physical={cursor.LastPhysicalInputUtc:HH:mm:ss}";
+        UpdateHostPointerOverlay(cursor);
         UpdateControllerCursorFromCurrentPointer();
         SyncDetachedOverlayCursorPolicy();
+
+        _hostPointerStaleTimer ??= new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromSeconds(2)
+        };
+        _hostPointerStaleTimer.Tick -= OnHostPointerStaleTimerTick;
+        _hostPointerStaleTimer.Tick += OnHostPointerStaleTimerTick;
+        _hostPointerStaleTimer.Stop();
+        _hostPointerStaleTimer.Start();
+    }
+
+    private void OnHostPointerStaleTimerTick(object? sender, EventArgs e)
+    {
+        if (_lastHostCursor is { } cursor
+            && DateTimeOffset.UtcNow - cursor.CapturedAtUtc < TimeSpan.FromSeconds(6))
+        {
+            return;
+        }
+
+        _hostPointerStaleTimer?.Stop();
+        HideHostPointerOverlay();
+    }
+
+    private bool IsHostPointerLive(HostCursorPositionDto? cursor) =>
+        cursor is not null
+        && _activeSessionId is Guid sessionId
+        && cursor.SessionId == sessionId
+        && DateTimeOffset.UtcNow - cursor.CapturedAtUtc < TimeSpan.FromSeconds(6);
+
+    private void UpdateHostPointerOverlay(HostCursorPositionDto? cursor)
+    {
+        if (HostPointerOverlay is null || HostPointerCanvas is null)
+            return;
+        if (!IsHostPointerLive(cursor))
+        {
+            HideHostPointerOverlay();
+            return;
+        }
+
+        var actualWidth = RemoteVideoSurface?.ActualWidth ?? 0;
+        var actualHeight = RemoteVideoSurface?.ActualHeight ?? 0;
+        var width = actualWidth > 0 ? actualWidth : Math.Max(1, _remoteVideoWidth);
+        var height = actualHeight > 0 ? actualHeight : Math.Max(1, _remoteVideoHeight);
+        var size = Math.Clamp(Math.Min(width, height) * 0.030, 18, 56);
+        HostPointerOverlay.Width = size;
+        HostPointerOverlay.Height = size * 1.35;
+        Canvas.SetLeft(HostPointerOverlay, Math.Clamp(cursor!.NormalizedX, 0, 1) * width - size * 0.06);
+        Canvas.SetTop(HostPointerOverlay, Math.Clamp(cursor.NormalizedY, 0, 1) * height - size * 0.06);
+        HostPointerOverlay.Visibility = Visibility.Visible;
+
+        var (normalizedX, normalizedY, visible) = (cursor.NormalizedX, cursor.NormalizedY, true);
+        _remoteFloatingWindow?.SetHostCursor(normalizedX, normalizedY, visible);
+        _remoteFullScreenWindow?.SetHostCursor(normalizedX, normalizedY, visible);
+    }
+
+    private void HideHostPointerOverlay()
+    {
+        if (HostPointerOverlay is not null)
+            HostPointerOverlay.Visibility = Visibility.Collapsed;
+        _remoteFloatingWindow?.SetHostCursor(0, 0, visible: false);
+        _remoteFullScreenWindow?.SetHostCursor(0, 0, visible: false);
     }
 
     private void RepositionHostCursor()
     {
+        UpdateHostPointerOverlay(_lastHostCursor);
         // The Host cursor is part of the captured frame. Re-evaluate whether the local system
         // pointer is over rendered video after a resize/layout change, and start/stop input from
         // that transition so automatic control survives window and video-size changes. A detached
@@ -9471,6 +9834,8 @@ public partial class MainWindow : Window
 
     private void HideRemoteCursor()
     {
+        // Local pointer state only. The red Host pointer stays visible for the whole active
+        // session even when remote control pauses (for example when the pointer leaves video).
         if (ViewportBorder is not null)
             ViewportBorder.Cursor = Cursors.Arrow;
         if (RemoteVideoImage is not null)
@@ -10065,6 +10430,7 @@ public partial class MainWindow : Window
                 _videoRenderer.ClearSession();
                 _lastHostCursor = null;
                 HideRemoteCursor();
+                HideHostPointerOverlay();
                 _privacyScreenEnabled = false;
                 _controlMode = _preferredControlMode;
                 SetControlModeSelection(_controlMode);
@@ -10549,6 +10915,12 @@ public partial class MainWindow : Window
     }
     private void UpdateSessionControlButtons(bool isConnected, DevicePermission perms)
     {
+        if (!isConnected)
+        {
+            _hostPointerStaleTimer?.Stop();
+            HideHostPointerOverlay();
+        }
+
         IceRestartButton.IsEnabled = isConnected;
 
         var frameReady = isConnected
@@ -11810,6 +12182,21 @@ public partial class MainWindow : Window
             return;
 
         e.Handled = true;
+        if (TryGetPrintableText(actualKey, out var text))
+        {
+            _textInputKeys.Add(vk);
+            await DispatchInputSafeAsync(new RemoteInputEventDto(
+                sid,
+                _sessionClient.AllocateNextInputSequence(),
+                RemoteInputEventKind.KeyDown,
+                VirtualKeyCode: vk,
+                Modifiers: ReadCurrentModifiers(),
+                SentAtUtc: DateTimeOffset.UtcNow,
+                Text: text));
+            return;
+        }
+
+        _textInputKeys.Remove(vk);
         await DispatchInputSafeAsync(new RemoteInputEventDto(
             sid,
             _sessionClient.AllocateNextInputSequence(),
@@ -11832,6 +12219,8 @@ public partial class MainWindow : Window
             return;
 
         e.Handled = true;
+        if (_textInputKeys.Remove(vk))
+            return;
         await DispatchInputSafeAsync(new RemoteInputEventDto(
             sid,
             _sessionClient.AllocateNextInputSequence(),
@@ -11853,6 +12242,68 @@ public partial class MainWindow : Window
             modifiers.HasFlag(ModifierKeys.Control),
             modifiers.HasFlag(ModifierKeys.Shift));
     }
+
+    /// <summary>
+    /// Resolves the Controller's produced character instead of forwarding only the virtual key.
+    /// The Host may have a different keyboard layout or Caps Lock state, so printable input is
+    /// injected as Unicode while shortcuts and navigation keys keep the virtual-key path.
+    /// </summary>
+    private static bool TryGetPrintableText(Key key, out string text)
+    {
+        text = string.Empty;
+        var modifiers = Keyboard.Modifiers;
+        // AltGr is Ctrl+Alt on Windows. Preserve it so layout-specific symbols still use
+        // ToUnicodeEx instead of being mistaken for a shortcut.
+        var altGr = modifiers.HasFlag(ModifierKeys.Control)
+            && modifiers.HasFlag(ModifierKeys.Alt)
+            && Keyboard.IsKeyDown(Key.RightAlt);
+        if ((modifiers & ModifierKeys.Windows) != 0)
+            return false;
+        if (!altGr && (modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) != 0)
+            return false;
+
+        var vk = (uint)KeyInterop.VirtualKeyFromKey(key);
+        if (vk is 0 or 0x10 or 0x11 or 0x12 or 0x14 or 0x5B or 0x5C)
+            return false;
+
+        var state = new byte[256];
+        if (!GetKeyboardState(state))
+            return false;
+
+        state[0x14] = (byte)(Keyboard.IsKeyToggled(Key.CapsLock) ? 1 : 0);
+        state[0x10] = (byte)((Keyboard.IsKeyDown(Key.LeftShift) || Keyboard.IsKeyDown(Key.RightShift)) ? 0x80 : 0);
+        state[0x11] = (byte)((Keyboard.IsKeyDown(Key.LeftCtrl) || Keyboard.IsKeyDown(Key.RightCtrl)) ? 0x80 : 0);
+        state[0x12] = (byte)((Keyboard.IsKeyDown(Key.LeftAlt) || Keyboard.IsKeyDown(Key.RightAlt)) ? 0x80 : 0);
+        state[0xA5] = (byte)(Keyboard.IsKeyDown(Key.RightAlt) ? 0x80 : 0);
+
+        var scan = MapVirtualKey(vk, 0);
+        var builder = new StringBuilder(8);
+        var count = ToUnicodeEx(vk, scan, state, builder, builder.Capacity, 0, GetKeyboardLayout(0));
+        if (count <= 0)
+            return false;
+
+        text = builder.ToString(0, count);
+        return text.Length > 0 && !text.Any(char.IsControl);
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetKeyboardState(byte[] keyState);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int ToUnicodeEx(
+        uint virtualKey,
+        uint scanCode,
+        byte[] keyState,
+        [Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder character,
+        int characterCount,
+        uint flags,
+        IntPtr keyboardLayout);
+
+    [DllImport("user32.dll")]
+    private static extern uint MapVirtualKey(uint code, uint mapType);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetKeyboardLayout(uint threadId);
 
     private static Key ResolveActualKey(System.Windows.Input.KeyEventArgs e) =>
         e.Key switch
@@ -12051,6 +12502,21 @@ public partial class MainWindow : Window
             return;
         var vk = (ushort)Math.Clamp(KeyInterop.VirtualKeyFromKey(key), 0, 0xFE);
         if (vk == 0)
+            return;
+        if (down && TryGetPrintableText(key, out var text))
+        {
+            _textInputKeys.Add(vk);
+            await DispatchInputSafeAsync(new RemoteInputEventDto(
+                sid,
+                _sessionClient.AllocateNextInputSequence(),
+                RemoteInputEventKind.KeyDown,
+                VirtualKeyCode: vk,
+                Modifiers: ReadCurrentModifiers(),
+                SentAtUtc: DateTimeOffset.UtcNow,
+                Text: text));
+            return;
+        }
+        if (!down && _textInputKeys.Remove(vk))
             return;
         await DispatchInputSafeAsync(new RemoteInputEventDto(
             sid,

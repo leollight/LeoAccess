@@ -191,6 +191,13 @@ public sealed class NextUpdateFeatureTests
                 Assert.Null(editor.FindName("PermDeviceManageCheck"));
                 Assert.Null(editor.FindName("PermSessionManageCheck"));
                 Assert.Null(editor.FindName("PermUnattendedCheck"));
+                Assert.True(editor.HasUnsavedChanges, "The preset change must be explicitly unsaved.");
+                AssertOnePresetHighlighted(editor);
+
+                // Turning the camera off leaves a custom combination; exactly one preset must
+                // still stay highlighted instead of all three reverting to secondary.
+                ((CheckBox)editor.FindName("PermCameraAudioCheck")).IsChecked = false;
+                AssertOnePresetHighlighted(editor);
             }
             catch (Exception ex)
             {
@@ -203,6 +210,18 @@ public sealed class NextUpdateFeatureTests
 
         if (failure is not null)
             throw new Exception("STA WPF PermissionEditorControl check failed.", failure);
+    }
+
+    private static void AssertOnePresetHighlighted(PermissionEditorControl editor)
+    {
+        var primary = (Style)editor.FindResource("PrimaryButtonStyle");
+        var buttons = new[]
+        {
+            Assert.IsType<Button>(editor.FindName("BundleFullStealthButton")),
+            Assert.IsType<Button>(editor.FindName("BundleStandardButton")),
+            Assert.IsType<Button>(editor.FindName("BundleViewOnlyButton"))
+        };
+        Assert.Single(buttons, button => ReferenceEquals(button.Style, primary));
     }
 
     [Fact]

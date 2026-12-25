@@ -190,6 +190,31 @@ public sealed class InvitationStealthDocumentTests
     }
 
     [Fact]
+    public async Task ExpiredDocumentAndPreview_AreUnusableThroughManagementEndpoints()
+    {
+        await using var factory = new BackendTestFactory(publicBaseUrl: "https://test.leoaccess.local");
+        using var client = factory.CreateClient();
+        await SetupAdminAsync(client);
+
+        var res = await client.PostAsJsonAsync("/api/invitations", DocmRequest(), WebJson);
+        Assert.Equal(HttpStatusCode.Created, res.StatusCode);
+        var created = (await res.Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var entity = await db.EnrolmentTokens.FirstAsync(t => t.Id == created.Invitation.Id);
+            entity.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-5);
+            await db.SaveChangesAsync();
+        }
+
+        var document = await client.GetAsync($"/api/invitations/{created.Invitation.Id}/document");
+        Assert.Equal(HttpStatusCode.Gone, document.StatusCode);
+        var preview = await client.GetAsync($"/api/invitations/{created.Invitation.Id}/preview");
+        Assert.Equal(HttpStatusCode.Gone, preview.StatusCode);
+    }
+
+    [Fact]
     public async Task CreateDocxManualInvitation_EmbedsLauncherAndServesPlainDocument()
     {
         await using var factory = new BackendTestFactory(publicBaseUrl: "https://test.leoaccess.local");

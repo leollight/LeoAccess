@@ -105,6 +105,32 @@ public sealed class Stage2CInputAndAudioTests
     }
 
     [Fact]
+    public async Task RemoteInputSessionGuard_InjectsLiteralUnicodeText_AndValidatesBoundedPayloads()
+    {
+        var executor = new FakeWin32InputExecutor();
+        await using var guard = new RemoteInputSessionGuard(executor, maxEventsPerSecond: 100, queueCapacity: 32);
+        var sid = Guid.NewGuid();
+        guard.BeginSession(sid, DevicePermissionBundles.StandardRemoteControl);
+
+        Assert.True(guard.Execute(new RemoteInputEventDto(
+            sid, 1, RemoteInputEventKind.KeyDown, VirtualKeyCode: 0x41, Text: "A!")).Accepted);
+        Assert.Equal("A!", string.Concat(executor.UnicodeCalls.Select(c => (char)c)));
+        Assert.Equal(0, guard.GetDiagnosticsSnapshot().HeldKeysCount);
+
+        // Releasing a literal-text key must not synthesise a virtual-key release.
+        Assert.True(guard.Execute(new RemoteInputEventDto(
+            sid, 2, RemoteInputEventKind.KeyUp, VirtualKeyCode: 0x41, Text: "A!")).Accepted);
+        Assert.Equal(2, executor.UnicodeCalls.Count);
+
+        Assert.False(guard.Execute(new RemoteInputEventDto(
+            sid, 3, RemoteInputEventKind.KeyDown, VirtualKeyCode: 0x41, Text: "123456789")).Accepted);
+        Assert.False(guard.Execute(new RemoteInputEventDto(
+            sid, 4, RemoteInputEventKind.KeyDown, VirtualKeyCode: 0x41, Text: "A\0B")).Accepted);
+        Assert.False(guard.Execute(new RemoteInputEventDto(
+            sid, 5, RemoteInputEventKind.KeyDown, VirtualKeyCode: 0)).Accepted);
+    }
+
+    [Fact]
     public async Task RemoteInputSessionGuard_AcceptsStaleReleaseAllAndClearsHeldInput()
     {
         var executor = new FakeWin32InputExecutor();
@@ -355,6 +381,7 @@ public sealed class Stage2CInputAndAudioTests
         public IReadOnlyList<MonitorInfo> Monitors { get; set; } =
             [new MonitorInfo(0, "\\\\.\\DISPLAY1", 0, 0, 1920, 1080, true, 1)];
         public List<(ushort Vk, ushort Scan, bool IsKeyUp, bool IsExtended)> KeyboardCalls { get; } = new();
+        public List<ushort> UnicodeCalls { get; } = new();
         public List<(int X, int Y)> MouseMoveCalls { get; } = new();
         public List<(int Dx, int Dy)> MouseRelativeCalls { get; } = new();
         public List<(RemoteMouseButton Button, bool IsUp, int X, int Y)> MouseButtonCalls { get; } = new();
@@ -370,6 +397,8 @@ public sealed class Stage2CInputAndAudioTests
 
         public void SendKeyboard(ushort virtualKeyCode, ushort scanCode, bool isKeyUp, bool isExtendedKey) =>
             KeyboardCalls.Add((virtualKeyCode, scanCode, isKeyUp, isExtendedKey));
+
+        public void SendUnicode(ushort character) => UnicodeCalls.Add(character);
 
         public void SendMouseAbsolute(int sendInputNormalizedX, int sendInputNormalizedY) =>
             MouseMoveCalls.Add((sendInputNormalizedX, sendInputNormalizedY));

@@ -15,11 +15,10 @@
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Window.Resources>
-    <Grid Margin="18">
+    <Grid Margin="18" PreviewMouseLeftButtonDown="Window_PreviewMouseLeftButtonDown">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <TextBox x:Name="FundingHistorySummaryText" Style="{StaticResource SelectableDetailTextStyle}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="NoWrap" Margin="0,0,0,12"/>
@@ -32,9 +31,14 @@
 
             <Border Grid.Column="0" Style="{StaticResource CreditCardStyle}" Padding="10" Margin="0,0,6,0">
                 <DockPanel>
-                    <TextBlock DockPanel.Dock="Top" Text="Credits" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <Button x:Name="CopyCreditsButton" DockPanel.Dock="Right" Content="&#x29C9;" Width="28" Height="24" Padding="0"
+                                Style="{StaticResource SecondaryButtonStyle}" ToolTip="Copy selected credit rows as a spreadsheet (Ctrl+C also works)"
+                                Click="CopyCreditsButton_Click"/>
+                        <TextBlock Text="Credits" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                    </DockPanel>
                     <TextBlock x:Name="CreditsEmptyText" DockPanel.Dock="Top" Visibility="Collapsed" Text="No credit transactions yet." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,6"/>
-                    <controls:CenteredDataGrid x:Name="CreditsGrid" Style="{StaticResource AppDataGridStyle}" IsReadOnly="True">
+                    <controls:CenteredDataGrid x:Name="CreditsGrid" Style="{StaticResource AppDataGridStyle}" IsReadOnly="True" SelectionMode="Extended" SelectionUnit="FullRow" ClipboardCopyMode="IncludeHeader">
                         <DataGrid.Columns>
                             <controls:CenteredTextColumn Header="Time" Binding="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.25*"/>
                             <controls:CenteredTextColumn Header="Amount" Binding="{Binding AmountDisplay}" Width="*"/>
@@ -48,9 +52,14 @@
 
             <Border Grid.Column="1" Style="{StaticResource DebitCardStyle}" Padding="10" Margin="6,0,0,0">
                 <DockPanel>
-                    <TextBlock DockPanel.Dock="Top" Text="Debits" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <Button x:Name="CopyDebitsButton" DockPanel.Dock="Right" Content="&#x29C9;" Width="28" Height="24" Padding="0"
+                                Style="{StaticResource SecondaryButtonStyle}" ToolTip="Copy selected debit rows as a spreadsheet (Ctrl+C also works)"
+                                Click="CopyDebitsButton_Click"/>
+                        <TextBlock Text="Debits" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                    </DockPanel>
                     <TextBlock x:Name="DebitsEmptyText" DockPanel.Dock="Top" Visibility="Collapsed" Text="No debit transactions yet." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,6"/>
-                    <controls:CenteredDataGrid x:Name="DebitsGrid" Style="{StaticResource AppDataGridStyle}" IsReadOnly="True">
+                    <controls:CenteredDataGrid x:Name="DebitsGrid" Style="{StaticResource AppDataGridStyle}" IsReadOnly="True" SelectionMode="Extended" SelectionUnit="FullRow" ClipboardCopyMode="IncludeHeader">
                         <DataGrid.Columns>
                             <controls:CenteredTextColumn Header="Time" Binding="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.25*"/>
                             <controls:CenteredTextColumn Header="Amount" Binding="{Binding AmountDisplay}" Width="*"/>
@@ -72,13 +81,6 @@
                 </DockPanel>
             </Border>
         </Grid>
-
-        <Border Grid.Row="2" Style="{StaticResource SectionCardStyle}" Padding="10" Margin="0,10,0,0">
-            <StackPanel>
-                <TextBlock Text="Selectable transaction history (drag to select, Ctrl+C to copy)" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,6"/>
-                <TextBox x:Name="FundingHistorySelectableText" Style="{StaticResource SelectableDetailTextStyle}" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="NoWrap" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Height="130"/>
-            </StackPanel>
-        </Border>
 
         <Popup x:Name="QueryPopup" Placement="MousePoint" StaysOpen="False" AllowsTransparency="True">
             <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14" MaxWidth="340">

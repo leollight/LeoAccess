@@ -35,6 +35,7 @@ public sealed class Win32SendInputExecutor : IWin32InputExecutor
 
     private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     private const uint KEYEVENTF_KEYUP = 0x0002;
+    private const uint KEYEVENTF_UNICODE = 0x0004;
 
     public bool IsInputDesktopAccessible(out string diagnosticReason)
     {
@@ -86,6 +87,32 @@ public sealed class Win32SendInputExecutor : IWin32InputExecutor
         };
 
         SendSingleInput(input);
+    }
+
+    /// <summary>
+    /// Injects a literal UTF-16 code unit. This preserves the Controller's Caps Lock,
+    /// Shift and keyboard-layout result even when the Host uses another layout or
+    /// another Caps Lock state.
+    /// </summary>
+    public void SendUnicode(ushort character)
+    {
+        var down = new INPUT
+        {
+            Type = INPUT_KEYBOARD,
+            Union = new INPUTUNION
+            {
+                Keyboard = new KEYBDINPUT
+                {
+                    VirtualKey = 0,
+                    ScanCode = character,
+                    Flags = KEYEVENTF_UNICODE
+                }
+            }
+        };
+        var up = down;
+        up.Union.Keyboard.Flags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+        SendSingleInput(down);
+        SendSingleInput(up);
     }
 
     public void SendMouseAbsolute(int sendInputNormalizedX, int sendInputNormalizedY)

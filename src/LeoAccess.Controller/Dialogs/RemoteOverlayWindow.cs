@@ -25,6 +25,8 @@ public sealed class RemoteOverlayWindow : Window
     private readonly RemoteVideoRenderer _renderer;
     private readonly Window _owner;
     private readonly Image _image;
+    private readonly Canvas _hostCursorCanvas;
+    private readonly System.Windows.Shapes.Path _hostPointer;
     private readonly bool _fullScreen;
     private readonly Button _closeButton;
     private readonly Button _modeButton;
@@ -36,6 +38,9 @@ public sealed class RemoteOverlayWindow : Window
     private bool _canControl;
     private bool _pointerInsideVideo;
     private bool _allowHideLocalCursor;
+    private bool _hostCursorVisible;
+    private double _hostCursorX = 0.5;
+    private double _hostCursorY = 0.5;
     private bool _releasingCapture;
     private ControlMode _controlMode = ControlMode.Shared;
     private bool _privacyActive;
@@ -67,6 +72,7 @@ public sealed class RemoteOverlayWindow : Window
         if (!sessionActive)
             SetPointerInsideVideo(false);
         UpdateControllerCursor();
+        PositionHostCursor();
     }
 
     public void SetAllowHideLocalCursor(bool allowHideLocalCursor)
@@ -129,6 +135,60 @@ public sealed class RemoteOverlayWindow : Window
         _image.Cursor = _sessionAvailable && _canControl && _pointerInsideVideo && _allowHideLocalCursor
             ? Cursors.None
             : Cursors.Arrow;
+    }
+
+    /// <summary>
+    /// Draws the Host pointer in red at its normalised position. The detached viewer shows the
+    /// same pointer as the in-app surface, including while Privacy Mode blanks the captured one.
+    /// </summary>
+    public void SetHostCursor(double normalizedX, double normalizedY, bool visible)
+    {
+        _hostCursorX = Math.Clamp(normalizedX, 0, 1);
+        _hostCursorY = Math.Clamp(normalizedY, 0, 1);
+        _hostCursorVisible = visible && _sessionAvailable;
+        PositionHostCursor();
+    }
+
+    private void PositionHostCursor()
+    {
+        if (_hostPointer is null || _hostCursorCanvas is null)
+            return;
+        if (!_hostCursorVisible || !_sessionAvailable)
+        {
+            _hostPointer.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var areaWidth = _image.ActualWidth;
+        var areaHeight = _image.ActualHeight;
+        if (areaWidth <= 0 || areaHeight <= 0)
+        {
+            _hostPointer.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var videoAspect = Math.Max(1, _videoWidth) / (double)Math.Max(1, _videoHeight);
+        double renderedWidth;
+        double renderedHeight;
+        if (areaWidth / areaHeight > videoAspect)
+        {
+            renderedHeight = areaHeight;
+            renderedWidth = renderedHeight * videoAspect;
+        }
+        else
+        {
+            renderedWidth = areaWidth;
+            renderedHeight = renderedWidth / videoAspect;
+        }
+
+        var offsetX = (areaWidth - renderedWidth) / 2;
+        var offsetY = (areaHeight - renderedHeight) / 2;
+        var size = Math.Clamp(Math.Min(renderedWidth, renderedHeight) * 0.030, 14, 52);
+        _hostPointer.Width = size;
+        _hostPointer.Height = size * 1.35;
+        Canvas.SetLeft(_hostPointer, offsetX + _hostCursorX * renderedWidth - size * 0.06);
+        Canvas.SetTop(_hostPointer, offsetY + _hostCursorY * renderedHeight - size * 0.06);
+        _hostPointer.Visibility = Visibility.Visible;
     }
 
     private void SetPointerInsideVideo(bool inside)
@@ -252,8 +312,23 @@ public sealed class RemoteOverlayWindow : Window
         _closeButton.Visibility = fullScreen ? Visibility.Visible : Visibility.Collapsed;
         closePanel.Children.Add(_closeButton);
 
+        _hostPointer = new System.Windows.Shapes.Path
+        {
+            Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26)),
+            Stroke = Brushes.White,
+            StrokeThickness = 1.2,
+            StrokeLineJoin = PenLineJoin.Round,
+            Stretch = Stretch.Uniform,
+            Data = Geometry.Parse("M 2,2 L 2,24 L 8,18 L 12,27 L 16,25 L 12,16 L 21,16 Z"),
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed
+        };
+        _hostCursorCanvas = new Canvas { IsHitTestVisible = false, ClipToBounds = true };
+        _hostCursorCanvas.Children.Add(_hostPointer);
+
         var grid = new Grid();
         grid.Children.Add(_image);
+        grid.Children.Add(_hostCursorCanvas);
         grid.Children.Add(controls);
         grid.Children.Add(closePanel);
         Content = grid;
@@ -261,6 +336,7 @@ public sealed class RemoteOverlayWindow : Window
         _image.SizeChanged += (_, _) =>
         {
             UpdateControllerCursor();
+            PositionHostCursor();
             PointerMoved?.Invoke(Mouse.GetPosition(_image), new Size(_image.ActualWidth, _image.ActualHeight));
         };
 
@@ -464,5 +540,6 @@ public sealed class RemoteOverlayWindow : Window
             _videoHeight = bitmap.PixelHeight;
         }
         UpdateControllerCursor();
+        PositionHostCursor();
     }
 }

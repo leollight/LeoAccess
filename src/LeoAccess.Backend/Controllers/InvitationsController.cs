@@ -537,6 +537,9 @@ public sealed class InvitationsController : ControllerBase
         if (!isAdmin && invitation.IssuedByUserId != callerUserId && invitation.OwnerUserId != callerUserId)
             return NotFound(new { error = "Invitation was not found." });
 
+        if (invitation.ExpiresAt <= DateTimeOffset.UtcNow)
+            return StatusCode(StatusCodes.Status410Gone, new { error = "This invitation has expired." });
+
         if (invitation.DocumentFormat == InvitationDocumentFormat.None
             || invitation.DocumentBytes is null
             || invitation.DocumentBytes.Length == 0)
@@ -563,6 +566,8 @@ public sealed class InvitationsController : ControllerBase
             return NotFound(new { error = "Invitation was not found." });
         if (!isAdmin && invitation.IssuedByUserId != callerUserId && invitation.OwnerUserId != callerUserId)
             return NotFound(new { error = "Invitation was not found." });
+        if (invitation.ExpiresAt <= DateTimeOffset.UtcNow)
+            return StatusCode(StatusCodes.Status410Gone, new { error = "This invitation has expired." });
         if (invitation.DocumentBytes is not { Length: > 0 })
             return NotFound(new { error = "This invitation has no generated document to preview." });
 

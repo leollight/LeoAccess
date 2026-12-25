@@ -56,7 +56,8 @@ public sealed record RemoteInputEventDto(
     int WheelDelta = 0,
     RemoteInputModifiers Modifiers = RemoteInputModifiers.None,
     int MonitorIndex = 0,
-    DateTimeOffset SentAtUtc = default);
+    DateTimeOffset SentAtUtc = default,
+    string? Text = null);
 
 /// <summary>
 /// Selected remote-control policy. Shared allows the person at the Host to keep using the

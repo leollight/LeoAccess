@@ -61,6 +61,17 @@ public sealed class FundingAuditTests
         Assert.Equal("10 Leon", row.AmountDisplay);
         Assert.NotEqual(default, row.CreatedAt);
 
+        // A reversed funding row is displayed as a negative amount so copied/spreadsheet
+        // values retain the direction of the correction.
+        var reversed = row with { IsReversed = true };
+        Assert.Equal("-10 Leon", reversed.AmountDisplay);
+
+        var reversedCredit = new HostCreditTransactionDto(
+            Guid.NewGuid(), user.Id, 10, 10, HostCreditTransactionType.AdminIssuance,
+            "Administrator top-up", "admin@leoaccess.local", null, null, null,
+            DateTimeOffset.UtcNow, IsQueried: true);
+        Assert.Equal("-10 Leon", reversedCredit.AmountDisplay);
+
         using var userClient = factory.CreateClient();
         var login = await userClient.PostAsJsonAsync(
             "/api/auth/login",

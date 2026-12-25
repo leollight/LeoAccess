@@ -275,13 +275,13 @@
                             </StackPanel>
                         </StackPanel>
 
-                        <Border x:Name="TopNotificationBorder" Grid.Column="1" Visibility="Collapsed" Background="{DynamicResource InfoBgBrush}" BorderBrush="{DynamicResource InfoBorderBrush}" BorderThickness="0" CornerRadius="8" Padding="10,5" Margin="10,0" VerticalAlignment="Center">
+                        <Border x:Name="TopNotificationBorder" Grid.Column="1" Visibility="Collapsed" Background="{DynamicResource InfoBgBrush}" BorderBrush="{DynamicResource InfoBorderBrush}" BorderThickness="0" CornerRadius="8" Padding="10,5" Margin="10,0" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="560" Cursor="Hand" MouseLeftButtonUp="TopNotificationBorder_MouseLeftButtonUp">
                             <DockPanel>
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button x:Name="TopNotificationPrimaryButton" Content="Download" Style="{StaticResource PrimaryButtonStyle}" Padding="10,2" Margin="8,0,4,0" Visibility="Collapsed" Click="TopNotificationPrimaryButton_Click"/>
-                                    <Button x:Name="TopNotificationCloseButton" Content="Close" Style="{StaticResource SecondaryButtonStyle}" Padding="10,2" Click="TopNotificationCloseButton_Click"/>
+                                    <Button x:Name="TopNotificationPrimaryButton" Content="Download" Style="{StaticResource PrimaryButtonStyle}" Padding="10,2" Margin="8,0,6,0" Visibility="Collapsed" Click="TopNotificationPrimaryButton_Click"/>
+                                    <Button x:Name="TopNotificationCloseButton" Content="&#x2715;" Width="26" Height="26" Padding="0" Style="{StaticResource SecondaryButtonStyle}" ToolTip="Close notification" Click="TopNotificationCloseButton_Click"/>
                                 </StackPanel>
-                                <TextBlock x:Name="TopNotificationText" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource InfoTextBrush}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="TopNotificationText" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource InfoTextBrush}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                             </DockPanel>
                         </Border>
 
@@ -804,6 +804,13 @@
                             <Viewbox Stretch="Uniform" StretchDirection="Both">
                                 <Grid x:Name="RemoteVideoSurface">
                                     <Image x:Name="RemoteVideoImage" Stretch="Fill" UseLayoutRounding="True" SnapsToDevicePixels="True" RenderOptions.BitmapScalingMode="HighQuality" SizeChanged="RemoteVideoImage_SizeChanged"/>
+                                    <!-- Red Host pointer: visible for the whole session, including Privacy Mode where the captured cursor is blank. -->
+                                    <Canvas x:Name="HostPointerCanvas" IsHitTestVisible="False" ClipToBounds="True">
+                                        <Path x:Name="HostPointerOverlay" Visibility="Collapsed"
+                                              Fill="#DC2626" Stroke="#FFFFFF" StrokeThickness="1.2"
+                                              StrokeLineJoin="Round" Stretch="Uniform"
+                                              Data="M 2,2 L 2,24 L 8,18 L 12,27 L 16,25 L 12,16 L 21,16 Z"/>
+                                    </Canvas>
                                 </Grid>
                             </Viewbox>
                             <!-- Transparent state marker; never intercepts remote input. -->
@@ -1112,7 +1119,7 @@
                                                     </DockPanel>
                                                     <TextBox x:Name="InviteDocUploadPathBox" IsReadOnly="True" Margin="0,0,0,6" ToolTip="Choose a document to upload"/>
                                                     <TextBlock x:Name="InviteDocUploadStatusText" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
-                                                    <TextBlock x:Name="InviteDocMaxSizeText" Text="Maximum upload size: 20 MB (server-enforced)." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                                    <TextBlock x:Name="InviteDocMaxSizeText" Text="Maximum upload size: 20 MB." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                                 </StackPanel>
                                             </Border>
                                             <TextBlock Text="Invitation Name" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
@@ -1134,7 +1141,9 @@
                                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                             <StackPanel>
                                                 <TextBlock Text="Expires (days)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                                <TextBox x:Name="InviteExpiryDaysBox" TextChanged="InvitationEditField_TextChanged" Text="7" Width="60" Margin="0,3,0,0"/>
+                                                <TextBox x:Name="InviteExpiryDaysBox" TextChanged="InvitationEditField_TextChanged" Text="7" Width="60" Margin="0,3,0,0"
+                                                         PreviewMouseLeftButtonDown="InviteExpiryDaysBox_PreviewMouseLeftButtonDown"
+                                                         GotKeyboardFocus="InviteExpiryDaysBox_GotKeyboardFocus"/>
                                             </StackPanel>
                                         </StackPanel>
 
@@ -1177,9 +1186,15 @@
                                 </Border>
                             </StackPanel>
                             <StackPanel Grid.Column="1">
-                                    <Border Style="{StaticResource SectionCardStyle}">
+                                    <Border x:Name="InvitationPreviewCard" Style="{StaticResource SectionCardStyle}">
                                         <StackPanel>
-                                            <TextBlock x:Name="InvitationPreviewHeadingText" Text="Document Preview" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
+                                            <DockPanel Margin="0,0,0,6">
+                                                <Button x:Name="CloseInvitationPreviewButton" DockPanel.Dock="Right" Content="&#x2715;"
+                                                        Width="28" Height="28" Padding="0" Style="{StaticResource SecondaryButtonStyle}"
+                                                        ToolTip="Close preview and clear the selected invitation"
+                                                        Visibility="Collapsed" Click="CloseInvitationPreviewButton_Click"/>
+                                                <TextBlock x:Name="InvitationPreviewHeadingText" Text="Document Preview" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                            </DockPanel>
                                             <TextBlock x:Name="InviteLinkEmptyHintText" Text="Create or select an invitation to preview it here." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
 
                                             <StackPanel x:Name="InviteDocumentLinkPanel" Visibility="Collapsed">
@@ -1193,7 +1208,8 @@
                                                 <Border x:Name="DownloadDocmPanel" Visibility="Collapsed" Background="{DynamicResource SuccessBgBrush}" BorderBrush="{DynamicResource SuccessBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,10,0,0">
                                                     <StackPanel>
                                                         <TextBlock x:Name="DownloadDocmFileNameText" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                                        <TextBlock x:Name="DownloadDocmMetaText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,8"/>
+                                                        <TextBlock x:Name="DownloadDocmMetaText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,2,0,4"/>
+                                                        <TextBlock x:Name="DownloadDocmExpiryStatusText" Visibility="Collapsed" FontSize="11.5" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
                                                         <TextBlock x:Name="DownloadDocmHostHintText" Visibility="Collapsed" Text="Host instructions: open this .docm in Microsoft Word desktop, then click Enable Content / Enable Macros." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
                                                         <Button x:Name="DownloadInvitationDocumentButton" Content="Download Document" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left" Click="DownloadInvitationDocumentButton_Click"/>
                                                     </StackPanel>
@@ -1388,7 +1404,7 @@
                                             </StackPanel>
                                             <StackPanel>
                                                 <TextBlock Text="USER LEON BALANCE" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource MutedTextBrush}"/>
-                                                <TextBox x:Name="AccountLeonBalanceText" Style="{StaticResource SelectableDetailTextStyle}" Text="&#x264C; 0" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource LeonGoldBrush}" TextWrapping="NoWrap" Margin="0,2,0,0"/>
+                                                <TextBlock x:Name="AccountLeonBalanceText" Text="&#x264C; 0" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource LeonGoldBrush}" TextWrapping="NoWrap" Margin="0,2,0,0"/>
                                             </StackPanel>
                                         </DockPanel>
                                     </Border>
@@ -1404,7 +1420,7 @@
                                                 <Button x:Name="RestoreAccountButton" Content="Restore Account" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" Click="RestoreAccountButton_Click"/>
                                                 <Button x:Name="DeleteUserButton" Content="Delete Account" Style="{StaticResource DangerButtonStyle}" Margin="0,0,6,6" Click="DeleteUserButton_Click"/>
                                             </WrapPanel>
-                                            <TextBox x:Name="UserActionStatusText" Style="{StaticResource SelectableDetailTextStyle}" FontSize="11.5" Foreground="{DynamicResource SuccessBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                            <TextBlock x:Name="UserActionStatusText" FontSize="11.5" Foreground="{DynamicResource SuccessBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                             <Separator Margin="0,10"/>
                                             <controls:PermissionEditorControl x:Name="AccountPermissionEditor" Visibility="Collapsed"/>
                                         </StackPanel>
@@ -1426,7 +1442,7 @@
                                                     <controls:CenteredTextColumn Header="Operating System" Binding="{Binding OperatingSystem}" Width="1.5*"/>
                                                 </DataGrid.Columns>
                                             </controls:CenteredDataGrid>
-                                            <TextBox x:Name="SelectedHostDetailsText" Style="{StaticResource SelectableDetailTextStyle}" FontFamily="Consolas" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,8,0,0" Text="Select a Host to inspect its details."/>
+                                            <TextBlock x:Name="SelectedHostDetailsText" FontFamily="Consolas" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,8,0,0" Text="Select a Host to inspect its details."/>
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
@@ -2109,15 +2125,15 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0">
                                     <TextBlock Text="USERNAME" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource MutedTextBrush}"/>
-                                    <TextBlock x:Name="ProfileSummaryNameText" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,3,0,0"/>
+                                    <TextBox x:Name="ProfileSummaryNameText" Style="{StaticResource SelectableDetailTextStyle}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="NoWrap" Margin="0,3,0,0"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1">
                                     <TextBlock Text="EMAIL ADDRESS" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource MutedTextBrush}"/>
-                                    <TextBlock x:Name="ProfileSummaryEmailText" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,3,0,0"/>
+                                    <TextBox x:Name="ProfileSummaryEmailText" Style="{StaticResource SelectableDetailTextStyle}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="NoWrap" Margin="0,3,0,0"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="2" Margin="18,0,18,0">
                                     <TextBlock Text="ACCOUNT ID" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource MutedTextBrush}"/>
-                                    <TextBlock x:Name="ProfileSummaryAccountIdText" FontSize="15" FontWeight="SemiBold" FontFamily="Consolas" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,3,0,0" Text=" - "/>
+                                    <TextBox x:Name="ProfileSummaryAccountIdText" Style="{StaticResource SelectableDetailTextStyle}" FontSize="15" FontWeight="SemiBold" FontFamily="Consolas" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="NoWrap" Margin="0,3,0,0" Text=" - "/>
                                 </StackPanel>
                                 <Border x:Name="ProfileSummaryRoleBorder" Grid.Column="3" Background="#1D4ED8" CornerRadius="15" Padding="13,6" VerticalAlignment="Center">
                                     <TextBlock x:Name="ProfileSummaryRoleText" FontSize="11.5" FontWeight="Bold" Foreground="White"/>
@@ -2187,21 +2203,26 @@
                         </Border>
 
                         <Border x:Name="AdministratorContactCard" Visibility="Collapsed" Style="{StaticResource SectionCardStyle}" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="Administrator Contact" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
-                                <TextBlock Text="📧 Email Address" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,2"/>
-                                <TextBox x:Name="AdministratorContactEmailBox" Width="420" MaxWidth="420" HorizontalAlignment="Left" Margin="0,0,0,2" Height="34" ToolTip="Administrator email address used by Email Admin"/>
-                                <TextBlock x:Name="AdministratorContactEmailErrorText" Visibility="Collapsed" FontSize="10.5" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" Margin="0,0,0,6"/>
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
-                                    <Border Width="20" Height="20" CornerRadius="10" Background="#16A34A" VerticalAlignment="Center" Margin="0,0,6,0">
-                                        <TextBlock Text="&#x260E;" FontFamily="Segoe UI Symbol" FontSize="11" FontWeight="Bold" Foreground="White"
-                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                    </Border>
-                                    <TextBlock Text="WhatsApp" FontSize="11" Foreground="#16A34A" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                </StackPanel>
-                                <TextBox x:Name="AdministratorContactWhatsAppBox" Width="420" MaxWidth="420" HorizontalAlignment="Left" Margin="0,0,0,2" Height="34" ToolTip="WhatsApp number including country code"/>
-                                <TextBlock x:Name="AdministratorContactWhatsAppErrorText" Visibility="Collapsed" FontSize="10.5" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" Margin="0,0,0,6"/>
-                                <StackPanel Orientation="Horizontal">
+                            <StackPanel MaxWidth="660" HorizontalAlignment="Center">
+                                <TextBlock Text="Administrator Contact" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,10" HorizontalAlignment="Center"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="16"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="Email Address" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,3"/>
+                                        <TextBox x:Name="AdministratorContactEmailBox" HorizontalAlignment="Stretch" Height="34" ToolTip="Administrator email address used by Email Admin"/>
+                                        <TextBlock x:Name="AdministratorContactEmailErrorText" Visibility="Collapsed" FontSize="10.5" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="WhatsApp Number" FontSize="11" Foreground="#16A34A" FontWeight="SemiBold" Margin="0,0,0,3"/>
+                                        <TextBox x:Name="AdministratorContactWhatsAppBox" HorizontalAlignment="Stretch" Height="34" ToolTip="WhatsApp number including country code"/>
+                                        <TextBlock x:Name="AdministratorContactWhatsAppErrorText" Visibility="Collapsed" FontSize="10.5" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,12,0,0">
                                     <Button x:Name="SaveAdministratorContactButton" Content="Save Contact Details" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,10,0" Click="SaveAdministratorContactButton_Click"/>
                                     <TextBlock x:Name="AdministratorContactStatusText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                 </StackPanel>
@@ -2213,6 +2234,9 @@
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,8">
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <Button x:Name="CopyAdminFundingAuditButton" Content="&#x29C9;" Width="28" Height="34" Padding="0" Margin="0,0,8,0"
+                                                Style="{StaticResource SecondaryButtonStyle}" ToolTip="Copy selected funding rows as a spreadsheet (Ctrl+C also works)"
+                                                Click="CopyAdminFundingAuditButton_Click"/>
                                         <TextBox x:Name="FundingAuditSearchBox" Width="210" Height="34" Margin="0,0,8,0" ToolTip="Search reference, date, recipient, administrator, or amount" TextChanged="FundingAuditFilter_Changed"/>
                                         <ComboBox x:Name="FundingAuditStatusFilterCombo" Width="120" Height="34" Margin="0,0,8,0" SelectedIndex="0" SelectionChanged="FundingAuditFilter_Changed">
                                             <ComboBoxItem Content="All"/>
@@ -2224,11 +2248,12 @@
                                         </Border>
                                     </StackPanel>
                                     <StackPanel>
-                                        <TextBlock Text="Account Funding History" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="All Administrators' Funding Transactions" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                         <TextBlock x:Name="FundingAuditDescriptionText" Text="Funding transactions visible to your administrator account." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                     </StackPanel>
                                 </DockPanel>
-                                <controls:CenteredDataGrid x:Name="AdminFundingAuditGrid" Height="190" Style="{StaticResource AppDataGridStyle}" SelectionChanged="AdminFundingAuditGrid_SelectionChanged">
+                                <controls:CenteredDataGrid x:Name="AdminFundingAuditGrid" Height="190" Style="{StaticResource AppDataGridStyle}" SelectionChanged="AdminFundingAuditGrid_SelectionChanged"
+                                                           SelectionMode="Extended" SelectionUnit="FullRow" ClipboardCopyMode="IncludeHeader">
                                     <DataGrid.Columns>
                                         <controls:CenteredTextColumn Header="Recipient" Binding="{Binding RecipientDisplay}" Width="1.7*"/>
                                         <controls:CenteredTextColumn Header="Admin" Binding="{Binding AdminDisplay}" Width="1.7*"/>

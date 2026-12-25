@@ -178,33 +178,34 @@ public partial class CameraWindow : Window
             string.Equals(_sessionClient.SignedInRole, AppRoles.Administrator, StringComparison.OrdinalIgnoreCase));
     }
 
-    private bool CanUseCamera
+    /// <summary>
+    /// The saved per-Host grant is the authority for camera/audio. The active session's
+    /// permissions can be lowered by the caller's Leon balance tier (Full Access ->
+    /// Standard Control), which used to show a false "camera disabled by administrator" error
+    /// even though the Host grant still allowed the camera.
+    /// </summary>
+    private DevicePermission SavedMediaPermissions
     {
         get
         {
-            var effective = _device.EffectivePermissions == DevicePermission.None
-                ? _device.ConsentedPermissions
-                : _device.EffectivePermissions;
-            if (_sessionClient.ActiveSessionId is not null && _sessionClient.ActiveHostDeviceId == _device.Id)
-                effective = _sessionClient.ActiveSessionPermissions;
-
-            return effective.HasFlag(DevicePermission.CameraAccess);
+            var signedInUserId = _sessionClient.SignedInUserId;
+            var grant = signedInUserId is Guid userId && userId != Guid.Empty
+                ? _adminVm.PermissionViews.FirstOrDefault(p =>
+                    p.DeviceId == _device.Id && p.UserId == userId)
+                : null;
+            if (grant is not null)
+                return DevicePermissionGroups.Normalize(grant.Permissions);
+            if (_device.EffectivePermissions != DevicePermission.None)
+                return DevicePermissionGroups.Normalize(_device.EffectivePermissions);
+            return DevicePermissionGroups.Normalize(_device.ConsentedPermissions);
         }
     }
 
-    private bool CanUseCameraAudio
-    {
-        get
-        {
-            var effective = _device.EffectivePermissions == DevicePermission.None
-                ? _device.ConsentedPermissions
-                : _device.EffectivePermissions;
-            if (_sessionClient.ActiveSessionId is not null && _sessionClient.ActiveHostDeviceId == _device.Id)
-                effective = _sessionClient.ActiveSessionPermissions;
+    private bool CanUseCamera =>
+        SavedMediaPermissions.HasFlag(DevicePermission.CameraAccess);
 
-            return _playLiveAudio && effective.HasFlag(DevicePermission.AudioAccess);
-        }
-    }
+    private bool CanUseCameraAudio =>
+        _playLiveAudio && DevicePermissionGroups.AllowsCameraAudio(SavedMediaPermissions);
 
     public async Task ReconnectCameraAsync()
     {

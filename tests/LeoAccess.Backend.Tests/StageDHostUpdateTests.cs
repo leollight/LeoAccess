@@ -196,6 +196,9 @@ public sealed class StageDHostUpdateTests
             var updatedDevice = (await statusRes.Content.ReadFromJsonAsync<DeviceDto>(WebJson))!;
             Assert.Equal(device.Id, updatedDevice.Id);
             Assert.Equal("1.2.1", updatedDevice.AppVersion);
+            // A binary update may only change the reported version; administrator approval
+            // must survive the restart and must never be inferred again from an invitation.
+            Assert.True(updatedDevice.IsApproved);
             Assert.Equal(device.PublicKeyFingerprint, updatedDevice.PublicKeyFingerprint);
             Assert.Equal(device.ConsentedPermissions, updatedDevice.ConsentedPermissions);
             Assert.Equal(device.ConsentedUnattendedAccess, updatedDevice.ConsentedUnattendedAccess);

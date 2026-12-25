@@ -116,6 +116,16 @@ public static class UpdateLauncher
 
             New-Item -ItemType Directory -Path $Target -Force | Out-Null
             Copy-Item -Path (Join-Path $Payload '*') -Destination $Target -Recurse -Force
+            # Explicitly refresh every packaged brand/tray icon so an update can never keep
+            # an old cached icon file beside the new executable.
+            $targetAssets = Join-Path $Target 'Assets'
+            foreach ($iconName in @('leo-access.ico', 'zaccess.ico')) {
+                $sourceIcon = Join-Path (Join-Path $Payload 'Assets') $iconName
+                if (Test-Path -LiteralPath $sourceIcon) {
+                    New-Item -ItemType Directory -Path $targetAssets -Force | Out-Null
+                    Copy-Item -LiteralPath $sourceIcon -Destination (Join-Path $targetAssets $iconName) -Force
+                }
+            }
             $exe = Join-Path $Target $ExecutableName
             if (-not (Test-Path -LiteralPath $exe)) { throw "Updated executable is missing: $exe" }
 

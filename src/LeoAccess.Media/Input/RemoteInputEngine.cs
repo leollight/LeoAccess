@@ -13,6 +13,10 @@ public interface IWin32InputExecutor
     bool IsInputDesktopAccessible(out string diagnosticReason);
     IReadOnlyList<MonitorInfo> GetMonitors();
     void SendKeyboard(ushort virtualKeyCode, ushort scanCode, bool isKeyUp, bool isExtendedKey);
+    void SendUnicode(ushort character)
+    {
+        // Mocks that do not model text injection can ignore literal text.
+    }
     void SendMouseAbsolute(int sendInputNormalizedX, int sendInputNormalizedY);
     void SendMouseRelative(int deltaX, int deltaY);
     void SendMouseButton(RemoteMouseButton button, bool isButtonUp, int sendInputNormalizedX, int sendInputNormalizedY);
@@ -456,9 +460,22 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
             return false;
         }
 
-        if (input.Kind is RemoteInputEventKind.KeyDown or RemoteInputEventKind.KeyUp && input.VirtualKeyCode == 0)
+        if (input.Kind is RemoteInputEventKind.KeyDown or RemoteInputEventKind.KeyUp && input.VirtualKeyCode == 0
+            && string.IsNullOrEmpty(input.Text))
         {
-            error = "Keyboard event requires a non-zero VirtualKeyCode.";
+            error = "Keyboard event requires a non-zero VirtualKeyCode or literal Text.";
+            return false;
+        }
+
+        if (input.Text is { Length: > 8 })
+        {
+            error = "Keyboard text exceeds the bounded limit of 8 UTF-16 code units.";
+            return false;
+        }
+
+        if (input.Text is { } literalText && literalText.Contains('\0'))
+        {
+            error = "Keyboard text contains a null character.";
             return false;
         }
 
@@ -492,7 +509,12 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
         switch (input.Kind)
         {
             case RemoteInputEventKind.KeyDown:
-                if (input.VirtualKeyCode != 0)
+                if (!string.IsNullOrEmpty(input.Text))
+                {
+                    foreach (var character in input.Text)
+                        _executor.SendUnicode(character);
+                }
+                else if (input.VirtualKeyCode != 0)
                 {
                     // Keep the modifier state authoritative even when a Controller-side
                     // modifier key event was swallowed (Win key, focus transition). The
@@ -506,6 +528,8 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
                 break;
 
             case RemoteInputEventKind.KeyUp:
+                if (!string.IsNullOrEmpty(input.Text))
+                    break;
                 if (input.VirtualKeyCode != 0)
                 {
                     var ext = input.IsExtendedKey || IsExtendedVirtualKey(input.VirtualKeyCode);

@@ -10,7 +10,7 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AssemblyName>LeoAccess.Controller</AssemblyName>
-    <ApplicationIcon>Assets\zaccess.ico</ApplicationIcon>
+    <ApplicationIcon>Assets\leo-access.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets\leo-access.ico" />

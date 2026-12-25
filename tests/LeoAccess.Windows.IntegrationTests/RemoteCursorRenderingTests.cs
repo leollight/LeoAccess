@@ -61,6 +61,11 @@ public sealed class RemoteCursorRenderingTests
                     ?? throw new InvalidOperationException("ApplyHostCursor not found.");
                 applyCursor.Invoke(window, [new HostCursorPositionDto(sessionId, 0.5, 0.5, true, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow)]);
 
+                // The Host pointer is always drawn in red on the Controller surface, including
+                // Privacy Mode where the captured system cursor is blank.
+                var hostPointer = Assert.IsType<System.Windows.Shapes.Path>(window.FindName("HostPointerOverlay"));
+                Assert.Equal(Visibility.Visible, hostPointer.Visibility);
+                Assert.Equal("#FFDC2626", ((SolidColorBrush)hostPointer.Fill).Color.ToString());
                 Assert.Null(window.FindName("RemoteCursorOverlay"));
                 Assert.Null(window.FindName("ControllerCursorOverlay"));
 
@@ -114,11 +119,57 @@ public sealed class RemoteCursorRenderingTests
                 Assert.Equal(Cursors.Arrow, viewport.Cursor);
                 Assert.Equal(Cursors.Arrow, imageElement.Cursor);
 
+                // Only ending the session retires the red Host pointer; pausing control does not.
+                SetField(window, "_activeSessionId", (Guid?)null);
+                var updateSessionButtons = typeof(MainWindow).GetMethod(
+                    "UpdateSessionControlButtons", BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new InvalidOperationException("UpdateSessionControlButtons not found.");
+                updateSessionButtons.Invoke(window, [false, DevicePermission.None]);
+                Assert.Equal(Visibility.Collapsed, hostPointer.Visibility);
+
                 // Loopback sessions must never hide local cursor and must not auto-open full-screen on control start.
                 SetField(window, "_loopbackSession", true);
                 updateController.Invoke(window, [new Point(viewport.ActualWidth / 2, viewport.ActualHeight / 2), true]);
                 Assert.Equal(Cursors.Arrow, viewport.Cursor);
                 Assert.Null(GetField(window, "_remoteFullScreenWindow"));
+            }
+            finally
+            {
+                window.Close();
+                try { File.Delete(temp); } catch { }
+                try { File.Delete(temp + ".key.dat"); } catch { }
+            }
+
+            return Task.CompletedTask;
+        });
+    }
+
+    [Fact]
+    public async Task HeaderSessionIndicator_FollowsTheLocalSessionImmediately()
+    {
+        await RunOnStaAsync(() =>
+        {
+            var temp = Path.Combine(Path.GetTempPath(), $"leoaccess-indicator-{Guid.NewGuid():N}.json");
+            var store = new ControllerConfigStore(temp);
+            var client = new SessionClient(store);
+            var window = new MainWindow(client, store, new NoopClipboard(), new AlwaysConfirm(), new StubStepUp());
+            try
+            {
+                var indicator = (System.Windows.Shapes.Ellipse)GetField(window, "ActiveSessionIndicator")!;
+                var update = typeof(MainWindow).GetMethod(
+                    "UpdateActiveSessionIndicator", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+                SetField(window, "_activeSessionId", null);
+                update.Invoke(window, null);
+                Assert.Equal(Visibility.Collapsed, indicator.Visibility);
+
+                SetField(window, "_activeSessionId", (Guid?)Guid.NewGuid());
+                update.Invoke(window, null);
+                Assert.Equal(Visibility.Visible, indicator.Visibility);
+
+                SetField(window, "_activeSessionId", null);
+                update.Invoke(window, null);
+                Assert.Equal(Visibility.Collapsed, indicator.Visibility);
             }
             finally
             {
@@ -417,14 +468,21 @@ public sealed class RemoteCursorRenderingTests
                 window.Show();
                 window.UpdateLayout();
 
+                // Only the first profile summary and the first right-hand account info panel are
+                // selectable read-only text. Other panels stay normal text.
                 foreach (var name in new[]
                          {
                              "SelectedDeviceDetailsText",
-                             "SelectedHostDetailsText",
                              "AccountUsernameText",
                              "AccountEmailText",
                              "AccountIdText",
-                             "AccountLeonBalanceText"
+                             "AccountStatusText",
+                             "AccountMemberSinceText",
+                             "AccountPresenceStatusText",
+                             "AccountLastKnownIpText",
+                             "ProfileSummaryNameText",
+                             "ProfileSummaryEmailText",
+                             "ProfileSummaryAccountIdText"
                          })
                 {
                     var field = GetField(window, name);
@@ -432,6 +490,10 @@ public sealed class RemoteCursorRenderingTests
                     Assert.True(textBox.IsReadOnly, $"{name} must remain read-only.");
                     Assert.Equal(0, textBox.BorderThickness.Left);
                 }
+
+                Assert.IsType<System.Windows.Controls.TextBlock>(GetField(window, "SelectedHostDetailsText"));
+                Assert.IsType<System.Windows.Controls.TextBlock>(GetField(window, "AccountLeonBalanceText"));
+                Assert.IsType<System.Windows.Controls.TextBlock>(GetField(window, "UserActionStatusText"));
 
                 var panel = (FrameworkElement)GetField(window, "FileEncryptionPinPanel")!;
                 var protection = GetField(window, "_fileProtection")!;
@@ -453,9 +515,13 @@ public sealed class RemoteCursorRenderingTests
                     Array.Empty<LeoAccess.Contracts.Credits.HostCreditTransactionDto>(), 0);
                 try
                 {
-                    var selectable = (System.Windows.Controls.TextBox)GetField(history, "FundingHistorySelectableText")!;
-                    Assert.True(selectable.IsReadOnly);
-                    Assert.Equal(0, selectable.BorderThickness.Left);
+                    Assert.Null(history.FindName("FundingHistorySelectableText"));
+                    var creditsGrid = (System.Windows.Controls.DataGrid)GetField(history, "CreditsGrid")!;
+                    var debitsGrid = (System.Windows.Controls.DataGrid)GetField(history, "DebitsGrid")!;
+                    Assert.Equal(System.Windows.Controls.DataGridSelectionMode.Extended, creditsGrid.SelectionMode);
+                    Assert.Equal(System.Windows.Controls.DataGridSelectionMode.Extended, debitsGrid.SelectionMode);
+                    Assert.IsType<System.Windows.Controls.Button>(GetField(history, "CopyCreditsButton"));
+                    Assert.IsType<System.Windows.Controls.Button>(GetField(history, "CopyDebitsButton"));
                 }
                 finally
                 {

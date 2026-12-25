@@ -1,4 +1,37 @@
-﻿# Camera during Privacy Mode (`1.1.16.4` / Host Agent `1.3.40`, deployed 25 December 2026)
+﻿# Access, input and UI batch (`1.1.16.5` / Host Agent `1.3.41`, deployed 25 December 2026)
+
+**Status:** deployed. Production backend/Controller and Host package are `1.1.16.5`; the per-user Host Agent is `1.3.41`. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
+**Deployment record:** `docs/Deployment-2026-12-25-1.1.16.5.md`.
+**Storage audit:** `docs/StorageAudit-2026-12-25.md` (read-only; no audited files were deleted).
+**Local verification:** 555 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
+
+## Input and Remote Screen
+- Printable keyboard input now carries the Controller's exact Unicode character, so Caps Lock, Shift, symbols, numbers, AltGr and Controller/Host layout differences no longer change the typed result.
+- Shortcuts and navigation keys still use virtual-key events; Host keylogs show the literal character.
+- The Host pointer is always drawn in red on the Controller surface and detached viewer, including Privacy Mode where the captured cursor is blank.
+- The blinking red header lamp is tied to this Controller's own session and hides immediately on disconnect.
+
+## Invitations and lists
+- Previews no longer reload or flash during refresh, remain inside the preview panel, and have an X close control.
+- Expired meeting links and documents show an expiry message, disable copy/download, and the management document/preview endpoints return HTTP 410.
+- List outside-clicks, headers and empty space clear selection and close the preview; scrollbars, preview, download, copy and Create Invites preserve it.
+- Revoke/Delete labels show the actual selected row count.
+
+## Permissions, notifications and history
+- Exactly one permission preset stays highlighted. Unsaved changes are called out and prompt before switching Hosts.
+- Camera/audio availability follows the saved grant rather than a balance-downgraded session tier, removing the false camera-disabled error.
+- Header notifications are narrower and centred; long text expands on click and stays expanded until closed or actioned. Close is a far-right X.
+- Leon History has spreadsheet-friendly copy icons for Credits, Debits and All Administrators' Funding Transactions, multi-row selection, outside-click clearing and minus signs for reversed amounts.
+
+## Profile, contact and updates
+- Only the first Profile summary and first People & Accounts info panel use selectable read-only text. Remaining static panels stay normal text.
+- Administrator Contact fields are fitted/centred with WhatsApp beside email and reports "No changes to save." when unchanged.
+- Host updates preserve identity/configuration/approval; `TEE MI` moved to Agent `1.3.41` and stayed approved.
+- The new L icon is used by the Controller, Host Agent, Host Installer, Host Service and Zaccess tray icon at multiple resolutions; update launchers refresh packaged icons automatically.
+
+---
+
+# Camera during Privacy Mode (`1.1.16.4` / Host Agent `1.3.40`, deployed 25 December 2026)
 
 **Status:** deployed. Production backend/Controller and Host package are `1.1.16.4`; the per-user Host Agent is `1.3.40`. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
 **Deployment record:** `docs/Deployment-2026-12-25-1.1.16.4.md`.

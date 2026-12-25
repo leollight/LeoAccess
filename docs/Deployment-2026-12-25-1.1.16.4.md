@@ -56,3 +56,4 @@ Rollback uses the same directory-swap procedure as the previous deployment recor
 - Targeted camera lifecycle and privacy-overlay tests passed.
 - Production health reports `version=1.1.16.4`, `ready=true`, `databaseReady=true`.
 - Public Controller, Host Agent and machine-wide Host setup downloads are checked against the published hashes.
+- The `TEE MI` Host moved from Agent `1.3.39` to `1.3.40` after the backend restart ended its active session. The camera remains live during Privacy Mode; its activity LED stays on because Windows/UVC has no standard LED-off control.

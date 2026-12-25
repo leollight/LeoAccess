@@ -10998,6 +10998,11 @@ public partial class MainWindow : Window
         if (PrivacyModeWatermark is not null)
             PrivacyModeWatermark.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
 
+        // Privacy Mode blanks the captured Host cursor, so switch between the local pointer
+        // (visible during privacy) and the captured Host pointer immediately on every toggle.
+        UpdateControllerCursorFromCurrentPointer();
+        SyncDetachedOverlayCursorPolicy();
+
         if (PrivacyScreenToggle.IsChecked == selected)
             return;
 
@@ -11125,6 +11130,12 @@ public partial class MainWindow : Window
             return false;
 
         if (!_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.ControlMouse))
+            return false;
+
+        // Privacy Mode blanks every Host system cursor (including the one composited into
+        // the captured desktop), so the Controller must keep its own pointer visible or the
+        // operator has nothing to aim with while controlling the Host.
+        if (_privacyScreenEnabled)
             return false;
 
         return IsRemoteCursorVisiblyAvailable(sid);

@@ -90,6 +90,17 @@ public sealed class RemoteCursorRenderingTests
                 Assert.Equal(Cursors.None, viewport.Cursor);
                 Assert.Equal(Cursors.None, imageElement.Cursor);
 
+                // Privacy Mode blanks the Host cursor, so the local pointer must stay visible
+                // for the operator to aim; ending privacy restores the captured-cursor policy.
+                SetField(window, "_privacyScreenEnabled", true);
+                updateController.Invoke(window, [new Point(viewport.ActualWidth / 2, viewport.ActualHeight / 2), true]);
+                Assert.Equal(Cursors.Arrow, viewport.Cursor);
+                Assert.Equal(Cursors.Arrow, imageElement.Cursor);
+                SetField(window, "_privacyScreenEnabled", false);
+                updateController.Invoke(window, [new Point(viewport.ActualWidth / 2, viewport.ActualHeight / 2), true]);
+                Assert.Equal(Cursors.None, viewport.Cursor);
+                Assert.Equal(Cursors.None, imageElement.Cursor);
+
                 // Leaving video or stopping control restores local visible cursor.
                 updateController.Invoke(window, [new Point(viewport.ActualWidth / 2, viewport.ActualHeight / 2), false]);
                 Assert.Equal(Cursors.Arrow, viewport.Cursor);

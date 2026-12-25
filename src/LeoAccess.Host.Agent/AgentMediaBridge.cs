@@ -583,11 +583,15 @@ public sealed class AgentMediaBridge : IAsyncDisposable
             return;
 
         _lastPointer = pointer;
+        // Privacy Mode replaces the Host system cursor with a blank image, so the cursor
+        // composited into the captured desktop is no longer visible to the Controller.
+        // Report it as hidden; the Controller then keeps its own pointer visible for aiming.
+        var cursorVisible = pointer.Visible && !_privacyRequested;
         await SendCursorSafeAsync(new HostCursorPositionDto(
             sessionId,
             pointer.NormalizedX,
             pointer.NormalizedY,
-            pointer.Visible,
+            cursorVisible,
             pointer.CapturedAtUtc,
             pointer.CapturedAtUtc));
     }

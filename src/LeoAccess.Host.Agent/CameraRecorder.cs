@@ -1,4 +1,4 @@
-using System.Net.Http;
+﻿using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Windows.Media.Capture;
@@ -27,6 +27,13 @@ public sealed class CameraRecorder
 
     public async Task RecordAndUploadAsync(int seconds)
     {
+        // Do not wake the camera/LED while total Host stealth (Privacy Mode) is active.
+        if (LeoAccess.Media.Windows.ScreenCapturePrivacy.IsPrivacyScreenActive)
+        {
+            _log.Info("Camera clip skipped while Host Privacy Mode is active.");
+            return;
+        }
+
         await CameraCapture.CameraLock.WaitAsync();
         MediaCapture? capture = null;
         try

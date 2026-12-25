@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Net;
 using System.Threading.Channels;
 using System.Runtime.InteropServices;
@@ -303,6 +303,21 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
                 if (_peerConnection.connectionState != RTCPeerConnectionState.connected)
                 {
                     await Task.Delay(200, ct);
+                    continue;
+                }
+
+                // Privacy Mode is total host stealth: stop the physical camera stream so
+                // its hardware LED/indicator switches off. The Controller keeps the last
+                // decoded frame while the camera is paused, and capture resumes when
+                // Privacy Mode is disabled.
+                if (LeoAccess.Media.Windows.ScreenCapturePrivacy.IsPrivacyScreenActive)
+                {
+                    if (_previewCapture is not null)
+                    {
+                        _onStatusChanged?.Invoke("PrivacyPaused", "Host camera paused while Privacy Mode is active.");
+                        await DisposePreviewCaptureAsync();
+                    }
+                    await Task.Delay(250, ct);
                     continue;
                 }
 

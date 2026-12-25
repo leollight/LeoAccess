@@ -2660,14 +2660,18 @@ public sealed class SessionClient : IAsyncDisposable
             // Pointer motion is sent fire-and-forget: the Host coalesces to its own event
             // queue and never needs a Controller round-trip. Clicks, keys and releases still
             // use InvokeAsync so permission/sequence rejections surface to the Controller.
-            if (orderedInput.Kind is RemoteInputEventKind.MouseMoveAbsolute
-                or RemoteInputEventKind.MouseMoveRelative)
+            // Every non-release event is sent fire-and-forget. The Host executes inputs
+            // in SignalR arrival order and keeps its own sequence guard; waiting for a
+            // hub acknowledgement on every click or keypress added a full network
+            // round-trip to keyboard and mouse latency. ReleaseAll remains an Invoke so
+            // the emergency release is confirmed.
+            if (orderedInput.Kind == RemoteInputEventKind.ReleaseAll)
             {
-                await _hubConnection!.SendAsync("ForwardRemoteInput", orderedInput, ct);
+                await _hubConnection!.InvokeAsync("ForwardRemoteInput", orderedInput, ct);
             }
             else
             {
-                await _hubConnection!.InvokeAsync("ForwardRemoteInput", orderedInput, ct);
+                await _hubConnection!.SendAsync("ForwardRemoteInput", orderedInput, ct);
             }
         }
         finally

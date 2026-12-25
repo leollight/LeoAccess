@@ -61,6 +61,25 @@ public sealed class PrivacyScreenController : IDisposable
     private const int SM_YVIRTUALSCREEN = 77;
     private const int SM_CXVIRTUALSCREEN = 78;
     private const int SM_CYVIRTUALSCREEN = 79;
+    private const uint SPI_SETCURSORS = 0x0057;
+    private const uint SPIF_SENDCHANGE = 0x0002;
+    private static readonly uint[] SystemCursorIds =
+    [
+        32512, // OCR_NORMAL
+        32513, // OCR_IBEAM
+        32514, // OCR_WAIT
+        32515, // OCR_CROSS
+        32516, // OCR_UP
+        32642, // OCR_SIZENWSE
+        32643, // OCR_SIZENESW
+        32644, // OCR_SIZEWE
+        32645, // OCR_SIZENS
+        32646, // OCR_SIZEALL
+        32648, // OCR_NO
+        32649, // OCR_HAND
+        32650, // OCR_APPSTARTING
+        32651  // OCR_HELP
+    ];
     // Fallback only; normal privacy mode paints the last captured desktop frame.
     private const uint OverlayBackgroundColor = 0x00201D1A;
 
@@ -85,6 +104,9 @@ public sealed class PrivacyScreenController : IDisposable
     private IntPtr _titleFont;
     private IntPtr _bodyFont;
     private IntPtr _brandFont;
+    private bool _cursorHidden;
+    private int _cursorHideSteps;
+    private bool _systemCursorReplaced;
 
     public PrivacyScreenController(AgentLogger log)
     {
@@ -92,6 +114,10 @@ public sealed class PrivacyScreenController : IDisposable
     }
 
     public bool IsActive => _active;
+
+    internal bool IsHostCursorHidden => _cursorHidden;
+
+    internal bool IsSystemCursorReplaced => _systemCursorReplaced;
 
     public string? LastError => _lastError;
 
@@ -258,6 +284,10 @@ public sealed class PrivacyScreenController : IDisposable
             _windows.AddRange(created);
             _active = true;
             ScreenCapturePrivacy.IsPrivacyScreenActive = true;
+            // The physical monitor is now showing the frozen frame. Hide the Host's
+            // hardware cursor as well; otherwise the Host still sees the pointer move
+            // over the frozen desktop while the Controller is working.
+            HideHostCursor();
             _lastError = null;
             _log.Info($"Host Privacy Screen active across {created.Count} monitor(s).");
             return new PrivacyScreenResult(true, true, null);
@@ -281,6 +311,7 @@ public sealed class PrivacyScreenController : IDisposable
 
     private void DestroyWindowsCore()
     {
+        RestoreHostCursor();
         foreach (var hwnd in _windows)
         {
             try
@@ -297,6 +328,82 @@ public sealed class PrivacyScreenController : IDisposable
         ReleaseSnapshot();
         _active = false;
         ScreenCapturePrivacy.IsPrivacyScreenActive = false;
+    }
+
+    private void HideHostCursor()
+    {
+        if (_cursorHidden)
+            return;
+
+        _cursorHideSteps = 0;
+        try
+        {
+            var blank = CreateBlankCursor();
+            if (blank != IntPtr.Zero)
+            {
+                var replaced = 0;
+                foreach (var cursorId in SystemCursorIds)
+                {
+                    var copy = CopyIcon(blank);
+                    if (copy == IntPtr.Zero)
+                        continue;
+                    if (SetSystemCursor(copy, cursorId))
+                        replaced++;
+                    else
+                        DestroyCursor(copy);
+                }
+
+                if (replaced > 0)
+                {
+                    _cursorHidden = true;
+                    _systemCursorReplaced = true;
+                    DestroyCursor(blank);
+                    return;
+                }
+
+                DestroyCursor(blank);
+            }
+        }
+        catch
+        {
+            // Fall through to the per-thread display counter.
+        }
+
+        // Fallback for environments where system cursor replacement is blocked.
+        while (ShowCursor(false) >= 0 && _cursorHideSteps < 64)
+            _cursorHideSteps++;
+        _cursorHidden = true;
+    }
+
+    private void RestoreHostCursor()
+    {
+        if (!_cursorHidden)
+            return;
+
+        try
+        {
+            SystemParametersInfo(SPI_SETCURSORS, 0, IntPtr.Zero, SPIF_SENDCHANGE);
+        }
+        catch
+        {
+            // Best effort; the fallback counter below still restores visibility.
+        }
+
+        for (var i = 0; i < Math.Max(1, _cursorHideSteps); i++)
+            ShowCursor(true);
+
+        _cursorHidden = false;
+        _cursorHideSteps = 0;
+        _systemCursorReplaced = false;
+    }
+
+    private static IntPtr CreateBlankCursor()
+    {
+        // 32x32 monochrome cursor: all AND bits transparent, all XOR bits clear.
+        var andPlane = new byte[32 * 32 / 8];
+        Array.Fill(andPlane, (byte)0xFF);
+        var xorPlane = new byte[32 * 32 / 8];
+        return CreateCursor(IntPtr.Zero, 0, 0, 32, 32, andPlane, xorPlane);
     }
 
     private void DestroyCreated(List<IntPtr> created)
@@ -757,6 +864,35 @@ public sealed class PrivacyScreenController : IDisposable
 
     [DllImport("user32.dll")]
     private static extern IntPtr SetCursor(IntPtr cursor);
+
+    [DllImport("user32.dll")]
+    private static extern int ShowCursor(bool show);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetSystemCursor(IntPtr cursor, uint id);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CopyIcon(IntPtr cursor);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyCursor(IntPtr cursor);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr CreateCursor(
+        IntPtr instance,
+        int hotSpotX,
+        int hotSpotY,
+        int width,
+        int height,
+        byte[] andPlane,
+        byte[] xorPlane);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SystemParametersInfo(
+        uint action,
+        uint parameter,
+        IntPtr value,
+        uint flags);
 
     [DllImport("user32.dll")]
     private static extern IntPtr DefWindowProc(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);

@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using LeoAccess.Host.Agent;
 using LeoAccess.Media;
 using Xunit;
@@ -188,6 +188,9 @@ public sealed class HostControlPolicyTests
             Assert.True(enabled.Success, enabled.Error);
             Assert.True(enabled.Active);
             Assert.True(controller.IsActive);
+            Assert.True(controller.IsHostCursorHidden, "Privacy Mode must hide the Host hardware cursor.");
+            Assert.True(controller.IsSystemCursorReplaced,
+                "Privacy Mode must replace all system cursors so the Host cannot see pointer movement.");
 
             // The overlay must be layered+transparent so clicks pass through to Host
             // applications owned by other threads/processes while Privacy Screen is on.
@@ -202,6 +205,8 @@ public sealed class HostControlPolicyTests
 
             await controller.DisableAsync();
             Assert.False(controller.IsActive);
+            Assert.False(controller.IsHostCursorHidden);
+            Assert.False(controller.IsSystemCursorReplaced);
             Assert.False(controller.LastError is { Length: > 0 });
         }
         finally

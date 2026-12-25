@@ -1,4 +1,22 @@
-﻿# Privacy cursor and machine-wide Host update (`1.1.16.3` / Host Agent `1.3.39`, deployed 25 December 2026)
+﻿# Camera during Privacy Mode (`1.1.16.4` / Host Agent `1.3.40`, deployed 25 December 2026)
+
+**Status:** deployed. Production backend/Controller and Host package are `1.1.16.4`; the per-user Host Agent is `1.3.40`. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
+**Deployment record:** `docs/Deployment-2026-12-25-1.1.16.4.md`.
+**Local verification:** 551 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
+
+## Camera restored
+- Privacy Mode now hides only the Host desktop. The live camera, snapshots and clips remain available while Privacy Mode is active.
+- The camera no longer disposes its frame reader or reports `PrivacyPaused` when the privacy overlay starts.
+- Existing camera permissions, WebRTC negotiation, LED-on streaming, audio and privacy-overlay screen capture remain unchanged.
+
+## Camera LED/indicator
+- The camera activity LED is controlled by the camera's own firmware, not by Windows or Leo Access. Windows exposes no standard API to turn off the in-use LED while the sensor is streaming.
+- A few specific models support vendor UVC extension-unit controls, but the unit/selector values are model-specific and require the vendor's protocol. Without the exact camera model and vendor SDK, suppressing the LED is not reliable.
+- The LED therefore remains on while the camera is streaming. This is a hardware/firmware limitation, not a Leo Access regression.
+
+---
+
+# Privacy cursor and machine-wide Host update (`1.1.16.3` / Host Agent `1.3.39`, deployed 25 December 2026)
 
 **Status:** deployed. Production backend/Controller and Host package are `1.1.16.3`; the per-user Host Agent is `1.3.39`. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
 **Deployment record:** `docs/Deployment-2026-12-25-1.1.16.3.md`.

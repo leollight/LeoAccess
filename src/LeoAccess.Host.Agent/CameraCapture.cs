@@ -33,11 +33,6 @@ public sealed class CameraCapture
     /// <summary>Captures one JPEG frame from the shared Host camera (used by snapshot and live camera).</summary>
     public async Task<byte[]?> CaptureJpegBytesAsync()
     {
-        // Privacy Mode must keep the physical camera/LED off; a snapshot request while
-        // it is active returns no frame instead of waking the camera.
-        if (LeoAccess.Media.Windows.ScreenCapturePrivacy.IsPrivacyScreenActive)
-            return null;
-
         await CameraLock.WaitAsync();
         MediaCapture? capture = null;
         try

@@ -306,21 +306,9 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
                     continue;
                 }
 
-                // Privacy Mode is total host stealth: stop the physical camera stream so
-                // its hardware LED/indicator switches off. The Controller keeps the last
-                // decoded frame while the camera is paused, and capture resumes when
-                // Privacy Mode is disabled.
-                if (LeoAccess.Media.Windows.ScreenCapturePrivacy.IsPrivacyScreenActive)
-                {
-                    if (_previewCapture is not null)
-                    {
-                        _onStatusChanged?.Invoke("PrivacyPaused", "Host camera paused while Privacy Mode is active.");
-                        await DisposePreviewCaptureAsync();
-                    }
-                    await Task.Delay(250, ct);
-                    continue;
-                }
-
+                // Privacy Mode hides the Host desktop but must not stop the camera:
+                // the camera is an explicit Host-consented capability and remains live
+                // for the Controller while the screen overlay is active.
                 LeoFrame? frame = null;
                 if (!_cameraDeviceMissing && (!_previewUnavailable || DateTimeOffset.UtcNow >= _previewRetryAtUtc))
                 {

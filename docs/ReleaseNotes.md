@@ -1,4 +1,20 @@
-﻿# Privacy stealth, camera indicator and input latency (`1.1.16.0` / Agent `1.3.36`, deployed 25 December 2026)
+﻿# Stealth pointer and borderless Host capture (`1.1.16.1` / Agent `1.3.37`, deployed 25 December 2026)
+
+**Status:** deployed. Production backend/Controller and Host package are `1.1.16.1`; the per-user Agent is `1.3.37`. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
+**Deployment record:** `docs/Deployment-2026-12-25-1.1.16.1.md`.
+**Local verification:** 546 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
+
+## Pointer visibility
+- Privacy Mode now keeps the Controller's own pointer visible while the Host cursor is hidden, so remote control remains aimable.
+- While Privacy Mode is active, the Host also reports the captured cursor as not visible. Controller builds older than `1.1.16.1` therefore show their local pointer instead of hiding it over an invisible Host cursor.
+
+## Yellow capture border
+- The Windows Graphics Capture yellow "capture in progress" border is now disabled through `IGraphicsCaptureSession3.IsBorderRequired`; the Agent reads the setting back to confirm Windows accepted it. Hosts that fall back to WGC no longer show yellow lines around the screen.
+- On Windows 10, where the WGC border cannot be disabled, the borderless GDI provider is tried before WGC. WGC remains the final fallback so capture still works when GDI cannot run.
+
+---
+
+# Privacy stealth, camera indicator and input latency (`1.1.16.0` / Agent `1.3.36`, deployed 25 December 2026)
 
 **Status:** deployed. Production backend/Controller and Host package are `1.1.16.0`; the per-user Agent is `1.3.36`. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
 **Deployment record:** `docs/Deployment-2026-12-25-1.1.16.0.md`.

@@ -179,19 +179,31 @@ public sealed class CaptureManager
 #if WINDOWS10_0_19041_0_OR_GREATER
         if (OperatingSystem.IsWindows())
         {
-            return new IScreenCapture[]
+            // DXGI Desktop Duplication is preferred because it has no capture indicator.
+            // It composites the Host cursor itself and honours WDA_EXCLUDEFROMCAPTURE,
+            // so the privacy overlay stays out of the capture.
+            var providers = new List<IScreenCapture>
             {
-                // DXGI Desktop Duplication is preferred because it has no yellow Windows
-                // Graphics Capture indicator. It composites the Host cursor itself and honours
-                // WDA_EXCLUDEFROMCAPTURE, so the privacy overlay stays out of the capture.
-                // WGC remains the fallback for desktops where DXGI is unavailable; GDI BitBlt
-                // is the final CPU fallback for wedged D3D drivers.
                 new Windows.LockScreenPrintCaptureProvider(),
                 new Windows.WinlogonFrameFileCaptureProvider(),
-                new Windows.DxgiDesktopDuplicationProvider(),
-                new Windows.WindowsGraphicsCaptureProvider(),
-                new Windows.GdiScreenCaptureProvider()
+                new Windows.DxgiDesktopDuplicationProvider()
             };
+
+            // WGC draws a yellow border until Windows 11 build 20348, and Windows 10
+            // cannot disable it. On those builds use the borderless CPU fallback before
+            // WGC; WGC remains last so fallback capture still works when GDI cannot.
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348))
+            {
+                providers.Add(new Windows.WindowsGraphicsCaptureProvider());
+                providers.Add(new Windows.GdiScreenCaptureProvider());
+            }
+            else
+            {
+                providers.Add(new Windows.GdiScreenCaptureProvider());
+                providers.Add(new Windows.WindowsGraphicsCaptureProvider());
+            }
+
+            return providers;
         }
 #endif
         return Array.Empty<IScreenCapture>();

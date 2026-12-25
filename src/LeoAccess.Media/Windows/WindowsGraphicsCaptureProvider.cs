@@ -16,6 +16,7 @@ public sealed class WindowsGraphicsCaptureProvider : IScreenCapture
     private static readonly Guid IID_IGraphicsCaptureItemInterop = new("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356");
     private static readonly Guid IID_IGraphicsCaptureItem = new("79C3F95B-31F7-4EC2-A464-632EF5D30760");
     private static readonly Guid IID_IDirect3DDxgiInterfaceAccess = new("A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1");
+    private static readonly Guid IID_IGraphicsCaptureSession3 = new("F2CDD966-22AE-5EA1-9596-3A289344C3BE");
 
     private readonly object _disposeLock = new();
     private readonly Func<bool>? _isOsBuildSupportedOverride;
@@ -53,6 +54,12 @@ public sealed class WindowsGraphicsCaptureProvider : IScreenCapture
         OperatingSystem.IsWindowsVersionAtLeast(10, 0, WindowCaptureExclusionHelper.MinimumExcludeFromCaptureOsBuild);
 
     public string ProviderName => "WindowsGraphicsCapture";
+
+    /// <summary>
+    /// True when the current capture session successfully asked Windows to omit the
+    /// yellow "being captured" border. Best effort: Windows 10 cannot disable it.
+    /// </summary>
+    public bool IsCaptureBorderSuppressed { get; private set; }
 
     public bool IsSupported()
     {
@@ -99,6 +106,74 @@ public sealed class WindowsGraphicsCaptureProvider : IScreenCapture
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool IsWgcSessionSupportedNoInline() => GraphicsCaptureSession.IsSupported();
 
+    /// <summary>
+    /// Disables the system yellow capture border through IGraphicsCaptureSession3.
+    /// The Windows SDK 19041 projection predates IsBorderRequired, so the interface is
+    /// queried directly. Windows 10 has no borderless mode; there it returns false.
+    /// </summary>
+    private static unsafe bool TryDisableCaptureBorder(GraphicsCaptureSession session)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348))
+            return false;
+
+        try
+        {
+            if (!ApiInformation.IsPropertyPresent(
+                    "Windows.Graphics.Capture.GraphicsCaptureSession",
+                    "IsBorderRequired"))
+            {
+                return false;
+            }
+
+            var unknown = Marshal.GetIUnknownForObject(session);
+            if (unknown == IntPtr.Zero)
+                return false;
+
+            try
+            {
+                var iid = IID_IGraphicsCaptureSession3;
+                if (Marshal.QueryInterface(unknown, in iid, out var session3) < 0
+                    || session3 == IntPtr.Zero)
+                {
+                    return false;
+                }
+
+                try
+                {
+                    // IInspectable: 3 IUnknown slots + 3 IInspectable slots, then
+                    // get_IsBorderRequired (6) and put_IsBorderRequired (7).
+                    var vtable = *(IntPtr**)session3;
+                    var getIsBorderRequired =
+                        (delegate* unmanaged<IntPtr, byte*, int>)vtable[6];
+                    var putIsBorderRequired =
+                        (delegate* unmanaged<IntPtr, byte, int>)vtable[7];
+
+                    if (putIsBorderRequired(session3, 0) < 0)
+                        return false;
+
+                    // Read it back: some systems accept the write but silently keep the
+                    // border (for example when policy forces the capture indicator on).
+                    byte borderRequired;
+                    return getIsBorderRequired(session3, &borderRequired) >= 0
+                        && borderRequired == 0;
+                }
+                finally
+                {
+                    Marshal.Release(session3);
+                }
+            }
+            finally
+            {
+                Marshal.Release(unknown);
+            }
+        }
+        catch
+        {
+            // Border suppression is best effort and must never break screen capture.
+            return false;
+        }
+    }
+
     public IReadOnlyList<MonitorInfo> EnumerateMonitors() => Win32MonitorEnumerator.EnumerateMonitors();
 
     public Task InitializeAsync(int monitorIndex, CancellationToken cancellationToken) =>
@@ -127,6 +202,7 @@ public sealed class WindowsGraphicsCaptureProvider : IScreenCapture
         _lastError = null;
         _itemClosed = false;
         _capturedFrames = 0;
+        IsCaptureBorderSuppressed = false;
 
         try
         {
@@ -188,10 +264,11 @@ public sealed class WindowsGraphicsCaptureProvider : IScreenCapture
 
         cancellationToken.ThrowIfCancellationRequested();
         state.Session = state.FramePool.CreateCaptureSession(state.Item);
-        // The Windows 11 yellow capture border is hidden only where the packaged
-        // graphicsCaptureWithoutBorder capability and user consent exist. On the current
-        // unpackaged Agent the SDK 19041 projection has no IsBorderRequired property, so
-        // setting it here is a no-op. Border removal remains an environment limitation.
+        // Windows 11 draws a yellow border around every WGC-captured display. The
+        // 19041 projection has no IsBorderRequired property, so call the newer COM
+        // interface directly. Unpackaged Win32 apps (Chrome/WebRTC) do not need the
+        // packaged borderless capability for this to take effect.
+        IsCaptureBorderSuppressed = TryDisableCaptureBorder(state.Session);
         if (options.IncludeCursor)
         {
             // The single-cursor design depends on the Host cursor being part of the captured

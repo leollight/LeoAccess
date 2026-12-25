@@ -252,6 +252,12 @@ public sealed class WindowsSecurityAndHostIntegrationTests
         var providerNames = providers.Select(p => p.ProviderName).ToList();
         Assert.Contains("DxgiDesktopDuplication", providerNames);
         Assert.True(providerNames.IndexOf("DxgiDesktopDuplication") < providerNames.IndexOf("WindowsGraphicsCapture"));
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348))
+        {
+            // Windows 10 cannot turn off the WGC yellow border, so the borderless GDI
+            // fallback must be attempted first.
+            Assert.True(providerNames.IndexOf("GdiBitBlt") < providerNames.IndexOf("WindowsGraphicsCapture"));
+        }
 
         var monitors = Win32MonitorEnumerator.EnumerateMonitors();
         if (monitors.Count > 0)
@@ -263,6 +269,22 @@ public sealed class WindowsSecurityAndHostIntegrationTests
                 Assert.False(string.IsNullOrWhiteSpace(m.DeviceName));
             });
         }
+    }
+
+    [Fact]
+    [Trait("Category", "WindowsIntegration")]
+    public async Task WindowsGraphicsCapture_DisablesSystemCaptureBorder_OnWindows11()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348))
+            return;
+
+        await using var provider = new WindowsGraphicsCaptureProvider();
+        if (!provider.IsSupported())
+            return;
+
+        await provider.InitializeAsync(new CaptureOptions(0), CancellationToken.None);
+        Assert.True(provider.IsCaptureBorderSuppressed,
+            "Windows 11 must disable the yellow Windows Graphics Capture border.");
     }
 
     [Fact(Skip = "Manual interactive Windows desktop test: run on an unlocked Windows 10/11 desktop session to verify live WGC/DXGI frame pixels.")]

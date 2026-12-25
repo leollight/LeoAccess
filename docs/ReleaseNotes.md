@@ -1,4 +1,23 @@
-﻿# Access, storage and Zaccess improvements (`1.1.16.2` / Host Agent `1.3.38`, deployed 25 December 2026)
+﻿# Privacy cursor and machine-wide Host update (`1.1.16.3` / Host Agent `1.3.39`, deployed 25 December 2026)
+
+**Status:** deployed. Production backend/Controller and Host package are `1.1.16.3`; the per-user Host Agent is `1.3.39`. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
+**Deployment record:** `docs/Deployment-2026-12-25-1.1.16.3.md`.
+**Local verification:** 551 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
+
+## Privacy cursor fix
+- Privacy Mode now blanks every Windows system cursor role, including size, icon, pin and person cursors.
+- It clears the foreground input queue cursor immediately and reasserts the blank cursor every 1.5 seconds while Privacy Mode remains active.
+- The physical Host therefore sees the frozen desktop without the Controller's pointer moving over it.
+- A direct machine-wide Zaccess Host setup download is available at `GET /api/downloads/host/setup`.
+
+## Machine-wide Host updates
+- A Host Agent running beside the machine-wide Host service in Program Files is now recognised as an installed Agent.
+- On its next verified update it replaces its own executable and tray icon in place, rather than only updating per-user installs.
+- Existing actions, configuration, device identity, permissions and user files are preserved.
+
+---
+
+# Access, storage and Zaccess improvements (`1.1.16.2` / Host Agent `1.3.38`, deployed 25 December 2026)
 
 **Status:** deployed. Production backend/Controller and Host package are `1.1.16.2`; the per-user Host Agent is `1.3.38`. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
 **Deployment record:** `docs/Deployment-2026-12-25-1.1.16.2.md`.

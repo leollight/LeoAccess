@@ -70,6 +70,8 @@ public sealed class PrivacyScreenController : IDisposable
         32514, // OCR_WAIT
         32515, // OCR_CROSS
         32516, // OCR_UP
+        32640, // OCR_SIZE
+        32641, // OCR_ICON
         32642, // OCR_SIZENWSE
         32643, // OCR_SIZENESW
         32644, // OCR_SIZEWE
@@ -78,7 +80,9 @@ public sealed class PrivacyScreenController : IDisposable
         32648, // OCR_NO
         32649, // OCR_HAND
         32650, // OCR_APPSTARTING
-        32651  // OCR_HELP
+        32651, // OCR_HELP
+        32671, // OCR_PIN
+        32672  // OCR_PERSON
     ];
     // Fallback only; normal privacy mode paints the last captured desktop frame.
     private const uint OverlayBackgroundColor = 0x00201D1A;
@@ -107,6 +111,7 @@ public sealed class PrivacyScreenController : IDisposable
     private bool _cursorHidden;
     private int _cursorHideSteps;
     private bool _systemCursorReplaced;
+    private System.Threading.Timer? _cursorRefreshTimer;
 
     public PrivacyScreenController(AgentLogger log)
     {
@@ -338,30 +343,13 @@ public sealed class PrivacyScreenController : IDisposable
         _cursorHideSteps = 0;
         try
         {
-            var blank = CreateBlankCursor();
-            if (blank != IntPtr.Zero)
+            if (ReplaceSystemCursors() > 0)
             {
-                var replaced = 0;
-                foreach (var cursorId in SystemCursorIds)
-                {
-                    var copy = CopyIcon(blank);
-                    if (copy == IntPtr.Zero)
-                        continue;
-                    if (SetSystemCursor(copy, cursorId))
-                        replaced++;
-                    else
-                        DestroyCursor(copy);
-                }
-
-                if (replaced > 0)
-                {
-                    _cursorHidden = true;
-                    _systemCursorReplaced = true;
-                    DestroyCursor(blank);
-                    return;
-                }
-
-                DestroyCursor(blank);
+                _cursorHidden = true;
+                _systemCursorReplaced = true;
+                HideForegroundCursor();
+                StartCursorRefreshTimer();
+                return;
             }
         }
         catch
@@ -375,8 +363,103 @@ public sealed class PrivacyScreenController : IDisposable
         _cursorHidden = true;
     }
 
+    private int ReplaceSystemCursors()
+    {
+        var blank = CreateBlankCursor();
+        if (blank == IntPtr.Zero)
+            return 0;
+
+        try
+        {
+            var replaced = 0;
+            foreach (var cursorId in SystemCursorIds)
+            {
+                var copy = CopyIcon(blank);
+                if (copy == IntPtr.Zero)
+                    continue;
+                if (SetSystemCursor(copy, cursorId))
+                    replaced++;
+                else
+                    DestroyCursor(copy);
+            }
+
+            return replaced;
+        }
+        finally
+        {
+            DestroyCursor(blank);
+        }
+    }
+
+    /// <summary>
+    /// The system cursor replacement updates the cursor resources, but the currently
+    /// displayed cursor belongs to the foreground input queue. Attach to that queue and
+    /// clear it once so the pointer disappears immediately instead of at the next move.
+    /// </summary>
+    private static void HideForegroundCursor()
+    {
+        try
+        {
+            var foreground = GetForegroundWindow();
+            if (foreground == IntPtr.Zero)
+                return;
+
+            var foregroundThread = GetWindowThreadProcessId(foreground, out _);
+            var currentThread = GetCurrentThreadId();
+            if (foregroundThread == 0 || foregroundThread == currentThread)
+            {
+                SetCursor(IntPtr.Zero);
+                return;
+            }
+
+            if (!AttachThreadInput(currentThread, foregroundThread, true))
+                return;
+            try
+            {
+                SetCursor(IntPtr.Zero);
+            }
+            finally
+            {
+                AttachThreadInput(currentThread, foregroundThread, false);
+            }
+        }
+        catch
+        {
+            // Cursor hiding remains effective through SetSystemCursor.
+        }
+    }
+
+    private void StartCursorRefreshTimer()
+    {
+        _cursorRefreshTimer ??= new System.Threading.Timer(_ =>
+        {
+            if (Volatile.Read(ref _disposed) != 0 || !_active)
+                return;
+
+            var dispatcher = _dispatcher;
+            if (dispatcher is null || dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+                return;
+
+            try
+            {
+                dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (_active && _cursorHidden)
+                        ReplaceSystemCursors();
+                }));
+            }
+            catch
+            {
+                // The privacy thread may be shutting down.
+            }
+        }, state: null, dueTime: TimeSpan.FromSeconds(1.5), period: TimeSpan.FromSeconds(1.5));
+    }
+
     private void RestoreHostCursor()
     {
+        try { _cursorRefreshTimer?.Dispose(); } catch { }
+        _cursorRefreshTimer = null;
+
         if (!_cursorHidden)
             return;
 
@@ -389,7 +472,7 @@ public sealed class PrivacyScreenController : IDisposable
             // Best effort; the fallback counter below still restores visibility.
         }
 
-        for (var i = 0; i < Math.Max(1, _cursorHideSteps); i++)
+        for (var i = 0; i < _cursorHideSteps; i++)
             ShowCursor(true);
 
         _cursorHidden = false;
@@ -639,6 +722,8 @@ public sealed class PrivacyScreenController : IDisposable
         }
 
         ReleaseSnapshot();
+        try { _cursorRefreshTimer?.Dispose(); } catch { }
+        _cursorRefreshTimer = null;
 
         try
         {
@@ -864,6 +949,18 @@ public sealed class PrivacyScreenController : IDisposable
 
     [DllImport("user32.dll")]
     private static extern IntPtr SetCursor(IntPtr cursor);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
 
     [DllImport("user32.dll")]
     private static extern int ShowCursor(bool show);

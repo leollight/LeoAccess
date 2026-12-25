@@ -543,6 +543,26 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
         return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = string.IsNullOrWhiteSpace(error) ? "Standard Host manifest is unavailable." : error });
     }
 
+    [HttpGet("api/downloads/host/setup")]
+    [AllowAnonymous]
+    [EnableRateLimiting("InvitationEndpoints")]
+    public IActionResult DownloadUniversalHostSetup()
+    {
+        ApplyPublicDownloadHeaders(Response);
+        var hostDir = ResolveHostPackageDirectory();
+        foreach (var name in new[] { "LeoAccessHost-Setup.exe", "LeoAccess.Host.Installer.exe" })
+        {
+            var path = Path.Combine(hostDir, name);
+            if (System.IO.File.Exists(path) && HostSetupBundleCodec.HasValidMzHeader(path))
+                return PhysicalFile(path, "application/octet-stream", "Zaccess-Setup.exe", enableRangeProcessing: true);
+        }
+
+        return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+        {
+            error = "The Zaccess machine-wide Host setup is not staged on this server yet."
+        });
+    }
+
     [HttpGet("api/downloads/host/package")]
     [HttpPost("api/downloads/host/package")]
     [AllowAnonymous]

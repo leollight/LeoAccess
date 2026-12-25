@@ -77,4 +77,38 @@ public sealed class StageDHostUpdatePreservationTests
             try { Directory.Delete(sandboxRoot, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public void MachineWideHost_UsesFileUpdaterAndCarriesTrayIcon()
+    {
+        var sandboxRoot = Path.Combine(Path.GetTempPath(), $"leoaccess-host-machine-update-{Guid.NewGuid():N}");
+        var payloadDir = Path.Combine(sandboxRoot, "StagedPayload");
+        var machineHostDir = Path.Combine(sandboxRoot, "ProgramFiles", "LeoAccess", "Host");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(payloadDir, "Assets"));
+            Directory.CreateDirectory(machineHostDir);
+            File.WriteAllText(Path.Combine(payloadDir, "LeoAccess.Host.Agent.exe"), "NEW-AGENT");
+            File.WriteAllBytes(Path.Combine(payloadDir, "Assets", "zaccess.ico"), [0x00, 0x00, 0x01, 0x00]);
+            File.WriteAllText(Path.Combine(machineHostDir, "LeoAccess.Host.Service.exe"), "SERVICE");
+            File.WriteAllText(Path.Combine(machineHostDir, "LeoAccess.Host.Agent.exe"), "OLD-AGENT");
+
+            Assert.True(AgentRuntime.IsMachineWideAgentDirectory(machineHostDir));
+            Assert.False(AgentRuntime.IsMachineWideAgentDirectory(payloadDir));
+
+            var script = HostUpdateLauncher.BuildFileUpdaterScript(
+                payloadDir,
+                Path.Combine(sandboxRoot, "Staging"),
+                machineHostDir,
+                "LeoAccess.Host.Agent.exe",
+                processId: 4242,
+                serverUrl: "https://server.leoaccess.test");
+
+            Assert.Contains(Path.Combine(machineHostDir, "Assets", "zaccess.ico"), script);
+        }
+        finally
+        {
+            try { Directory.Delete(sandboxRoot, recursive: true); } catch { }
+        }
+    }
 }

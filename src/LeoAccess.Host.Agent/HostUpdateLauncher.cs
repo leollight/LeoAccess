@@ -89,6 +89,9 @@ public static class HostUpdateLauncher
         var targetExe = Path.Combine(target, executableName);
         var payloadExe = Path.Combine(payload, executableName);
         var backupExe = $"{targetExe}.backup-{Guid.NewGuid():N}";
+        var payloadIcon = Path.Combine(payload, "Assets", "zaccess.ico");
+        var targetAssets = Path.Combine(target, "Assets");
+        var targetIcon = Path.Combine(targetAssets, "zaccess.ico");
         var relaunchArgs = string.IsNullOrWhiteSpace(serverUrl)
             ? string.Empty
             : $" --server \"{Escape(serverUrl.Trim())}\"";
@@ -111,6 +114,11 @@ public static class HostUpdateLauncher
         script.AppendLine($"copy /y \"{Escape(payloadExe)}\" \"{Escape(targetExe)}\" >nul 2>&1");
         script.AppendLine("if errorlevel 1 goto rollback");
         script.AppendLine($"if not exist \"{Escape(targetExe)}\" goto rollback");
+        if (File.Exists(payloadIcon))
+        {
+            script.AppendLine($"if not exist \"{Escape(targetAssets)}\" mkdir \"{Escape(targetAssets)}\" >nul 2>&1");
+            script.AppendLine($"copy /y \"{Escape(payloadIcon)}\" \"{Escape(targetIcon)}\" >nul 2>&1");
+        }
         script.AppendLine($"if exist \"{Escape(backupExe)}\" del /f /q \"{Escape(backupExe)}\" >nul 2>&1");
         script.AppendLine($"start \"\" \"{Escape(targetExe)}\"{relaunchArgs}");
         script.AppendLine($"if exist \"{Escape(staging)}\" rmdir /s /q \"{Escape(staging)}\" >nul 2>&1");

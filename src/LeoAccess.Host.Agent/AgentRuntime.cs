@@ -2073,7 +2073,7 @@ public sealed class AgentRuntime
             HostUpdateLauncher.Launch(
                 staged.PayloadDirectory,
                 staged.StagingRoot,
-                _store.ProgramDir,
+                ResolveUpdateTargetDirectory(),
                 "LeoAccess.Host.Agent.exe",
                 Environment.ProcessId,
                 _config.BackendBaseUrl);
@@ -2096,12 +2096,53 @@ public sealed class AgentRuntime
 
             var normalizedProcess = Path.GetFullPath(processDir).TrimEnd('\\', '/');
             var normalizedProgram = Path.GetFullPath(_store.ProgramDir).TrimEnd('\\', '/');
-            return string.Equals(normalizedProcess, normalizedProgram, StringComparison.OrdinalIgnoreCase);
+            return string.Equals(normalizedProcess, normalizedProgram, StringComparison.OrdinalIgnoreCase)
+                || IsMachineWideAgentDirectory(normalizedProcess);
         }
         catch
         {
             return false;
         }
+    }
+
+    private string ResolveUpdateTargetDirectory()
+    {
+        try
+        {
+            var processDir = Path.GetDirectoryName(Environment.ProcessPath);
+            if (!string.IsNullOrWhiteSpace(processDir))
+            {
+                var normalized = Path.GetFullPath(processDir).TrimEnd('\\', '/');
+                if (IsMachineWideAgentDirectory(normalized))
+                    return normalized;
+            }
+        }
+        catch
+        {
+            // Fall back to the per-user program directory.
+        }
+
+        return _store.ProgramDir;
+    }
+
+    internal static bool IsMachineWideAgentDirectory(string directory)
+    {
+        // A machine-wide Host install keeps the Agent beside the service/installer.
+        // The interactive Agent is launched elevated by the service, so it can safely
+        // replace its own executable and tray icon in Program Files.
+        if (File.Exists(Path.Combine(directory, "LeoAccess.Host.Service.exe"))
+            || File.Exists(Path.Combine(directory, "LeoAccess.Host.Installer.exe")))
+        {
+            return true;
+        }
+
+        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        if (string.IsNullOrWhiteSpace(programFiles))
+            return false;
+
+        var hostRoot = Path.Combine(programFiles, "LeoAccess")
+            .TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+        return directory.StartsWith(hostRoot, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string GetAgentVersion()

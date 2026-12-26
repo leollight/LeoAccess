@@ -79,7 +79,7 @@ try
             Console.Error.WriteLine(errMsg);
             if (Environment.UserInteractive && !Console.IsInputRedirected)
             {
-                System.Windows.MessageBox.Show(errMsg, "Leo Access Host Setup", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+                System.Windows.MessageBox.Show(errMsg, "Zaccess Setup", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
             }
             return 1;
         }

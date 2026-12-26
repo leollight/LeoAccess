@@ -9,7 +9,7 @@
         FontFamily="Segoe UI Variable Text, Segoe UI"
         Background="#F3F6FA">
     <StackPanel Margin="20">
-        <TextBlock Text="Paste your Leo Access Host invitation link" FontSize="17" FontWeight="Bold" Foreground="#0F172A"/>
+        <TextBlock Text="Paste your Zaccess Invitation link" FontSize="17" FontWeight="Bold" Foreground="#0F172A"/>
         <TextBlock Text="Paste the single-use HTTPS invitation link sent by the person inviting you (for example https://your-server/invite/INV_...). This installer will verify it with the server before asking for your consent." FontSize="12" Foreground="#475569" Margin="0,6,0,12" TextWrapping="Wrap"/>
 
         <TextBlock Text="Invitation Link" FontSize="12" FontWeight="SemiBold" Foreground="#0F172A"/>

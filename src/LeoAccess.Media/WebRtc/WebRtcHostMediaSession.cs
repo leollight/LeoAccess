@@ -53,6 +53,16 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
 
     private readonly AdaptiveQualityController _adaptiveController;
     private readonly Vp8VideoEncoderAdapter _encoder;
+
+    /// <summary>
+    /// View Only must stay smooth even when Vpx.Net's inter-frame decoder fails on a
+    /// dropped or reordered RTP packet. Encoding every frame as an independent keyframe
+    /// removes the reference chain entirely: any frame that arrives intact can be decoded,
+    /// and a damaged frame can never corrupt the frames that follow it. 960x540 at this
+    /// quantizer is roughly 2-5 Mbps for desktop and movie content at 20 fps, and stays
+    /// within the encode budget of low-power Hosts.
+    /// </summary>
+    private const int IntraQuantizerIndex = 58;
     private readonly OpusAudioCodecAdapter? _audioCodec;
     private readonly IAudioCaptureSource? _audioCaptureSource;
     private readonly IAudioPlaybackSink? _remoteAudioSink;
@@ -172,7 +182,8 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
         }
 
         _adaptiveController = new AdaptiveQualityController(qualityConfig);
-        _encoder = new Vp8VideoEncoderAdapter(keyframeIntervalFrames: Math.Max(15, qualityConfig.TargetFps * 2));
+        // Every frame is a keyframe (intra-only). See IntraQuantizerIndex for why.
+        _encoder = new Vp8VideoEncoderAdapter(keyframeIntervalFrames: 1);
         _latestFrameChannel = Channel.CreateBounded<VideoFrame>(
             new BoundedChannelOptions(1)
             {
@@ -717,7 +728,7 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
                     currentDecision.TargetBitrateKbps,
                     currentDecision.TargetWidth,
                     currentDecision.TargetHeight,
-                    currentDecision.QuantizerIndex);
+                    IntraQuantizerIndex);
                 var encodeMs = Stopwatch.GetElapsedTime(encodeStart).TotalMilliseconds;
 
                 if (encoded.Length == 0 || ct.IsCancellationRequested || IsDisposed || _peerConnection.IsClosed)

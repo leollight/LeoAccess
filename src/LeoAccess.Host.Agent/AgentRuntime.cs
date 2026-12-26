@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -233,7 +233,7 @@ public sealed class AgentRuntime
         }
         catch (Exception ex)
         {
-            _log.Warn($"Leo Access Host tray icon could not start: {ex.Message}");
+            _log.Warn($"Zaccess tray icon could not start: {ex.Message}");
         }
     }
 
@@ -248,16 +248,16 @@ public sealed class AgentRuntime
                 WindowStyle = 0
             };
             using var source = new System.Windows.Interop.HwndSource(parameters);
-            var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "zaccess.ico");
+            var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "leo-access.ico");
             if (!File.Exists(iconPath))
-                iconPath = Path.Combine(AppContext.BaseDirectory, "zaccess.ico");
-            _trayIcon = new LeoAccess.Windows.WindowsSystemTrayIcon(source.Handle, iconPath, "Leo Access Host");
+                iconPath = Path.Combine(AppContext.BaseDirectory, "leo-access.ico");
+            _trayIcon = new LeoAccess.Windows.WindowsSystemTrayIcon(source.Handle, iconPath, "Zaccess");
             _trayDispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
             System.Windows.Threading.Dispatcher.Run();
         }
         catch (Exception ex)
         {
-            _log.Warn($"Leo Access Host tray icon stopped: {ex.Message}");
+            _log.Warn($"Zaccess tray icon stopped: {ex.Message}");
         }
     }
 
@@ -399,7 +399,7 @@ public sealed class AgentRuntime
             if (!hasExistingIdentity)
                 _config.IdentityFilePath = existingIdentityPath;
             _store.Save(_config);
-            _log.Info($"Repeat invitation pending approval. Staged new key {fingerprint[..12]}…; existing identity preserved.");
+            _log.Info($"Repeat invitation pending approval. Staged new key {fingerprint[..12]}; existing identity preserved.");
             return;
         }
 
@@ -524,7 +524,7 @@ public sealed class AgentRuntime
         _config.StagedKeyFingerprint = fingerprint;
         _config.PendingEnrolmentToken = null;
         _store.Save(_config);
-        _log.Info($"Repeat invitation submitted and awaiting approval (DeviceId={existingDeviceId}, StagedFp={fingerprint[..12]}…). Existing credentials remain operational.");
+        _log.Info($"Repeat invitation submitted and awaiting approval (DeviceId={existingDeviceId}, StagedFp={fingerprint[..12]}). Existing credentials remain operational.");
     }
 
     private void PromoteStagedIdentityIfAvailable(string? expectedFingerprint = null)
@@ -1832,7 +1832,7 @@ public sealed class AgentRuntime
             _cameraLock.Release();
         }
 
-        await ReportCameraStatusSafeAsync(hub, command.SessionId, "Initializing", "Preparing Host camera stream…");
+        await ReportCameraStatusSafeAsync(hub, command.SessionId, "Initializing", "Preparing Host camera stream.");
 
         IceServerConfigDto iceConfig;
         try

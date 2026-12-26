@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Security.Principal;
 using System.IO;
 using LeoAccess.Contracts.Devices;
@@ -374,7 +374,7 @@ public static class AgentInstaller
     private static void InstallSecureDesktopServiceDirect(string binPath, AgentLogger log)
     {
         var create = RunProcess("sc.exe",
-            $"create {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem DisplayName= \"Leo Access Secure Desktop Helper\"");
+            $"create {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem DisplayName= \"Zaccess Secure Desktop Helper\"");
         RunProcess("sc.exe",
             $"config {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem");
         RunProcess("sc.exe",
@@ -409,7 +409,7 @@ public static class AgentInstaller
                 "Option Explicit",
                 "Dim sh",
                 "Set sh = CreateObject(\"WScript.Shell\")",
-                $"sh.Run \"sc.exe create {SecureDesktopServiceName} binPath= {Q(binPath)} start= auto obj= LocalSystem DisplayName= {Q("Leo Access Secure Desktop Helper")}\", 0, True",
+                $"sh.Run \"sc.exe create {SecureDesktopServiceName} binPath= {Q(binPath)} start= auto obj= LocalSystem DisplayName= {Q("Zaccess Secure Desktop Helper")}\", 0, True",
                 $"sh.Run \"sc.exe config {SecureDesktopServiceName} binPath= {Q(binPath)} start= auto obj= LocalSystem\", 0, True",
                 $"sh.Run \"sc.exe description {SecureDesktopServiceName} {Q("SYSTEM helper used to unlock the Windows secure desktop (Winlogon) for remote unlock.")}\", 0, True",
                 $"sh.Run \"sc.exe failure {SecureDesktopServiceName} reset= 86400 actions= restart/5000\", 0, True",
@@ -499,7 +499,7 @@ public static class AgentInstaller
         }
         catch (Exception ex)
         {
-            log.Warn($"Could not update the Leo Access Host tray icon preference: {ex.Message}");
+            log.Warn($"Could not update the Zaccess tray icon preference: {ex.Message}");
         }
     }
 
@@ -508,7 +508,7 @@ public static class AgentInstaller
         try
         {
             // Remove the old Host-named watchdog so Task Scheduler never shows a stale
-            // "Leo Access Host" entry or runs two copies of the watchdog.
+            // "Zaccess" entry or runs two copies of the watchdog.
             RunProcess("schtasks.exe", $"/Delete /F /TN \"{LegacyWatchdogTaskName}\"");
 
             var action = "\"" + agentExe + "\" --watchdog";
@@ -606,7 +606,7 @@ public static class AgentInstaller
             ?? throw new InvalidOperationException("Could not open HKCU Uninstall key.");
 
         var version = typeof(AgentInstaller).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
-        uninstall.SetValue("DisplayName", "Leo Access Host", RegistryValueKind.String);
+        uninstall.SetValue("DisplayName", "Zaccess", RegistryValueKind.String);
         uninstall.SetValue("DisplayVersion", version, RegistryValueKind.String);
         uninstall.SetValue("Publisher", "DAVINCII", RegistryValueKind.String);
         uninstall.SetValue("DisplayIcon", agentExe, RegistryValueKind.String);
@@ -627,7 +627,7 @@ public static class AgentInstaller
     /// </summary>
     private static void TryProvisionFirewallRules(string agentExe, AgentLogger log)
     {
-        const string ruleName = "LEO ACCESS Host Agent";
+        const string ruleName = "Zaccess Agent";
         const string legacyRuleName = "ZACCESS Agent";
         string? vbsPath = null;
         try

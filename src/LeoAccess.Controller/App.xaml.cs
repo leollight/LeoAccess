@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using LeoAccess.Controller.Services;
+using LeoAccess.Media.WebRtc;
 
 namespace LeoAccess.Controller;
 
@@ -20,6 +21,15 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        // Decode VP8 in a disposable child process. Vpx.Net can raise an uncatchable
+        // AccessViolationException on some frames; isolating it keeps the Controller alive.
+        if (e.Args.Any(arg => string.Equals(arg, "--vp8-decoder-host", StringComparison.OrdinalIgnoreCase)))
+        {
+            Shutdown(Vp8DecoderHost.Run());
+            return;
+        }
+        Vp8VideoDecoderAdapter.UseProcessIsolation = true;
 
         DispatcherUnhandledException += (_, args) =>
         {

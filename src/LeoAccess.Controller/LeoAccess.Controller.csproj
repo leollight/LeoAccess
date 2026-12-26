@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
@@ -14,7 +14,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets\leo-access.ico" />
-    <Resource Include="Assets\zaccess.ico" />
     <Resource Include="Assets\leo-access-logo.png" />
     <Resource Include="Assets\leo-access-logo-horizontal.png" />
     <Resource Include="Assets\leo-access-emblem.png" />

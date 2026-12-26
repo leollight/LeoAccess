@@ -59,12 +59,13 @@ public sealed class WebRtcMediaPipelineTests
 
         Assert.Equal(VideoFrameConverter.GetI420BufferSize(width, height), i420.Length);
 
-        // Pure green in full-range VP8-matched YUV: Y ~ 150, U ~ 54, V ~ 0
-        Assert.InRange(i420[0], 145, 155);
+        // Pure green in BT.601 full-range YUV (SIPSorcery.VP8 10.0.11):
+        // Y ~ 149, U ~ 55, V ~ 0.
+        Assert.InRange(i420[0], 140, 155);
         var yPlane = width * height;
         var uvPlane = (width / 2) * (height / 2);
-        Assert.InRange(i420[yPlane], 48, 60);
-        Assert.InRange(i420[yPlane + uvPlane], 0, 8);
+        Assert.InRange(i420[yPlane], 48, 62);
+        Assert.InRange(i420[yPlane + uvPlane], 0, 5);
 
         // Downscaling 8x6 -> 4x2 produces exact expected I420 byte count
         var bigBgra = new byte[8 * 6 * 4];

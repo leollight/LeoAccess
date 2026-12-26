@@ -1,4 +1,30 @@
-﻿# Controller hotfix (`1.1.16.7`, deployed 26 December 2026)
+﻿# View Only playback, invitations and table copy (`1.1.16.9` / Host Agent `1.3.69`, deployed 26 December 2026)
+
+**Status:** deployed to the production Controller feed, Host Agent feed and Host installer package. Backend binaries remain `1.1.16.6`; no schema migration was required.
+**Deployment record:** `docs/Deployment-2026-12-26-1.1.16.9.md`.
+
+## View Only playback
+- Host video is now intra-only VP8 at 800x450/24 fps (live ~19.5 fps) with a fixed quality profile. Every frame is independently decodable, so a damaged RTP packet cannot corrupt later frames.
+- The Controller keeps the newest four frames and no longer drains its queue on every keyframe.
+- Media uses TURN relay-only in production. The direct path measured 8-11% packet loss; the relay path measured 0.0% with the same RTT.
+- Session audio now starts from the Host's system playback loopback, not the microphone, and the Controller publishes the audio state at connect. Live check: audio received/played `958/958`, lost `0`.
+
+## View Only input and cursor
+- Controller input is hard-gated on a confirmed control lease; the Host also drops non-ReleaseAll input while control is inactive.
+- The red Host pointer uses the original smaller size and has no halo.
+
+## Invitations, contact icons and tables
+- Removed custom drag-selection from invitation grids; native click/Ctrl/Shift/checkbox selection replaces it. Editor rebuilds are deduplicated and version-guarded against overlapping async loads.
+- Removed the document preview's black right rail, moved Exit Preview into the header, and removed `Format: DOCM | Expires: ...` while keeping `Document valid until ...`.
+- Restored the Administration Contact Email/WhatsApp icons and standardised the WhatsApp phone glyph.
+- Added fixed-width column formatting for credit, debit, Leon history and administrator funding audit copies.
+
+## Branding
+- Host Agent, Host Service and Host Installer are **Zaccess** again and all desktop binaries use the original `leo-access.ico` artwork.
+
+---
+
+# Controller hotfix (`1.1.16.7`, deployed 26 December 2026)
 
 **Status:** deployed to the production Controller feed. Host Agent remains `1.3.65`; backend binaries remain `1.1.16.6`.
 **Deployment record:** `docs/Deployment-2026-12-26-1.1.16.7-hotfix.md`.

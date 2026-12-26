@@ -520,7 +520,7 @@ public sealed class Stage2G12EndToEndAcceptanceTests
                 Assert.Equal(0, wizard.ExitCode);
                 Assert.True(simActions.InstallExecuted);
                 Assert.NotNull(simActions.EnrolledDevice);
-                Assert.Equal("Leo Access Host is installed!", wizard.ProgressHeadlineText.Text);
+                Assert.Equal("Zaccess is installed!", wizard.ProgressHeadlineText.Text);
                 Assert.False(File.Exists(discoveredHandoff!)); // handoff deleted after completion
                 wizard.Close();
             });

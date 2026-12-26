@@ -2648,6 +2648,13 @@ public sealed class SessionClient : IAsyncDisposable
         // are identical. This also covers ReleaseAll; it waits briefly for the gate and only
         // bypasses a genuinely stalled movement call so emergency release stays reliable.
         var isReleaseAll = input.Kind == RemoteInputEventKind.ReleaseAll;
+
+        // Hard View Only guard: until the Host has confirmed an active control lease,
+        // no pointer/keyboard event may leave the Controller. ReleaseAll is always sent
+        // so stale held keys or buttons are cleared on mode changes.
+        if (!isReleaseAll && !_lastControlActive)
+            return;
+
         var gateAcquired = false;
         if (isReleaseAll)
         {

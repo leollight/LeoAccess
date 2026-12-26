@@ -221,8 +221,14 @@ public sealed class Vp8VideoEncoderAdapter : LeoAccess.Media.IVideoEncoder
 /// </summary>
 public sealed class Vp8VideoDecoderAdapter : IDisposable
 {
-    private readonly object _sync = new();
-    private VP8Codec _codec = new();
+    /// <summary>
+    /// The live Controller enables this so a Vpx.Net AccessViolationException kills only
+    /// the decoder child process. Tests keep the in-process decoder for speed.
+    /// </summary>
+    public static bool UseProcessIsolation { get; set; }
+
+    private readonly Vp8DecoderCore? _core = UseProcessIsolation ? null : new Vp8DecoderCore();
+    private readonly IsolatedVp8VideoDecoder? _isolated = UseProcessIsolation ? new IsolatedVp8VideoDecoder() : null;
     private int _disposed;
 
     public IReadOnlyList<DecodedVideoFrame> DecodeFrame(
@@ -234,58 +240,17 @@ public sealed class Vp8VideoDecoderAdapter : IDisposable
         if (encodedVp8Frame.Length == 0)
             return Array.Empty<DecodedVideoFrame>();
 
-        lock (_sync)
-        {
-            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-            var decoded = new List<DecodedVideoFrame>();
-            IEnumerable<VideoSample> samples;
-            lock (Vp8VideoEncoderAdapter.CodecStaticSync)
-            {
-                if (resetDecoder)
-                {
-                    // Host adaptive quality recreates its encoder when dimensions change,
-                    // which starts a new keyframe stream. Vpx.Net's decoder retains frame
-                    // buffers and reference state, so a fresh keyframe gets a fresh decoder.
-                    _codec.Dispose();
-                    _codec = new VP8Codec();
-                }
-
-                samples = _codec.DecodeVideo(encodedVp8Frame, outputFormat, VideoCodecsEnum.VP8).ToList();
-            }
-            foreach (var sample in samples)
-            {
-                if (sample.Sample is { Length: > 0 } && sample.Width > 0 && sample.Height > 0)
-                {
-                    var width = checked((int)sample.Width);
-                    var height = checked((int)sample.Height);
-                    // Verified against Vpx.Net.VP8Codec 10.0.11: decoded 24-bit output uses BGR byte order ([B,G,R]) even though VideoSample tags it as Rgb.
-                    var reportedFormat = sample.Sample.Length == width * height * 3
-                        ? VideoPixelFormatsEnum.Bgr
-                        : sample.PixelFormat;
-
-                    decoded.Add(new DecodedVideoFrame(
-                        width,
-                        height,
-                        sample.Sample,
-                        reportedFormat));
-                }
-            }
-
-            return decoded;
-        }
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        return _isolated is not null
+            ? _isolated.Decode(encodedVp8Frame, outputFormat, resetDecoder)
+            : _core!.Decode(encodedVp8Frame, outputFormat, resetDecoder);
     }
 
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
-
-        lock (_sync)
-        {
-            lock (Vp8VideoEncoderAdapter.CodecStaticSync)
-            {
-                _codec.Dispose();
-            }
-        }
+        _isolated?.Dispose();
+        _core?.Dispose();
     }
 }

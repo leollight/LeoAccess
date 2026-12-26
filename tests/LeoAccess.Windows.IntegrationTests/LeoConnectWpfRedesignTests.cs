@@ -1,4 +1,4 @@
-﻿using System.Net.Http.Headers;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Runtime.Versioning;
 using System.Text.Json;
@@ -302,7 +302,8 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Equal(Visibility.Collapsed, win.InviteMeetingLinkPanel.Visibility);
                     Assert.Equal("Download Document", win.DownloadInvitationDocumentButton.Content);
                     Assert.Contains("Microsoft Word", win.DownloadDocmHostHintText.Text, StringComparison.OrdinalIgnoreCase);
-                    Assert.Contains("DOCM", win.DownloadDocmMetaText.Text, StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains("Size:", win.DownloadDocmMetaText.Text, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain("Format: DOCM", win.DownloadDocmMetaText.Text, StringComparison.OrdinalIgnoreCase);
                     Assert.Empty(clipboard.History);
                 }
                 finally
@@ -373,7 +374,8 @@ public sealed class LeoAccessWpfRedesignTests
 
                     Assert.Equal(Visibility.Visible, win.DownloadDocmPanel.Visibility);
                     Assert.Equal(Visibility.Visible, win.InviteBuildSuccessText.Visibility);
-                    Assert.Contains("DOCM", win.DownloadDocmMetaText.Text, StringComparison.OrdinalIgnoreCase);
+                    Assert.Contains("Size:", win.DownloadDocmMetaText.Text, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain("Format: DOCM", win.DownloadDocmMetaText.Text, StringComparison.OrdinalIgnoreCase);
                 }
                 finally
                 {

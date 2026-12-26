@@ -178,6 +178,7 @@ public partial class MainWindow : Window
     private string? _invitePreviewDocumentPath;
     private Guid? _invitePreviewLoadedId;
     private Guid? _invitePreviewLoadingId;
+    private int _invitationEditorLoadVersion;
     private string? _pendingFundingIdempotencyKey;
     private DispatcherTimer? _activityToastTimer;
     private DispatcherTimer? _activationKeyHideTimer;
@@ -342,6 +343,7 @@ public partial class MainWindow : Window
         {
             _ = RefreshTestComputerStatusAsync();
             PopulateRememberedCredentials();
+            _ = TryRestoreRememberedSessionAsync();
         };
         StateChanged += MainWindow_StateChanged;
 
@@ -1558,26 +1560,23 @@ public partial class MainWindow : Window
             return;
         }
 
-        static string Clean(string value) =>
-            value.Replace('\t', ' ').Replace("\r", string.Empty).Replace("\n", " ");
+        string[] headers =
+            ["Recipient", "Admin", "Amount", "Reference", "Date", "Time", "Status"];
+        var text = PlainTextTableFormatter.Format(
+            headers,
+            rows.Select(row => (IReadOnlyList<string>)
+            [
+                row.RecipientDisplay,
+                row.AdminDisplay,
+                row.AmountDisplay,
+                row.ReferenceDisplay,
+                row.DateDisplay,
+                row.TimeDisplay,
+                row.StatusDisplay
+            ]));
 
-        var builder = new StringBuilder();
-        builder.AppendLine(string.Join('\t',
-            "Recipient", "Admin", "Amount", "Reference", "Date", "Time", "Status"));
-        foreach (var row in rows)
-        {
-            builder.AppendLine(string.Join('\t',
-                Clean(row.RecipientDisplay),
-                Clean(row.AdminDisplay),
-                Clean(row.AmountDisplay),
-                Clean(row.ReferenceDisplay),
-                Clean(row.DateDisplay),
-                Clean(row.TimeDisplay),
-                Clean(row.StatusDisplay)));
-        }
-
-        _clipboardService.SetText(builder.ToString());
-        SetActivityStatus($"Copied {rows.Count} administrator funding transaction(s) as a spreadsheet.");
+        _clipboardService.SetText(text);
+        SetActivityStatus($"Copied {rows.Count} administrator funding transaction(s) with aligned columns.");
     }
 
     private void AccountCreditQuery_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -2647,6 +2646,39 @@ public partial class MainWindow : Window
             password,
             expectedRole: null,
             rememberMe: rememberMe);
+    }
+
+    private async Task TryRestoreRememberedSessionAsync()
+    {
+        if (_signInInProgress || _sessionClient.IsSignedIn)
+            return;
+
+        try
+        {
+            var auth = await _sessionClient.TryRestoreRememberedSessionAsync();
+            if (auth is null)
+                return;
+
+            _signInInProgress = true;
+            PasswordBox.Clear();
+            VisiblePasswordBox.Clear();
+            NavSignOutButton.IsEnabled = true;
+            RefreshAllButton.IsEnabled = true;
+            ConfigStatusText.Text = $"Signed in as {AccountIdentity.DisplayEmail(_sessionClient.SignedInEmail)}";
+            _adminVm.NotifyAuthChanged();
+            await _adminVm.RefreshAllAsync();
+            SyncProfileFields();
+            SyncChromeFromViewModel();
+            SetActivityStatus($"Welcome back, {AccountIdentity.DisplayEmail(_sessionClient.SignedInEmail)}.");
+        }
+        catch
+        {
+            // Remember Me is best-effort; the normal sign-in form stays usable.
+        }
+        finally
+        {
+            _signInInProgress = false;
+        }
     }
 
     internal async Task SignInProgrammaticallyAsync(
@@ -7731,7 +7763,7 @@ public partial class MainWindow : Window
             InviteLinkEmptyHintText.Visibility = Visibility.Collapsed;
             var fileName = created.Invitation.DocumentFileName ?? "Invitation.docm";
             DownloadDocmFileNameText.Text = fileName;
-            DownloadDocmMetaText.Text = $"Format: DOCM | Expires: {DisplayTime.Format(created.Invitation.ExpiresAt)} | Size: {Math.Max(1, created.Invitation.DocumentSizeBytes / 1024)} KB";
+            DownloadDocmMetaText.Text = $"Size: {Math.Max(1, created.Invitation.DocumentSizeBytes / 1024)} KB";
             InviteBuildProgressText.Foreground = (Brush)FindResource("InfoTextBrush");
             InviteBuildProgressText.Text = "Invitation document created. The preview and download are ready.";
             InviteBuildProgressBar.IsIndeterminate = false;
@@ -7941,10 +7973,6 @@ public partial class MainWindow : Window
             _adminVm.InvitationLinkFilter = text;
     }
 
-    private DataGridRow? _dragSelectAnchorRow;
-    private bool _dragSelectActive;
-    private Point _dragSelectStartPoint;
-
     private void InvitationGrid_PreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         if (sender is not DataGrid grid)
@@ -7956,18 +7984,14 @@ public partial class MainWindow : Window
         {
             return;
         }
-        if (FindVisualParent<DataGridRow>(source) is { } row)
-        {
-            // A plain click replaces the selection (DataGrid default). Only Ctrl/Shift or a
-            // deliberate vertical drag may extend it.
-            _dragSelectAnchorRow = row;
-            _dragSelectActive = true;
-            _dragSelectStartPoint = e.GetPosition(grid);
-            return;
-        }
 
-        _dragSelectActive = false;
-        _dragSelectAnchorRow = null;
+        // Row clicks use the native DataGrid behavior: a plain click replaces the
+        // selection, Ctrl toggles a row, Shift extends a range and the row checkbox is
+        // an explicit multi-select. The old custom drag-select rebuilt SelectedItems on
+        // every mouse move, which caused flicker and accidental neighbouring selections.
+        if (FindVisualParent<DataGridRow>(source) is not null)
+            return;
+
         if (ReferenceEquals(grid, InvitationsList)
             || ReferenceEquals(grid, InvitationLinksGrid))
         {
@@ -7978,6 +8002,7 @@ public partial class MainWindow : Window
             _selectedInvitationIndex = -1;
             _selectedInvitationLinkIndex = -1;
             _selectedInvitationIsConnection = false;
+            _invitationEditorLoadVersion++;
             grid.UnselectAll();
             ClearInvitationComposerFields();
             ClearInvitationPreview();
@@ -7987,47 +8012,6 @@ public partial class MainWindow : Window
 
         // Clicking the empty area of other lists clears their selection, preview and actions.
         grid.UnselectAll();
-    }
-
-    private void InvitationGrid_PreviewMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
-    {
-        if (!_dragSelectActive
-            || e.LeftButton != System.Windows.Input.MouseButtonState.Pressed
-            || sender is not DataGrid grid
-            || _dragSelectAnchorRow is null)
-        {
-            return;
-        }
-
-        var offset = e.GetPosition(grid) - _dragSelectStartPoint;
-        // Multi-select starts only after a deliberate vertical drag, so a click or a
-        // horizontal gesture over a row never selects neighbouring rows.
-        if (Math.Abs(offset.Y) < SystemParameters.MinimumVerticalDragDistance
-            || Math.Abs(offset.Y) < Math.Abs(offset.X))
-        {
-            return;
-        }
-
-        var row = FindVisualParent<DataGridRow>(e.OriginalSource as DependencyObject);
-        if (row is null)
-            return;
-
-        var start = grid.ItemContainerGenerator.IndexFromContainer(_dragSelectAnchorRow);
-        var end = grid.ItemContainerGenerator.IndexFromContainer(row);
-        if (start < 0 || end < 0)
-            return;
-
-        grid.SelectedItems.Clear();
-        var first = Math.Min(start, end);
-        var last = Math.Max(start, end);
-        for (var i = first; i <= last; i++)
-            grid.SelectedItems.Add(grid.Items[i]);
-    }
-
-    private void InvitationGrid_PreviewMouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
-    {
-        _dragSelectActive = false;
-        _dragSelectAnchorRow = null;
     }
 
     private static T? FindVisualParent<T>(DependencyObject? child) where T : DependencyObject
@@ -8145,18 +8129,33 @@ public partial class MainWindow : Window
         UpdateAllInvitationSelectionIndicators();
         if (InvitationsList.SelectedItems.Count == 1 && InvitationsList.SelectedItem is InvitationViewItem inv)
         {
+            // A live refresh raises SelectionChanged again for the already selected row.
+            // Re-populating it cleared and rebuilt the editor and preview, which made the
+            // page flicker while the user was reading or clicking.
+            var alreadyPopulated = _selectedInvitationIsConnection
+                && _selectedInvitationId == inv.Id;
             _selectedInvitationId = inv.Id;
             _selectedInvitationIsConnection = true;
             _selectedInvitationKey = inv.Id.ToString("N");
             _selectedInvitationIndex = InvitationsList.SelectedIndex;
-            await PopulateInvitationEditorAsync(inv, isConnection: true);
+            if (!alreadyPopulated)
+                await PopulateInvitationEditorAsync(inv, isConnection: true);
         }
         else if (InvitationsList.SelectedItems.Count > 1)
         {
+            // Clear once when the selection grows beyond one row. Repeating the clear on
+            // every added row caused the composer and preview to blink.
+            var hadSingleSelection = _selectedInvitationId is not null || _selectedInvitationIsConnection;
             _selectedInvitationIsConnection = false;
             _selectedInvitationId = null;
-            ClearInvitationComposerFields();
-            ClearInvitationPreview();
+            _selectedInvitationKey = null;
+            _selectedInvitationIndex = -1;
+            _invitationEditorLoadVersion++;
+            if (hadSingleSelection)
+            {
+                ClearInvitationComposerFields();
+                ClearInvitationPreview();
+            }
         }
         else
         {
@@ -8173,17 +8172,27 @@ public partial class MainWindow : Window
         UpdateAllInvitationSelectionIndicators();
         if (InvitationLinksGrid.SelectedItems.Count == 1 && InvitationLinksGrid.SelectedItem is InvitationViewItem link)
         {
+            var alreadyPopulated = !_selectedInvitationIsConnection
+                && _selectedInvitationLinkKey == link.Id.ToString("N");
             _selectedInvitationIsConnection = false;
             _selectedInvitationLinkKey = link.Id.ToString("N");
             _selectedInvitationLinkIndex = InvitationLinksGrid.SelectedIndex;
-            await PopulateInvitationEditorAsync(link, isConnection: false);
+            if (!alreadyPopulated)
+                await PopulateInvitationEditorAsync(link, isConnection: false);
         }
         else if (InvitationLinksGrid.SelectedItems.Count > 1)
         {
+            var hadSingleSelection = _selectedInvitationLinkKey is not null;
             _selectedInvitationIsConnection = false;
             _selectedInvitationId = null;
-            ClearInvitationComposerFields();
-            ClearInvitationPreview();
+            _selectedInvitationLinkKey = null;
+            _selectedInvitationLinkIndex = -1;
+            _invitationEditorLoadVersion++;
+            if (hadSingleSelection)
+            {
+                ClearInvitationComposerFields();
+                ClearInvitationPreview();
+            }
         }
         else
         {
@@ -8195,6 +8204,9 @@ public partial class MainWindow : Window
 
     private async Task PopulateInvitationEditorAsync(InvitationViewItem invitation, bool isConnection)
     {
+        // Rapid row switching (and live refresh) can leave several GetInvitationLinkAsync
+        // responses in flight. Only the newest selection may write to the editor.
+        var loadVersion = ++_invitationEditorLoadVersion;
         _suppressInvitationPermissionUi = true;
         try
         {
@@ -8265,6 +8277,12 @@ public partial class MainWindow : Window
         try
         {
             var saved = await _adminVm.GetInvitationLinkAsync(invitation.Id);
+            if (loadVersion != _invitationEditorLoadVersion
+                || _selectedInvitationId != invitation.Id)
+            {
+                return;
+            }
+
             GeneratedInviteMetaText.Text =
                 string.Equals(invitation.Status, "Revoked", StringComparison.OrdinalIgnoreCase)
                     ? "Invitation has been revoked."
@@ -8318,7 +8336,10 @@ public partial class MainWindow : Window
                 if (saved.HasDocument)
                 {
                     DownloadDocmFileNameText.Text = invitation.DocumentFileName ?? "Invitation.docm";
-                    DownloadDocmMetaText.Text = $"Format: DOCM | Expires: {DisplayTime.Format(saved.ExpiresAt)}";
+                    // Keep the file name and the "Document valid until ..." line below;
+                    // the old "Format: DOCM | Expires: ..." line duplicated expiry and
+                    // made the panel look busy.
+                    DownloadDocmMetaText.Text = string.Empty;
                     // Selecting a link must never open the PDF. Preview is an explicit action;
                     // this keeps list selection and the download panel stable.
                     _invitePreviewLoadedId = null;
@@ -8353,6 +8374,12 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            if (loadVersion != _invitationEditorLoadVersion
+                || _selectedInvitationId != invitation.Id)
+            {
+                return;
+            }
+
             GeneratedInviteMetaText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
             if (!InvitationLinkKinds.IsMeeting(invitation.LinkKind) && invitation.HasDocument)
             {
@@ -9512,6 +9539,25 @@ public partial class MainWindow : Window
                 UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
                 SetActivityStatus("Loopback test mode: Host and Controller connected through the real pipeline. Toggle Audio to test speaker playback; Ctrl+Shift+Alt+Esc emergency-releases input & display.");
             }
+            else if (_sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.AudioAccess))
+            {
+                // Publish the audio state immediately after media negotiation. The Host used
+                // to start its capture only after the first policy heartbeat, which could be
+                // seconds (or an idle pointer) later. This makes sound live on connect.
+                try
+                {
+                    await _sessionClient.SetRemoteAudioEnabledAsync(
+                        session.Id,
+                        _remoteAudioEnabled,
+                        _remoteControlActive,
+                        _controlMode,
+                        _privacyScreenEnabled);
+                }
+                catch
+                {
+                    // The media track still starts; the next heartbeat will retry.
+                }
+            }
 
             if (navigateToRemoteScreen)
             {
@@ -9960,7 +10006,7 @@ public partial class MainWindow : Window
         var actualHeight = RemoteVideoSurface?.ActualHeight ?? 0;
         var width = actualWidth > 0 ? actualWidth : Math.Max(1, _remoteVideoWidth);
         var height = actualHeight > 0 ? actualHeight : Math.Max(1, _remoteVideoHeight);
-        var size = Math.Clamp(Math.Min(width, height) * 0.040, 22, 72);
+        var size = Math.Clamp(Math.Min(width, height) * 0.020, 16, 30);
         var normalizedX = Math.Clamp(cursor!.NormalizedX, 0, 1);
         var normalizedY = Math.Clamp(cursor.NormalizedY, 0, 1);
         HostPointerOverlay.Width = size;
@@ -9968,14 +10014,6 @@ public partial class MainWindow : Window
         Canvas.SetLeft(HostPointerOverlay, normalizedX * width - size * 0.06);
         Canvas.SetTop(HostPointerOverlay, normalizedY * height - size * 0.06);
         HostPointerOverlay.Visibility = Visibility.Visible;
-        if (HostPointerHalo is not null)
-        {
-            HostPointerHalo.Width = size * 1.4;
-            HostPointerHalo.Height = size * 1.4;
-            Canvas.SetLeft(HostPointerHalo, normalizedX * width - size * 0.70);
-            Canvas.SetTop(HostPointerHalo, normalizedY * height - size * 0.70);
-            HostPointerHalo.Visibility = Visibility.Visible;
-        }
 
         _remoteFloatingWindow?.SetHostCursor(normalizedX, normalizedY, visible: true);
         _remoteFullScreenWindow?.SetHostCursor(normalizedX, normalizedY, visible: true);
@@ -9985,8 +10023,6 @@ public partial class MainWindow : Window
     {
         if (HostPointerOverlay is not null)
             HostPointerOverlay.Visibility = Visibility.Collapsed;
-        if (HostPointerHalo is not null)
-            HostPointerHalo.Visibility = Visibility.Collapsed;
         _remoteFloatingWindow?.SetHostCursor(0, 0, visible: false);
         _remoteFullScreenWindow?.SetHostCursor(0, 0, visible: false);
     }

@@ -1,0 +1,274 @@
+using System.Diagnostics;
+using System.IO;
+using SIPSorceryMedia.Abstractions;
+using Vpx.Net;
+
+namespace LeoAccess.Media.WebRtc;
+
+/// <summary>
+/// Vpx.Net's managed/unsafe VP8 decoder can raise an AccessViolationException on some
+/// malformed or resolution-changing frames. That exception is fatal and cannot be caught
+/// portably in-process, so the Controller runs the decoder in a tiny child process and
+/// restarts it if it dies. The main application therefore never exits because of video.
+/// </summary>
+internal sealed class Vp8DecoderCore : IDisposable
+{
+    private readonly object _sync = new();
+    private VP8Codec _codec = new();
+    private int _disposed;
+
+    public IReadOnlyList<DecodedVideoFrame> Decode(
+        byte[] encodedVp8Frame,
+        VideoPixelFormatsEnum outputFormat,
+        bool reset)
+    {
+        ArgumentNullException.ThrowIfNull(encodedVp8Frame);
+        if (encodedVp8Frame.Length == 0)
+            return Array.Empty<DecodedVideoFrame>();
+
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+            var decoded = new List<DecodedVideoFrame>();
+            IEnumerable<VideoSample> samples;
+            lock (Vp8VideoEncoderAdapter.CodecStaticSync)
+            {
+                if (reset)
+                {
+                    _codec.Dispose();
+                    _codec = new VP8Codec();
+                }
+
+                samples = _codec
+                    .DecodeVideo(encodedVp8Frame, outputFormat, VideoCodecsEnum.VP8)
+                    .ToList();
+            }
+
+            foreach (var sample in samples)
+            {
+                if (sample.Sample is { Length: > 0 } && sample.Width > 0 && sample.Height > 0)
+                {
+                    var width = checked((int)sample.Width);
+                    var height = checked((int)sample.Height);
+                    var reportedFormat = sample.Sample.Length == width * height * 3
+                        ? VideoPixelFormatsEnum.Bgr
+                        : sample.PixelFormat;
+
+                    decoded.Add(new DecodedVideoFrame(
+                        width,
+                        height,
+                        sample.Sample,
+                        reportedFormat));
+                }
+            }
+
+            return decoded;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
+        lock (_sync)
+        {
+            lock (Vp8VideoEncoderAdapter.CodecStaticSync)
+            {
+                _codec.Dispose();
+            }
+        }
+    }
+}
+
+/// <summary>Child-process entry point: <c>LeoAccess.Controller.exe --vp8-decoder-host</c>.</summary>
+public static class Vp8DecoderHost
+{
+    public static int Run()
+    {
+        try
+        {
+            using var input = Console.OpenStandardInput();
+            using var output = Console.OpenStandardOutput();
+            using var reader = new BinaryReader(input, System.Text.Encoding.UTF8, leaveOpen: true);
+            using var writer = new BinaryWriter(output, System.Text.Encoding.UTF8, leaveOpen: true);
+            using var decoder = new Vp8DecoderCore();
+
+            while (true)
+            {
+                int length;
+                try
+                {
+                    length = reader.ReadInt32();
+                }
+                catch (EndOfStreamException)
+                {
+                    break;
+                }
+
+                if (length <= 0 || length > 64 * 1024 * 1024)
+                    break;
+
+                var reset = reader.ReadBoolean();
+                var payload = reader.ReadBytes(length);
+                if (payload.Length != length)
+                    break;
+
+                IReadOnlyList<DecodedVideoFrame> frames;
+                try
+                {
+                    frames = decoder.Decode(payload, VideoPixelFormatsEnum.Bgr, reset);
+                }
+                catch
+                {
+                    frames = Array.Empty<DecodedVideoFrame>();
+                }
+
+                writer.Write(true);
+                writer.Write(frames.Count);
+                foreach (var frame in frames)
+                {
+                    writer.Write(frame.Width);
+                    writer.Write(frame.Height);
+                    writer.Write(frame.PixelData.Length);
+                    writer.Write(frame.PixelData);
+                }
+                writer.Flush();
+            }
+            return 0;
+        }
+        catch
+        {
+            return 1;
+        }
+    }
+}
+
+internal sealed class IsolatedVp8VideoDecoder : IDisposable
+{
+    private readonly object _sync = new();
+    private Process? _process;
+    private BinaryReader? _reader;
+    private BinaryWriter? _writer;
+    private int _disposed;
+
+    public IReadOnlyList<DecodedVideoFrame> Decode(
+        byte[] encodedVp8Frame,
+        VideoPixelFormatsEnum outputFormat,
+        bool reset)
+    {
+        ArgumentNullException.ThrowIfNull(encodedVp8Frame);
+        if (encodedVp8Frame.Length == 0)
+            return Array.Empty<DecodedVideoFrame>();
+
+        lock (_sync)
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+                return Array.Empty<DecodedVideoFrame>();
+            if (!EnsureStartedUnlocked())
+                return Array.Empty<DecodedVideoFrame>();
+
+            try
+            {
+                _writer!.Write(encodedVp8Frame.Length);
+                _writer.Write(reset);
+                _writer.Write(encodedVp8Frame);
+                _writer.Flush();
+
+                if (!_reader!.ReadBoolean())
+                    throw new EndOfStreamException();
+
+                var count = _reader.ReadInt32();
+                if (count is < 0 or > 8)
+                    throw new InvalidDataException("Invalid decoder frame count.");
+
+                var frames = new List<DecodedVideoFrame>(count);
+                for (var i = 0; i < count; i++)
+                {
+                    var width = _reader.ReadInt32();
+                    var height = _reader.ReadInt32();
+                    var length = _reader.ReadInt32();
+                    if (width <= 0 || height <= 0 || length <= 0 || length > 64 * 1024 * 1024)
+                        throw new InvalidDataException("Invalid decoded frame dimensions.");
+                    var pixels = _reader.ReadBytes(length);
+                    if (pixels.Length != length)
+                        throw new EndOfStreamException();
+                    frames.Add(new DecodedVideoFrame(width, height, pixels, outputFormat));
+                }
+                return frames;
+            }
+            catch
+            {
+                // The child crashed on this frame. Kill it and report failure so the media
+                // loop gates inter frames until the next keyframe starts a fresh decoder.
+                StopUnlocked();
+                throw new InvalidOperationException(
+                    "VP8 decoder child stopped; restarting from the next keyframe.");
+            }
+        }
+    }
+
+    private bool EnsureStartedUnlocked()
+    {
+        if (_process is { HasExited: false } && _writer is not null && _reader is not null)
+            return true;
+
+        StopUnlocked();
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exe))
+            return false;
+
+        try
+        {
+            var startInfo = new ProcessStartInfo(exe, "--vp8-decoder-host")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = false
+            };
+            var process = Process.Start(startInfo);
+            if (process is null)
+                return false;
+
+            _process = process;
+            _reader = new BinaryReader(process.StandardOutput.BaseStream, System.Text.Encoding.UTF8, leaveOpen: true);
+            _writer = new BinaryWriter(process.StandardInput.BaseStream, System.Text.Encoding.UTF8, leaveOpen: true);
+            return true;
+        }
+        catch
+        {
+            StopUnlocked();
+            return false;
+        }
+    }
+
+    private void StopUnlocked()
+    {
+        try { _writer?.Dispose(); } catch { }
+        try { _reader?.Dispose(); } catch { }
+        _writer = null;
+        _reader = null;
+        if (_process is { } process)
+        {
+            try
+            {
+                if (!process.HasExited)
+                    process.Kill(entireProcessTree: true);
+            }
+            catch { }
+            try { process.Dispose(); } catch { }
+        }
+        _process = null;
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+        lock (_sync)
+            StopUnlocked();
+    }
+}

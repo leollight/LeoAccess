@@ -183,11 +183,11 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
         if (_audioSendEnabled)
             _audioSendCodec = new OpusAudioCodecAdapter();
 
-        // Keep enough frames to survive decoder scheduling stalls and initial keyframe bursts.
-        // The previous two-slot queue could drop every decodable keyframe before the decode
-        // worker was scheduled, leaving an endless stream of inter frames (rtp > 0, decoded = 0).
+        // The Host sends intra-only frames for View Only, so every queued frame is
+        // independently decodable. A short DropOldest queue keeps latency low: if the
+        // decoder falls behind, the newest frames win instead of building a backlog.
         _encodedPacketChannel = Channel.CreateBounded<EncodedVideoPacket>(
-            new BoundedChannelOptions(16)
+            new BoundedChannelOptions(4)
             {
                 FullMode = BoundedChannelFullMode.DropOldest,
                 SingleReader = true,
@@ -810,12 +810,9 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
         {
             if (isKeyFrame)
             {
-                // A key frame is the only packet that can recover the decoder. Drop older
-                // inter-frame backlog and never let a delta frame overwrite it before decode.
-                while (_encodedPacketChannel.Reader.TryRead(out _))
-                {
-                }
-
+                // Intra-only: every frame is independently decodable. Never drain on each
+                // keyframe (that dropped most of a burst); the bounded DropOldest queue
+                // keeps only the newest frames when the decoder is momentarily busy.
                 Volatile.Write(ref _pendingKeyFrameSequence, packet.Sequence);
                 _encodedPacketChannel.Writer.TryWrite(packet);
             }

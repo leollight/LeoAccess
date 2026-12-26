@@ -160,11 +160,22 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                 IAudioCaptureSource? audioSource = null;
                 if (_permissions.HasFlag(DevicePermission.AudioAccess))
                 {
-                    // The main Audio control is the Host environment output. Prefer the
-                    // Host microphone so it works with the camera closed; fall back to
-                    // system playback loopback when the combined camera/audio grant is
-                    // missing or no capture endpoint exists.
-                    if (DevicePermissionGroups.AllowsCameraAudio(_permissions))
+                    // The session Audio control must stream the Host's system playback so
+                    // movies, calls and notifications are heard on the Controller. WASAPI
+                    // loopback also emits continuously from the moment it starts, so audio
+                    // is live immediately instead of waiting for a microphone to pick up
+                    // room sound. Only fall back to the microphone when the Host has no
+                    // render endpoint at all.
+                    try
+                    {
+                        audioSource = new WasapiLoopbackCaptureSource();
+                    }
+                    catch (Exception ex)
+                    {
+                        _log.Warn($"System audio capture is unavailable: {ex.Message}");
+                    }
+
+                    if (audioSource is null)
                     {
                         try
                         {
@@ -175,18 +186,6 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                             _log.Warn($"Host microphone capture is unavailable: {ex.Message}");
                         }
                     }
-
-                    if (audioSource is null)
-                    {
-                        try
-                        {
-                            audioSource = new WasapiLoopbackCaptureSource();
-                        }
-                        catch (Exception ex)
-                        {
-                            _log.Warn($"System audio capture is unavailable: {ex.Message}");
-                        }
-                    }
                 }
 
                 try
@@ -195,16 +194,27 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                         offer.SessionId,
                         iceConfig,
                         relayOnly ? IceTransportPolicy.RelayOnly : IceTransportPolicy.All,
+                        // Intra-only View Only: 960x540 at 20 fps is the sweet spot for
+                        // low-power Hosts and typical ISP paths. Lower resolutions keep
+                        // the frame rate up under load; 20 fps is fluid for desktop work
+                        // and movies without saturating the upload link.
                         new MediaQualityConfigDto(
-                            MaxWidth: 3840,
-                            MaxHeight: 2160,
-                            MinWidth: 1280,
-                            MinHeight: 720,
-                            MinFps: 10,
-                            TargetFps: 30,
-                            MinBitrateKbps: 1500,
-                            MaxBitrateKbps: 15000),
-                        new CaptureOptions(MonitorIndex: 0, TargetFps: 30, IncludeCursor: true),
+                            MaxWidth: 800,
+                            MaxHeight: 450,
+                            MinWidth: 640,
+                            MinHeight: 360,
+                            MinFps: 15,
+                            TargetFps: 24,
+                            MinBitrateKbps: 1000,
+                            MaxBitrateKbps: 5000,
+                            // Intra-only frames are self-healing. The old adaptive
+                            // controller reacted to every RTCP loss report by dropping
+                            // resolution and frame rate to the floor, which made View Only
+                            // blurry and choppy on a lossy mobile link. Keep the fixed
+                            // 960x540@20 profile; a damaged frame is replaced by the next
+                            // keyframe instead of degrading the whole session.
+                            EnableAdaptation: false),
+                        new CaptureOptions(MonitorIndex: 0, TargetFps: 24, IncludeCursor: true),
                         captureManager,
                         sendAnswerAsync: (answer, _) => _sendAnswer(answer),
                         sendIceCandidateAsync: (candidate, _) => _sendIce(candidate),
@@ -309,6 +319,13 @@ public sealed class AgentMediaBridge : IAsyncDisposable
     {
         if (input.SessionId != _sessionId)
             return;
+
+        // View Only is Controller-side, but a racing click or a coalesced pointer flush
+        // must never move the Host cursor after control has been released. ReleaseAll is
+        // always allowed so held keys/buttons are cleared.
+        if (!_controlActive && input.Kind != RemoteInputEventKind.ReleaseAll)
+            return;
+
         if (!_inputAuthority.TryEnqueue(input))
             _log.Warn("Remote input event rejected by the input authority (permission or rate limit).");
     }

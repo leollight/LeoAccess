@@ -44,25 +44,25 @@ public partial class FundingHistoryWindow : Window
         if (rows.Count == 0)
             return;
 
-        var builder = new StringBuilder();
-        builder.AppendLine(string.Join('\t',
-            "Time", "Type", "Amount", "Balance", "Host", "Admin", "Reference", "Status"));
-        foreach (var row in rows)
-        {
-            builder.AppendLine(string.Join('\t',
-                Clean(Services.DisplayTime.Format(row.CreatedAt)),
+        string[] headers =
+            ["Time", "Type", "Amount", "Balance", "Host", "Admin", "Reference", "Status"];
+        var text = Services.PlainTextTableFormatter.Format(
+            headers,
+            rows.Select(row => (IReadOnlyList<string>)
+            [
+                Services.DisplayTime.Format(row.CreatedAt),
                 row.Delta > 0 ? "CREDIT" : "DEBIT",
-                Clean(row.AmountDisplay),
-                Clean(row.BalanceDisplay),
-                Clean(row.HostDisplay),
-                Clean(row.AdminNameDisplay),
-                Clean(row.ReferenceDisplay),
-                Clean(row.StatusDisplay)));
-        }
+                row.AmountDisplay,
+                row.BalanceDisplay,
+                row.HostDisplay,
+                row.AdminNameDisplay,
+                row.ReferenceDisplay,
+                row.StatusDisplay
+            ]));
 
         try
         {
-            Clipboard.SetText(builder.ToString());
+            Clipboard.SetText(text);
             Title = $"Leon History - {rows.Count} {sheetName.ToLowerInvariant()} row(s) copied";
         }
         catch (System.Runtime.InteropServices.COMException)
@@ -70,9 +70,6 @@ public partial class FundingHistoryWindow : Window
             // Clipboard contention is transient; the previous title is harmless.
         }
     }
-
-    private static string Clean(string value) =>
-        value.Replace('\t', ' ').Replace("\r", string.Empty).Replace("\n", " ");
 
     private void Window_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {

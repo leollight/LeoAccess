@@ -89,7 +89,7 @@ public sealed class StageDHostUpdatePreservationTests
             Directory.CreateDirectory(Path.Combine(payloadDir, "Assets"));
             Directory.CreateDirectory(machineHostDir);
             File.WriteAllText(Path.Combine(payloadDir, "LeoAccess.Host.Agent.exe"), "NEW-AGENT");
-            File.WriteAllBytes(Path.Combine(payloadDir, "Assets", "zaccess.ico"), [0x00, 0x00, 0x01, 0x00]);
+            File.WriteAllBytes(Path.Combine(payloadDir, "Assets", "leo-access.ico"), [0x00, 0x00, 0x01, 0x00]);
             File.WriteAllBytes(Path.Combine(payloadDir, "Assets", "leo-access.ico"), [0x00, 0x00, 0x02, 0x00]);
             File.WriteAllText(Path.Combine(machineHostDir, "LeoAccess.Host.Service.exe"), "SERVICE");
             File.WriteAllText(Path.Combine(machineHostDir, "LeoAccess.Host.Agent.exe"), "OLD-AGENT");
@@ -105,7 +105,7 @@ public sealed class StageDHostUpdatePreservationTests
                 processId: 4242,
                 serverUrl: "https://server.leoaccess.test");
 
-            Assert.Contains(Path.Combine(machineHostDir, "Assets", "zaccess.ico"), script);
+            Assert.Contains(Path.Combine(machineHostDir, "Assets", "leo-access.ico"), script);
             Assert.Contains(Path.Combine(machineHostDir, "Assets", "leo-access.ico"), script);
         }
         finally

@@ -314,10 +314,10 @@ public sealed class WindowsSecurityAndHostIntegrationTests
     public void ZaccessBranding_UsesTheSameMultiResolutionIconForHostAndController()
     {
         var repoRoot = FindRepoRoot();
-        var controllerIcon = Path.Combine(repoRoot, "src", "LeoAccess.Controller", "Assets", "zaccess.ico");
-        var agentIcon = Path.Combine(repoRoot, "src", "LeoAccess.Host.Agent", "Assets", "zaccess.ico");
-        var installerIcon = Path.Combine(repoRoot, "src", "LeoAccess.Host.Installer", "Assets", "zaccess.ico");
-        var serviceIcon = Path.Combine(repoRoot, "src", "LeoAccess.Host.Service", "Assets", "zaccess.ico");
+        var controllerIcon = Path.Combine(repoRoot, "src", "LeoAccess.Controller", "Assets", "leo-access.ico");
+        var agentIcon = Path.Combine(repoRoot, "src", "LeoAccess.Host.Agent", "Assets", "leo-access.ico");
+        var installerIcon = Path.Combine(repoRoot, "src", "LeoAccess.Host.Installer", "Assets", "leo-access.ico");
+        var serviceIcon = Path.Combine(repoRoot, "src", "LeoAccess.Host.Service", "Assets", "leo-access.ico");
 
         foreach (var iconPath in new[] { controllerIcon, agentIcon, installerIcon, serviceIcon })
             Assert.True(File.Exists(iconPath), $"Missing Leo Access icon: {iconPath}");
@@ -348,13 +348,13 @@ public sealed class WindowsSecurityAndHostIntegrationTests
             Path.Combine(repoRoot, "src", "LeoAccess.Host.Agent", "LeoAccess.Host.Agent.csproj"));
         Assert.Equal("Assets\\leo-access.ico",
             controllerProject.Descendants("ApplicationIcon").Single().Value);
-        Assert.Equal("Assets\\zaccess.ico",
+        Assert.Equal("Assets\\leo-access.ico",
             agentProject.Descendants("ApplicationIcon").Single().Value);
         var controllerBrandIcon = Path.Combine(repoRoot, "src", "LeoAccess.Controller", "Assets", "leo-access.ico");
         Assert.True(File.Exists(controllerBrandIcon));
         Assert.True(new FileInfo(controllerBrandIcon).Length > 1000);
-        Assert.Equal("Leo Access Host", agentProject.Descendants("AssemblyTitle").Single().Value);
-        Assert.Equal("Leo Access Host", agentProject.Descendants("Product").Single().Value);
+        Assert.Equal("Zaccess", agentProject.Descendants("AssemblyTitle").Single().Value);
+        Assert.Equal("Zaccess", agentProject.Descendants("Product").Single().Value);
     }
 
     [Fact]
@@ -362,7 +362,7 @@ public sealed class WindowsSecurityAndHostIntegrationTests
     public void HostInstaller_ServiceConfigurationAndValidation_EnforceLeastPrivilegeDependenciesAndRecovery()
     {
         Assert.Equal("LeoAccessHostService", HostInstallationEngine.ServiceName);
-        Assert.Equal("Leo Access Background Service", HostInstallationEngine.ServiceDisplayName);
+        Assert.Equal("Zaccess Background Service", HostInstallationEngine.ServiceDisplayName);
         Assert.Equal("LocalSystem", HostInstallationEngine.NormalizeServiceAccount(null));
         Assert.Equal("LocalSystem", HostInstallationEngine.NormalizeServiceAccount("NT AUTHORITY\\SYSTEM"));
         Assert.Equal(@"NT AUTHORITY\LocalService", HostInstallationEngine.NormalizeServiceAccount("LocalService"));
@@ -816,7 +816,7 @@ public sealed class WindowsSecurityAndHostIntegrationTests
         Assert.False(actions.AnyActionCalled);
         Assert.False(Directory.Exists(tempInstallDir));
         var output = stdout.ToString();
-        Assert.Contains("Leo Access Host Installer", output);
+        Assert.Contains("Zaccess Installer", output);
         Assert.Contains("--bootstrap <path>", output);
         Assert.Contains("--uninstall", output);
         Assert.Contains("--help, -h", output);

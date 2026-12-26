@@ -92,6 +92,9 @@ public sealed class AgentRuntime
         {
             _store.EnsureDirectories();
             _config = _store.Load();
+            if (Environment.ProcessPath is { Length: > 0 } installedExe)
+                AgentInstaller.RefreshBranding(installedExe, AppContext.BaseDirectory);
+            AgentInstaller.EnsureSecureDesktopServiceCurrent(_log);
             StartTrayIconIfConfigured();
 
             if (!string.IsNullOrWhiteSpace(_options.ServerUrl))
@@ -223,14 +226,14 @@ public sealed class AgentRuntime
             _trayThread = new Thread(TrayThreadMain)
             {
                 IsBackground = true,
-                Name = "ZaccessTray"
+                Name = "LeoAccessHostTray"
             };
             _trayThread.SetApartmentState(ApartmentState.STA);
             _trayThread.Start();
         }
         catch (Exception ex)
         {
-            _log.Warn($"Zaccess tray icon could not start: {ex.Message}");
+            _log.Warn($"Leo Access Host tray icon could not start: {ex.Message}");
         }
     }
 
@@ -238,7 +241,7 @@ public sealed class AgentRuntime
     {
         try
         {
-            var parameters = new System.Windows.Interop.HwndSourceParameters("ZaccessTray")
+            var parameters = new System.Windows.Interop.HwndSourceParameters("LeoAccessHostTray")
             {
                 Width = 1,
                 Height = 1,
@@ -248,13 +251,13 @@ public sealed class AgentRuntime
             var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "zaccess.ico");
             if (!File.Exists(iconPath))
                 iconPath = Path.Combine(AppContext.BaseDirectory, "zaccess.ico");
-            _trayIcon = new LeoAccess.Windows.WindowsSystemTrayIcon(source.Handle, iconPath, "Zaccess");
+            _trayIcon = new LeoAccess.Windows.WindowsSystemTrayIcon(source.Handle, iconPath, "Leo Access Host");
             _trayDispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
             System.Windows.Threading.Dispatcher.Run();
         }
         catch (Exception ex)
         {
-            _log.Warn($"Zaccess tray icon stopped: {ex.Message}");
+            _log.Warn($"Leo Access Host tray icon stopped: {ex.Message}");
         }
     }
 

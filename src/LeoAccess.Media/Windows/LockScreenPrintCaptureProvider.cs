@@ -5,7 +5,8 @@ using System.Runtime.Versioning;
 namespace LeoAccess.Media.Windows;
 
 /// <summary>
-/// Captures the Windows lock screen (LockApp / LogonUI) with PrintWindow.
+/// Captures the Windows lock screen (LockApp / LogonUI) and, where the desktop permits
+/// it, a UAC consent window with PrintWindow.
 ///
 /// DXGI/WGC deliberately cannot capture the secure desktop. The lock screen is still a
 /// normal top-level window owned by LockApp/LogonUI on the interactive window station, so
@@ -185,7 +186,8 @@ public sealed class LockScreenPrintCaptureProvider : IScreenCapture
                 return false;
             var name = Process.GetProcessById((int)pid).ProcessName;
             return name.Equals("LockApp", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("LogonUI", StringComparison.OrdinalIgnoreCase);
+                || name.Equals("LogonUI", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("consent", StringComparison.OrdinalIgnoreCase);
         }
         catch
         {

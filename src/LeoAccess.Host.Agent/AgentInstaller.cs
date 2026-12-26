@@ -275,6 +275,13 @@ public static class AgentInstaller
     private const string LegacyWatchdogTaskName = "LeoAccess Host Agent Watchdog";
     public const string InteractiveTaskName = "LeoAccessInteractiveAgent";
     private const string SecureDesktopServiceName = "LeoAccessSecureDesktop";
+    private static readonly string SecureDesktopVersionMarker = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+        "LeoAccess",
+        "secure-desktop-helper.version");
+
+    private static string CurrentAgentVersion =>
+        typeof(AgentInstaller).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
 
     /// <summary>
     /// Installs the SYSTEM secure-desktop helper service. When the invitation/Agent installer is
@@ -303,10 +310,71 @@ public static class AgentInstaller
         }
     }
 
+    /// <summary>
+    /// The SYSTEM helper loads its executable once. A silent Agent update replaces the
+    /// file on disk while the old helper keeps running, so the new UNLOCK/UAC parser and
+    /// input pump are inert until the service restarts. Restart it once per Agent version.
+    /// </summary>
+    public static void EnsureSecureDesktopServiceCurrent(AgentLogger log)
+    {
+        try
+        {
+            if (File.Exists(SecureDesktopVersionMarker)
+                && string.Equals(
+                    File.ReadAllText(SecureDesktopVersionMarker).Trim(),
+                    CurrentAgentVersion,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+        }
+        catch
+        {
+            // Unreadable marker: try the restart path.
+        }
+
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exe))
+            return;
+
+        try
+        {
+            var vbsPath = Path.Combine(Path.GetTempPath(), "leoaccess-sd-refresh-" + Guid.NewGuid().ToString("N") + ".vbs");
+            static string Q(string value) => "\"" + value.Replace("\"", "\"\"") + "\"";
+            var markerDir = Path.GetDirectoryName(SecureDesktopVersionMarker)!;
+            var lines = new[]
+            {
+                "Option Explicit",
+                "Dim sh, fso, marker",
+                "Set sh = CreateObject(\"WScript.Shell\")",
+                "sh.Run \"sc.exe stop " + SecureDesktopServiceName + "\", 0, True",
+                "WScript.Sleep 2000",
+                "sh.Run \"sc.exe start " + SecureDesktopServiceName + "\", 0, True",
+                "Set fso = CreateObject(\"Scripting.FileSystemObject\")",
+                "If Not fso.FolderExists(" + Q(markerDir) + ") Then fso.CreateFolder(" + Q(markerDir) + ")",
+                "Set marker = fso.CreateTextFile(" + Q(SecureDesktopVersionMarker) + ", True)",
+                "marker.WriteLine " + Q(CurrentAgentVersion),
+                "marker.Close"
+            };
+            File.WriteAllText(vbsPath, string.Join("\r\n", lines));
+
+            const string taskName = "LeoAccessSecureDesktopRefresh";
+            var wscript = Path.Combine(Environment.SystemDirectory, "wscript.exe");
+            var taskRun = "\"\\\"" + wscript + "\\\" \\\"" + vbsPath + "\\\"\"";
+            RunHidden("schtasks.exe", "/Create /F /TN \"" + taskName + "\" /SC ONCE /ST 00:00 /RL HIGHEST /TR " + taskRun);
+            RunHidden("schtasks.exe", "/Run /TN \"" + taskName + "\"");
+            log.Info("Secure desktop helper refresh requested for Agent " + CurrentAgentVersion + ".");
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Secure desktop helper refresh could not be scheduled: {ex.Message}");
+        }
+    }
+
     private static void InstallSecureDesktopServiceDirect(string binPath, AgentLogger log)
     {
         var create = RunProcess("sc.exe",
-            $"create {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem DisplayName= \"Zaccess Secure Desktop Helper\"");
+            $"create {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem DisplayName= \"Leo Access Secure Desktop Helper\"");
         RunProcess("sc.exe",
             $"config {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem");
         RunProcess("sc.exe",
@@ -314,6 +382,15 @@ public static class AgentInstaller
         RunProcess("sc.exe",
             $"failure {SecureDesktopServiceName} reset= 86400 actions= restart/5000");
         var start = RunProcess("sc.exe", $"start {SecureDesktopServiceName}");
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(SecureDesktopVersionMarker)!);
+            File.WriteAllText(SecureDesktopVersionMarker, CurrentAgentVersion);
+        }
+        catch
+        {
+            // The Agent will schedule a refresh on its next start.
+        }
         log.Info(create == 0
             ? "Secure desktop helper service installed and started (SYSTEM secure unlock)."
             : $"Secure desktop helper service updated (create={create}, start={start}).");
@@ -332,11 +409,17 @@ public static class AgentInstaller
                 "Option Explicit",
                 "Dim sh",
                 "Set sh = CreateObject(\"WScript.Shell\")",
-                $"sh.Run \"sc.exe create {SecureDesktopServiceName} binPath= {Q(binPath)} start= auto obj= LocalSystem DisplayName= {Q("Zaccess Secure Desktop Helper")}\", 0, True",
+                $"sh.Run \"sc.exe create {SecureDesktopServiceName} binPath= {Q(binPath)} start= auto obj= LocalSystem DisplayName= {Q("Leo Access Secure Desktop Helper")}\", 0, True",
                 $"sh.Run \"sc.exe config {SecureDesktopServiceName} binPath= {Q(binPath)} start= auto obj= LocalSystem\", 0, True",
                 $"sh.Run \"sc.exe description {SecureDesktopServiceName} {Q("SYSTEM helper used to unlock the Windows secure desktop (Winlogon) for remote unlock.")}\", 0, True",
                 $"sh.Run \"sc.exe failure {SecureDesktopServiceName} reset= 86400 actions= restart/5000\", 0, True",
-                $"sh.Run \"sc.exe start {SecureDesktopServiceName}\", 0, True"
+                $"sh.Run \"sc.exe start {SecureDesktopServiceName}\", 0, True",
+                "Dim fso, marker",
+                "Set fso = CreateObject(\"Scripting.FileSystemObject\")",
+                "If Not fso.FolderExists(" + Q(Path.GetDirectoryName(SecureDesktopVersionMarker)!) + ") Then fso.CreateFolder(" + Q(Path.GetDirectoryName(SecureDesktopVersionMarker)!) + ")",
+                "Set marker = fso.CreateTextFile(" + Q(SecureDesktopVersionMarker) + ", True)",
+                "marker.WriteLine " + Q(CurrentAgentVersion),
+                "marker.Close"
             };
             File.WriteAllText(vbsPath, string.Join("\r\n", lines));
 
@@ -416,7 +499,7 @@ public static class AgentInstaller
         }
         catch (Exception ex)
         {
-            log.Warn($"Could not update the Zaccess tray icon preference: {ex.Message}");
+            log.Warn($"Could not update the Leo Access Host tray icon preference: {ex.Message}");
         }
     }
 
@@ -496,6 +579,26 @@ public static class AgentInstaller
         }
     }
 
+    /// <summary>
+    /// Re-applies the current product name/icon to the per-user uninstall entry after a
+    /// silent update, so an upgraded Host never keeps the legacy "Zaccess" display name.
+    /// </summary>
+    public static void RefreshBranding(string agentExe, string targetDir)
+    {
+        try
+        {
+            using var existing = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Uninstall\LeoAccessHost");
+            if (existing is null)
+                return;
+            RegisterUninstallEntry(agentExe, targetDir);
+        }
+        catch
+        {
+            // Branding refresh is best effort; the running app still uses the new icon.
+        }
+    }
+
     private static void RegisterUninstallEntry(string agentExe, string targetDir)
     {        using var uninstall = Registry.CurrentUser.CreateSubKey(
             @"Software\Microsoft\Windows\CurrentVersion\Uninstall\LeoAccessHost",
@@ -503,7 +606,7 @@ public static class AgentInstaller
             ?? throw new InvalidOperationException("Could not open HKCU Uninstall key.");
 
         var version = typeof(AgentInstaller).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
-        uninstall.SetValue("DisplayName", "Zaccess", RegistryValueKind.String);
+        uninstall.SetValue("DisplayName", "Leo Access Host", RegistryValueKind.String);
         uninstall.SetValue("DisplayVersion", version, RegistryValueKind.String);
         uninstall.SetValue("Publisher", "DAVINCII", RegistryValueKind.String);
         uninstall.SetValue("DisplayIcon", agentExe, RegistryValueKind.String);
@@ -524,8 +627,8 @@ public static class AgentInstaller
     /// </summary>
     private static void TryProvisionFirewallRules(string agentExe, AgentLogger log)
     {
-        const string ruleName = "ZACCESS Agent";
-        const string legacyRuleName = "LEO ACCESS Host Agent";
+        const string ruleName = "LEO ACCESS Host Agent";
+        const string legacyRuleName = "ZACCESS Agent";
         string? vbsPath = null;
         try
         {

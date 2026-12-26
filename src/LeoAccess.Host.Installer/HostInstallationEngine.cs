@@ -186,7 +186,7 @@ public sealed class WindowsHostSystemExecutor : IHostSystemExecutor
         var agentExe = HostInstallationEngine.ResolveHostExePath(installDir, HostInstallationEngine.AgentExecutableName, HostInstallationEngine.LegacyAgentExecutableName);
 
         return new HostUninstallRegistryValues(
-            DisplayName: "Zaccess",
+            DisplayName: "Leo Access Host",
             Publisher: "DAVINCII",
             DisplayVersion: InstallerCli.GetVersionString(),
             InstallLocation: installDir,
@@ -202,7 +202,7 @@ public sealed class WindowsHostSystemExecutor : IHostSystemExecutor
         log.Info("Removed Add/Remove Programs uninstall metadata.");
     }
 
-    private static string FirewallRuleName(string exePath) => $"ZACCESS - {Path.GetFileName(exePath)}";
+    private static string FirewallRuleName(string exePath) => $"LEO ACCESS Host - {Path.GetFileName(exePath)}";
 
     public async Task EnsureFirewallRulesAsync(string installDir, IInstallLogger log, CancellationToken ct)
     {
@@ -242,8 +242,9 @@ public sealed class WindowsHostSystemExecutor : IHostSystemExecutor
         {
             foreach (var ruleName in new[]
                      {
+                         $"LEO ACCESS Host - {exeName}",
                          $"ZACCESS - {exeName}",
-                         $"LEO ACCESS Host - {exeName}"
+                         $"LEO ACCESS Host Agent - {exeName}"
                      })
             {
                 await RunProcessAsync("netsh.exe", $"advfirewall firewall delete rule name=\"{ruleName}\"", Environment.SystemDirectory, log, ct);
@@ -302,8 +303,8 @@ public sealed class HostInstallationEngine : IHostInstallerActions
 {
     public const string ServiceName = "LeoAccessHostService";
     public const string SecureDesktopServiceName = "LeoAccessSecureDesktop";
-    public const string ServiceDisplayName = "Zaccess Background Service";
-    public const string ServiceDescription = "Maintains authenticated device identity, adaptive WebRTC/TURN control signalling, and interactive agent supervision for Zaccess.";
+    public const string ServiceDisplayName = "Leo Access Background Service";
+    public const string ServiceDescription = "Maintains authenticated device identity, adaptive WebRTC/TURN control signalling, and interactive agent supervision for Leo Access Host.";
     public const string ServiceExecutableName = "LeoAccess.Host.Service.exe";
     public const string LegacyServiceExecutableName = "LeoAccess.Host.Service.exe";
     public const string AgentExecutableName = "LeoAccess.Host.Agent.exe";
@@ -1512,7 +1513,7 @@ public sealed class HostInstallationEngine : IHostInstallerActions
 
         if (!isElevated && !canUpgradeNonElevated)
         {
-            log.Error("Administrator privileges are required to install or upgrade the Zaccess Windows Service.");
+            log.Error("Administrator privileges are required to install or upgrade the Leo Access Host Windows Service.");
             return 5;
         }
 
@@ -1710,7 +1711,7 @@ public sealed class HostInstallationEngine : IHostInstallerActions
                 _executor.EnsureEventLogSource(ServiceName, "Application");
                 log.Info($"Verified Windows Event Log source '{ServiceName}' in 'Application' log.");
                 touchedScheduledTask = await ConfigureLogonScheduledTaskAsync(installedAgentExe, serviceAccount, log, ct);
-                log.Info($"Standard universal Zaccess installed in '{installDir}'.");
+                log.Info($"Standard universal Leo Access Host installed in '{installDir}'.");
                 _executor.WriteUninstallRegistryEntry(installDir, log);
                 wroteUninstallEntry = true;
             }
@@ -1731,7 +1732,7 @@ public sealed class HostInstallationEngine : IHostInstallerActions
                 log.Info("Removed upgrade backup after verifying new service startup.");
             }
 
-            log.Info("Zaccess installation completed successfully.");
+            log.Info("Leo Access Host installation completed successfully.");
             return 0;
         }
         catch (Exception ex)
@@ -1787,13 +1788,13 @@ public sealed class HostInstallationEngine : IHostInstallerActions
     {
         if (!_executor.IsElevatedAdministrator())
         {
-            log.Error("Administrator privileges are required to uninstall the Zaccess service.");
+            log.Error("Administrator privileges are required to uninstall the Leo Access Host service.");
             return 5;
         }
 
         try
         {
-            log.Info("Stopping Zaccess Service and Interactive Agent...");
+            log.Info("Stopping Leo Access Host Service and Interactive Agent...");
             await _executor.StopServiceIfRunningAsync(ServiceName, log, ct);
                 await _executor.StopServiceIfRunningAsync(SecureDesktopServiceName, log, ct);
             _executor.TerminateRunningProcesses("LeoAccess.Host.Agent", log);
@@ -1854,7 +1855,7 @@ public sealed class HostInstallationEngine : IHostInstallerActions
                 }
                 else
                 {
-                    log.Warn($"Skipped deleting '{installDir}' because expected Zaccess binaries were not present.");
+                    log.Warn($"Skipped deleting '{installDir}' because expected Leo Access Host binaries were not present.");
                 }
             }
 
@@ -2018,7 +2019,7 @@ public sealed class HostInstallationEngine : IHostInstallerActions
             var binPath = $"\"{serviceExePath}\" --secure-desktop-helper --service";
             var create = await _executor.RunProcessAsync(
                 "sc.exe",
-                $"create {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem DisplayName= \"Zaccess Secure Desktop Helper\"",
+                $"create {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem DisplayName= \"Leo Access Secure Desktop Helper\"",
                 Environment.SystemDirectory,
                 log,
                 ct);

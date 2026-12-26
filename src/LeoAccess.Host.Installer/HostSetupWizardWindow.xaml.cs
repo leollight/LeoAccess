@@ -97,7 +97,7 @@ public partial class HostSetupWizardWindow : Window
         if (string.IsNullOrWhiteSpace(handoffPath))
         {
             ShowMissingOrInvalid(
-                "This is the universal Zaccess installer.\n\n" +
+                "This is the universal Leo Access Host installer.\n\n" +
                 "To connect this computer to an Administrator or Controller, paste the invitation link they sent you or select a downloaded .rdinvite invitation file below.");
             return;
         }
@@ -180,7 +180,7 @@ public partial class HostSetupWizardWindow : Window
 
         var summary = HostConsentSummaryBuilder.Build(result.Handoff, result.ServerResolution);
         WizardHeadlineText.Text = summary.Headline;
-        WizardSubtitleText.Text = "Review the requested access permissions below and choose whether to install Zaccess.";
+        WizardSubtitleText.Text = "Review the requested access permissions below and choose whether to install Leo Access Host.";
         InvitedByText.Text = summary.InvitedBySummary;
         WhatInstalledText.Text = summary.WhatWillBeInstalled;
         CapabilitiesSummaryText.Text = string.Join(Environment.NewLine, summary.Capabilities.Select(c => $"• {c}"));
@@ -246,8 +246,8 @@ public partial class HostSetupWizardWindow : Window
     {
         var dlg = new OpenFileDialog
         {
-            Title = "Select Zaccess Invitation File (.rdinvite)",
-            Filter = "Zaccess Invitation (*.rdinvite)|*.rdinvite|All Files (*.*)|*.*"
+            Title = "Select Leo Access Host Invitation File (.rdinvite)",
+            Filter = "Leo Access Host Invitation (*.rdinvite)|*.rdinvite|All Files (*.*)|*.*"
         };
         if (dlg.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dlg.FileName))
         {
@@ -309,7 +309,7 @@ public partial class HostSetupWizardWindow : Window
         ConsentPanel.Visibility = Visibility.Collapsed;
         InstallProgressPanel.Visibility = Visibility.Visible;
         PostInstallSummaryCard.Visibility = Visibility.Collapsed;
-        ProgressHeadlineText.Text = "Installing Zaccess...";
+        ProgressHeadlineText.Text = "Installing Leo Access Host...";
         InstallHostButton.IsEnabled = false;
         DeclineOrCancelButton.IsEnabled = false;
         InstallLogBox.Clear();
@@ -387,9 +387,9 @@ public partial class HostSetupWizardWindow : Window
             else if (code == 0)
             {
                 InstallLogBox.Text = string.IsNullOrWhiteSpace(combined) ? $"Setup finished with status code {code}." : combined;
-                ProgressHeadlineText.Text = "Zaccess is installed!";
+                ProgressHeadlineText.Text = "Leo Access Host is installed!";
                 PostInstallMessageText.Text = "This computer is now permanently registered with Leo Access and ready for authorised remote sessions.";
-                PostInstallNextStepsText.Text = "Zaccess runs quietly in the background, survives restarts, and reconnects automatically after offline periods.";
+                PostInstallNextStepsText.Text = "Leo Access Host runs quietly in the background, survives restarts, and reconnects automatically after offline periods.";
                 PostInstallSummaryCard.Visibility = Visibility.Visible;
 
                 var handoffPath = _handoffFileOverride ?? HostInvitationHandoffClient.TryDiscoverHandoffFile(_packageRootOverride ?? AppContext.BaseDirectory);

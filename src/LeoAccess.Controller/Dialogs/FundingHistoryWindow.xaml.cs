@@ -57,7 +57,7 @@ public partial class FundingHistoryWindow : Window
                 Clean(row.HostDisplay),
                 Clean(row.AdminNameDisplay),
                 Clean(row.ReferenceDisplay),
-                row.StatusDisplay));
+                Clean(row.StatusDisplay)));
         }
 
         try

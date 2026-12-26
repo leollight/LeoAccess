@@ -1214,8 +1214,15 @@
                                                         </Grid.ColumnDefinitions>
                                                         <Grid Grid.Column="0">
                                                             <wv2:WebView2 x:Name="InviteDocumentPreviewWebView" DefaultBackgroundColor="White"
+                                                                          IsVisibleChanged="InviteDocumentPreviewWebView_IsVisibleChanged"
                                                                           PreviewMouseLeftButtonDown="InviteDocumentPreviewWebView_PreviewMouseLeftButtonDown"/>
                                                             <TextBlock x:Name="InviteDocumentPreviewPlaceholderText" Text="Click Preview Document to open the generated document." FontSize="12" Foreground="#64748B" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" Margin="20" TextAlignment="Center"/>
+                                                            <!-- One transparent click target focuses Chromium's PDF viewer so
+                                                                 Page Up / Page Down scroll the document. It retires itself after
+                                                                 the first click to keep the PDF surface fully interactive. -->
+                                                            <Border x:Name="InvitationPreviewClickProxy" Background="Transparent" Visibility="Collapsed"
+                                                                    Cursor="Arrow" MouseLeftButtonDown="InvitationPreviewClickProxy_MouseLeftButtonDown"
+                                                                    ToolTip="Click the document, then use Page Up / Page Down to scroll"/>
                                                         </Grid>
                                                         <Border Grid.Column="1" Background="#0B1220" BorderBrush="#1E3A5F" BorderThickness="1,0,0,0">
                                                             <StackPanel VerticalAlignment="Top" Margin="0,8,0,0">

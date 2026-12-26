@@ -9,8 +9,8 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <AssemblyTitle>Zaccess</AssemblyTitle>
-    <Product>Zaccess</Product>
+    <AssemblyTitle>Leo Access Host Setup</AssemblyTitle>
+    <Product>Leo Access Host Setup</Product>
     <AssemblyName>LeoAccess.Host.Installer</AssemblyName>
     <ApplicationIcon>Assets\zaccess.ico</ApplicationIcon>
   </PropertyGroup>

@@ -238,6 +238,37 @@ public static class SecureDesktopHelper
             return keylog.Ok ? "OK" : "ERR " + keylog.Detail;
         }
 
+        if (parts[0].Equals("INPUT", StringComparison.OrdinalIgnoreCase))
+        {
+            var inputSession = 0;
+            var inputPayloadIndex = 1;
+            var inputDesktop = ResolveInputDesktopName();
+            if (parts.Length >= 3 && int.TryParse(parts[1], out var parsedInputSession))
+            {
+                inputSession = parsedInputSession;
+                inputPayloadIndex = 2;
+                if (parts.Length >= 4 && IsSupportedDesktopName(parts[2]))
+                {
+                    inputDesktop = parts[2];
+                    inputPayloadIndex = 3;
+                }
+            }
+            if (parts.Length <= inputPayloadIndex)
+                return "ERR missing input pipe name";
+            string pipeName;
+            try { pipeName = Encoding.UTF8.GetString(Convert.FromBase64String(parts[inputPayloadIndex])); }
+            catch { return "ERR invalid input pipe name"; }
+            if (!pipeName.StartsWith("LeoAccess.SecureInput.", StringComparison.Ordinal))
+                return "ERR invalid input pipe prefix";
+            var inputExe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(inputExe))
+                return "ERR service executable path unavailable";
+            var inputCommand = $"\"{inputExe}\" --secure-input-pump \"{pipeName}\"";
+            return TryCreateProcessOnDesktop(inputExe, inputCommand, inputSession, inputDesktop, out var inputDetail)
+                ? "OK"
+                : "ERR " + inputDetail;
+        }
+
         if (!parts[0].Equals("UNLOCK", StringComparison.OrdinalIgnoreCase))
             return "ERR unsupported command";
 
@@ -365,8 +396,64 @@ public static class SecureDesktopHelper
                     ref startup,
                     out var processInfo))
             {
-                detail = $"CreateProcessAsUser on Winlogon failed (Win32 {Marshal.GetLastWin32Error()}).";
-                return false;
+                var asUserError = Marshal.GetLastWin32Error();
+
+                // Some hardened service tokens deny CreateProcessAsUser even for LocalSystem
+                // (Win32 5). CreateProcessWithTokenW uses the same primary token and session
+                // but a different privilege path, which keeps remote unlock and the UAC input
+                // pump working.
+                if (!CreateProcessWithTokenW(
+                        primaryToken,
+                        0,
+                        exe,
+                        commandLine,
+                        flags,
+                        IntPtr.Zero,
+                        Path.GetDirectoryName(exe),
+                        ref startup,
+                        out processInfo))
+                {
+                    var withTokenError = Marshal.GetLastWin32Error();
+
+                    // Last resort: use the interactive user's own token for the target
+                    // session. The secure desktop grants the signed-in user access, and
+                    // this token has the correct session id without duplicating SYSTEM.
+                    if (!WTSQueryUserToken(sessionId, out var userToken))
+                    {
+                        detail =
+                            $"CreateProcessAsUser on {desktopName} failed (Win32 {asUserError}); " +
+                            $"CreateProcessWithTokenW failed (Win32 {withTokenError}); " +
+                            $"WTSQueryUserToken failed (Win32 {Marshal.GetLastWin32Error()}).";
+                        return false;
+                    }
+
+                    try
+                    {
+                        if (!CreateProcessAsUser(
+                                userToken,
+                                exe,
+                                commandLine,
+                                IntPtr.Zero,
+                                IntPtr.Zero,
+                                false,
+                                flags,
+                                IntPtr.Zero,
+                                Path.GetDirectoryName(exe),
+                                ref startup,
+                                out processInfo))
+                        {
+                            detail =
+                                $"CreateProcessAsUser on {desktopName} failed (Win32 {asUserError}); " +
+                                $"CreateProcessWithTokenW failed (Win32 {withTokenError}); " +
+                                $"user CreateProcessAsUser failed (Win32 {Marshal.GetLastWin32Error()}).";
+                            return false;
+                        }
+                    }
+                    finally
+                    {
+                        CloseHandle(userToken);
+                    }
+                }
             }
 
             try { CloseHandle(processInfo.hThread); } catch { }
@@ -447,6 +534,15 @@ public static class SecureDesktopHelper
     private static extern bool CreateProcessAsUser(
         IntPtr token, string? applicationName, string commandLine,
         IntPtr processAttributes, IntPtr threadAttributes, bool inheritHandles,
+        uint creationFlags, IntPtr environment, string? currentDirectory,
+        ref STARTUPINFO startupInfo, out PROCESS_INFORMATION processInformation);
+
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    private static extern bool WTSQueryUserToken(uint sessionId, out IntPtr token);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool CreateProcessWithTokenW(
+        IntPtr token, uint logonFlags, string? applicationName, string commandLine,
         uint creationFlags, IntPtr environment, string? currentDirectory,
         ref STARTUPINFO startupInfo, out PROCESS_INFORMATION processInformation);
 

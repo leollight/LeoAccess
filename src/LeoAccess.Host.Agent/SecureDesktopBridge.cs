@@ -17,6 +17,33 @@ internal static class SecureDesktopBridge
     private static bool _lastResult;
     private static bool _lastReportedResult;
 
+    /// <summary>
+    /// Starts the SYSTEM input pump on the secure (UAC) desktop. The pump listens on the
+    /// per-session pipe created by <see cref="SecureDesktopInputPump.PipeNameForSession"/>.
+    /// </summary>
+    public static bool EnsureInputPump(int sessionId, string pipeName)
+    {
+        lock (Sync)
+        {
+            try
+            {
+                using var pipe = new NamedPipeClientStream(".", "LeoAccess.SecureDesktop", PipeDirection.InOut);
+                pipe.Connect(1500);
+                using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+                using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
+                var payload = Convert.ToBase64String(Encoding.UTF8.GetBytes(pipeName));
+                writer.WriteLine($"INPUT {sessionId} Winlogon {payload}");
+                var response = reader.ReadLine();
+                return response is not null
+                    && response.StartsWith("OK", StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
     public static bool EnsureKeylog(AgentLogger? log)
     {
         lock (Sync)

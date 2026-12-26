@@ -667,7 +667,7 @@ public static class InstallerCli
 
     public static string GetHelpText() =>
         """
-        Zaccess Installer
+        Leo Access Host Installer
         Usage:
           LeoAccess.Host.Installer.exe [action] [options]
 
@@ -795,7 +795,7 @@ public static class InstallerCli
         }
 
         using var logger = new InstallerStreamLogger(logFile, parsed.Silent, outWriter);
-        logger.Info($"Zaccess Installer started (Action={parsed.Action}, Silent={parsed.Silent}, Args=\"{SanitizeArgsForLogging(args)}\").");
+        logger.Info($"Leo Access Host Installer started (Action={parsed.Action}, Silent={parsed.Silent}, Args=\"{SanitizeArgsForLogging(args)}\").");
         if (!string.IsNullOrWhiteSpace(logFile))
             logger.Info($"Log file: {logFile}");
 

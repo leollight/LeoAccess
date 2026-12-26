@@ -6,8 +6,8 @@
     <Nullable>enable</Nullable>
     <UseWindowsForms>false</UseWindowsForms>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <AssemblyTitle>Zaccess</AssemblyTitle>
-    <Product>Zaccess</Product>
+    <AssemblyTitle>Leo Access Host Service</AssemblyTitle>
+    <Product>Leo Access Host Service</Product>
     <AssemblyName>LeoAccess.Host.Service</AssemblyName>
     <ApplicationIcon>Assets\zaccess.ico</ApplicationIcon>
   </PropertyGroup>

@@ -3641,8 +3641,8 @@ public sealed class SessionClient : IAsyncDisposable
                     _recoveryBackoff.MaxAttempts,
                     null,
                     null,
-                    "Access Revoked",
-                    $"Remote access was revoked: {term.Reason}",
+                    "Host could not be reached",
+                    $"Host could not be reached. {term.Reason}".TrimEnd(),
                     CanCancel: false,
                     CanRetryNow: false,
                     RequiresNewConnection: true));
@@ -3794,8 +3794,8 @@ public sealed class SessionClient : IAsyncDisposable
                 _recoveryBackoff.MaxAttempts,
                 null,
                 null,
-                "Access Revoked",
-                $"Host {dev.DisplayName} access was revoked. Reconnection stopped.",
+                "Host could not be reached",
+                $"Host {dev.DisplayName} could not be reached. Reconnection stopped.",
                 CanCancel: false,
                 CanRetryNow: false,
                 RequiresNewConnection: true));

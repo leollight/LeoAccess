@@ -1,4 +1,30 @@
-﻿# Access, input and UI batch (`1.1.16.5` / Host Agent `1.3.41`, deployed 25 December 2026)
+﻿# Remote unlock, View Only and secure-prompt batch (`1.1.16.6` / Host Agent `1.3.65`, deployed 26 December 2026)
+
+**Status:** deployed to the production feed. Backend is `1.1.16.6`; the Controller feed is `1.1.16.6` and the per-user Host Agent feed is `1.3.65`. No schema migration was required.
+**Deployment record:** `docs/Deployment-2026-12-26-1.1.16.6.md`.
+**Local verification:** Debug and Release both 556 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
+
+## Remote Screen and documents
+- **View Only** is now a Remote Screen mode beside Shared and Exclusive Control. It requests no Host input lease and sends no mouse or keyboard events; the Host remains Shared with control inactive.
+- The red Host pointer stays visible on a static desktop. The Host heartbeat refreshes the sample timestamp, and the Controller keeps the last position for the whole session instead of hiding it after six seconds.
+- The header lamp is green when media is live, yellow while connecting/reconnecting, and absent without a session. A live preview counts as connected, so “Connecting” no longer lingers while input already works.
+- Session failures now say the Host could not be reached instead of “access revoked” or “declined”.
+- Document preview opens only from **Preview Document**, closes from the right-edge **Exit** button without clearing the selected row, and supports Page Up / Page Down after clicking the document.
+- Copied transaction rows clean every field, preventing embedded tabs or line breaks from shifting pasted columns.
+
+## Secure desktop, UAC and unlock
+- UAC (`consent.exe`) on the Winlogon secure desktop now selects the lock/secure capture path, so the Controller can see the prompt instead of a frozen desktop.
+- A SYSTEM input pump accepts Controller mouse and keyboard events on the secure desktop. The Agent starts it through the existing `LeoAccess.SecureDesktop` pipe and forwards input only while `consent.exe` is present.
+- The secure helper now tries `CreateProcessWithTokenW` and the interactive user's token after a `CreateProcessAsUser` `Win32 5` failure, which previously blocked the helper child.
+- Lock-screen PIN/password capture, DPAPI storage and the PIN-then-Password unlock flow from `1.3.64` remain in place; live lock/UAC verification is still pending because `TEE MI` was offline at deployment time.
+
+## Host branding
+- Host executable metadata, tray text, installer, service display name, uninstall entry and setup wizard now use **Leo Access Host**. Internal executable names and scheduled-task names stay unchanged for upgrade compatibility.
+- The new multi-resolution L artwork (`zaccess.ico`, updated in `1.1.16.5`) remains the single Host/Controller icon. Silent Host updates copy it in place and the running Agent refreshes the per-user uninstall label.
+
+---
+
+# Access, input and UI batch (`1.1.16.5` / Host Agent `1.3.41`, deployed 25 December 2026)
 
 **Status:** deployed. Production backend/Controller and Host package are `1.1.16.5`; the per-user Host Agent is `1.3.41`. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
 **Deployment record:** `docs/Deployment-2026-12-25-1.1.16.5.md`.

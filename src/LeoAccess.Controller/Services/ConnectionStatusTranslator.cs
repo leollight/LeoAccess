@@ -133,7 +133,7 @@ public static class ConnectionStatusTranslator
             FriendlyConnectionState.AccessRevoked => new FriendlyConnectionStatus(
                 state,
                 "Offline",
-                cleanOverride ?? $"Access to {target} was revoked."),
+                cleanOverride ?? $"{target} could not be reached."),
 
             FriendlyConnectionState.SessionEnded => new FriendlyConnectionStatus(
                 state,

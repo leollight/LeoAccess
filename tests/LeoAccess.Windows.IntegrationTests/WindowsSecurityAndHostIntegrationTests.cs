@@ -320,7 +320,7 @@ public sealed class WindowsSecurityAndHostIntegrationTests
         var serviceIcon = Path.Combine(repoRoot, "src", "LeoAccess.Host.Service", "Assets", "zaccess.ico");
 
         foreach (var iconPath in new[] { controllerIcon, agentIcon, installerIcon, serviceIcon })
-            Assert.True(File.Exists(iconPath), $"Missing Zaccess icon: {iconPath}");
+            Assert.True(File.Exists(iconPath), $"Missing Leo Access icon: {iconPath}");
 
         var iconBytes = File.ReadAllBytes(controllerIcon);
         Assert.Equal(iconBytes, File.ReadAllBytes(agentIcon));
@@ -353,8 +353,8 @@ public sealed class WindowsSecurityAndHostIntegrationTests
         var controllerBrandIcon = Path.Combine(repoRoot, "src", "LeoAccess.Controller", "Assets", "leo-access.ico");
         Assert.True(File.Exists(controllerBrandIcon));
         Assert.True(new FileInfo(controllerBrandIcon).Length > 1000);
-        Assert.Equal("Zaccess", agentProject.Descendants("AssemblyTitle").Single().Value);
-        Assert.Equal("Zaccess", agentProject.Descendants("Product").Single().Value);
+        Assert.Equal("Leo Access Host", agentProject.Descendants("AssemblyTitle").Single().Value);
+        Assert.Equal("Leo Access Host", agentProject.Descendants("Product").Single().Value);
     }
 
     [Fact]
@@ -362,7 +362,7 @@ public sealed class WindowsSecurityAndHostIntegrationTests
     public void HostInstaller_ServiceConfigurationAndValidation_EnforceLeastPrivilegeDependenciesAndRecovery()
     {
         Assert.Equal("LeoAccessHostService", HostInstallationEngine.ServiceName);
-        Assert.Equal("Zaccess Background Service", HostInstallationEngine.ServiceDisplayName);
+        Assert.Equal("Leo Access Background Service", HostInstallationEngine.ServiceDisplayName);
         Assert.Equal("LocalSystem", HostInstallationEngine.NormalizeServiceAccount(null));
         Assert.Equal("LocalSystem", HostInstallationEngine.NormalizeServiceAccount("NT AUTHORITY\\SYSTEM"));
         Assert.Equal(@"NT AUTHORITY\LocalService", HostInstallationEngine.NormalizeServiceAccount("LocalService"));
@@ -816,7 +816,7 @@ public sealed class WindowsSecurityAndHostIntegrationTests
         Assert.False(actions.AnyActionCalled);
         Assert.False(Directory.Exists(tempInstallDir));
         var output = stdout.ToString();
-        Assert.Contains("Zaccess Installer", output);
+        Assert.Contains("Leo Access Host Installer", output);
         Assert.Contains("--bootstrap <path>", output);
         Assert.Contains("--uninstall", output);
         Assert.Contains("--help, -h", output);

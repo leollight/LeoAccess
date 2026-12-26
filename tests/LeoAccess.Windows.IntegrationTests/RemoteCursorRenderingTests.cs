@@ -61,6 +61,14 @@ public sealed class RemoteCursorRenderingTests
                     ?? throw new InvalidOperationException("ApplyHostCursor not found.");
                 applyCursor.Invoke(window, [new HostCursorPositionDto(sessionId, 0.5, 0.5, true, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow)]);
 
+                // A stationary Host pointer must remain visible. The Host heartbeat refreshes
+                // CapturedAtUtc, but older agents send the last movement time; the overlay
+                // must not disappear after a few seconds of a static desktop.
+                applyCursor.Invoke(window, [new HostCursorPositionDto(
+                    sessionId, 0.5, 0.5, true,
+                    DateTimeOffset.UtcNow.AddMinutes(-5),
+                    DateTimeOffset.UtcNow.AddMinutes(-5))]);
+
                 // The Host pointer is always drawn in red on the Controller surface, including
                 // Privacy Mode where the captured system cursor is blank.
                 var hostPointer = Assert.IsType<System.Windows.Shapes.Path>(window.FindName("HostPointerOverlay"));
@@ -141,6 +149,63 @@ public sealed class RemoteCursorRenderingTests
             }
 
             return Task.CompletedTask;
+        });
+    }
+
+    [Fact]
+    public async Task ViewOnlyMode_IsSelectableAndNeverStartsRemoteInput()
+    {
+        await RunOnStaAsync(async () =>
+        {
+            var temp = Path.Combine(Path.GetTempPath(), $"leoaccess-viewonly-{Guid.NewGuid():N}.json");
+            var store = new ControllerConfigStore(temp);
+            var client = new SessionClient(store);
+            var window = new MainWindow(client, store, new NoopClipboard(), new AlwaysConfirm(), new StubStepUp())
+            {
+                Width = 1280,
+                Height = 860,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = 40,
+                Top = 40
+            };
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+
+                var combo = (System.Windows.Controls.ComboBox)GetField(window, "ControlModeComboBox")!;
+                Assert.Equal(3, combo.Items.Count);
+                Assert.Equal("Shared Control", ((System.Windows.Controls.ComboBoxItem)combo.Items[0]).Content);
+                Assert.Equal("Exclusive Control", ((System.Windows.Controls.ComboBoxItem)combo.Items[1]).Content);
+                Assert.Equal("View Only", ((System.Windows.Controls.ComboBoxItem)combo.Items[2]).Content);
+
+                combo.SelectedIndex = 2;
+                Assert.Equal(ControlMode.ViewOnly, (ControlMode)GetField(window, "_controlMode")!);
+                Assert.True((bool)GetField(window, "_autoInputBlocked")!);
+
+                // With a session id present, the View Only guard must prevent the automatic
+                // input path from claiming a Host lease even if pointer movement tries.
+                SetField(window, "_activeSessionId", (Guid?)Guid.NewGuid());
+                SetField(window, "_autoInputPointerInside", true);
+                SetField(window, "_autoInputBlocked", false);
+                SetField(window, "_remoteControlActive", false);
+
+                var ensure = typeof(MainWindow).GetMethod(
+                    "EnsureAutoRemoteInputActiveAsync", BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new InvalidOperationException("EnsureAutoRemoteInputActiveAsync not found.");
+                var task = (Task)ensure.Invoke(window, null)!;
+                await task;
+                Assert.False((bool)GetField(window, "_remoteControlActive")!);
+                Assert.Null(GetField(window, "_autoInputStartTask"));
+
+                SetField(window, "_activeSessionId", null);
+            }
+            finally
+            {
+                window.Close();
+                try { File.Delete(temp); } catch { }
+                try { File.Delete(temp + ".key.dat"); } catch { }
+            }
         });
     }
 

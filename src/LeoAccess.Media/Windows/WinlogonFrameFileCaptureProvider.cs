@@ -10,10 +10,48 @@ public static class LockScreenCaptureState
 {
     public static volatile bool IsLocked;
 
-    /// <summary>True while the secure lock desktop should own the capture feed.</summary>
+    private static readonly object SecurePromptSync = new();
+    private static DateTimeOffset _securePromptCheckedAt = DateTimeOffset.MinValue;
+    private static bool _securePromptPresent;
+
+    /// <summary>
+    /// True while a UAC consent prompt (consent.exe) is running in this session. UAC uses
+    /// the secure Winlogon desktop even though the session is otherwise unlocked, so DXGI
+    /// and WGC cannot capture it and the Controller must receive the secure-desktop feed.
+    /// </summary>
+    public static bool IsSecurePromptPresent
+    {
+        get
+        {
+            if (!OperatingSystem.IsWindows())
+                return false;
+
+            lock (SecurePromptSync)
+            {
+                var now = DateTimeOffset.UtcNow;
+                if (now - _securePromptCheckedAt < TimeSpan.FromSeconds(1))
+                    return _securePromptPresent;
+
+                _securePromptCheckedAt = now;
+                try
+                {
+                    var sessionId = Process.GetCurrentProcess().SessionId;
+                    _securePromptPresent = Process.GetProcessesByName("consent")
+                        .Any(process => process.SessionId == sessionId);
+                }
+                catch
+                {
+                    _securePromptPresent = false;
+                }
+                return _securePromptPresent;
+            }
+        }
+    }
+
+    /// <summary>True while the secure lock or UAC desktop should own the capture feed.</summary>
     public static bool IsLockDesktopActive =>
         OperatingSystem.IsWindows()
-        && (IsLocked || LockScreenPrintCaptureProvider.IsLockWindowPresent());
+        && (IsLocked || IsSecurePromptPresent || LockScreenPrintCaptureProvider.IsLockWindowPresent());
 }
 
 /// <summary>
@@ -102,7 +140,7 @@ public sealed class WinlogonFrameFileCaptureProvider : IScreenCapture
     public Task<VideoFrame?> CaptureNextFrameAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!LockScreenCaptureState.IsLocked)
+        if (!LockScreenCaptureState.IsLockDesktopActive)
             throw new CaptureSessionUnavailableException("Windows unlocked; the Winlogon capture feed ended.");
 
         try
@@ -175,8 +213,12 @@ public sealed class WinlogonFrameFileCaptureProvider : IScreenCapture
             pipe.Connect(1500);
             using var writer = new StreamWriter(pipe, new System.Text.UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
             using var reader = new StreamReader(pipe, System.Text.Encoding.UTF8, leaveOpen: true);
+            // The UAC consent UI always lives on the secure Winlogon desktop. A normal
+            // user process cannot resolve that desktop name, so select it explicitly.
             var activeDesktop = Win32MonitorEnumerator.GetInputDesktopName();
-            var desktopName = string.IsNullOrWhiteSpace(activeDesktop) ? "Default" : activeDesktop;
+            var desktopName = LockScreenCaptureState.IsSecurePromptPresent
+                ? "Winlogon"
+                : string.IsNullOrWhiteSpace(activeDesktop) ? "Default" : activeDesktop;
             writer.WriteLine(
                 "CAPTURE " + Process.GetCurrentProcess().SessionId + " " + desktopName + " "
                 + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(framePath)));

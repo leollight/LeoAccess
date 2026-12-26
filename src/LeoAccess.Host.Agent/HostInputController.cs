@@ -32,7 +32,7 @@ public sealed class HostInputController : IAsyncDisposable
     {
         _log = log;
         _leaseOverride = exclusiveLeaseDuration;
-        _remoteInput = new RemoteInputSessionGuard(new Win32SendInputExecutor());
+        _remoteInput = new RemoteInputSessionGuard(new SecureDesktopAwareInputExecutor());
         _emergencyShortcut = ResolveInitialEmergencyShortcut();
     }
 

@@ -81,7 +81,7 @@ public static partial class UserFriendlyErrorMapper
             || (sanitized.Contains("session", StringComparison.OrdinalIgnoreCase)
                 && sanitized.Contains("reject", StringComparison.OrdinalIgnoreCase)))
         {
-            return "The host declined the connection request.";
+            return "The host could not be reached.";
         }
 
         if (sanitized.Contains("not online", StringComparison.OrdinalIgnoreCase)

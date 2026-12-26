@@ -611,10 +611,10 @@ public partial class MainWindow : Window
                 return;
 
             var translated = ConnectionStatusTranslator.FromRecoveryProgress(progress, _activeHostDisplayName);
-            if (_hasRenderedWebRtcFrame
-                && _lastWebRtcFrameUtc != DateTime.MinValue
-                && DateTime.UtcNow - _lastWebRtcFrameUtc < TimeSpan.FromSeconds(3)
-                && _sessionClient.ActiveWebRtcSession is { IsPeerConnected: true })
+            var recentFrame = _lastRenderedFrameUtc != DateTime.MinValue
+                && DateTime.UtcNow - _lastRenderedFrameUtc < TimeSpan.FromSeconds(3);
+            if (recentFrame
+                && (_sessionClient.ActiveWebRtcSession is { IsPeerConnected: true } || _previewFallbackActive))
             {
                 translated = ConnectionStatusTranslator.FromPhase(
                     FriendlyConnectionState.Connected,
@@ -658,7 +658,7 @@ public partial class MainWindow : Window
             UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(
                 isRevoked ? FriendlyConnectionState.AccessRevoked : FriendlyConnectionState.SessionEnded,
                 _activeHostDisplayName,
-                UserFriendlyErrorMapper.ToFriendlyMessage(reason)));
+                isRevoked ? "Host could not be reached." : UserFriendlyErrorMapper.ToFriendlyMessage(reason)));
             ResetDiagnosticsHud($"Session ended ({reason})");
             PreviewMetaText.Text = string.Empty;
             LockFilesForSessionEnd();
@@ -1571,9 +1571,9 @@ public partial class MainWindow : Window
                 Clean(row.AdminDisplay),
                 Clean(row.AmountDisplay),
                 Clean(row.ReferenceDisplay),
-                row.DateDisplay,
-                row.TimeDisplay,
-                row.StatusDisplay));
+                Clean(row.DateDisplay),
+                Clean(row.TimeDisplay),
+                Clean(row.StatusDisplay)));
         }
 
         _clipboardService.SetText(builder.ToString());
@@ -7263,7 +7263,45 @@ public partial class MainWindow : Window
     private void InviteDocumentPreviewWebView_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         // Clicking the document focuses Chromium's PDF viewer, so Page Up/Page Down scroll it.
-        InviteDocumentPreviewWebView.Focus();
+        FocusInvitationDocumentPreview();
+    }
+
+    private void InviteDocumentPreviewWebView_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (InvitationPreviewClickProxy is null)
+            return;
+
+        // The transparent focus proxy is only needed until the operator clicks the
+        // document once; after that Chromium owns the keyboard natively.
+        InvitationPreviewClickProxy.Visibility = InviteDocumentPreviewWebView.Visibility == Visibility.Visible
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void InvitationPreviewClickProxy_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        InvitationPreviewClickProxy.Visibility = Visibility.Collapsed;
+        FocusInvitationDocumentPreview();
+        e.Handled = true;
+    }
+
+    private void FocusInvitationDocumentPreview()
+    {
+        try
+        {
+            InviteDocumentPreviewWebView.Focus();
+            if (_invitePreviewReady && InviteDocumentPreviewWebView.CoreWebView2 is not null)
+            {
+                // Put the keyboard focus inside Chromium's PDF surface as well as the WPF
+                // host, so Page Up / Page Down reach the document viewer.
+                InviteDocumentPreviewWebView.CoreWebView2.ExecuteScriptAsync(
+                    "window.focus(); document.body && document.body.focus();");
+            }
+        }
+        catch
+        {
+            // Focus is best effort; the PDF viewer still works if Chromium refuses focus.
+        }
     }
 
     private void CloseInvitationDocumentPreview()
@@ -7703,9 +7741,18 @@ public partial class MainWindow : Window
             DownloadDocmPanel.Visibility = Visibility.Visible;
             InviteBuildSuccessText.Visibility = Visibility.Visible;
             GeneratedInviteMetaText.Text = $"Invitation {created.Invitation.MaskedPreview} | expires {DisplayTime.Format(created.Invitation.ExpiresAt)} | {created.Invitation.GrantedPermissions}";
-            SetActivityStatus("Invitation document created. The preview shows the generated document.");
+            SetActivityStatus("Invitation document created. Click Preview Document to view it.");
             DownloadDocmPanel.BringIntoView();
-            _ = LoadInvitationDocumentPreviewAsync(created.Invitation.Id);
+            _invitePreviewLoadedId = null;
+            _invitePreviewLoadingId = null;
+            _invitePreviewDocumentPath = null;
+            InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
+            ExitDocumentPreviewButton.Visibility = Visibility.Collapsed;
+            OpenInvitationPreviewButton.Visibility = Visibility.Visible;
+            OpenInvitationPreviewButton.IsEnabled = true;
+            InviteDocumentPreviewPlaceholderText.Text =
+                "Click Preview Document to open the generated document.";
+            InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
         }
         catch (Exception ex)
         {
@@ -8328,7 +8375,15 @@ public partial class MainWindow : Window
                 }
                 else
                 {
-                    _ = LoadInvitationDocumentPreviewAsync(invitation.Id);
+                    // A metadata error must not auto-open the PDF; keep the explicit
+                    // Preview action so selecting rows remains stable.
+                    InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
+                    ExitDocumentPreviewButton.Visibility = Visibility.Collapsed;
+                    OpenInvitationPreviewButton.Visibility = Visibility.Visible;
+                    OpenInvitationPreviewButton.IsEnabled = true;
+                    InviteDocumentPreviewPlaceholderText.Text =
+                        "Click Preview Document to open the generated document.";
+                    InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
                 }
             }
         }
@@ -9609,8 +9664,11 @@ public partial class MainWindow : Window
 
         // Green: live WebRTC media is connected. Yellow: connecting/reconnecting or
         // preview-only recovery. No light at all when no session is active.
-        var connected = _sessionClient.ActiveWebRtcSession is { IsPeerConnected: true }
-            && _hasRenderedWebRtcFrame;
+        var recentRenderedFrame = _lastRenderedFrameUtc != DateTime.MinValue
+            && DateTime.UtcNow - _lastRenderedFrameUtc < TimeSpan.FromSeconds(3);
+        var connected = (_sessionClient.ActiveWebRtcSession is { IsPeerConnected: true }
+                && _hasRenderedWebRtcFrame)
+            || (_previewFallbackActive && recentRenderedFrame);
         ActiveSessionIndicator.Fill = new System.Windows.Media.SolidColorBrush(
             connected
                 ? System.Windows.Media.Color.FromRgb(0x16, 0xA3, 0x4A)
@@ -9644,12 +9702,14 @@ public partial class MainWindow : Window
     private void UpdateSecurityPromptNotice(CaptureDiagnosticsDto diag)
     {
         var detail = diag.LastError ?? diag.Status ?? string.Empty;
+        var secureDesktopFeed = diag.ProviderName.Contains("Winlogon", StringComparison.OrdinalIgnoreCase)
+            || detail.Contains("secure desktop", StringComparison.OrdinalIgnoreCase)
+            || detail.Contains("security", StringComparison.OrdinalIgnoreCase)
+            || detail.Contains("UAC", StringComparison.OrdinalIgnoreCase);
         var securePrompt = _activeSessionId is not null
             && !_hostConfirmedLocked
-            && diag.IsSessionUnavailable
-            && (detail.Contains("secure desktop", StringComparison.OrdinalIgnoreCase)
-                || detail.Contains("security", StringComparison.OrdinalIgnoreCase)
-                || detail.Contains("UAC", StringComparison.OrdinalIgnoreCase));
+            && secureDesktopFeed
+            && (diag.IsSessionUnavailable || diag.ProviderName.Contains("Winlogon", StringComparison.OrdinalIgnoreCase));
 
         if (securePrompt)
         {
@@ -9659,7 +9719,7 @@ public partial class MainWindow : Window
             ConnectionStatusHeadlineText.Foreground = amber;
             ConnectionStatusHeadlineText.Text = "WINDOWS SECURITY PROMPT";
             ConnectionStatusDetailText.Text =
-                "A UAC or secure-desktop prompt is active on the Host. Remote input may be limited; Disconnect and Exit remain available.";
+                "A UAC or secure-desktop prompt is active on the Host. Click the prompt and use the mouse or keyboard to respond; Disconnect and Exit remain available.";
             return;
         }
 
@@ -9864,11 +9924,11 @@ public partial class MainWindow : Window
 
     private void OnHostPointerStaleTimerTick(object? sender, EventArgs e)
     {
-        if (_lastHostCursor is { } cursor
-            && DateTimeOffset.UtcNow - cursor.CapturedAtUtc < TimeSpan.FromSeconds(6))
-        {
+        // Keep the red Host pointer at its last known position for the whole session.
+        // Cursor telemetry is low-rate and can pause while the Host desktop is static;
+        // hiding the pointer then made remote aiming impossible.
+        if (_lastHostCursor is not null && _activeSessionId is not null)
             return;
-        }
 
         _hostPointerStaleTimer?.Stop();
         HideHostPointerOverlay();
@@ -9877,8 +9937,7 @@ public partial class MainWindow : Window
     private bool IsHostPointerLive(HostCursorPositionDto? cursor) =>
         cursor is not null
         && _activeSessionId is Guid sessionId
-        && cursor.SessionId == sessionId
-        && DateTimeOffset.UtcNow - cursor.CapturedAtUtc < TimeSpan.FromSeconds(6);
+        && cursor.SessionId == sessionId;
 
     private void UpdateHostPointerOverlay(HostCursorPositionDto? cursor)
     {
@@ -11926,7 +11985,7 @@ public partial class MainWindow : Window
 
         return _lastHostCursor is { Visible: true } cursor
             && cursor.SessionId == sessionId
-            && DateTimeOffset.UtcNow - cursor.CapturedAtUtc < TimeSpan.FromSeconds(5);
+            && IsHostPointerLive(cursor);
     }
 
     private bool ShouldHideLocalCursor(bool insideVideoArea)

@@ -587,12 +587,16 @@ public sealed class AgentMediaBridge : IAsyncDisposable
         // composited into the captured desktop is no longer visible to the Controller.
         // Report it as hidden; the Controller then keeps its own pointer visible for aiming.
         var cursorVisible = pointer.Visible && !_privacyRequested;
+        // CapturedAtUtc is the freshness of this heartbeat, not the time the pointer last
+        // moved. A stationary Host pointer must remain visible instead of expiring after
+        // the first few seconds of the session. The original movement time is preserved
+        // in LastPhysicalInputUtc for diagnostics.
         await SendCursorSafeAsync(new HostCursorPositionDto(
             sessionId,
             pointer.NormalizedX,
             pointer.NormalizedY,
             cursorVisible,
-            pointer.CapturedAtUtc,
+            DateTimeOffset.UtcNow,
             pointer.CapturedAtUtc));
     }
 

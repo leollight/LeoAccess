@@ -14,6 +14,18 @@ namespace LeoAccess.Windows;
 [SupportedOSPlatform("windows")]
 public static class SecureDesktopInput
 {
+    /// <summary>
+    /// Optional UI Automation hook supplied by the Host Agent. The secure LogonUI
+    /// window exposes its credential box through UI Automation, which lets the helper
+    /// select Password sign-in and fill the field even when the default tile is PIN.
+    /// Returns whether the field was filled, plus a diagnostic detail.
+    /// </summary>
+    public static Func<IntPtr, string, bool, (bool Ok, bool Submitted, string Detail)>? PasswordFieldAutomation
+    {
+        get;
+        set;
+    }
+
     private const uint KeyeventfKeyup = 0x0002;
     private const uint MouseeventfLeftdown = 0x0002;
     private const uint MouseeventfLeftup = 0x0004;
@@ -22,39 +34,279 @@ public static class SecureDesktopInput
     public static void Unlock(string credential, bool blankPassword)
     {
         var diagnostics = new StringBuilder();
+        diagnostics.AppendLine($"{DateTimeOffset.Now:O} begin session={Environment.ProcessId} " +
+                              $"screen={GetSystemMetrics(0)}x{GetSystemMetrics(1)}");
+
+        // Step 1: wake the display and dismiss the lock-screen wallpaper. SendInput is
+        // delivered to the active input desktop, so this does not need a desktop attach.
+        Wake();
+        PressEscape();
+        Thread.Sleep(350);
+        PressSpace();
+        Thread.Sleep(1400);
+        ClickCenter();
+        Thread.Sleep(2200);
+        diagnostics.AppendLine(
+            $"after-wake input={DescribeInputDesktop()} foreground={DescribeForeground()} locked={IsSessionLocked()}");
+
+        if (!IsSessionLocked())
+        {
+            diagnostics.AppendLine("unlocked by wake input");
+            TryWriteDiagnostics(diagnostics);
+            return;
+        }
+
+        // Step 2: on Windows 11 the lock screen can remain on Default (LockApp) while the
+        // sign-in prompt is created on Winlogon (LogonUI). Try the desktop that actually
+        // owns the input first; a fresh thread is used for every desktop because
+        // SetThreadDesktop fails after an input queue exists.
+        var input = DescribeInputDesktop();
+        var first = input.Equals("Winlogon", StringComparison.OrdinalIgnoreCase) ? "Winlogon" : "Default";
+        var second = first == "Winlogon" ? "Default" : "Winlogon";
+
+        var found = TryUnlockOnDesktop(first, credential, blankPassword, diagnostics);
+        if (!IsSessionLocked())
+        {
+            diagnostics.AppendLine($"unlocked on {first}");
+            TryWriteDiagnostics(diagnostics);
+            return;
+        }
+
+        diagnostics.AppendLine($"{first} attempt done found-window={found} locked={IsSessionLocked()}");
+        var foundSecond = TryUnlockOnDesktop(second, credential, blankPassword, diagnostics);
+        diagnostics.AppendLine(
+            $"after-enter locked={IsSessionLocked()} found-window={foundSecond} " +
+            $"input={DescribeInputDesktop()} foreground={DescribeForeground()}");
+        TryWriteDiagnostics(diagnostics);
+    }
+
+    private static bool TryUnlockOnDesktop(
+        string desktopName, string credential, bool blankPassword, StringBuilder diagnostics)
+    {
+        var found = false;
+        var worker = new Thread(() =>
+        {
+            IntPtr desktop = IntPtr.Zero;
+            try
+            {
+                desktop = OpenDesktop(desktopName, 0, false,
+                    DesktopReadObjects | DesktopWriteObjects | DesktopSwitchDesktop);
+                if (desktop == IntPtr.Zero)
+                {
+                    diagnostics.AppendLine($"open-{desktopName}=failed {Marshal.GetLastWin32Error()}");
+                    return;
+                }
+
+                var attached = SetThreadDesktop(desktop);
+                diagnostics.AppendLine(
+                    $"try-{desktopName} desktop={GetThreadDesktopName()} attach={attached} " +
+                    $"foreground={DescribeForeground()}");
+                if (!attached)
+                    return;
+
+                found = ActivateCredentialWindow(desktopName, diagnostics, out var targetWindow);
+                if (desktopName.Equals("Winlogon", StringComparison.OrdinalIgnoreCase)
+                    && targetWindow != IntPtr.Zero)
+                {
+                    // LogonUI lives on Winlogon but the Windows 11 lock screen may still
+                    // be the active input desktop (LockApp on Default). Switch to the
+                    // secure sign-in desktop so it becomes visible and receives input.
+                    var switched = SwitchDesktop(desktop);
+                    diagnostics.AppendLine($"switch-{desktopName}={switched} err={Marshal.GetLastWin32Error()}");
+                    if (switched)
+                    {
+                        // Give Winlogon/LogonUI time to become the visible input
+                        // desktop and build its UI Automation tree.
+                        Thread.Sleep(1500);
+                        found = ActivateCredentialWindow(desktopName, diagnostics, out targetWindow);
+                    }
+                }
+
+                ClickCenter();
+                Thread.Sleep(700);
+                diagnostics.AppendLine($"before-type-{desktopName} foreground={DescribeForeground()}");
+                TypeAndSubmit(credential, blankPassword, diagnostics,
+                    allowAutomation: desktopName.Equals("Winlogon", StringComparison.OrdinalIgnoreCase),
+                    targetWindow,
+                    wholeDesktop: desktopName.Equals("Winlogon", StringComparison.OrdinalIgnoreCase));
+                Thread.Sleep(1800);
+                diagnostics.AppendLine(
+                    $"after-type-{desktopName} foreground={DescribeForeground()} locked={IsSessionLocked()}");
+            }
+            catch (Exception ex)
+            {
+                diagnostics.AppendLine($"error-{desktopName}: {ex.Message}");
+            }
+            finally
+            {
+                if (desktop != IntPtr.Zero)
+                {
+                    try { CloseDesktop(desktop); } catch { }
+                }
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "LeoAccess.SecureType-" + desktopName
+        };
+        worker.SetApartmentState(ApartmentState.STA);
+        worker.Start();
+        if (!worker.Join(TimeSpan.FromSeconds(8)))
+            diagnostics.AppendLine($"thread-{desktopName}=timeout");
+        return found;
+    }
+
+    private static void TypeAndSubmit(
+        string credential,
+        bool blankPassword,
+        StringBuilder diagnostics,
+        bool allowAutomation = false,
+        IntPtr targetWindow = default,
+        bool wholeDesktop = false)
+    {
+        if (blankPassword)
+        {
+            PressEnter();
+            return;
+        }
+
+        if (allowAutomation && PasswordFieldAutomation is not null)
+        {
+            try
+            {
+                var (ok, submitted, detail) =
+                    PasswordFieldAutomation(targetWindow, credential, wholeDesktop);
+                diagnostics.AppendLine("uia=" + detail);
+                if (submitted)
+                {
+                    Thread.Sleep(500);
+                    return;
+                }
+
+                if (ok)
+                {
+                    // The automation cleared and filled the credential box through
+                    // UI Automation. Submit with a real Enter key; typing again would
+                    // append a second copy of the password.
+                    Thread.Sleep(200);
+                    PressEnter();
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                diagnostics.AppendLine("uia-error=" + ex.GetType().Name + ": " + ex.Message);
+            }
+        }
+
+        ClearFocusedField();
+        Thread.Sleep(120);
+        var typed = TypeText(credential);
+        diagnostics.AppendLine($"typed={typed}/{credential.Length}");
+        Thread.Sleep(350);
+        PressEnter();
+    }
+
+    private static bool ActivateCredentialWindow(
+        string desktopName, StringBuilder diagnostics, out IntPtr targetHandle)
+    {
+        targetHandle = IntPtr.Zero;
         try
         {
-            diagnostics.AppendLine($"{DateTimeOffset.Now:O} desktop={GetThreadDesktopName()} screen={GetSystemMetrics(0)}x{GetSystemMetrics(1)}");
-            Wake();
-            ClickCenter();
-            Thread.Sleep(1200);
-            ClickCenter();
-            Thread.Sleep(600);
-            diagnostics.AppendLine($"foreground={DescribeForeground()}");
-
-            if (blankPassword)
+            var screenWidth = Math.Max(1, GetSystemMetrics(0));
+            var screenHeight = Math.Max(1, GetSystemMetrics(1));
+            var visible = new List<(IntPtr Handle, string Class, string Process, string Title)>();
+            var candidates = new List<(IntPtr Handle, string Class, string Process, string Title)>();
+            EnumWindows((window, _) =>
             {
-                PressEnter();
-            }
-            else
-            {
-                var typed = TypeText(credential);
-                diagnostics.AppendLine($"typed={typed}/{credential.Length}");
-                Thread.Sleep(350);
-                PressEnter();
-            }
+                try
+                {
+                    var className = new StringBuilder(256);
+                    GetClassName(window, className, className.Capacity);
+                    var title = new StringBuilder(256);
+                    GetWindowText(window, title, title.Capacity);
+                    GetWindowThreadProcessId(window, out var processId);
+                    var processName = "?";
+                    try { processName = System.Diagnostics.Process.GetProcessById((int)processId).ProcessName; }
+                    catch { }
+                    var text = className.ToString();
+                    if (!IsWindowVisible(window))
+                        return true;
 
-            Thread.Sleep(1400);
-            diagnostics.AppendLine($"after-enter foreground={DescribeForeground()}");
+                    GetWindowRect(window, out var rect);
+                    var width = rect.Right - rect.Left;
+                    var height = rect.Bottom - rect.Top;
+                    var fullScreen = width >= screenWidth * 0.9 && height >= screenHeight * 0.9;
+                    visible.Add((window, text, processName, title.ToString()));
+
+                    // LockApp is a UWP CoreWindow; Process.GetProcessById can fail
+                    // for the secure session, so a full-screen CoreWindow on the lock
+                    // desktop is the credential surface even when the name is "?".
+                    if (processName.Equals("LockApp", StringComparison.OrdinalIgnoreCase)
+                        || processName.Equals("LogonUI", StringComparison.OrdinalIgnoreCase)
+                        || text.Contains("Credential", StringComparison.OrdinalIgnoreCase)
+                        || text.Contains("LogonUI", StringComparison.OrdinalIgnoreCase)
+                        || (fullScreen && text.Contains("Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        candidates.Add((window, text, processName, title.ToString()));
+                    }
+                }
+                catch
+                {
+                    // Keep enumerating.
+                }
+                return true;
+            }, IntPtr.Zero);
+
+            diagnostics.AppendLine(
+                $"{desktopName}-windows={visible.Count}: " +
+                string.Join("; ", visible.Take(10).Select(c =>
+                    $"0x{c.Handle.ToInt64():X} {c.Process}/{c.Class} '{c.Title}'")));
+            diagnostics.AppendLine(
+                $"{desktopName}-credential-windows=" +
+                (candidates.Count == 0
+                    ? "none"
+                    : string.Join("; ", candidates.Select(c =>
+                        $"0x{c.Handle.ToInt64():X} {c.Process}/{c.Class} '{c.Title}'"))));
+
+            var target = candidates.FirstOrDefault(c =>
+                c.Process.Equals("LogonUI", StringComparison.OrdinalIgnoreCase));
+            if (target.Handle == IntPtr.Zero)
+                target = candidates.FirstOrDefault(c =>
+                    c.Process.Equals("LockApp", StringComparison.OrdinalIgnoreCase));
+            if (target.Handle == IntPtr.Zero)
+                target = candidates.FirstOrDefault();
+
+            if (target.Handle == IntPtr.Zero)
+                return false;
+            targetHandle = target.Handle;
+
+            ShowWindow(target.Handle, 9);
+            var foreground = GetForegroundWindow();
+            var foregroundThread = foreground == IntPtr.Zero ? 0 : GetWindowThreadProcessId(foreground, out _);
+            var targetThread = GetWindowThreadProcessId(target.Handle, out _);
+            var attached = false;
+            if (foregroundThread != 0 && targetThread != 0 && foregroundThread != targetThread)
+                attached = AttachThreadInput(foregroundThread, targetThread, true);
+            try
+            {
+                var ok = SetForegroundWindow(target.Handle);
+                SetFocus(target.Handle);
+                diagnostics.AppendLine(
+                    $"activate-{desktopName}=0x{target.Handle.ToInt64():X} ok={ok} " +
+                    $"focus={DescribeForeground()} attached={attached}");
+            }
+            finally
+            {
+                if (attached)
+                    AttachThreadInput(foregroundThread, targetThread, false);
+            }
+            return true;
         }
         catch (Exception ex)
         {
-            diagnostics.AppendLine("error: " + ex);
-            throw;
-        }
-        finally
-        {
-            TryWriteDiagnostics(diagnostics);
+            diagnostics.AppendLine($"activate-{desktopName} error: {ex.Message}");
+            return false;
         }
     }
 
@@ -96,6 +348,19 @@ public static class SecureDesktopInput
         }
     }
 
+    private static void ClearFocusedField()
+    {
+        var ctrlScan = (ushort)MapVirtualKey(0x11, 0);
+        var aScan = (ushort)MapVirtualKey(0x41, 0);
+        var deleteScan = (ushort)MapVirtualKey(0x2E, 0);
+        SendKey(0x11, ctrlScan, 0);
+        SendKey(0x41, aScan, 0);
+        SendKey(0x41, aScan, KeyeventfKeyup);
+        SendKey(0x11, ctrlScan, KeyeventfKeyup);
+        SendKey(0x2E, deleteScan, 0);
+        SendKey(0x2E, deleteScan, KeyeventfKeyup);
+    }
+
     private static int TypeText(string text)
     {
         var typed = 0;
@@ -133,6 +398,10 @@ public static class SecureDesktopInput
 
     private static void PressEnter() => PressVirtualKey(0x0D);
 
+    private static void PressEscape() => PressVirtualKey(0x1B);
+
+    private static void PressSpace() => PressVirtualKey(0x20);
+
     private static void PressVirtualKey(ushort vk)
     {
         var scan = (ushort)MapVirtualKey(vk, 0);
@@ -156,6 +425,54 @@ public static class SecureDesktopInput
             }
         };
         SendInput(1, new[] { input }, Marshal.SizeOf<Input>());
+    }
+
+    private static string DescribeInputDesktop()
+    {
+        var desktop = OpenInputDesktop(0, false, DesktopReadObjects | DesktopWriteObjects);
+        if (desktop == IntPtr.Zero)
+            return "none";
+        try
+        {
+            var buffer = new StringBuilder(256);
+            return GetUserObjectInformation(desktop, 2, buffer, buffer.Capacity * sizeof(char), out _)
+                ? buffer.ToString()
+                : "unknown";
+        }
+        finally
+        {
+            CloseDesktop(desktop);
+        }
+    }
+
+    private static bool IsSessionLocked()
+    {
+        var buffer = IntPtr.Zero;
+        try
+        {
+            var sessionId = System.Diagnostics.Process.GetCurrentProcess().SessionId;
+            if (WTSQuerySessionInformation(IntPtr.Zero, sessionId, 25, out buffer, out var bytes)
+                && buffer != IntPtr.Zero
+                && bytes >= 20)
+            {
+                // WTSINFOEX: Level (4 + 4 padding), SessionId, SessionState, SessionFlags.
+                // WTS_SESSIONSTATE_LOCK is 0; WTS_SESSIONSTATE_UNLOCK is 1.
+                return Marshal.ReadInt32(buffer, 16) == 0;
+            }
+        }
+        catch
+        {
+            // Fall back to the input desktop name.
+        }
+        finally
+        {
+            if (buffer != IntPtr.Zero)
+                WTSFreeMemory(buffer);
+        }
+
+        var name = DescribeInputDesktop();
+        return name.Equals("Winlogon", StringComparison.OrdinalIgnoreCase)
+               || name.Equals("Screen-saver", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string GetThreadDesktopName()
@@ -256,6 +573,25 @@ public static class SecureDesktopInput
     [DllImport("user32.dll")]
     private static extern uint MapVirtualKey(uint code, uint mapType);
 
+    private const uint DesktopReadObjects = 0x0001;
+    private const uint DesktopWriteObjects = 0x0080;
+    private const uint DesktopSwitchDesktop = 0x0100;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr OpenDesktop(string desktop, uint flags, bool inherit, uint access);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SwitchDesktop(IntPtr desktop);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetThreadDesktop(IntPtr desktop);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool CloseDesktop(IntPtr desktop);
+
     [DllImport("user32.dll")]
     private static extern IntPtr GetThreadDesktop(uint threadId);
 
@@ -273,4 +609,46 @@ public static class SecureDesktopInput
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+
+    private delegate bool EnumWindowsProc(IntPtr window, IntPtr parameter);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr parameter);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr window);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr window, out Rect rect);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr window, StringBuilder text, int maxCount);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr window, int command);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetFocus(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
+
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    private static extern bool WTSQuerySessionInformation(
+        IntPtr server, int sessionId, int infoClass, out IntPtr buffer, out int bytes);
+
+    [DllImport("wtsapi32.dll")]
+    private static extern void WTSFreeMemory(IntPtr memory);
 }

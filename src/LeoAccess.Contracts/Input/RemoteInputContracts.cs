@@ -67,7 +67,12 @@ public sealed record RemoteInputEventDto(
 public enum ControlMode
 {
     Shared = 0,
-    Exclusive = 1
+    Exclusive = 1,
+    /// <summary>
+    /// Controller displays the Host screen but never sends mouse or keyboard input.
+    /// Hosts receive this as <see cref="Shared"/> with controlActive=false.
+    /// </summary>
+    ViewOnly = 2
 }
 
 public sealed record RemoteControlStateDto(

@@ -266,6 +266,9 @@ public static class SecureDesktopHelper
             return "ERR invalid payload";
         }
 
+        // Create the child on the desktop the Agent reports (normally Default with the
+        // LockApp lock screen). SecureDesktopInput wakes that desktop, then tries both
+        // Default and Winlogon so either the lock-screen or sign-in UI receives input.
         var exe = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(exe))
             return "ERR service executable path unavailable";
@@ -277,7 +280,9 @@ public static class SecureDesktopHelper
             return "ERR " + detail;
         Console.Error.WriteLine("Secure unlock dispatched to desktop " + unlockDesktop + ".");
 
-        var deadline = DateTimeOffset.UtcNow.AddSeconds(15);
+        // The child wakes the lock screen and may try both Default (LockApp) and
+        // Winlogon (LogonUI); allow enough time for both attempts before giving up.
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(25);
         while (DateTimeOffset.UtcNow < deadline)
         {
             if (File.Exists(resultPath))

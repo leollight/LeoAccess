@@ -7,6 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Using Include="System.IO" />
     <InternalsVisibleTo Include="LeoAccess.Windows.IntegrationTests" />
   </ItemGroup>
   <ItemGroup>

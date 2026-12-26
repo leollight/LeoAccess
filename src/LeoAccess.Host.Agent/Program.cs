@@ -11,6 +11,10 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // The secure sign-in desktop exposes its credential box through UI Automation.
+        // Wire it for every helper path, including the SYSTEM service child.
+        SecureDesktopInput.PasswordFieldAutomation = SecureDesktopAutomation.TrySetPassword;
+
         if (args.Length >= 1 && string.Equals(args[0], "--secure-desktop-helper", StringComparison.OrdinalIgnoreCase))
         {
             if (args.Any(argument => string.Equals(argument, "--service", StringComparison.OrdinalIgnoreCase)))
@@ -44,6 +48,11 @@ internal static class Program
         if (args.Length >= 2 && string.Equals(args[0], "--lock-capture", StringComparison.OrdinalIgnoreCase))
         {
             return SecureDesktopCapture.Run(args[1]) ? 0 : 1;
+        }
+
+        if (args.Length >= 2 && string.Equals(args[0], "--ice-test", StringComparison.OrdinalIgnoreCase))
+        {
+            return IceProbe.Run(args[1]);
         }
 
         if (args.Length >= 4 && string.Equals(args[0], "--unlock-helper", StringComparison.OrdinalIgnoreCase))

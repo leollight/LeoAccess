@@ -724,8 +724,9 @@
                             <ComboBox Grid.Column="2" x:Name="ControlModeComboBox" Width="122" Height="27" MinHeight="27" MaxDropDownHeight="240" Panel.ZIndex="100" VerticalContentAlignment="Center"
                                       ToolTip="Shared Control lets the person at the Host keep using their mouse and keyboard. Exclusive Control gives this Controller priority."
                                       SelectionChanged="ControlModeComboBox_SelectionChanged">
-                                <ComboBoxItem Content="Shared Control" Tag="Shared"/>
+                                <ComboBoxItem x:Name="SharedControlModeItem" Content="Shared Control" Tag="Shared"/>
                                 <ComboBoxItem x:Name="ExclusiveControlModeItem" Content="Exclusive Control" Tag="Exclusive"/>
+                                <ComboBoxItem x:Name="ViewOnlyControlModeItem" Content="View Only" Tag="ViewOnly"/>
                             </ComboBox>
                             <CheckBox Grid.Column="4" x:Name="PrivacyScreenToggle" Style="{StaticResource LabelFirstToggleSwitchStyle}" Content="Privacy Mode" Height="27" VerticalAlignment="Center"
                                       IsEnabled="False" Checked="PrivacyScreenToggle_Changed" Unchecked="PrivacyScreenToggle_Changed"
@@ -805,7 +806,9 @@
                                 <Grid x:Name="RemoteVideoSurface">
                                     <Image x:Name="RemoteVideoImage" Stretch="Fill" UseLayoutRounding="True" SnapsToDevicePixels="True" RenderOptions.BitmapScalingMode="HighQuality" SizeChanged="RemoteVideoImage_SizeChanged"/>
                                     <!-- Red Host pointer: visible for the whole session, including Privacy Mode where the captured cursor is blank. -->
-                                    <Canvas x:Name="HostPointerCanvas" IsHitTestVisible="False" ClipToBounds="True">
+                                    <Canvas x:Name="HostPointerCanvas" Panel.ZIndex="10" IsHitTestVisible="False" ClipToBounds="True">
+                                        <Ellipse x:Name="HostPointerHalo" Visibility="Collapsed" Fill="#44DC2626"
+                                                 Stroke="#DCDC2626" StrokeThickness="2" IsHitTestVisible="False"/>
                                         <Path x:Name="HostPointerOverlay" Visibility="Collapsed"
                                               Fill="#DC2626" Stroke="#FFFFFF" StrokeThickness="1.2"
                                               StrokeLineJoin="Round" Stretch="Uniform"
@@ -1199,10 +1202,28 @@
 
                                             <StackPanel x:Name="InviteDocumentLinkPanel" Visibility="Collapsed">
                                                 <TextBlock Text="Generated Document" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,6"/>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                                    <Button x:Name="OpenInvitationPreviewButton" Content="Preview Document" Style="{StaticResource PrimaryButtonStyle}" Padding="14,5" Click="OpenInvitationPreviewButton_Click"/>
+                                                    <TextBlock Text="Preview opens only when you click it, so selecting links stays stable." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" Margin="10,0,0,0" TextWrapping="Wrap"/>
+                                                </StackPanel>
                                                 <Border BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Background="White" Height="520" ClipToBounds="True">
                                                     <Grid>
-                                                        <wv2:WebView2 x:Name="InviteDocumentPreviewWebView" DefaultBackgroundColor="White"/>
-                                                        <TextBlock x:Name="InviteDocumentPreviewPlaceholderText" Text="Rendering the generated document preview..." FontSize="12" Foreground="#64748B" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" Margin="20" TextAlignment="Center"/>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="38"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <Grid Grid.Column="0">
+                                                            <wv2:WebView2 x:Name="InviteDocumentPreviewWebView" DefaultBackgroundColor="White"
+                                                                          PreviewMouseLeftButtonDown="InviteDocumentPreviewWebView_PreviewMouseLeftButtonDown"/>
+                                                            <TextBlock x:Name="InviteDocumentPreviewPlaceholderText" Text="Click Preview Document to open the generated document." FontSize="12" Foreground="#64748B" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" Margin="20" TextAlignment="Center"/>
+                                                        </Grid>
+                                                        <Border Grid.Column="1" Background="#0B1220" BorderBrush="#1E3A5F" BorderThickness="1,0,0,0">
+                                                            <StackPanel VerticalAlignment="Top" Margin="0,8,0,0">
+                                                                <Button x:Name="ExitDocumentPreviewButton" Content="&#x2715;" Width="28" Height="28" Padding="0"
+                                                                        Style="{StaticResource DangerButtonStyle}" ToolTip="Exit document preview (keeps the selected invitation)"
+                                                                        Visibility="Collapsed" Click="ExitDocumentPreviewButton_Click"/>
+                                                            </StackPanel>
+                                                        </Border>
                                                     </Grid>
                                                 </Border>
                                                 <Border x:Name="DownloadDocmPanel" Visibility="Collapsed" Background="{DynamicResource SuccessBgBrush}" BorderBrush="{DynamicResource SuccessBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,10,0,0">

@@ -151,7 +151,10 @@ public sealed class LockScreenPrintCaptureProvider : IScreenCapture
         if (foreground != IntPtr.Zero && IsLockProcess(foreground))
             return foreground;
 
-        foreach (var className in new[] { "LockApp", "LogonUI" })
+        // After the lock screen is dismissed, the password prompt belongs to LogonUI.
+        // Prefer it over the LockApp background window, otherwise the Controller sees the
+        // wallpaper while the Host is actually asking for the Windows password.
+        foreach (var className in new[] { "LogonUI", "LockApp" })
         {
             var found = FindWindow(className, null);
             if (found != IntPtr.Zero)

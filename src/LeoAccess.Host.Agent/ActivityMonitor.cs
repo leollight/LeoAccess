@@ -38,6 +38,57 @@ public sealed class ActivityMonitor : IDisposable
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
 
+    // WTSINFOEX layout: Level (4 bytes + 4 padding), SessionId, SessionState,
+    // SessionFlags. SessionFlags == 1 means the workstation is locked. This is the
+    // authoritative lock signal; process presence is not, because LockApp.exe can
+    // linger after a successful unlock and produce a permanent false "Locked".
+    [StructLayout(LayoutKind.Explicit)]
+    private struct WtsInfoEx
+    {
+        [FieldOffset(0)] public int Level;
+        [FieldOffset(8)] public int SessionId;
+        [FieldOffset(12)] public int SessionState;
+        [FieldOffset(16)] public int SessionFlags;
+    }
+
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    private static extern bool WTSQuerySessionInformation(
+        IntPtr server, int sessionId, int infoClass, out IntPtr buffer, out int bytes);
+
+    [DllImport("wtsapi32.dll")]
+    private static extern void WTSFreeMemory(IntPtr memory);
+
+    private const int WtsInfoExClass = 25;
+    // WTS_SESSIONSTATE_LOCK is 0 and WTS_SESSIONSTATE_UNLOCK is 1. (Only
+    // Windows 7 / Server 2008 R2 reversed these two values.)
+    private const int WtsSessionStateLocked = 0;
+
+    public static bool TryGetSessionLockState(int sessionId, out bool locked)
+    {
+        locked = false;
+        var buffer = IntPtr.Zero;
+        try
+        {
+            if (!WTSQuerySessionInformation(IntPtr.Zero, sessionId, WtsInfoExClass, out buffer, out var bytes)
+                || buffer == IntPtr.Zero
+                || bytes < 20)
+                return false;
+
+            var info = Marshal.PtrToStructure<WtsInfoEx>(buffer);
+            locked = info.SessionFlags == WtsSessionStateLocked;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (buffer != IntPtr.Zero)
+                WTSFreeMemory(buffer);
+        }
+    }
+
     private bool _disposed;
     private static volatile bool _lastSessionSwitchLocked;
 
@@ -51,10 +102,25 @@ public sealed class ActivityMonitor : IDisposable
     /// </summary>
     public static bool IsSessionLockedNow()
     {
-        // SessionSwitch is authoritative and survives the case where a normal user
-        // process cannot open the Winlogon input desktop (OpenInputDesktop returns null
-        // on the secure desktop). Without this, remote unlock wrongly reported
-        // "Host is not locked" while the device heartbeat said ScreenLocked.
+        // WTSINFOEX is authoritative and reflects the real sign-in state even when
+        // LockApp.exe stays alive after unlock or a normal user process cannot open
+        // the secure input desktop.
+        try
+        {
+            var sessionId = Process.GetCurrentProcess().SessionId;
+            if (TryGetSessionLockState(sessionId, out var locked))
+            {
+                LockScreenCaptureState.IsLocked = locked;
+                return locked;
+            }
+        }
+        catch
+        {
+            // Fall through to the desktop/process checks below.
+        }
+
+        // SessionSwitch survives the case where a normal user process cannot open the
+        // Winlogon input desktop (OpenInputDesktop returns null on the secure desktop).
         if (_lastSessionSwitchLocked)
         {
             LockScreenCaptureState.IsLocked = true;
@@ -67,6 +133,25 @@ public sealed class ActivityMonitor : IDisposable
         {
             LockScreenCaptureState.IsLocked = true;
             return true;
+        }
+
+        // When the user dismisses the lock-screen wallpaper, Windows shows the password
+        // prompt through LogonUI. A standard user process cannot always open that secure
+        // desktop, so the process presence is the reliable signal that sign-in is still
+        // pending and the Controller must not report "unlocked".
+        try
+        {
+            var sessionId = Process.GetCurrentProcess().SessionId;
+            if (Process.GetProcessesByName("LogonUI").Any(p => p.SessionId == sessionId)
+                || Process.GetProcessesByName("LockApp").Any(p => p.SessionId == sessionId))
+            {
+                LockScreenCaptureState.IsLocked = true;
+                return true;
+            }
+        }
+        catch
+        {
+            // Process lookup is best effort; fall back to desktop/foreground checks.
         }
 
         // Windows 10/11 show the lock screen as LockApp on the Default desktop.

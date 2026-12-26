@@ -183,6 +183,11 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
             itemDropped: _ => Interlocked.Increment(ref _droppedFrames));
 
         var rtcConfig = BuildRtcConfiguration(iceConfig, icePolicy);
+        _logInfo?.Invoke(
+            $"Host ICE config for session {_sessionId}: policy={icePolicy}, " +
+            $"stun=[{string.Join(" | ", iceConfig.StunUrls)}], " +
+            $"turn=[{string.Join(" | ", iceConfig.TurnUrls)}], " +
+            $"servers=[{string.Join(" | ", rtcConfig.iceServers.Select(s => s.urls))}]");
         _peerConnection = new RTCPeerConnection(rtcConfig);
 
         var videoFormats = _encoder.SupportedFormats
@@ -214,6 +219,8 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
         }
 
         _peerConnection.onicecandidate += OnLocalIceCandidate;
+        _peerConnection.onicecandidateerror += OnIceCandidateError;
+        _peerConnection.onicegatheringstatechange += OnIceGatheringStateChanged;
         _peerConnection.oniceconnectionstatechange += OnIceConnectionStateChanged;
         _peerConnection.onconnectionstatechange += OnConnectionStateChanged;
         _peerConnection.OnReceiveReport += OnRtcpReceiveReport;
@@ -286,24 +293,31 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(iceConfig);
 
         var servers = new List<RTCIceServer>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         if (policy == IceTransportPolicy.All)
         {
             foreach (var stunUrl in iceConfig.StunUrls)
             {
-                if (!string.IsNullOrWhiteSpace(stunUrl))
-                    servers.Add(new RTCIceServer { urls = stunUrl });
+                var normalized = stunUrl?.Trim();
+                if (!string.IsNullOrWhiteSpace(normalized) && seen.Add(normalized))
+                    servers.Add(new RTCIceServer { urls = normalized });
             }
         }
 
         foreach (var turnUrl in iceConfig.TurnUrls)
         {
-            if (string.IsNullOrWhiteSpace(turnUrl))
+            // SIPSorcery's TURN client represents one UDP transport; it does not parse
+            // the ?transport=tcp/tls query used by WebRTC ICE server lists. Leaving the
+            // query on the URL made SIPSorcery discard the whole server list on the
+            // Host (only a host candidate was gathered), so normalise to turn:host:port.
+            var normalized = NormalizeIceUrl(turnUrl);
+            if (string.IsNullOrWhiteSpace(normalized) || !seen.Add(normalized))
                 continue;
 
             servers.Add(new RTCIceServer
             {
-                urls = turnUrl,
+                urls = normalized,
                 username = iceConfig.TurnUsername ?? string.Empty,
                 credential = iceConfig.TurnCredential ?? string.Empty,
                 credentialType = RTCIceCredentialType.password
@@ -317,6 +331,22 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
                 ? RTCIceTransportPolicy.relay
                 : RTCIceTransportPolicy.all
         };
+    }
+
+    private static string NormalizeIceUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return string.Empty;
+
+        var value = url.Trim();
+        if (value.StartsWith("turns:", StringComparison.OrdinalIgnoreCase))
+            value = "turn:" + value["turns:".Length..];
+
+        var query = value.IndexOf('?', StringComparison.Ordinal);
+        if (query >= 0)
+            value = value[..query];
+
+        return value.TrimEnd('/');
     }
 
     public async Task<string> ApplyRemoteOfferAndCreateAnswerAsync(string remoteOfferSdp, CancellationToken ct = default)
@@ -403,6 +433,7 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
     {
         try
         {
+            _logInfo?.Invoke($"Host remote ICE candidate for session {_sessionId}: {candidate.Candidate}");
             _peerConnection.addIceCandidate(new RTCIceCandidateInit
             {
                 candidate = candidate.Candidate,
@@ -839,8 +870,11 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
         if (!TurnRelayConfiguration.IsCandidateAllowed(candidateLine, _icePolicy))
         {
             Interlocked.Increment(ref _droppedLocalCandidates);
+            _logInfo?.Invoke($"Host local ICE candidate rejected for session {_sessionId}: {candidateLine}");
             return;
         }
+
+        _logInfo?.Invoke($"Host local ICE candidate for session {_sessionId}: {candidateLine}");
 
         var dto = new IceCandidateDto(
             _sessionId,
@@ -867,10 +901,24 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
         });
     }
 
+    private void OnIceCandidateError(RTCIceCandidate candidate, string error)
+    {
+        _logWarning?.Invoke(
+            $"Host ICE candidate error for session {_sessionId}: {error} " +
+            $"(candidate={candidate?.candidate ?? "none"})");
+    }
+
+    private void OnIceGatheringStateChanged(RTCIceGatheringState state)
+    {
+        _logInfo?.Invoke($"Host ICE gathering state for session {_sessionId}: {state}");
+    }
+
     private void OnIceConnectionStateChanged(RTCIceConnectionState state)
     {
         if (IsDisposed)
             return;
+
+        _logInfo?.Invoke($"Host ICE connection state for session {_sessionId}: {state}");
 
         if (RefreshObservedCandidatePair())
         {
@@ -1045,6 +1093,8 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
             return;
 
         _peerConnection.onicecandidate -= OnLocalIceCandidate;
+        _peerConnection.onicecandidateerror -= OnIceCandidateError;
+        _peerConnection.onicegatheringstatechange -= OnIceGatheringStateChanged;
         _peerConnection.oniceconnectionstatechange -= OnIceConnectionStateChanged;
         _peerConnection.onconnectionstatechange -= OnConnectionStateChanged;
         _peerConnection.OnReceiveReport -= OnRtcpReceiveReport;

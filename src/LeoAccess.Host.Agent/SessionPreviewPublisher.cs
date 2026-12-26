@@ -114,8 +114,8 @@ internal sealed class SessionPreviewPublisher : IAsyncDisposable
         // which previously fell back to WGC and produced a black/no-frame stream.
         var captureManager = new CaptureManager(new IScreenCapture[]
         {
-            new LockScreenPrintCaptureProvider(),
             new WinlogonFrameFileCaptureProvider(),
+            new LockScreenPrintCaptureProvider(),
             new GdiScreenCaptureProvider()
         });
 

@@ -277,37 +277,92 @@ public static class AgentInstaller
     private const string SecureDesktopServiceName = "LeoAccessSecureDesktop";
 
     /// <summary>
-    /// Installs the SYSTEM secure-desktop helper service when the invitation/Agent installer
-    /// runs elevated. Agent-only installs stay per-user; medium-integrity unlock is used there.
-    /// The Host setup installs the same helper from the service binary unconditionally.
+    /// Installs the SYSTEM secure-desktop helper service. When the invitation/Agent installer is
+    /// already elevated it registers the service directly. A normal per-user install uses a
+    /// one-shot highest-privilege scheduled task (the same mechanism as the firewall rules) so
+    /// remote unlock works without asking the user to run a separate elevated installer.
     /// </summary>
     private static void TryInstallSecureDesktopService(string agentExe, AgentLogger log)
     {
         try
         {
+            var binPath = "\"" + agentExe + "\" --secure-desktop-helper --service";
             using var identity = WindowsIdentity.GetCurrent();
             var principal = new WindowsPrincipal(identity);
-            if (!principal.IsInRole(WindowsBuiltInRole.Administrator))
+            if (principal.IsInRole(WindowsBuiltInRole.Administrator))
             {
-                log.Info("Secure desktop helper service skipped (installer not elevated); per-user unlock remains available.");
+                InstallSecureDesktopServiceDirect(binPath, log);
                 return;
             }
 
-            var binPath = "\"" + agentExe + "\" --secure-desktop-helper";
-            var create = RunProcess("sc.exe",
-                $"create {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem DisplayName= \"Zaccess Secure Desktop Helper\"");
-            RunProcess("sc.exe",
-                $"config {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem");
-            RunProcess("sc.exe",
-                $"description {SecureDesktopServiceName} \"SYSTEM helper used to unlock the Windows secure desktop (Winlogon) for remote unlock.\"");
-            var start = RunProcess("sc.exe", $"start {SecureDesktopServiceName}");
-            log.Info(create == 0
-                ? "Secure desktop helper service installed and started (SYSTEM secure unlock)."
-                : $"Secure desktop helper service updated (create={create}, start={start}).");
+            InstallSecureDesktopServiceElevated(binPath, log);
         }
         catch (Exception ex)
         {
             log.Warn($"Secure desktop helper service installation failed: {ex.Message}");
+        }
+    }
+
+    private static void InstallSecureDesktopServiceDirect(string binPath, AgentLogger log)
+    {
+        var create = RunProcess("sc.exe",
+            $"create {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem DisplayName= \"Zaccess Secure Desktop Helper\"");
+        RunProcess("sc.exe",
+            $"config {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem");
+        RunProcess("sc.exe",
+            $"description {SecureDesktopServiceName} \"SYSTEM helper used to unlock the Windows secure desktop (Winlogon) for remote unlock.\"");
+        RunProcess("sc.exe",
+            $"failure {SecureDesktopServiceName} reset= 86400 actions= restart/5000");
+        var start = RunProcess("sc.exe", $"start {SecureDesktopServiceName}");
+        log.Info(create == 0
+            ? "Secure desktop helper service installed and started (SYSTEM secure unlock)."
+            : $"Secure desktop helper service updated (create={create}, start={start}).");
+    }
+
+    private static void InstallSecureDesktopServiceElevated(string binPath, AgentLogger log)
+    {
+        string? vbsPath = null;
+        const string taskName = "LeoAccessSecureDesktopInstall";
+        try
+        {
+            vbsPath = Path.Combine(Path.GetTempPath(), "leoaccess-unlock-" + Guid.NewGuid().ToString("N") + ".vbs");
+            static string Q(string value) => "\"" + value.Replace("\"", "\"\"") + "\"";
+            var lines = new[]
+            {
+                "Option Explicit",
+                "Dim sh",
+                "Set sh = CreateObject(\"WScript.Shell\")",
+                $"sh.Run \"sc.exe create {SecureDesktopServiceName} binPath= {Q(binPath)} start= auto obj= LocalSystem DisplayName= {Q("Zaccess Secure Desktop Helper")}\", 0, True",
+                $"sh.Run \"sc.exe config {SecureDesktopServiceName} binPath= {Q(binPath)} start= auto obj= LocalSystem\", 0, True",
+                $"sh.Run \"sc.exe description {SecureDesktopServiceName} {Q("SYSTEM helper used to unlock the Windows secure desktop (Winlogon) for remote unlock.")}\", 0, True",
+                $"sh.Run \"sc.exe failure {SecureDesktopServiceName} reset= 86400 actions= restart/5000\", 0, True",
+                $"sh.Run \"sc.exe start {SecureDesktopServiceName}\", 0, True"
+            };
+            File.WriteAllText(vbsPath, string.Join("\r\n", lines));
+
+            var wscript = Path.Combine(Environment.SystemDirectory, "wscript.exe");
+            var taskRun = "\"\\\"" + wscript + "\\\" \\\"" + vbsPath + "\\\"\"";
+            RunHidden("schtasks.exe", "/Create /F /TN \"" + taskName + "\" /SC ONCE /ST 00:00 /RL HIGHEST /TR " + taskRun);
+            RunHidden("schtasks.exe", "/Run /TN \"" + taskName + "\"");
+            Thread.Sleep(4000);
+            RunHidden("schtasks.exe", "/Delete /F /TN \"" + taskName + "\"");
+            log.Info("Secure desktop helper install requested through an elevated one-shot task.");
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Elevated secure desktop helper install failed: {ex.Message}");
+        }
+        finally
+        {
+            try
+            {
+                if (vbsPath is not null && File.Exists(vbsPath))
+                    File.Delete(vbsPath);
+            }
+            catch
+            {
+                // The elevated task may still hold the script briefly.
+            }
         }
     }
 

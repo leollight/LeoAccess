@@ -7233,6 +7233,60 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OpenInvitationPreviewButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedInvitationId is not Guid invitationId)
+        {
+            SetActivityStatus("Select a document invitation first.");
+            return;
+        }
+        if (InvitationLinksGrid.SelectedItem is InvitationViewItem
+            {
+                IsExpired: true
+            })
+        {
+            SetActivityStatus("This invitation has expired. The document preview is disabled.");
+            return;
+        }
+
+        _ = LoadInvitationDocumentPreviewAsync(invitationId);
+    }
+
+    private void ExitDocumentPreviewButton_Click(object sender, RoutedEventArgs e) =>
+        CloseInvitationDocumentPreview();
+
+    private void InviteDocumentPreviewWebView_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        // Clicking the document focuses Chromium's PDF viewer, so Page Up/Page Down scroll it.
+        InviteDocumentPreviewWebView.Focus();
+    }
+
+    private void CloseInvitationDocumentPreview()
+    {
+        _invitePreviewLoadedId = null;
+        _invitePreviewLoadingId = null;
+        _invitePreviewDocumentPath = null;
+        if (_invitePreviewReady && InviteDocumentPreviewWebView.CoreWebView2 is not null)
+        {
+            try { InviteDocumentPreviewWebView.CoreWebView2.Navigate("about:blank"); } catch { }
+        }
+        if (InviteDocumentPreviewWebView is not null)
+            InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
+        if (OpenInvitationPreviewButton is not null)
+        {
+            OpenInvitationPreviewButton.Visibility =
+                _selectedInvitationId is not null ? Visibility.Visible : Visibility.Collapsed;
+            OpenInvitationPreviewButton.IsEnabled = true;
+        }
+        if (ExitDocumentPreviewButton is not null)
+            ExitDocumentPreviewButton.Visibility = Visibility.Collapsed;
+        if (InviteDocumentPreviewPlaceholderText is not null)
+        {
+            InviteDocumentPreviewPlaceholderText.Text = "Preview closed. Click Preview Document to reopen it.";
+            InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
+        }
+    }
+
     private void OnInvitePreviewNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
         if (_invitePreviewLoadingId is not Guid invitationId)
@@ -7243,6 +7297,8 @@ public partial class MainWindow : Window
             _invitePreviewLoadedId = invitationId;
             InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Collapsed;
             InviteDocumentPreviewWebView.Visibility = Visibility.Visible;
+            OpenInvitationPreviewButton.Visibility = Visibility.Collapsed;
+            ExitDocumentPreviewButton.Visibility = Visibility.Visible;
         }
         else
         {
@@ -7250,6 +7306,8 @@ public partial class MainWindow : Window
             InviteDocumentPreviewPlaceholderText.Text =
                 "The generated document preview could not be opened.";
             InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
+            OpenInvitationPreviewButton.Visibility = Visibility.Visible;
+            ExitDocumentPreviewButton.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -7260,6 +7318,8 @@ public partial class MainWindow : Window
 
         // Re-selecting the same invitation is a no-op: re-navigating the PDF viewer caused
         // visible white flashes and reset the page zoom every refresh.
+        OpenInvitationPreviewButton.Visibility = Visibility.Collapsed;
+        ExitDocumentPreviewButton.Visibility = Visibility.Visible;
         if (_invitePreviewReady
             && _invitePreviewLoadedId == invitationId
             && _invitePreviewDocumentPath is { Length: > 0 } loadedPath
@@ -7304,6 +7364,8 @@ public partial class MainWindow : Window
             InviteDocumentPreviewPlaceholderText.Text =
                 $"The generated document preview could not be opened. {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
             InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
+            OpenInvitationPreviewButton.Visibility = Visibility.Visible;
+            ExitDocumentPreviewButton.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -7351,6 +7413,13 @@ public partial class MainWindow : Window
         DownloadInvitationDocumentButton.Opacity = 1;
         CopyInvitationLinkButton.IsEnabled = true;
         CopyInvitationLinkButton.Opacity = 1;
+        if (OpenInvitationPreviewButton is not null)
+        {
+            OpenInvitationPreviewButton.Visibility = Visibility.Collapsed;
+            OpenInvitationPreviewButton.IsEnabled = true;
+            ExitDocumentPreviewButton.Visibility = Visibility.Collapsed;
+            InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
+        }
         InviteDocumentPreviewPlaceholderText.Text = "Rendering the generated document preview...";
         InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
         if (_invitePreviewReady && InviteDocumentPreviewWebView.CoreWebView2 is not null)
@@ -8198,24 +8267,33 @@ public partial class MainWindow : Window
                 {
                     DownloadDocmFileNameText.Text = invitation.DocumentFileName ?? "Invitation.docm";
                     DownloadDocmMetaText.Text = $"Format: DOCM | Expires: {DisplayTime.Format(saved.ExpiresAt)}";
+                    // Selecting a link must never open the PDF. Preview is an explicit action;
+                    // this keeps list selection and the download panel stable.
+                    _invitePreviewLoadedId = null;
+                    _invitePreviewLoadingId = null;
+                    InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
+                    ExitDocumentPreviewButton.Visibility = Visibility.Collapsed;
                     if (unusable)
                     {
-                        _invitePreviewLoadedId = null;
-                        _invitePreviewLoadingId = null;
-                        InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
+                        OpenInvitationPreviewButton.Visibility = Visibility.Collapsed;
                         InviteDocumentPreviewPlaceholderText.Text = expired
                             ? "This invitation has expired. The document preview and download are disabled."
                             : "This invitation has been revoked. The document preview and download are disabled.";
-                        InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
                     }
                     else
                     {
-                        _ = LoadInvitationDocumentPreviewAsync(invitation.Id);
+                        OpenInvitationPreviewButton.Visibility = Visibility.Visible;
+                        OpenInvitationPreviewButton.IsEnabled = true;
+                        InviteDocumentPreviewPlaceholderText.Text =
+                            "Click Preview Document to open the generated document.";
                     }
+                    InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
                 }
                 else
                 {
                     InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
+                    OpenInvitationPreviewButton.Visibility = Visibility.Collapsed;
+                    ExitDocumentPreviewButton.Visibility = Visibility.Collapsed;
                     InviteDocumentPreviewPlaceholderText.Text = "This invitation has no generated document to preview.";
                     InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
                 }
@@ -9327,9 +9405,12 @@ public partial class MainWindow : Window
             _autoInputPointerInside = false;
             _autoInputStartTask = null;
             _autoInputBlocked = false;
-            // Always start a newly connected session displaying Shared Control until the Host
-            // actually confirms Exclusive Control enforcement.
-            _controlMode = ControlMode.Shared;
+            // Shared/Exclusive begin after the Host confirms the lease. View Only is a
+            // Controller-side mode and can be restored immediately from the saved preference.
+            _controlMode = _preferredControlMode == ControlMode.ViewOnly
+                ? ControlMode.ViewOnly
+                : ControlMode.Shared;
+            _autoInputBlocked = _controlMode == ControlMode.ViewOnly;
             // Never mark Privacy Mode active until the connected Host confirms activation.
             _privacyScreenEnabled = false;
             SetControlModeSelection(_controlMode);
@@ -9789,22 +9870,33 @@ public partial class MainWindow : Window
         var actualHeight = RemoteVideoSurface?.ActualHeight ?? 0;
         var width = actualWidth > 0 ? actualWidth : Math.Max(1, _remoteVideoWidth);
         var height = actualHeight > 0 ? actualHeight : Math.Max(1, _remoteVideoHeight);
-        var size = Math.Clamp(Math.Min(width, height) * 0.030, 18, 56);
+        var size = Math.Clamp(Math.Min(width, height) * 0.040, 22, 72);
+        var normalizedX = Math.Clamp(cursor!.NormalizedX, 0, 1);
+        var normalizedY = Math.Clamp(cursor.NormalizedY, 0, 1);
         HostPointerOverlay.Width = size;
         HostPointerOverlay.Height = size * 1.35;
-        Canvas.SetLeft(HostPointerOverlay, Math.Clamp(cursor!.NormalizedX, 0, 1) * width - size * 0.06);
-        Canvas.SetTop(HostPointerOverlay, Math.Clamp(cursor.NormalizedY, 0, 1) * height - size * 0.06);
+        Canvas.SetLeft(HostPointerOverlay, normalizedX * width - size * 0.06);
+        Canvas.SetTop(HostPointerOverlay, normalizedY * height - size * 0.06);
         HostPointerOverlay.Visibility = Visibility.Visible;
+        if (HostPointerHalo is not null)
+        {
+            HostPointerHalo.Width = size * 1.4;
+            HostPointerHalo.Height = size * 1.4;
+            Canvas.SetLeft(HostPointerHalo, normalizedX * width - size * 0.70);
+            Canvas.SetTop(HostPointerHalo, normalizedY * height - size * 0.70);
+            HostPointerHalo.Visibility = Visibility.Visible;
+        }
 
-        var (normalizedX, normalizedY, visible) = (cursor.NormalizedX, cursor.NormalizedY, true);
-        _remoteFloatingWindow?.SetHostCursor(normalizedX, normalizedY, visible);
-        _remoteFullScreenWindow?.SetHostCursor(normalizedX, normalizedY, visible);
+        _remoteFloatingWindow?.SetHostCursor(normalizedX, normalizedY, visible: true);
+        _remoteFullScreenWindow?.SetHostCursor(normalizedX, normalizedY, visible: true);
     }
 
     private void HideHostPointerOverlay()
     {
         if (HostPointerOverlay is not null)
             HostPointerOverlay.Visibility = Visibility.Collapsed;
+        if (HostPointerHalo is not null)
+            HostPointerHalo.Visibility = Visibility.Collapsed;
         _remoteFloatingWindow?.SetHostCursor(0, 0, visible: false);
         _remoteFullScreenWindow?.SetHostCursor(0, 0, visible: false);
     }
@@ -9991,6 +10083,8 @@ public partial class MainWindow : Window
 
     private Task EnsureAutoRemoteInputActiveAsync()
     {
+        if (_controlMode == ControlMode.ViewOnly)
+            return Task.CompletedTask;
         if (_autoInputStartTask is { IsCompleted: false } inFlight)
             return inFlight;
 
@@ -10035,6 +10129,8 @@ public partial class MainWindow : Window
 
     private async Task<(bool Started, bool Blocked)> StartRemoteControlCoreAsync(bool requirePointerInside)
     {
+        if (_controlMode == ControlMode.ViewOnly)
+            return (false, true);
         await _controlTransitionLock.WaitAsync();
         try
         {
@@ -10932,8 +11028,10 @@ public partial class MainWindow : Window
         var localTestSelected = selectedHost?.Id == TestRemoteControlOptionId;
         var canChangeMode = !_controlModeChanging
             && (isConnected
-                ? hasControlPermission && !_loopbackSession
+                ? perms.HasFlag(DevicePermission.ViewScreen)
                 : selectedHost is not null && !localTestSelected);
+        var canControlMode = canChangeMode
+            && (!isConnected || (hasControlPermission && !_loopbackSession));
         var canAudio = frameReady && perms.HasFlag(DevicePermission.AudioAccess);
 
         if (_remoteControlActive && (!isConnected || !hasControlPermission))
@@ -10966,13 +11064,16 @@ public partial class MainWindow : Window
         UpdateActiveSessionIndicator();
 
         ControlModeComboBox.IsEnabled = canChangeMode;
-        ExclusiveControlModeItem.IsEnabled = canChangeMode;
+        SharedControlModeItem.IsEnabled = canControlMode;
+        ExclusiveControlModeItem.IsEnabled = canControlMode && !_loopbackSession;
         ExclusiveControlModeItem.Content = "Exclusive Control";
         ExclusiveControlModeItem.ToolTip = _loopbackSession
             ? "Exclusive Control: swallows physical input outside this Controller window while forwarding remote control."
             : "Suppress physical mouse and keyboard at the Host while you control it.";
+        ViewOnlyControlModeItem.IsEnabled = canChangeMode;
+        ViewOnlyControlModeItem.ToolTip = "View the Host screen without sending any mouse or keyboard input.";
         PrivacyScreenToggle.Content = "Privacy Mode";
-        PrivacyScreenToggle.IsEnabled = canChangeMode;
+        PrivacyScreenToggle.IsEnabled = canControlMode;
         PrivacyScreenToggle.ToolTip = _loopbackSession
             ? "Applies real Host Privacy Mode (press Ctrl+Shift+Alt+Esc anytime to restore display)."
             : "Hides the Host display while you keep seeing and controlling the live desktop.";
@@ -11107,7 +11208,10 @@ public partial class MainWindow : Window
         if (!policy.ControlActive)
         {
             _shortcutMonitor?.SetExclusiveMode(false);
-            if (_controlMode != ControlMode.Shared || _preferredControlMode != ControlMode.Shared)
+            // View Only intentionally keeps the Host at Shared/controlActive=false. Do not
+            // overwrite the user's View Only selection on every policy heartbeat.
+            if (_controlMode != ControlMode.ViewOnly
+                && (_controlMode != ControlMode.Shared || _preferredControlMode != ControlMode.Shared))
             {
                 _controlMode = ControlMode.Shared;
                 _preferredControlMode = ControlMode.Shared;
@@ -11167,6 +11271,8 @@ public partial class MainWindow : Window
         }
 
         _controlMode = selected;
+        _autoInputBlocked = selected == ControlMode.ViewOnly;
+        _shortcutMonitor?.SetExclusiveMode(selected == ControlMode.Exclusive);
         SavePreferredControlMode(selected);
         UpdateSessionControlButtons(isConnected: false, _sessionClient.ActiveSessionPermissions);
     }
@@ -11379,6 +11485,55 @@ public partial class MainWindow : Window
         if (_activeSessionId is not Guid sid)
             return;
 
+        if (newMode == ControlMode.ViewOnly)
+        {
+            // View Only is wholly Controller-side: stop and release input, then tell the
+            // Host that no control lease is held. The Host therefore returns to Shared.
+            _controlMode = ControlMode.ViewOnly;
+            _preferredControlMode = ControlMode.ViewOnly;
+            SavePreferredControlMode(ControlMode.ViewOnly);
+            _autoInputBlocked = true;
+            _shortcutMonitor?.SetExclusiveMode(false);
+            SetControlModeSelection(ControlMode.ViewOnly);
+            if (_remoteControlActive)
+            {
+                await StopRemoteControlAsync(
+                    sendReleaseAll: true,
+                    "View Only selected",
+                    silent: true,
+                    releasePrivacy: true);
+            }
+            _privacyScreenEnabled = false;
+            SetPrivacySelection(false);
+            try
+            {
+                await _sessionClient.ReportRemoteControlStateAsync(
+                    sid,
+                    controlActive: false,
+                    _remoteAudioEnabled,
+                    ControlMode.Shared,
+                    privacyScreenEnabled: false,
+                    emergencyShortcut: _shortcutMonitor?.CurrentShortcut);
+            }
+            catch
+            {
+                // The local View Only state remains authoritative for input suppression.
+            }
+            UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
+            SetActivityStatus("View Only enabled. Mouse and keyboard input are disabled for this session.");
+            UpdateControllerCursorFromCurrentPointer();
+            SyncDetachedOverlayCursorPolicy();
+            return;
+        }
+
+        if (_controlMode == ControlMode.ViewOnly)
+        {
+            // Leaving View Only starts from release-all; the normal transition below
+            // requests Shared or Exclusive and reacquires the Host input lease.
+            _autoInputBlocked = false;
+            _shortcutMonitor?.SetExclusiveMode(newMode == ControlMode.Exclusive);
+        }
+
         if (newMode == ControlMode.Shared)
         {
             // Release Exclusive local safeguards immediately before waiting on any lock or network round-trip.
@@ -11564,13 +11719,24 @@ public partial class MainWindow : Window
     }
 
     private ControlMode ReadSelectedControlMode()
-        => (ControlModeComboBox.SelectedItem as ComboBoxItem)?.Tag as string == "Exclusive"
-            ? ControlMode.Exclusive
-            : ControlMode.Shared;
+    {
+        var tag = (ControlModeComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
+        return tag switch
+        {
+            "Exclusive" => ControlMode.Exclusive,
+            "ViewOnly" => ControlMode.ViewOnly,
+            _ => ControlMode.Shared
+        };
+    }
 
     private void SetControlModeSelection(ControlMode mode)
     {
-        var index = mode == ControlMode.Exclusive ? 1 : 0;
+        var index = mode switch
+        {
+            ControlMode.Exclusive => 1,
+            ControlMode.ViewOnly => 2,
+            _ => 0
+        };
         if (ControlModeComboBox.SelectedIndex == index)
             return;
 

@@ -184,8 +184,11 @@ public sealed class CaptureManager
             // so the privacy overlay stays out of the capture.
             var providers = new List<IScreenCapture>
             {
-                new Windows.LockScreenPrintCaptureProvider(),
+                // The SYSTEM helper reads the complete active secure desktop, including the
+                // LogonUI password prompt. PrintWindow is a fallback for Hosts where the
+                // helper service is unavailable.
                 new Windows.WinlogonFrameFileCaptureProvider(),
+                new Windows.LockScreenPrintCaptureProvider(),
                 new Windows.DxgiDesktopDuplicationProvider()
             };
 
@@ -251,6 +254,21 @@ public sealed class CaptureManager
                 // rotates to the next provider.
                 await Task.Run(async () => await provider.InitializeAsync(options, cancellationToken), cancellationToken)
                     .WaitAsync(ProviderInitTimeout, cancellationToken);
+
+#if WINDOWS10_0_19041_0_OR_GREATER
+                // WGC draws a coloured privacy border unless the app is allowed to
+                // suppress it. When the policy/consent is missing the border cannot be
+                // turned off through IGraphicsCaptureSession3, so do not accept WGC at
+                // all: fall through to the borderless GDI provider instead of leaving
+                // yellow lines around the Host screen for the whole session.
+                if (provider is Windows.WindowsGraphicsCaptureProvider wgc
+                    && !wgc.IsCaptureBorderSuppressed)
+                {
+                    await SafeDisposeProviderAsync(provider);
+                    errors.Add($"{provider.ProviderName}: capture border could not be suppressed; using a borderless provider.");
+                    continue;
+                }
+#endif
                 return provider;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

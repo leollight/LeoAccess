@@ -202,7 +202,9 @@ public sealed class WebRtcMediaPipelineTests
         var rtcRelay = WebRtcHostMediaSession.BuildRtcConfiguration(relayConfig, IceTransportPolicy.RelayOnly);
         Assert.Equal(RTCIceTransportPolicy.relay, rtcRelay.iceTransportPolicy);
         Assert.Single(rtcRelay.iceServers); // STUN excluded under RelayOnly
-        Assert.Equal("turn:turn.example.local:3478?transport=udp", rtcRelay.iceServers[0].urls);
+        // SIPSorcery does not parse the WebRTC ?transport= query; keeping it made the
+        // Host discard the whole ICE server list and gather only a LAN host candidate.
+        Assert.Equal("turn:turn.example.local:3478", rtcRelay.iceServers[0].urls);
 
         var rtcAll = WebRtcHostMediaSession.BuildRtcConfiguration(relayConfig, IceTransportPolicy.All);
         Assert.Equal(RTCIceTransportPolicy.all, rtcAll.iceTransportPolicy);

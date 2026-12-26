@@ -104,22 +104,35 @@ public sealed class UnlockManager
                 if (!serviceUnlock)
                     _log.Warn($"SYSTEM secure-desktop helper returned: {serviceError}");
 
+                // The helper can type the credential and complete the sign-in even when its
+                // pipe reply is delayed or reports an ERR. Always give the real desktop a
+                // chance to become available before falling back.
+                if (WaitForUnlock(TimeSpan.FromSeconds(10)))
+                {
+                    _log.Info(serviceUnlock
+                        ? "Remote unlock completed by the SYSTEM secure-desktop helper."
+                        : "Remote unlock completed after the SYSTEM helper injection despite a helper reply error.");
+                    return (true, "Host unlocked successfully.");
+                }
+
                 // Windows 11 LockApp lives on the interactive Default desktop. The SYSTEM
                 // helper can type there, but if it did not complete the sign-in, repeat the
                 // gesture from the logged-in Agent on the real input desktop.
-                if (!serviceUnlock || !WaitForUnlock(TimeSpan.FromSeconds(3)))
+                var injected = InjectCredentialOnSecureDesktop(credential, blankPassword, out var injectionError);
+                if (!injected)
                 {
-                    var injected = InjectCredentialOnSecureDesktop(credential, blankPassword, out var injectionError);
-                    if (!injected)
-                        return (false, injectionError ?? "Unlock credential could not be injected into the secure desktop.");
+                    // The helper may have unlocked the desktop just after OpenInputDesktop
+                    // failed with access denied. Verify once more before reporting failure.
+                    if (WaitForUnlock(TimeSpan.FromSeconds(5)))
+                    {
+                        _log.Info("Remote unlock completed after the fallback desktop check.");
+                        return (true, "Host unlocked successfully.");
+                    }
 
-                    _log.Info($"Unlock credential injected into {injectionTarget}; waiting for the unlock to complete.");
+                    return (false, injectionError ?? "Unlock credential could not be injected into the secure desktop.");
                 }
-                else
-                {
-                    _log.Info("Remote unlock completed by the SYSTEM secure-desktop helper.");
-                    return (true, "Host unlocked successfully.");
-                }
+
+                _log.Info($"Unlock credential injected into {injectionTarget}; waiting for the unlock to complete.");
             }
             catch (Exception ex)
             {

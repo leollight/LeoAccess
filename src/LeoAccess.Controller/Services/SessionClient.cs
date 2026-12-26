@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -1092,7 +1092,7 @@ public sealed class SessionClient : IAsyncDisposable
                 "UnlockHost",
                 new UnlockHostRequestDto(deviceId, ValidStepUpToken, commandId),
                 ct);
-            return await completion.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+            return await completion.Task.WaitAsync(TimeSpan.FromSeconds(60), ct);
         }
         finally
         {
@@ -2078,7 +2078,7 @@ public sealed class SessionClient : IAsyncDisposable
         await _configStore.DiscoverRuntimeConfigAsync(_httpClient, _backendBaseUrl, _auth.AccessToken, ct);
         await EnsureControlHubConnectedAsync(ct);
         await RegisterCurrentControllerDeviceBestEffortAsync(ct);
-        StatusMessage?.Invoke($"Activated and signed in as {_auth.Email} ({_auth.Role}) — User workstation trust: {_currentControllerTrustStatus}.");
+        StatusMessage?.Invoke($"Activated and signed in as {_auth.Email} ({_auth.Role}) â€” User workstation trust: {_currentControllerTrustStatus}.");
         return _auth;
     }
 
@@ -3666,7 +3666,7 @@ public sealed class SessionClient : IAsyncDisposable
                     DateTimeOffset.UtcNow.AddSeconds(2),
                     _recoveryDeadlineUtc,
                     "Reconnecting",
-                    "Control connection interrupted — automatically reconnecting to the LeoAccess server...",
+                    "Control connection interrupted â€” automatically reconnecting to the LeoAccess server...",
                     CanCancel: true,
                     CanRetryNow: true,
                     RequiresNewConnection: false));
@@ -3749,7 +3749,7 @@ public sealed class SessionClient : IAsyncDisposable
                         DateTimeOffset.UtcNow.AddSeconds(2),
                         _recoveryDeadlineUtc,
                         "Reconnecting",
-                        "Control connection closed unexpectedly — retrying within the session grace window...",
+                        "Control connection closed unexpectedly â€” retrying within the session grace window...",
                         CanCancel: true,
                         CanRetryNow: true,
                         RequiresNewConnection: false));
@@ -3867,7 +3867,7 @@ public sealed class SessionClient : IAsyncDisposable
             var current = ActiveWebRtcSession;
             if (wasHostUnavailable && (current is null || current.IsDisposed || !current.IsPeerConnected))
             {
-                // Host woke up and re-registered — reset exhausted retry counter so wake recovery always runs cleanly!
+                // Host woke up and re-registered â€” reset exhausted retry counter so wake recovery always runs cleanly!
                 Volatile.Write(ref _consecutiveRecoveryFailures, 0);
                 EnqueueWebRtcSignal(async () =>
                 {
@@ -3901,7 +3901,7 @@ public sealed class SessionClient : IAsyncDisposable
                 null,
                 _recoveryDeadlineUtc,
                 Headline: isSleep ? "Waiting for Windows to Resume" : "Host Sleeping or Unreachable",
-                Detail: sess.InterruptionReason ?? "Host connection interrupted — holding session open during grace period for automatic reconnection.",
+                Detail: sess.InterruptionReason ?? "Host connection interrupted â€” holding session open during grace period for automatic reconnection.",
                 CanCancel: !_recoveryCancelledByUser,
                 CanRetryNow: true,
                 RequiresNewConnection: false));
@@ -4030,7 +4030,7 @@ public sealed class SessionClient : IAsyncDisposable
                         null,
                         null,
                         "Session Active",
-                        "Windows unlocked on Host — remote viewing and control resumed.",
+                        "Windows unlocked on Host â€” remote viewing and control resumed.",
                         CanCancel: false,
                         CanRetryNow: false,
                         RequiresNewConnection: false));
@@ -4219,3 +4219,4 @@ public sealed class SessionClient : IAsyncDisposable
         _recoveryLock.Dispose();
     }
 }
+

@@ -1,7 +1,24 @@
 # Server Storage Audit - 26 December 2026
 
-**Scope:** production Oracle VM `davincii-vnic` (`132.145.31.227`). Read-only audit; **nothing was deleted**.
-**Disk:** 45 GB total, 34 GB used, 11 GB free (77% used).
+**Scope:** production Oracle VM `davincii-vnic` (`132.145.31.227`).
+**Disk before cleanup:** 45 GB total, 34 GB used, 11 GB free (77% used).
+**Disk after Tier 1 + Tier 2:** **45 GB total, 9.6 GB used, 35 GB free (22% used).**
+
+## Completed cleanup (26 December 2026)
+
+Tier 1 and Tier 2 from the plan below were completed and verified:
+
+- Removed old `/tmp/leoaccess-*`, Host staging folders, deployment tarballs and the three `leo-deploy-*` folders.
+- Removed older package backups, keeping one newest rollback per family:
+  - `Releases.bak-111610-20261226T181000Z`
+  - `ControllerPackage.bak-111610-20261226T181000Z`
+  - `HostInstaller.bak-11169-20261226T171200Z`
+- Removed old `/opt/leoaccess/app-pre-*` folders.
+- Kept the two newest encrypted database backups (`2026-12-24`, `2026-12-25`) and the newest pre-update dump.
+- Kept live `Releases`, `ControllerPackage`, `HostInstaller`, the Host `agent-archives`, PostgreSQL, `/etc/leoaccess` and all `/tmp/systemd-private-*` folders.
+- Verified after cleanup: backend and nginx active, `/api/health` `ok`/`ready`, database reachable, Controller feed `1.1.16.10` hash matches, Host Agent `1.3.69` ZIP hash matches, Controller signs in and the hub connects.
+
+Tier 3 (journal/apt/NuGet snap caches and the old `/var/www/html` 1.3.0 agent) remains untouched.
 
 ## Top-level usage
 

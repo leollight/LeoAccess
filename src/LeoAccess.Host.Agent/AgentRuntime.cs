@@ -805,49 +805,7 @@ public sealed class AgentRuntime
             },
             _log);
 
-        hub.On<SessionGrantPayload>("SessionAuthorised", async grant =>
-        {
-            var previousSessionId = _activeSessionId;
-            _activeSessionId = grant.SessionId;
-            _activeSessionPermissions = DevicePermissionGroups.Normalize(grant.GrantedPermissions);
-            _log.Info($"Session authorised: {grant.SessionId} (RelayOnly={grant.RelayOnlyEnforced}, Perms={grant.GrantedPermissions}).");
-
-            if (previousSessionId is Guid previous && previous != Guid.Empty && previous != grant.SessionId)
-            {
-                try
-                {
-                    await hub.InvokeAsync("LeaveSessionChannel", previous);
-                }
-                catch (Exception ex)
-                {
-                    _log.Warn($"Failed to leave previous signalling session channel {previous}: {ex.Message}");
-                }
-            }
-
-            // The controller sends its WebRTC offer to the session channel group. Without joining
-            // the group the host never receives ReceiveOffer/ReceiveIceCandidate and the session
-            // remains Authorised until the backend stale-session timeout.
-            try
-            {
-                await hub.InvokeAsync("JoinSessionChannel", grant.SessionId);
-                _log.Info($"Joined signalling session channel {grant.SessionId}.");
-            }
-            catch (Exception ex)
-            {
-                _log.Warn($"Failed to join signalling session channel {grant.SessionId}: {ex.Message}");
-            }
-
-            // Start the live preview first with a fresh publisher. The previous session's
-            // capture is fully stopped and disposed before this one starts, so the
-            // Windows Graphics Capture duplicator cannot stay stuck across sessions.
-            await StartPreviewForSessionAsync(hub, grant.SessionId, grant.GrantedPermissions);
-
-            if (_media is not null)
-            {
-                try { await _media.AuthoriseAsync(grant).WaitAsync(TimeSpan.FromSeconds(5)); } catch (Exception ex) { _log.Warn($"Media authorise failed for {grant.SessionId}: {ex.Message}"); }
-            }
-            try { await ReportStatusAsync(DeviceStatus.InSession, powerState: "Awake").WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
-        });
+        hub.On<SessionGrantPayload>("SessionAuthorised", grant => ApplySessionGrantAsync(hub, grant));
 
         hub.On<SessionTerminationDto>("CameraRevoked", async termination =>
         {
@@ -1166,7 +1124,92 @@ public sealed class AgentRuntime
         _hub = hub;
         _log.Info("Connected to the control-plane hub.");
         await ReportStatusAsync(DeviceStatus.Online, powerState: "Awake");
+
+        // A Host restart (manual reboot or a Host update) loses the in-memory session id
+        // while the Controller can still be recovering the existing session. Rehydrate the
+        // active grant and join its signalling channel so media can resume instead of
+        // leaving the Controller on a frozen frame until the session times out.
+        if (_activeSessionId is null)
+        {
+            try
+            {
+                var activeGrant = await hub.InvokeAsync<SessionGrantPayload?>(
+                    "GetActiveSessionForDevice", _cts.Token);
+                if (activeGrant is not null)
+                {
+                    _log.Info($"Rehydrating active session {activeGrant.SessionId} after Host startup.");
+                    await ApplySessionGrantAsync(hub, activeGrant);
+                }
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Active session rehydration failed: {ex.Message}");
+            }
+        }
+
         _ = Task.Run(() => CheckAndApplyHostUpdateAsync("Initial hub connect", _cts.Token));
+    }
+
+    private async Task ApplySessionGrantAsync(HubConnection hub, SessionGrantPayload grant)
+    {
+        var previousSessionId = _activeSessionId;
+        _activeSessionId = grant.SessionId;
+        _activeSessionPermissions = DevicePermissionGroups.Normalize(grant.GrantedPermissions);
+        _log.Info(
+            $"Session authorised: {grant.SessionId} (RelayOnly={grant.RelayOnlyEnforced}, " +
+            $"Perms={grant.GrantedPermissions}).");
+
+        if (previousSessionId is Guid previous && previous != Guid.Empty && previous != grant.SessionId)
+        {
+            try
+            {
+                await hub.InvokeAsync("LeaveSessionChannel", previous);
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Failed to leave previous signalling session channel {previous}: {ex.Message}");
+            }
+        }
+
+        // The controller sends its WebRTC offer to the session channel group. Without joining
+        // the group the host never receives ReceiveOffer/ReceiveIceCandidate and the session
+        // remains Authorised until the backend stale-session timeout.
+        try
+        {
+            await hub.InvokeAsync("JoinSessionChannel", grant.SessionId);
+            _log.Info($"Joined signalling session channel {grant.SessionId}.");
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Failed to join signalling session channel {grant.SessionId}: {ex.Message}");
+        }
+
+        // Start the live preview first with a fresh publisher. The previous session's
+        // capture is fully stopped and disposed before this one starts, so the
+        // Windows Graphics Capture duplicator cannot stay stuck across sessions.
+        await StartPreviewForSessionAsync(hub, grant.SessionId, grant.GrantedPermissions);
+
+        if (_media is not null)
+        {
+            try
+            {
+                await _media.AuthoriseAsync(grant).WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Media authorise failed for {grant.SessionId}: {ex.Message}");
+            }
+        }
+
+        try
+        {
+            await ReportStatusAsync(DeviceStatus.InSession, powerState: "Awake")
+                .WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        catch
+        {
+            // Status reporting is best-effort.
+        }
     }
 
     private async Task MonitorHubAsync(CancellationToken ct)

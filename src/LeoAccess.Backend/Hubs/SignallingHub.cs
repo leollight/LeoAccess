@@ -6,6 +6,7 @@ using LeoAccess.Backend.Services;
 using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Input;
+using LeoAccess.Contracts.Ipc;
 using LeoAccess.Contracts.Permissions;
 using LeoAccess.Contracts.Sessions;
 using LeoAccess.Contracts.Signalling;
@@ -447,6 +448,70 @@ public sealed class SignallingHub : Hub
         _tracker.RemoveSessionMembership(Context.ConnectionId, sessionId);
         SessionVerifications.TryRemove((Context.ConnectionId, sessionId), out _);
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, SessionGroupName(sessionId));
+    }
+
+    /// <summary>
+    /// Host Agent startup rehydration. A Host process restart (including a Host update)
+    /// loses the in-memory session id and media bridge while the Controller may still be
+    /// recovering the same session. Return the active grant and attach this connection
+    /// to the session channel so the Controller's next offer/ICE candidate is answered.
+    /// </summary>
+    public async Task<SessionGrantPayload?> GetActiveSessionForDevice()
+    {
+        await EnsureDeviceConnectionValidAsync();
+
+        var participantType = Context.User?.FindFirst("participant_type")?.Value;
+        var deviceClaim = Context.User?.FindFirst("device_id")?.Value;
+        if (!string.Equals(participantType, "device", StringComparison.OrdinalIgnoreCase)
+            || !Guid.TryParse(deviceClaim, out var deviceId)
+            || deviceId == Guid.Empty)
+            return null;
+
+        var session = await _db.Sessions.AsNoTracking()
+            .Where(s => s.HostDeviceId == deviceId
+                && s.EndedAt == null
+                && (s.State == SessionState.Authorised
+                    || s.State == SessionState.RelayConnecting
+                    || s.State == SessionState.Connected
+                    || s.State == SessionState.Disconnected))
+            .OrderByDescending(s => s.CreatedAt)
+            .FirstOrDefaultAsync(Context.ConnectionAborted);
+        if (session is null)
+            return null;
+
+        var device = await _db.Devices.AsNoTracking()
+            .FirstOrDefaultAsync(d => d.Id == deviceId, Context.ConnectionAborted);
+        if (device is null)
+            return null;
+
+        var controller = await _db.Users.AsNoTracking()
+            .FirstOrDefaultAsync(u => u.Id == session.ControllerUserId, Context.ConnectionAborted);
+        var grant = await _db.DevicePermissions.AsNoTracking()
+            .FirstOrDefaultAsync(
+                p => p.UserId == session.ControllerUserId && p.DeviceId == deviceId,
+                Context.ConnectionAborted);
+
+        var basePermissions = _sessionAuth.ResolveEffectivePermissions(
+            controller?.Role ?? AppRoles.User,
+            grant?.Permissions ?? DevicePermission.None,
+            isDeviceOwner: device.OwnerUserId == session.ControllerUserId,
+            hasExplicitGrantRecord: grant is not null,
+            hostConsentedCeiling: device.ConsentedPermissions);
+        var effectivePermissions = ConnectionAccessPolicy.PermissionsForLevel(
+            basePermissions, session.AccessLevel);
+
+        await _notifier.AttachDeviceToSessionChannelAsync(deviceId, session.Id, Context.ConnectionAborted);
+        _log.LogInformation(
+            "Host session rehydrated: device={DeviceId} session={SessionId} state={State}.",
+            deviceId, session.Id, session.State);
+
+        return new SessionGrantPayload(
+            session.Id,
+            session.ControllerUserId,
+            effectivePermissions,
+            session.RelayOnlyEnforced,
+            controller is null ? null : $"{controller.DisplayName} ({controller.Email})",
+            controller?.Role);
     }
 
     public async Task ForwardOffer(OfferDto offer)

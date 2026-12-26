@@ -20,11 +20,8 @@ public static class SecureDesktopInput
     /// select Password sign-in and fill the field even when the default tile is PIN.
     /// Returns whether the field was filled, plus a diagnostic detail.
     /// </summary>
-    public static Func<IntPtr, string, bool, (bool Ok, bool Submitted, string Detail)>? PasswordFieldAutomation
-    {
-        get;
-        set;
-    }
+    public static Func<IntPtr, string, bool, bool, (bool Ok, bool Submitted, string Detail)>?
+        PasswordFieldAutomation { get; set; }
 
     private const uint KeyeventfKeyup = 0x0002;
     private const uint MouseeventfLeftdown = 0x0002;
@@ -125,11 +122,30 @@ public static class SecureDesktopInput
                 ClickCenter();
                 Thread.Sleep(700);
                 diagnostics.AppendLine($"before-type-{desktopName} foreground={DescribeForeground()}");
+                var allowAutomation = desktopName.Equals("Winlogon", StringComparison.OrdinalIgnoreCase);
                 TypeAndSubmit(credential, blankPassword, diagnostics,
-                    allowAutomation: desktopName.Equals("Winlogon", StringComparison.OrdinalIgnoreCase),
+                    allowAutomation: allowAutomation,
                     targetWindow,
-                    wholeDesktop: desktopName.Equals("Winlogon", StringComparison.OrdinalIgnoreCase));
-                Thread.Sleep(1800);
+                    wholeDesktop: allowAutomation,
+                    forcePasswordMode: false);
+                Thread.Sleep(1200);
+
+                // A Windows Hello PIN is the default credential tile on many Hosts.
+                // Use the currently displayed field first so a keylog-captured PIN
+                // works; if it is still locked, switch the sign-in method to Password
+                // and try the same stored credential there.
+                if (allowAutomation && IsSessionLocked())
+                {
+                    diagnostics.AppendLine("current sign-in mode failed; retrying with Password mode");
+                    found = ActivateCredentialWindow(desktopName, diagnostics, out targetWindow);
+                    TypeAndSubmit(credential, blankPassword, diagnostics,
+                        allowAutomation: true,
+                        targetWindow,
+                        wholeDesktop: true,
+                        forcePasswordMode: true);
+                    Thread.Sleep(1200);
+                }
+
                 diagnostics.AppendLine(
                     $"after-type-{desktopName} foreground={DescribeForeground()} locked={IsSessionLocked()}");
             }
@@ -162,7 +178,8 @@ public static class SecureDesktopInput
         StringBuilder diagnostics,
         bool allowAutomation = false,
         IntPtr targetWindow = default,
-        bool wholeDesktop = false)
+        bool wholeDesktop = false,
+        bool forcePasswordMode = false)
     {
         if (blankPassword)
         {
@@ -175,7 +192,7 @@ public static class SecureDesktopInput
             try
             {
                 var (ok, submitted, detail) =
-                    PasswordFieldAutomation(targetWindow, credential, wholeDesktop);
+                    PasswordFieldAutomation(targetWindow, credential, wholeDesktop, forcePasswordMode);
                 diagnostics.AppendLine("uia=" + detail);
                 if (submitted)
                 {

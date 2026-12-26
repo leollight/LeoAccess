@@ -11,7 +11,7 @@ namespace LeoAccess.Host.Agent;
 internal static class SecureDesktopAutomation
 {
     public static (bool Ok, bool Submitted, string Detail) TrySetPassword(
-        IntPtr window, string password, bool wholeDesktop)
+        IntPtr window, string password, bool wholeDesktop, bool forcePasswordMode)
     {
         var log = new StringBuilder();
         try
@@ -41,7 +41,7 @@ internal static class SecureDesktopAutomation
 
                 activeRoot = root;
 
-                if (!optionsTried)
+                if (forcePasswordMode && !optionsTried)
                 {
                     var options = Find(root, "Sign-in options", ControlType.Button)
                                   ?? FindById(root, "SignInOptionsButton");

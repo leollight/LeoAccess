@@ -101,6 +101,13 @@ public static class HostUpdateLauncher
         var script = new StringBuilder();
         script.AppendLine("@echo off");
         script.AppendLine("setlocal");
+        // The per-minute watchdog and the logon task used to start a second agent
+        // while the single-file bundle was still extracting, producing 0xc0000142.
+        // Pause the watchdog for the whole file swap and the first agent start.
+        script.AppendLine("schtasks /End /TN \"Zaccess Agent Watchdog\" >nul 2>&1");
+        script.AppendLine("schtasks /Change /TN \"Zaccess Agent Watchdog\" /DISABLE >nul 2>&1");
+        script.AppendLine("schtasks /End /TN \"LeoAccess Host Agent Watchdog\" >nul 2>&1");
+        script.AppendLine("schtasks /Change /TN \"LeoAccess Host Agent Watchdog\" /DISABLE >nul 2>&1");
         script.AppendLine("set waitTries=0");
         script.AppendLine(":wait_for_exit");
         script.AppendLine($"tasklist /FI \"PID eq {processId}\" /NH 2>nul | find \"{processId}\" >nul");
@@ -128,12 +135,16 @@ public static class HostUpdateLauncher
         }
         script.AppendLine($"if exist \"{Escape(backupExe)}\" del /f /q \"{Escape(backupExe)}\" >nul 2>&1");
         script.AppendLine($"start \"\" \"{Escape(targetExe)}\"{relaunchArgs}");
+        script.AppendLine("schtasks /Change /TN \"Zaccess Agent Watchdog\" /ENABLE >nul 2>&1");
+        script.AppendLine("schtasks /Change /TN \"LeoAccess Host Agent Watchdog\" /ENABLE >nul 2>&1");
         script.AppendLine($"if exist \"{Escape(staging)}\" rmdir /s /q \"{Escape(staging)}\" >nul 2>&1");
         script.AppendLine("del \"%~f0\" >nul 2>&1");
         script.AppendLine("exit /b 0");
         script.AppendLine(":rollback");
         script.AppendLine($"if exist \"{Escape(backupExe)}\" move /y \"{Escape(backupExe)}\" \"{Escape(targetExe)}\" >nul 2>&1");
         script.AppendLine($"if exist \"{Escape(targetExe)}\" start \"\" \"{Escape(targetExe)}\"{relaunchArgs}");
+        script.AppendLine("schtasks /Change /TN \"Zaccess Agent Watchdog\" /ENABLE >nul 2>&1");
+        script.AppendLine("schtasks /Change /TN \"LeoAccess Host Agent Watchdog\" /ENABLE >nul 2>&1");
         script.AppendLine($"if exist \"{Escape(staging)}\" rmdir /s /q \"{Escape(staging)}\" >nul 2>&1");
         script.AppendLine("del \"%~f0\" >nul 2>&1");
         script.AppendLine("exit /b 1");

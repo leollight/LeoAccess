@@ -564,7 +564,11 @@ public partial class MainWindow : Window
                 SetActivityStatus($"Camera access revoked: {UserFriendlyErrorMapper.ToFriendlyMessage(reason)}");
             }
         });
-        _sessionClient.WebRtcDiagnosticsUpdated += snapshot => BeginUi(() => UpdateDiagnosticsHud(snapshot));
+        _sessionClient.WebRtcDiagnosticsUpdated += snapshot => BeginUi(() =>
+        {
+            UpdateDiagnosticsHud(snapshot);
+            UpdateActiveSessionIndicator();
+        });
         _sessionClient.WebRtcNegotiationStateReceived += state => BeginUi(() =>
         {
             if (state.SessionId != _activeSessionId)
@@ -761,6 +765,7 @@ public partial class MainWindow : Window
         // state, so marshal it instead of letting a cross-thread exception kill the
         // decode loop after the first few frames.
         BeginUi(UpdateControllerCursorFromCurrentPointer);
+        BeginUi(UpdateActiveSessionIndicator);
     }
 
     internal void HandleDeepLinkTarget(string rawLink)
@@ -9602,7 +9607,26 @@ public partial class MainWindow : Window
             return;
         }
 
+        // Green: live WebRTC media is connected. Yellow: connecting/reconnecting or
+        // preview-only recovery. No light at all when no session is active.
+        var connected = _sessionClient.ActiveWebRtcSession is { IsPeerConnected: true }
+            && _hasRenderedWebRtcFrame;
+        ActiveSessionIndicator.Fill = new System.Windows.Media.SolidColorBrush(
+            connected
+                ? System.Windows.Media.Color.FromRgb(0x16, 0xA3, 0x4A)
+                : System.Windows.Media.Color.FromRgb(0xF5, 0x9E, 0x0B));
+        ActiveSessionIndicator.ToolTip = connected
+            ? "Connected"
+            : "Connecting or reconnecting";
         ActiveSessionIndicator.Visibility = Visibility.Visible;
+
+        if (connected)
+        {
+            ActiveSessionIndicator.BeginAnimation(UIElement.OpacityProperty, null);
+            ActiveSessionIndicator.Opacity = 1;
+            return;
+        }
+
         if (ActiveSessionIndicator.HasAnimatedProperties)
             return;
 

@@ -131,6 +131,11 @@ internal static class Program
     /// </summary>
     private static int RunWatchdog()
     {
+        // The logon task and a per-minute watchdog tick could otherwise start two
+        // single-file agents simultaneously; the losing bundle load fails with
+        // 0xc0000142. Give the logon task time to start and win the instance mutex.
+        Thread.Sleep(TimeSpan.FromSeconds(12));
+
         using var mutex = new Mutex(initiallyOwned: false, name: BuildInstanceMutexName());
         var ownsMutex = false;
         try

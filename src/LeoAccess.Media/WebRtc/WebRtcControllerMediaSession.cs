@@ -101,6 +101,7 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
     private readonly Channel<EncodedVideoPacket> _encodedPacketChannel;
     private readonly object _videoEnqueueLock = new();
     private long _pendingKeyFrameSequence;
+    private int _decoderHasReference;
     private readonly CancellationTokenSource _sessionCts = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
 
@@ -834,14 +835,32 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
                 if (ct.IsCancellationRequested || IsDisposed)
                     break;
 
-                if (packet.IsKeyFrame)
-                    Interlocked.CompareExchange(ref _pendingKeyFrameSequence, 0, packet.Sequence);
+                // Never hand a malformed/truncated VP8 keyframe to Vpx.Net. Its unsafe
+                // motion-compensation path reads past the frame buffers and kills the
+                // whole Controller with an AccessViolationException.
+                if (packet.IsKeyFrame
+                    && !Vp8FrameInspector.TryReadKeyFrameDimensions(packet.Payload, out _, out _))
+                {
+                    // Keep inter frames blocked until another keyframe arrives; decoding
+                    // them against the old reference would corrupt Vpx.Net's state.
+                    Interlocked.Exchange(ref _pendingKeyFrameSequence, long.MaxValue);
+                    Volatile.Write(ref _decoderHasReference, 0);
+                    Interlocked.Increment(ref _decodeErrors);
+                    Volatile.Write(ref _lastError, "Discarded a malformed VP8 keyframe.");
+                    continue;
+                }
+
+                if (!packet.IsKeyFrame && Volatile.Read(ref _decoderHasReference) == 0)
+                    continue;
 
                 IReadOnlyList<DecodedVideoFrame> decodedFrames;
                 var decodeStartTick = Stopwatch.GetTimestamp();
                 try
                 {
-                    decodedFrames = _decoder.DecodeFrame(packet.Payload, VideoPixelFormatsEnum.Bgr);
+                    decodedFrames = _decoder.DecodeFrame(
+                        packet.Payload,
+                        VideoPixelFormatsEnum.Bgr,
+                        resetDecoder: packet.IsKeyFrame);
                 }
                 catch (ObjectDisposedException) when (IsDisposed || ct.IsCancellationRequested)
                 {
@@ -849,9 +868,18 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
                 }
                 catch (Exception ex)
                 {
+                    Interlocked.Exchange(ref _pendingKeyFrameSequence, long.MaxValue);
+                    Volatile.Write(ref _decoderHasReference, 0);
                     Interlocked.Increment(ref _decodeErrors);
                     Volatile.Write(ref _lastError, ex.Message);
                     continue;
+                }
+
+                // Only a keyframe that decoded successfully clears the inter-frame gate.
+                if (packet.IsKeyFrame)
+                {
+                    Volatile.Write(ref _decoderHasReference, 1);
+                    Interlocked.CompareExchange(ref _pendingKeyFrameSequence, 0, packet.Sequence);
                 }
 
                 var elapsedMs = Stopwatch.GetElapsedTime(decodeStartTick).TotalMilliseconds;

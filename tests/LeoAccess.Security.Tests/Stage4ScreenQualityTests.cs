@@ -68,6 +68,58 @@ public sealed class Stage4ScreenQualityTests
     }
 
     [Fact]
+    public void Vp8KeyFrameInspector_ReadsDimensions_AndRejectsTruncatedFrames()
+    {
+        const int w = 64;
+        const int h = 48;
+        var bgra = Enumerable.Repeat((byte)96, w * h * 4).ToArray();
+        using var encoder = new Vp8VideoEncoderAdapter();
+        encoder.ForceKeyFrame();
+        var key = encoder.EncodeFrame(new VideoFrame(w, h, 1000, bgra, w * 4, 0), 2000, w, h);
+
+        Assert.True(Vp8FrameInspector.TryReadKeyFrameDimensions(key, out var parsedW, out var parsedH));
+        Assert.Equal(w, parsedW);
+        Assert.Equal(h, parsedH);
+
+        Assert.False(Vp8FrameInspector.TryReadKeyFrameDimensions(key.AsSpan(0, 8), out _, out _));
+        var corrupted = key.ToArray();
+        corrupted[4] = 0x00;
+        Assert.False(Vp8FrameInspector.TryReadKeyFrameDimensions(corrupted, out _, out _));
+    }
+
+    [Fact]
+    public void Vp8Decoder_ResetOnKeyFrame_HandlesResolutionChange()
+    {
+        using var encoder = new Vp8VideoEncoderAdapter();
+        using var decoder = new Vp8VideoDecoderAdapter();
+
+        var firstBgra = Enumerable.Repeat((byte)64, 64 * 48 * 4).ToArray();
+        encoder.ForceKeyFrame();
+        var first = encoder.EncodeFrame(new VideoFrame(64, 48, 1000, firstBgra, 64 * 4, 0), 2000, 64, 48);
+        var firstFrame = Assert.Single(decoder.DecodeFrame(first, VideoPixelFormatsEnum.Bgr, resetDecoder: true));
+        Assert.Equal(64, firstFrame.Width);
+        Assert.Equal(48, firstFrame.Height);
+
+        // The Host recreates its encoder when adaptive quality changes dimensions, so
+        // the next keyframe belongs to a new resolution/stream.
+        var secondBgra = Enumerable.Repeat((byte)160, 96 * 64 * 4).ToArray();
+        encoder.ForceKeyFrame();
+        var second = encoder.EncodeFrame(new VideoFrame(96, 64, 2000, secondBgra, 96 * 4, 0), 2500, 96, 64);
+        var secondFrame = Assert.Single(decoder.DecodeFrame(second, VideoPixelFormatsEnum.Bgr, resetDecoder: true));
+        Assert.Equal(96, secondFrame.Width);
+        Assert.Equal(64, secondFrame.Height);
+
+        // Inter frames must decode against the newly reset reference frame.
+        var interBgra = secondBgra.ToArray();
+        interBgra[0] = 0;
+        var inter = encoder.EncodeFrame(new VideoFrame(96, 64, 2100, interBgra, 96 * 4, 0), 2500, 96, 64);
+        Assert.False(Vp8FrameInspector.IsKeyFrame(inter));
+        var interFrame = Assert.Single(decoder.DecodeFrame(inter, VideoPixelFormatsEnum.Bgr, resetDecoder: false));
+        Assert.Equal(96, interFrame.Width);
+        Assert.Equal(64, interFrame.Height);
+    }
+
+    [Fact]
     public void AreaFilteredDownscale_PreservesThinWhiteLinesAndTextStems_AtFastEncodeSpeed()
     {
         // Build a 1920x1080 dark canvas with thin 1px white vertical & horizontal text/hairlines

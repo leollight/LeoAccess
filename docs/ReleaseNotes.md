@@ -1,4 +1,18 @@
-﻿# Remote unlock, View Only and secure-prompt batch (`1.1.16.6` / Host Agent `1.3.65`, deployed 26 December 2026)
+﻿# Controller hotfix (`1.1.16.7`, deployed 26 December 2026)
+
+**Status:** deployed to the production Controller feed. Host Agent remains `1.3.65`; backend binaries remain `1.1.16.6`.
+**Deployment record:** `docs/Deployment-2026-12-26-1.1.16.7-hotfix.md`.
+
+## VP8 decoder crash
+- The Controller no longer exits with an `AccessViolationException` from Vpx.Net while receiving video.
+- Keyframes are validated against the VP8 start code and dimensions before decode; truncated or descriptor-prefixed frames are discarded.
+- The decoder is rebuilt on every valid keyframe, so Host adaptive-quality resolution changes start from a clean reference.
+- Inter frames stay blocked until a keyframe decodes successfully; a malformed keyframe or decode error cannot feed deltas into a decoder with no reference.
+- Live `TEE MI` check: 384 received / 383 decoded frames, decode 7.4 ms, 0.0% loss, Controller stayed alive through quality adaptation and the Host later sleeping.
+
+---
+
+# Remote unlock, View Only and secure-prompt batch (`1.1.16.6` / Host Agent `1.3.65`, deployed 26 December 2026)
 
 **Status:** deployed to the production feed. Backend is `1.1.16.6`; the Controller feed is `1.1.16.6` and the per-user Host Agent feed is `1.3.65`. No schema migration was required.
 **Deployment record:** `docs/Deployment-2026-12-26-1.1.16.6.md`.

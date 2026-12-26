@@ -17,6 +17,32 @@ public static class Vp8FrameInspector
 {
     public static bool IsKeyFrame(ReadOnlySpan<byte> encodedFrame) =>
         encodedFrame.Length > 0 && (encodedFrame[0] & 0x01) == 0;
+
+    /// <summary>
+    /// Validates the VP8 keyframe signature and reads its coded dimensions. A truncated
+    /// or RTP-descriptor-prefixed "keyframe" must never reach Vpx.Net's unsafe decoder;
+    /// it can read past its frame buffers and crash the whole Controller with an
+    /// AccessViolationException.
+    /// </summary>
+    public static bool TryReadKeyFrameDimensions(
+        ReadOnlySpan<byte> encodedFrame,
+        out int width,
+        out int height)
+    {
+        width = 0;
+        height = 0;
+        if (encodedFrame.Length < 10 || (encodedFrame[0] & 0x01) != 0)
+            return false;
+
+        // RFC 6386: 3-byte frame tag, 3-byte start code (9d 01 2a), then 16-bit
+        // width and height with two scale bits in the high bits.
+        if (encodedFrame[3] != 0x9d || encodedFrame[4] != 0x01 || encodedFrame[5] != 0x2a)
+            return false;
+
+        width = (encodedFrame[6] | (encodedFrame[7] << 8)) & 0x3fff;
+        height = (encodedFrame[8] | (encodedFrame[9] << 8)) & 0x3fff;
+        return width >= 16 && height >= 16 && width <= 8192 && height <= 8192;
+    }
 }
 
 /// <summary>
@@ -196,12 +222,13 @@ public sealed class Vp8VideoEncoderAdapter : LeoAccess.Media.IVideoEncoder
 public sealed class Vp8VideoDecoderAdapter : IDisposable
 {
     private readonly object _sync = new();
-    private readonly VP8Codec _codec = new();
+    private VP8Codec _codec = new();
     private int _disposed;
 
     public IReadOnlyList<DecodedVideoFrame> DecodeFrame(
         byte[] encodedVp8Frame,
-        VideoPixelFormatsEnum outputFormat = VideoPixelFormatsEnum.Bgr)
+        VideoPixelFormatsEnum outputFormat = VideoPixelFormatsEnum.Bgr,
+        bool resetDecoder = false)
     {
         ArgumentNullException.ThrowIfNull(encodedVp8Frame);
         if (encodedVp8Frame.Length == 0)
@@ -214,6 +241,15 @@ public sealed class Vp8VideoDecoderAdapter : IDisposable
             IEnumerable<VideoSample> samples;
             lock (Vp8VideoEncoderAdapter.CodecStaticSync)
             {
+                if (resetDecoder)
+                {
+                    // Host adaptive quality recreates its encoder when dimensions change,
+                    // which starts a new keyframe stream. Vpx.Net's decoder retains frame
+                    // buffers and reference state, so a fresh keyframe gets a fresh decoder.
+                    _codec.Dispose();
+                    _codec = new VP8Codec();
+                }
+
                 samples = _codec.DecodeVideo(encodedVp8Frame, outputFormat, VideoCodecsEnum.VP8).ToList();
             }
             foreach (var sample in samples)

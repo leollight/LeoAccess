@@ -50,9 +50,9 @@ internal static class Program
             return SecureDesktopCapture.Run(args[1]) ? 0 : 1;
         }
 
-        if (args.Length >= 2 && string.Equals(args[0], "--secure-input-pump", StringComparison.OrdinalIgnoreCase))
+        if (args.Length >= 3 && string.Equals(args[0], "--secure-input-pump", StringComparison.OrdinalIgnoreCase))
         {
-            return SecureDesktopInputPump.Run(args[1]);
+            return SecureDesktopInputPump.Run(args[1], args[2]);
         }
 
         if (args.Length >= 2 && string.Equals(args[0], "--ice-test", StringComparison.OrdinalIgnoreCase))

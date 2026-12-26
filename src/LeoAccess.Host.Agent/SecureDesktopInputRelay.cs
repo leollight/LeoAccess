@@ -102,6 +102,7 @@ internal sealed class SecureDesktopAwareInputExecutor : IWin32InputExecutor
 internal sealed class SecureDesktopInputRelay
 {
     private readonly object _sync = new();
+    private readonly string _authToken = Guid.NewGuid().ToString("N");
     private NamedPipeClientStream? _pipe;
     private StreamWriter? _writer;
     private int _sessionId;
@@ -146,7 +147,7 @@ internal sealed class SecureDesktopInputRelay
 
         DisconnectUnlocked();
         var pipeName = SecureDesktopInputPump.PipeNameForSession(sessionId);
-        if (!SecureDesktopBridge.EnsureInputPump(sessionId, pipeName))
+        if (!SecureDesktopBridge.EnsureInputPump(sessionId, pipeName, _authToken))
             return false;
 
         for (var attempt = 0; attempt < 10; attempt++)
@@ -156,6 +157,7 @@ internal sealed class SecureDesktopInputRelay
                 var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.Out);
                 pipe.Connect(300);
                 var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+                writer.WriteLine("AUTH " + _authToken);
                 _pipe = pipe;
                 _writer = writer;
                 _sessionId = sessionId;

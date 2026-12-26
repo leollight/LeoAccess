@@ -24,14 +24,14 @@ Production `https://connect.leoaccess.online` is serving the `1.1.16.6` Controll
 
 ## Published files
 
-- Controller update ZIP: 84,795,232 bytes,
-  SHA-256 `345a737705dcd9f3a6c5be88d7bff10f8cf6a3380a748c0fe668efdbd92fa19c`
-- Controller setup ZIP: 152,334,525 bytes,
-  SHA-256 `e35f47f6d7830b9b9680cbaf75acda29d3462bc9631920811ac69ea9bdee4def`
-- Host Agent ZIP: 73,488,241 bytes,
-  SHA-256 `18d43a3bac748e17a5f64a2ce4fda37562a0ef56223853a1ed02d19cf96f99c1`
-- Host installer setup: 153,022,898 bytes,
-  SHA-256 `2ab624aaee4af410008524ab322313ecde87bd8ba6929d8b6f9470a1277cb836`
+- Controller update ZIP: 84,795,582 bytes,
+  SHA-256 `6c3c02b4ab8b6f842e94b9a0a4c02734eee792d0bf14103b137a2cdbd2fc7de6`
+- Controller setup ZIP: 152,335,212 bytes,
+  SHA-256 `b592f658cdb0076a9d020e1139d1bd1b036ead7189791bf0ea16d7b0e9ac5984`
+- Host Agent ZIP: 73,488,708 bytes,
+  SHA-256 `424c4e953c7feff690390acfd60f495f1a4f587f9895630980c848135820ac80`
+- Host installer setup: 153,023,578 bytes,
+  SHA-256 `e1ac8eb2986d4058dfc0cf6b62a43779f662177dfc3e0d5c27c87270b5c6f5c5`
 
 ## Backups and rollback
 
@@ -47,7 +47,7 @@ Rollback copies the desired `*.bak-*` directory back over its live sibling. The 
 - Release suite: 556 passed / 7 skipped / 0 failed (one earlier VP8 loopback run was order-dependent and passed on rerun).
 - Debug and Release builds: 0 warnings / 0 errors.
 - `/api/updates/latest` returns `1.1.16.6` with the published update hash.
-- `/api/downloads/host-agent/manifest` returns `1.3.65` with Agent SHA-256 `18d43a3bac748e17a5f64a2ce4fda37562a0ef56223853a1ed02d19cf96f99c1`.
+- `/api/downloads/host-agent/manifest` returns `1.3.65` with Agent SHA-256 `424c4e953c7feff690390acfd60f495f1a4f587f9895630980c848135820ac80`.
 - `/api/downloads/controller/manifest` and `/api/downloads/host/manifest` return `1.1.16.6`.
 - Served ZIP hashes match the published files.
 

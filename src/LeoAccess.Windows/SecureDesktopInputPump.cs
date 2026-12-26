@@ -41,9 +41,9 @@ public static class SecureDesktopInputPump
     public static string PipeNameForSession(int sessionId) => $"LeoAccess.SecureInput.{sessionId}";
 
     /// <summary>Runs inside the helper process created on the secure desktop.</summary>
-    public static int Run(string pipeName)
+    public static int Run(string pipeName, string authToken)
     {
-        if (string.IsNullOrWhiteSpace(pipeName))
+        if (string.IsNullOrWhiteSpace(pipeName) || string.IsNullOrWhiteSpace(authToken))
             return 2;
 
         try
@@ -78,6 +78,10 @@ public static class SecureDesktopInputPump
             }
 
             using var reader = new StreamReader(pipe, Encoding.UTF8);
+            var auth = reader.ReadLine();
+            if (!string.Equals(auth, "AUTH " + authToken, StringComparison.Ordinal))
+                return 4;
+
             string? line;
             while ((line = reader.ReadLine()) is not null)
             {

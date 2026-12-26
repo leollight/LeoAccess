@@ -21,7 +21,7 @@ internal static class SecureDesktopBridge
     /// Starts the SYSTEM input pump on the secure (UAC) desktop. The pump listens on the
     /// per-session pipe created by <see cref="SecureDesktopInputPump.PipeNameForSession"/>.
     /// </summary>
-    public static bool EnsureInputPump(int sessionId, string pipeName)
+    public static bool EnsureInputPump(int sessionId, string pipeName, string authToken)
     {
         lock (Sync)
         {
@@ -32,7 +32,8 @@ internal static class SecureDesktopBridge
                 using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
                 using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
                 var payload = Convert.ToBase64String(Encoding.UTF8.GetBytes(pipeName));
-                writer.WriteLine($"INPUT {sessionId} Winlogon {payload}");
+                var token = Convert.ToBase64String(Encoding.UTF8.GetBytes(authToken));
+                writer.WriteLine($"INPUT {sessionId} Winlogon {payload} {token}");
                 var response = reader.ReadLine();
                 return response is not null
                     && response.StartsWith("OK", StringComparison.OrdinalIgnoreCase);

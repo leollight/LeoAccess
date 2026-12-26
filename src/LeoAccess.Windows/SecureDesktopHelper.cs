@@ -260,10 +260,20 @@ public static class SecureDesktopHelper
             catch { return "ERR invalid input pipe name"; }
             if (!pipeName.StartsWith("LeoAccess.SecureInput.", StringComparison.Ordinal))
                 return "ERR invalid input pipe prefix";
+            if (parts.Length <= inputPayloadIndex + 1)
+                return "ERR missing input auth token";
+            string authToken;
+            try { authToken = Encoding.UTF8.GetString(Convert.FromBase64String(parts[inputPayloadIndex + 1])); }
+            catch { return "ERR invalid input auth token"; }
+            if (authToken.Length is < 16 or > 128
+                || authToken.Any(character => !char.IsAsciiLetterOrDigit(character)))
+            {
+                return "ERR invalid input auth token";
+            }
             var inputExe = Environment.ProcessPath;
             if (string.IsNullOrWhiteSpace(inputExe))
                 return "ERR service executable path unavailable";
-            var inputCommand = $"\"{inputExe}\" --secure-input-pump \"{pipeName}\"";
+            var inputCommand = $"\"{inputExe}\" --secure-input-pump \"{pipeName}\" \"{authToken}\"";
             return TryCreateProcessOnDesktop(inputExe, inputCommand, inputSession, inputDesktop, out var inputDetail)
                 ? "OK"
                 : "ERR " + inputDetail;

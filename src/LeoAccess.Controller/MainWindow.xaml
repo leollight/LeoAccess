@@ -788,7 +788,7 @@
                         </Grid>
                     </Border>
 
-                    <Border x:Name="ViewportBorder" Grid.Row="2" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" Background="#0B1B33" CornerRadius="10" ClipToBounds="True" MinHeight="430"
+                    <Border x:Name="ViewportBorder" Grid.Row="2" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" Background="#000000" CornerRadius="10" ClipToBounds="True" MinHeight="430"
                             Focusable="True"
                             MouseMove="ViewportBorder_MouseMove"
                             MouseLeave="ViewportBorder_MouseLeave"
@@ -801,15 +801,8 @@
                             LostKeyboardFocus="ViewportBorder_LostKeyboardFocus">
                         <Grid>
                             <Viewbox Stretch="Uniform" StretchDirection="Both">
-                                <Grid x:Name="RemoteVideoSurface">
+                                <Grid x:Name="RemoteVideoSurface" Background="#000000">
                                     <Image x:Name="RemoteVideoImage" Stretch="Fill" UseLayoutRounding="True" SnapsToDevicePixels="True" RenderOptions.BitmapScalingMode="HighQuality" SizeChanged="RemoteVideoImage_SizeChanged"/>
-                                    <!-- Red Host pointer: visible for the whole session, including Privacy Mode where the captured cursor is blank. -->
-                                    <Canvas x:Name="HostPointerCanvas" Panel.ZIndex="10" IsHitTestVisible="False" ClipToBounds="True">
-                                        <Path x:Name="HostPointerOverlay" Visibility="Collapsed"
-                                              Fill="#DC2626" Stroke="#FFFFFF" StrokeThickness="1.2"
-                                              StrokeLineJoin="Round" Stretch="Uniform"
-                                              Data="M 2,2 L 2,24 L 8,18 L 12,27 L 16,25 L 12,16 L 21,16 Z"/>
-                                    </Canvas>
                                 </Grid>
                             </Viewbox>
                             <!-- Transparent state marker; never intercepts remote input. -->
@@ -1087,7 +1080,7 @@
                                 <ColumnDefinition Width="1.15*"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                            <StackPanel x:Name="InvitationCreateColumn" Grid.Column="0" Margin="0,0,10,0">
                                 <Border Style="{StaticResource SectionCardStyle}" Margin="0,0,0,10">
                                     <StackPanel>
                                         <TextBlock Text="Create Invites" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
@@ -1180,7 +1173,13 @@
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
-                            <StackPanel Grid.Column="1">
+                            <ScrollViewer Grid.Column="1"
+                                          Height="{Binding ActualHeight, ElementName=InvitationCreateColumn}"
+                                          MinHeight="620"
+                                          VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled"
+                                          Padding="0,0,4,0">
+                                <StackPanel>
                                     <Border x:Name="InvitationPreviewCard" Style="{StaticResource SectionCardStyle}">
                                         <StackPanel>
                                             <DockPanel Margin="0,0,0,6">
@@ -1239,6 +1238,7 @@
                                             </StackPanel>
                                     </Border>
                                 </StackPanel>
+                            </ScrollViewer>
                             </Grid>
 
                         <!-- Invitation Links -->

@@ -69,11 +69,10 @@ public sealed class RemoteCursorRenderingTests
                     DateTimeOffset.UtcNow.AddMinutes(-5),
                     DateTimeOffset.UtcNow.AddMinutes(-5))]);
 
-                // The Host pointer is always drawn in red on the Controller surface, including
-                // Privacy Mode where the captured system cursor is blank.
-                var hostPointer = Assert.IsType<System.Windows.Shapes.Path>(window.FindName("HostPointerOverlay"));
-                Assert.Equal(Visibility.Visible, hostPointer.Visibility);
-                Assert.Equal("#FFDC2626", ((SolidColorBrush)hostPointer.Fill).Color.ToString());
+                // The captured Host cursor is the only pointer. There must be no synthetic
+                // red overlay in the main surface or the detached viewer.
+                Assert.Null(window.FindName("HostPointerOverlay"));
+                Assert.Null(window.FindName("HostPointerCanvas"));
                 Assert.Null(window.FindName("RemoteCursorOverlay"));
                 Assert.Null(window.FindName("ControllerCursorOverlay"));
 
@@ -127,13 +126,13 @@ public sealed class RemoteCursorRenderingTests
                 Assert.Equal(Cursors.Arrow, viewport.Cursor);
                 Assert.Equal(Cursors.Arrow, imageElement.Cursor);
 
-                // Only ending the session retires the red Host pointer; pausing control does not.
+                // Ending the session retires the local cursor policy; no synthetic pointer is involved.
                 SetField(window, "_activeSessionId", (Guid?)null);
                 var updateSessionButtons = typeof(MainWindow).GetMethod(
                     "UpdateSessionControlButtons", BindingFlags.Instance | BindingFlags.NonPublic)
                     ?? throw new InvalidOperationException("UpdateSessionControlButtons not found.");
                 updateSessionButtons.Invoke(window, [false, DevicePermission.None]);
-                Assert.Equal(Visibility.Collapsed, hostPointer.Visibility);
+                Assert.Null(window.FindName("HostPointerOverlay"));
 
                 // Loopback sessions must never hide local cursor and must not auto-open full-screen on control start.
                 SetField(window, "_loopbackSession", true);
@@ -232,9 +231,84 @@ public sealed class RemoteCursorRenderingTests
                 update.Invoke(window, null);
                 Assert.Equal(Visibility.Visible, indicator.Visibility);
 
+                // A sleeping/offline Host keeps the recovery session but must not leave the
+                // yellow lamp blinking with a frozen last frame on screen.
+                SetField(window, "_hostUnavailable", true);
+                update.Invoke(window, null);
+                Assert.Equal(Visibility.Collapsed, indicator.Visibility);
+                SetField(window, "_hostUnavailable", false);
+
                 SetField(window, "_activeSessionId", null);
                 update.Invoke(window, null);
                 Assert.Equal(Visibility.Collapsed, indicator.Visibility);
+            }
+            finally
+            {
+                window.Close();
+                try { File.Delete(temp); } catch { }
+                try { File.Delete(temp + ".key.dat"); } catch { }
+            }
+
+            return Task.CompletedTask;
+        });
+    }
+
+    [Fact]
+    public async Task HostSleep_BlanksTheLastFrameAndHidesTheSessionLamp()
+    {
+        await RunOnStaAsync(() =>
+        {
+            var temp = Path.Combine(Path.GetTempPath(), $"leoaccess-sleep-{Guid.NewGuid():N}.json");
+            var store = new ControllerConfigStore(temp);
+            var client = new SessionClient(store);
+            var window = new MainWindow(client, store, new NoopClipboard(), new AlwaysConfirm(), new StubStepUp())
+            {
+                Width = 1280,
+                Height = 860,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = 40,
+                Top = 40
+            };
+
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+                var image = (System.Windows.Controls.Image)GetField(window, "RemoteVideoImage")!;
+                image.Source = new WriteableBitmap(640, 360, 96, 96, PixelFormats.Bgr24, null);
+                SetField(window, "_activeSessionId", (Guid?)Guid.NewGuid());
+                SetField(window, "_hasRenderedWebRtcFrame", true);
+                SetField(window, "_lastRenderedFrameUtc", DateTime.UtcNow);
+
+                var updateBanner = typeof(MainWindow).GetMethod(
+                    "UpdateFriendlyConnectionBanner", BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new InvalidOperationException("UpdateFriendlyConnectionBanner not found.");
+                var indicator = (System.Windows.Shapes.Ellipse)GetField(window, "ActiveSessionIndicator")!;
+
+                updateBanner.Invoke(window, [
+                    new FriendlyConnectionStatus(FriendlyConnectionState.HostSleeping, "Asleep", "Host is asleep.")
+                ]);
+
+                Assert.Null(image.Source);
+                Assert.True((bool)GetField(window, "_hostUnavailable")!);
+                Assert.Equal(Visibility.Collapsed, indicator.Visibility);
+
+                // A stale "connected" media diagnostic must not resurrect the frozen frame.
+                updateBanner.Invoke(window, [
+                    new FriendlyConnectionStatus(FriendlyConnectionState.Connected, "Connected", "Connected.")
+                ]);
+                Assert.Null(image.Source);
+                Assert.True((bool)GetField(window, "_hostUnavailable")!);
+
+                // The first fresh frame after wake restores the surface and the lamp.
+                SetField(window, "_lastRenderedFrameUtc", DateTime.UtcNow);
+                var renderer = GetField(window, "_videoRenderer")!;
+                SetField(renderer, "_renderedFrames", 1L);
+                updateBanner.Invoke(window, [
+                    new FriendlyConnectionStatus(FriendlyConnectionState.Connected, "Connected", "Connected.")
+                ]);
+                Assert.False((bool)GetField(window, "_hostUnavailable")!);
+                Assert.Equal(Visibility.Visible, indicator.Visibility);
             }
             finally
             {

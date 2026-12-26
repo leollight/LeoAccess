@@ -127,6 +127,46 @@ public sealed class RemoteVideoRenderer : IDisposable
         ScheduleClearBitmapOnDispatcher();
     }
 
+    /// <summary>
+    /// Blanks the visible surface but keeps the active session id, so the next decoded frame
+    /// after a Host wake/recovery re-appears without starting a new session.
+    /// </summary>
+    public void ClearSurface()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            return;
+
+        lock (_sessionSync)
+        {
+            Interlocked.Exchange(ref _pendingFrame, null);
+        }
+
+        if (_dispatcher.CheckAccess())
+        {
+            ApplyClearSurface();
+            return;
+        }
+
+        try
+        {
+            _dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(ApplyClearSurface));
+        }
+        catch
+        {
+            // Ignore shutdown races when the window is closing.
+        }
+    }
+
+    private void ApplyClearSurface()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            return;
+
+        _bitmap = null;
+        _applyImageSource(null);
+        BitmapChanged?.Invoke(null);
+    }
+
     public void SubmitFrame(DecodedBgr24Frame frame)
     {
         ArgumentNullException.ThrowIfNull(frame);

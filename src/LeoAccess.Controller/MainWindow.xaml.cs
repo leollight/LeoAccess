@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Net.Http;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -122,7 +122,8 @@ public partial class MainWindow : Window
     private int _remoteVideoWidth = 1280;
     private int _remoteVideoHeight = 720;
     private HostCursorPositionDto? _lastHostCursor;
-    private DispatcherTimer? _hostPointerStaleTimer;
+    private bool _hostUnavailable;
+    private long _hostUnavailableFrameCount;
     private string _hostCursorDiagnostic = "none";
     private string _activeHostDisplayName = "Remote computer";
     private AppThemeMode _currentTheme = AppThemeMode.Light;
@@ -544,6 +545,8 @@ public partial class MainWindow : Window
                         : dev.ReportedPrivateIp
                 };
                 ConnectionHostIpText.Text = $"Host IP: {HostAddressForDisplay(_activeRemoteHost.ObservedPublicIp, _activeRemoteHost.ReportedPrivateIp, _activeRemoteHost)}";
+                if (!dev.IsCurrentlyOnline || dev.HostState == HostState.Hibernating)
+                    UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.ForSelectedHost(dev));
                 SetHostLockedUi(dev.IsInteractiveSessionLocked);
                 UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
             }
@@ -615,7 +618,13 @@ public partial class MainWindow : Window
             var translated = ConnectionStatusTranslator.FromRecoveryProgress(progress, _activeHostDisplayName);
             var recentFrame = _lastRenderedFrameUtc != DateTime.MinValue
                 && DateTime.UtcNow - _lastRenderedFrameUtc < TimeSpan.FromSeconds(3);
-            if (recentFrame
+            var hostSleeping = translated.State is
+                FriendlyConnectionState.HostSleeping or
+                FriendlyConnectionState.WaitingForWindowsResume;
+            // A recent frame must not mask an explicit sleep/unreachable event: the Host can
+            // go to sleep while the peer connection still reports connected.
+            if (!hostSleeping
+                && recentFrame
                 && (_sessionClient.ActiveWebRtcSession is { IsPeerConnected: true } || _previewFallbackActive))
             {
                 translated = ConnectionStatusTranslator.FromPhase(
@@ -6693,7 +6702,6 @@ public partial class MainWindow : Window
             _videoRenderer.ClearSession();
             _lastHostCursor = null;
             HideRemoteCursor();
-            HideHostPointerOverlay();
             _privacyScreenEnabled = false;
             SetHostLockedUi(false);
             _controlMode = _preferredControlMode;
@@ -9464,7 +9472,6 @@ public partial class MainWindow : Window
             _videoRenderer.ClearSession();
             _lastHostCursor = null;
             HideRemoteCursor();
-            HideHostPointerOverlay();
             UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.Connecting, _activeHostDisplayName));
             ResetDiagnosticsHud("Authorising session...");
 
@@ -9485,6 +9492,7 @@ public partial class MainWindow : Window
             _overlayToolbarOffset = default;
             createdSessionId = session.Id;
             _activeSessionId = session.Id;
+            _hostUnavailable = false;
             _adminVm.ActiveRemoteScreenDeviceId = selected.Id;
             if (!string.IsNullOrWhiteSpace(session.AccessReductionMessage))
                 ShowTopNotification(session.AccessReductionMessage!, TopNotificationKind.Info, autoDismiss: true);
@@ -9511,7 +9519,6 @@ public partial class MainWindow : Window
             _lastCaptureDiag = null;
             _lastHostCursor = null;
             HideRemoteCursor();
-            HideHostPointerOverlay();
             _videoRenderer.BeginSession(session.Id);
             UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
             UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.WaitingForOtherComputer, _activeHostDisplayName));
@@ -9699,7 +9706,9 @@ public partial class MainWindow : Window
 
         // The header lamp must reflect this Controller's own live session only. Counting every
         // administrator-visible session kept it blinking after a local disconnect.
-        var active = _activeSessionId is not null;
+        // A sleeping/offline Host keeps the recovery session alive, but there is no live
+        // media to advertise, so the lamp must disappear instead of blinking forever.
+        var active = _activeSessionId is not null && !_hostUnavailable;
         if (!active)
         {
             ActiveSessionIndicator.BeginAnimation(UIElement.OpacityProperty, null);
@@ -9745,6 +9754,48 @@ public partial class MainWindow : Window
         ActiveSessionIndicator.BeginAnimation(UIElement.OpacityProperty, blink);
     }
 
+    private void ApplyHostAvailabilitySurface(FriendlyConnectionStatus status)
+    {
+        var unavailable = status.State is
+            FriendlyConnectionState.Idle or
+            FriendlyConnectionState.ConnectionFailed or
+            FriendlyConnectionState.HostSleeping or
+            FriendlyConnectionState.WaitingForWindowsResume or
+            FriendlyConnectionState.AccessRevoked or
+            FriendlyConnectionState.SessionEnded or
+            FriendlyConnectionState.RecoveryCancelled;
+
+        if (!unavailable || _activeSessionId is null)
+        {
+            // A stale "connected" media diagnostic can arrive while the Host is asleep
+            // because the peer connection has not timed out yet. Only a frame actually
+            // rendered after the sleep event may clear the unavailable state.
+            if (_hostUnavailable
+                && status.State == FriendlyConnectionState.Connected
+                && _videoRenderer.RenderedFrames <= _hostUnavailableFrameCount)
+            {
+                return;
+            }
+
+            if (_hostUnavailable)
+            {
+                _hostUnavailable = false;
+                UpdateActiveSessionIndicator();
+            }
+            return;
+        }
+
+        if (_hostUnavailable)
+            return;
+
+        _hostUnavailable = true;
+        _hostUnavailableFrameCount = _videoRenderer.RenderedFrames;
+        _lastHostCursor = null;
+        _videoRenderer.ClearSurface();
+        HideRemoteCursor();
+        UpdateActiveSessionIndicator();
+    }
+
     private void UpdateSecurityPromptNotice(CaptureDiagnosticsDto diag)
     {
         var detail = diag.LastError ?? diag.Status ?? string.Empty;
@@ -9785,6 +9836,8 @@ public partial class MainWindow : Window
         // The secure-prompt warning owns the status strip while UAC/lock UI is on screen.
         if (_securityPromptNoticeActive)
             return;
+
+        ApplyHostAvailabilitySurface(status);
 
         var bannerKey = $"{status.Headline}|{status.Detail}|{_hasRenderedWebRtcFrame}";
         if (string.Equals(bannerKey, _lastBannerKey, StringComparison.Ordinal))
@@ -9859,13 +9912,6 @@ public partial class MainWindow : Window
             WireRemoteOverlayInput(floating);
                 floating.Show();
                 UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
-                if (_lastHostCursor is { } floatingCursor)
-                {
-                    floating.SetHostCursor(
-                        floatingCursor.NormalizedX,
-                        floatingCursor.NormalizedY,
-                        IsHostPointerLive(floatingCursor));
-                }
                 floating.FocusContent();
             }
         }
@@ -9931,13 +9977,6 @@ public partial class MainWindow : Window
         _remoteFullScreenWindow.Show();
         _remoteFullScreenWindow.Activate();
         UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
-        if (_lastHostCursor is { } fullScreenCursor)
-        {
-            _remoteFullScreenWindow.SetHostCursor(
-                fullScreenCursor.NormalizedX,
-                fullScreenCursor.NormalizedY,
-                IsHostPointerLive(fullScreenCursor));
-        }
         _remoteFullScreenWindow.FocusContent();
     }
 
@@ -9956,35 +9995,12 @@ public partial class MainWindow : Window
 
     private void ApplyHostCursor(HostCursorPositionDto cursor)
     {
-        // Windows Graphics Capture composites the Host cursor into the frame, but Privacy Mode
-        // blanks it and compression can hide it. Keep an explicit red pointer overlay driven by
-        // the Host's low-rate cursor telemetry so the operator always sees the remote pointer.
+        // The Host cursor is composited into the captured frame. Keep telemetry for the
+        // local-cursor hiding policy and diagnostics; no synthetic on-screen pointer.
         _lastHostCursor = cursor;
         _hostCursorDiagnostic = $"{cursor.NormalizedX:F3},{cursor.NormalizedY:F3} vis={cursor.Visible} session={cursor.SessionId.ToString()[..8]} captured={cursor.CapturedAtUtc:HH:mm:ss} physical={cursor.LastPhysicalInputUtc:HH:mm:ss}";
-        UpdateHostPointerOverlay(cursor);
         UpdateControllerCursorFromCurrentPointer();
         SyncDetachedOverlayCursorPolicy();
-
-        _hostPointerStaleTimer ??= new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
-        {
-            Interval = TimeSpan.FromSeconds(2)
-        };
-        _hostPointerStaleTimer.Tick -= OnHostPointerStaleTimerTick;
-        _hostPointerStaleTimer.Tick += OnHostPointerStaleTimerTick;
-        _hostPointerStaleTimer.Stop();
-        _hostPointerStaleTimer.Start();
-    }
-
-    private void OnHostPointerStaleTimerTick(object? sender, EventArgs e)
-    {
-        // Keep the red Host pointer at its last known position for the whole session.
-        // Cursor telemetry is low-rate and can pause while the Host desktop is static;
-        // hiding the pointer then made remote aiming impossible.
-        if (_lastHostCursor is not null && _activeSessionId is not null)
-            return;
-
-        _hostPointerStaleTimer?.Stop();
-        HideHostPointerOverlay();
     }
 
     private bool IsHostPointerLive(HostCursorPositionDto? cursor) =>
@@ -9992,44 +10008,8 @@ public partial class MainWindow : Window
         && _activeSessionId is Guid sessionId
         && cursor.SessionId == sessionId;
 
-    private void UpdateHostPointerOverlay(HostCursorPositionDto? cursor)
-    {
-        if (HostPointerOverlay is null || HostPointerCanvas is null)
-            return;
-        if (!IsHostPointerLive(cursor))
-        {
-            HideHostPointerOverlay();
-            return;
-        }
-
-        var actualWidth = RemoteVideoSurface?.ActualWidth ?? 0;
-        var actualHeight = RemoteVideoSurface?.ActualHeight ?? 0;
-        var width = actualWidth > 0 ? actualWidth : Math.Max(1, _remoteVideoWidth);
-        var height = actualHeight > 0 ? actualHeight : Math.Max(1, _remoteVideoHeight);
-        var size = Math.Clamp(Math.Min(width, height) * 0.020, 16, 30);
-        var normalizedX = Math.Clamp(cursor!.NormalizedX, 0, 1);
-        var normalizedY = Math.Clamp(cursor.NormalizedY, 0, 1);
-        HostPointerOverlay.Width = size;
-        HostPointerOverlay.Height = size * 1.35;
-        Canvas.SetLeft(HostPointerOverlay, normalizedX * width - size * 0.06);
-        Canvas.SetTop(HostPointerOverlay, normalizedY * height - size * 0.06);
-        HostPointerOverlay.Visibility = Visibility.Visible;
-
-        _remoteFloatingWindow?.SetHostCursor(normalizedX, normalizedY, visible: true);
-        _remoteFullScreenWindow?.SetHostCursor(normalizedX, normalizedY, visible: true);
-    }
-
-    private void HideHostPointerOverlay()
-    {
-        if (HostPointerOverlay is not null)
-            HostPointerOverlay.Visibility = Visibility.Collapsed;
-        _remoteFloatingWindow?.SetHostCursor(0, 0, visible: false);
-        _remoteFullScreenWindow?.SetHostCursor(0, 0, visible: false);
-    }
-
     private void RepositionHostCursor()
     {
-        UpdateHostPointerOverlay(_lastHostCursor);
         // The Host cursor is part of the captured frame. Re-evaluate whether the local system
         // pointer is over rendered video after a resize/layout change, and start/stop input from
         // that transition so automatic control survives window and video-size changes. A detached
@@ -10652,7 +10632,6 @@ public partial class MainWindow : Window
                 _videoRenderer.ClearSession();
                 _lastHostCursor = null;
                 HideRemoteCursor();
-                HideHostPointerOverlay();
                 _privacyScreenEnabled = false;
                 _controlMode = _preferredControlMode;
                 SetControlModeSelection(_controlMode);
@@ -11137,12 +11116,6 @@ public partial class MainWindow : Window
     }
     private void UpdateSessionControlButtons(bool isConnected, DevicePermission perms)
     {
-        if (!isConnected)
-        {
-            _hostPointerStaleTimer?.Stop();
-            HideHostPointerOverlay();
-        }
-
         IceRestartButton.IsEnabled = isConnected;
 
         var frameReady = isConnected

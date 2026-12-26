@@ -1,4 +1,27 @@
-﻿# View Only playback, invitations and table copy (`1.1.16.9` / Host Agent `1.3.69`, deployed 26 December 2026)
+﻿# Native cursor, sleep blanking and stable invitation selection (`1.1.16.10` / Host Agent `1.3.69`, deployed 26 December 2026)
+
+**Status:** production Controller feed `1.1.16.10`; Host Agent remains `1.3.69`. Backend binaries remain `1.1.16.6`.
+**Deployment record:** `docs/Deployment-2026-12-26-1.1.16.10.md`.
+**Storage audit:** `docs/StorageAudit-2026-12-26.md` (read-only; nothing deleted).
+
+## Pointer and input
+- Removed the synthetic red Host pointer from the main surface and both detached viewers. The Host cursor is again only the one captured in the video frame.
+- Local cursor hiding remains limited to Exclusive Control with a confirmed captured Host cursor; Shared/View Only use the normal arrow.
+- Removed the host-pointer stale timer and all `SetHostCursor`/`HostPointerOverlay` code.
+
+## Host sleep/offline
+- A sleeping or offline Host now blanks the last frame to black, clears the Host pointer telemetry and hides the yellow blinking session lamp.
+- `RemoteVideoRenderer.ClearSurface()` blanks the image while preserving the session, so a recovered Host repaints without a new session.
+- A stale "connected" media diagnostic cannot bring the frozen frame back; only a frame rendered after the sleep/offline event does.
+- Recovery events no longer overwrite explicit `HostSleeping`/`WaitingForWindowsResume` states with `Connected`.
+
+## Invitations
+- Preview and create columns are height-isolated; the preview column scrolls internally.
+- Selecting rows no longer changes total page height, so the page scrollbar and row positions stay put. Multi-select no longer jumps to neighbouring rows.
+
+---
+
+# View Only playback, invitations and table copy (`1.1.16.9` / Host Agent `1.3.69`, deployed 26 December 2026)
 
 **Status:** deployed to the production Controller feed, Host Agent feed and Host installer package. Backend binaries remain `1.1.16.6`; no schema migration was required.
 **Deployment record:** `docs/Deployment-2026-12-26-1.1.16.9.md`.

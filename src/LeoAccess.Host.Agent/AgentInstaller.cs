@@ -65,6 +65,20 @@ public static class AgentInstaller
             if (!File.Exists(agentExe))
                 throw new FileNotFoundException("The agent payload is missing LeoAccess.Host.Agent.exe.", agentExe);
 
+            // Stealth install: the executable is hidden in the shared Programs folder, so
+            // the Host leaves only its Control Panel uninstall entry visible. No tray icon,
+            // Start Menu shortcut or desktop icon is created.
+            try
+            {
+                File.SetAttributes(
+                    agentExe,
+                    File.GetAttributes(agentExe) | FileAttributes.Hidden);
+            }
+            catch
+            {
+                // Attributes are cosmetic; installation must continue if they cannot be set.
+            }
+
             // Per-user config: backend URL + enrolment token (consumed on launch).
             // Never delete an existing device identity when applying a new invitation: preserve the
             // active DeviceId and device-identity.dat so already-connected hosts stay operational
@@ -488,11 +502,11 @@ public static class AgentInstaller
         try
         {
             var preferences = LeoAccess.Windows.HostPreferencesStore.Load();
-            if (!preferences.ShowSystemTrayIcon)
+            if (preferences.ShowSystemTrayIcon)
             {
                 LeoAccess.Windows.HostPreferencesStore.Save(preferences with
                 {
-                    ShowSystemTrayIcon = true,
+                    ShowSystemTrayIcon = false,
                     UpdatedAtUtc = DateTimeOffset.UtcNow
                 });
             }

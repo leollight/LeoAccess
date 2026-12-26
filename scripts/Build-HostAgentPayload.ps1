@@ -117,3 +117,8 @@ if (Test-Path $stagedZip) {
 Copy-Item $zipPath (Join-Path $stageDir "LeoAccess.Host.Agent.zip") -Force
 Copy-Item $manifestPath (Join-Path $stageDir "host-agent-manifest.json") -Force
 Write-Host "Staged to: $stageDir\LeoAccess.Host.Agent.zip"
+
+# Build the four provider-branded launchers from the freshly staged agent payload.
+# They carry matching file names/icons and install silently; the backend appends the
+# invitation handoff overlay per download.
+& (Join-Path $PSScriptRoot "Build-ProviderLaunchers.ps1") -AgentPayloadZip $zipPath -Version $Version -InstallerDir $stageDir

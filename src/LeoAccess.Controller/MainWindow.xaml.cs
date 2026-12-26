@@ -547,7 +547,11 @@ public partial class MainWindow : Window
                 ConnectionHostIpText.Text = $"Host IP: {HostAddressForDisplay(_activeRemoteHost.ObservedPublicIp, _activeRemoteHost.ReportedPrivateIp, _activeRemoteHost)}";
                 if (!dev.IsCurrentlyOnline || dev.HostState == HostState.Hibernating)
                     UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.ForSelectedHost(dev));
-                SetHostLockedUi(dev.IsInteractiveSessionLocked);
+                // Device-list updates can lag behind the Host's immediate HostUnlocked
+                // negotiation event. Only use them to clear a stale Locked badge, never
+                // to re-apply it after the desktop has already unlocked.
+                if (!dev.IsInteractiveSessionLocked)
+                    SetHostLockedUi(false);
                 UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
             }
         });
@@ -8146,6 +8150,7 @@ public partial class MainWindow : Window
             _selectedInvitationIsConnection = true;
             _selectedInvitationKey = inv.Id.ToString("N");
             _selectedInvitationIndex = InvitationsList.SelectedIndex;
+            UpdateHostLifecyclePanel(inv);
             if (!alreadyPopulated)
                 await PopulateInvitationEditorAsync(inv, isConnection: true);
         }
@@ -8159,6 +8164,7 @@ public partial class MainWindow : Window
             _selectedInvitationKey = null;
             _selectedInvitationIndex = -1;
             _invitationEditorLoadVersion++;
+            UpdateHostLifecyclePanel(null);
             if (hadSingleSelection)
             {
                 ClearInvitationComposerFields();
@@ -8173,6 +8179,25 @@ public partial class MainWindow : Window
             if (_selectedInvitationKey is not null)
                 _ = Dispatcher.BeginInvoke(RestoreSelections, DispatcherPriority.Background);
         }
+    }
+
+    private void UpdateHostLifecyclePanel(InvitationViewItem? invitation)
+    {
+        var cycles = invitation?.HostCycleRows ?? Array.Empty<InvitationHostCycleViewItem>();
+        HostLifecycleGrid.ItemsSource = cycles;
+        if (cycles.Count == 0)
+        {
+            HostLifecycleGrid.Visibility = Visibility.Collapsed;
+            HostLifecycleHintText.Visibility = Visibility.Visible;
+            HostLifecycleSummaryText.Text = string.Empty;
+            return;
+        }
+
+        HostLifecycleGrid.Visibility = Visibility.Visible;
+        HostLifecycleHintText.Visibility = Visibility.Collapsed;
+        HostLifecycleSummaryText.Text = cycles.Count == 1
+            ? "1 Host cycle"
+            : $"{cycles.Count} Host cycles on this reusable invitation";
     }
 
     private async void InvitationLinksGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -9733,13 +9758,8 @@ public partial class MainWindow : Window
             : "Connecting or reconnecting";
         ActiveSessionIndicator.Visibility = Visibility.Visible;
 
-        if (connected)
-        {
-            ActiveSessionIndicator.BeginAnimation(UIElement.OpacityProperty, null);
-            ActiveSessionIndicator.Opacity = 1;
-            return;
-        }
-
+        // Both the live green and the connecting yellow indicator must blink; the
+        // header lamp is an activity signal, not a static badge.
         if (ActiveSessionIndicator.HasAnimatedProperties)
             return;
 

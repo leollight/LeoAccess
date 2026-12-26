@@ -2,7 +2,7 @@
 
 **Scope:** production Oracle VM `davincii-vnic` (`132.145.31.227`).
 **Disk before cleanup:** 45 GB total, 34 GB used, 11 GB free (77% used).
-**Disk after Tier 1 + Tier 2:** **45 GB total, 9.6 GB used, 35 GB free (22% used).**
+**Disk after Tier 1 + Tier 2 + Tier 3:** **45 GB total, 9.1 GB used, 35 GB free (21% used).**
 
 ## Completed cleanup (26 December 2026)
 
@@ -18,7 +18,15 @@ Tier 1 and Tier 2 from the plan below were completed and verified:
 - Kept live `Releases`, `ControllerPackage`, `HostInstaller`, the Host `agent-archives`, PostgreSQL, `/etc/leoaccess` and all `/tmp/systemd-private-*` folders.
 - Verified after cleanup: backend and nginx active, `/api/health` `ok`/`ready`, database reachable, Controller feed `1.1.16.10` hash matches, Host Agent `1.3.69` ZIP hash matches, Controller signs in and the hub connects.
 
-Tier 3 (journal/apt/NuGet snap caches and the old `/var/www/html` 1.3.0 agent) remains untouched.
+Tier 3 was completed later on 26 December 2026:
+- `journalctl --vacuum-size=100M` removed 222.5 MB of archived journals (89 MB kept).
+- `apt-get clean` left only 68 KB of package cache.
+- Removed `/root/.nuget` (555 MB) and `/root/.npm` (71 MB) build caches.
+- Removed the old `/var/www/html/LeoAccess.Host.Agent-1.3.0.exe` (76 MB).
+- Removed disabled snap revisions for `certbot`, `core18` and `snapd`.
+- Net Tier 3 saving was about 1 GB. Live packages, PostgreSQL, `/etc/leoaccess`, `/tmp/systemd-private-*` and the newest rollback/backup sets were preserved.
+
+The app's Storage dashboard now also protects `agent-archives` entries pinned by still-active invitation documents; cleanup skips those hashes and preserves all archives if the database cannot be checked.
 
 ## Top-level usage
 
@@ -137,7 +145,7 @@ These are complete old deployment bundles (`packages.tar.gz` plus extracted pack
 - Current used: **34 GB**
 - After Tier 1: about **14.5 GB**
 - After Tier 1 + Tier 2: about **10 GB**
-- After Tier 1 + Tier 2 + Tier 3: about **8.5-9 GB** (roughly 20% of the 45 GB disk)
+- After Tier 1 + Tier 2 + Tier 3: **9.1 GB actual** (roughly 21% of the 45 GB disk)
 - After the active invitations expire and agent archives are pruned: about **7.5-8 GB**
 
 The barest safe minimum for the running application is approximately:

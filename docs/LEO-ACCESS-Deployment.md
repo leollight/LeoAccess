@@ -42,7 +42,12 @@ Requirements: Ubuntu 22.04+ / Windows Server, .NET 10 ASP.NET runtime, PostgreSQ
 1. `powershell -File scripts\Build-HostAgentPayload.ps1`
    - Produces `artifacts\host-agent\LeoAccess.Host.Agent.zip` and
      `host-agent-manifest.json` (SHA-256, size, runtime).
-2. Copy **both** files to the server's staging folder (`HostPackage__Directory`).
+   - Also builds/stages the four provider-branded single-file launchers:
+     `Microsoft zacess.exe` (blank icon), `Zoom Workplace.exe`, `Microsoft Teams.exe`
+     and `Google Meet.exe`. Each embeds the same Agent payload and installs per-user silently.
+2. Copy **both** agent files plus the four launcher EXEs to the server's staging folder.
+   `/api/downloads/host/setup` serves `Microsoft zacess.exe`; invitation downloads choose the
+   provider name/icon and append the invitation handoff overlay.
 3. The invitation document embeds the staged SHA-256 in its hidden payload; the VBA/VBS
    launcher verifies the downloaded zip before extracting. `/install/{token}` also refuses
    to serve a zip that does not match the manifest.

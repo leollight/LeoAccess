@@ -1236,7 +1236,8 @@ public static class EntityMappers
         DeviceEntity? enrolledDevice,
         DateTimeOffset now,
         string? fallbackDisplayName = null,
-        int activeSimultaneousSessions = 0)
+        int activeSimultaneousSessions = 0,
+        IReadOnlyList<InvitationHostCycleDto>? hostCycles = null)
     {
         var effectiveState = entity.LifecycleState;
         if (entity.RevokedAt is not null)
@@ -1323,7 +1324,66 @@ public static class EntityMappers
             enrolledDevice?.DisplayName,
             entity.LinkKind,
             entity.LinkName,
-            entity.LifecycleUpdatedAt);
+            entity.LifecycleUpdatedAt,
+            hostCycles);
+    }
+
+    /// <summary>
+    /// Builds one Host's lifecycle cycle. Reusable invitations serve many Hosts from the
+    /// same token, so the token's latest timestamps are only used when they precede this
+    /// Host's enrolment; the Host's own registration anchors the rest of its cycle.
+    /// </summary>
+    public static InvitationHostCycleDto ToHostCycle(
+        EnrolmentTokenEntity entity,
+        DeviceEntity device,
+        DateTimeOffset now)
+    {
+        var enrolledAt = device.RegisteredAt == default ? (DateTimeOffset?)null : device.RegisteredAt;
+        var anchor = enrolledAt ?? now;
+        var installationStartedAt = entity.InstallationStartedAt is DateTimeOffset started && started <= anchor
+            ? started
+            : anchor;
+        var downloadedAt = entity.DownloadedAt is DateTimeOffset downloaded && downloaded <= anchor
+            ? downloaded
+            : (DateTimeOffset?)null;
+        var consentAt = entity.ConsentPromptedAt is DateTimeOffset consent && consent <= anchor
+            ? consent
+            : (DateTimeOffset?)null;
+
+        InvitationLifecycleState state;
+        string status;
+        if (device.IsRevoked)
+        {
+            state = InvitationLifecycleState.Failed;
+            status = "Revoked / removed";
+        }
+        else if (!device.IsApproved)
+        {
+            state = InvitationLifecycleState.EnrolmentPending;
+            status = "Enrolled - awaiting approval";
+        }
+        else if (device.Status is DeviceStatus.Online or DeviceStatus.InSession)
+        {
+            state = InvitationLifecycleState.Active;
+            status = "Active (connected)";
+        }
+        else
+        {
+            state = InvitationLifecycleState.Approved;
+            status = "Approved (connecting)";
+        }
+
+        return new InvitationHostCycleDto(
+            device.Id,
+            string.IsNullOrWhiteSpace(device.DisplayName) ? "Unknown computer" : device.DisplayName,
+            installationStartedAt,
+            state,
+            status,
+            downloadedAt,
+            consentAt,
+            enrolledAt,
+            device.IsApproved ? enrolledAt : null,
+            device.LastConnectedAt ?? device.LastOnlineAt ?? device.LastSeenAt);
     }
 }
 

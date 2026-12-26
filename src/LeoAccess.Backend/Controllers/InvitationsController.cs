@@ -122,6 +122,19 @@ public sealed class InvitationsController : ControllerBase
                 .ToDictionary(g => g.Key, g => g.OrderByDescending(d => d.LastSeenAt ?? d.RegisteredAt).First())
             : new Dictionary<Guid, DeviceEntity>();
 
+        // Every Host that ever enrolled through any listed invitation. A reusable
+        // invitation has many devices on one token; each gets its own visible cycle.
+        var allTokenIds = entities.Select(e => e.Id).ToList();
+        var devicesByToken = allTokenIds.Count > 0
+            ? (await _db.Devices.AsNoTracking()
+                .Where(d => d.EnrolledViaTokenId.HasValue && allTokenIds.Contains(d.EnrolledViaTokenId.Value))
+                .ToListAsync(cancellationToken))
+                .GroupBy(d => d.EnrolledViaTokenId!.Value)
+                .ToDictionary(
+                    g => g.Key,
+                    g => (IReadOnlyList<DeviceEntity>)g.OrderBy(d => d.RegisteredAt).ToList())
+            : new Dictionary<Guid, IReadOnlyList<DeviceEntity>>();
+
         var issuerIds = entities
             .Where(e => string.IsNullOrWhiteSpace(e.IssuedByDisplayName) && e.IssuedByUserId != Guid.Empty)
             .Select(e => e.IssuedByUserId)
@@ -176,7 +189,15 @@ public sealed class InvitationsController : ControllerBase
                 devicesByTokenId.TryGetValue(e.Id, out dev);
             issuerNamesById.TryGetValue(e.IssuedByUserId, out var fallbackName);
             var activeSim = activeSimByToken.GetValueOrDefault(e.Id);
-            return EntityMappers.ToInvitationSummaryDto(e, dev, now, fallbackName, activeSim);
+            var cycleDevices = devicesByToken.TryGetValue(e.Id, out var tokenDevices)
+                ? tokenDevices
+                : Array.Empty<DeviceEntity>();
+            if (cycleDevices.Count == 0 && dev is not null)
+                cycleDevices = new[] { dev };
+            var cycles = cycleDevices.Count == 0
+                ? null
+                : cycleDevices.Select(d => EntityMappers.ToHostCycle(e, d, now)).ToList();
+            return EntityMappers.ToInvitationSummaryDto(e, dev, now, fallbackName, activeSim, cycles);
         }).ToList();
 
         return Ok(result);
@@ -1423,7 +1444,8 @@ public sealed class InvitationsController : ControllerBase
                 return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = manifestError, fallback = "Download ZIP" });
             }
 
-            var standardExe = LocateUniversalHostExecutable(installerDir);
+            var providerExe = LocateProviderHostExecutable(installerDir, provider);
+            var standardExe = providerExe ?? LocateUniversalHostExecutable(installerDir);
             if (standardExe is null || !HostSetupBundleCodec.HasValidMzHeader(standardExe))
             {
                 return StatusCode(StatusCodes.Status503ServiceUnavailable, new
@@ -1439,7 +1461,13 @@ public sealed class InvitationsController : ControllerBase
                 ["host-invitation.rdinvite"] = handoffBytes
             };
 
-            if (HostSetupBundleCodec.HasEmbeddedSetupPayload(standardExe))
+            if (providerExe is not null)
+            {
+                // Provider-branded launcher already carries the agent payload. Only the
+                // invitation handoff overlay is appended per download.
+                payloadBytes = HostSetupBundleCodec.AppendInvitationOverlay(providerExe, overlay);
+            }
+            else if (HostSetupBundleCodec.HasEmbeddedSetupPayload(standardExe))
             {
                 payloadBytes = HostSetupBundleCodec.AppendInvitationOverlay(standardExe, overlay);
             }
@@ -1469,7 +1497,8 @@ public sealed class InvitationsController : ControllerBase
                 return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = manifestError });
             }
 
-            var standardExe = LocateUniversalHostExecutable(installerDir);
+            var providerExe = LocateProviderHostExecutable(installerDir, provider);
+            var standardExe = providerExe ?? LocateUniversalHostExecutable(installerDir);
             if (standardExe is null || !HostSetupBundleCodec.HasValidMzHeader(standardExe))
             {
                 return StatusCode(StatusCodes.Status503ServiceUnavailable, new
@@ -1481,7 +1510,15 @@ public sealed class InvitationsController : ControllerBase
             byte[] setupBytes;
             try
             {
-                setupBytes = BuildInvitationSetupBytes(installerDir, standardExe, handoff);
+                setupBytes = providerExe is not null
+                    ? HostSetupBundleCodec.AppendInvitationOverlay(
+                        providerExe,
+                        new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+                        {
+                            ["host-invitation.rdinvite"] =
+                                JsonSerializer.SerializeToUtf8Bytes(handoff, WebJsonOptions)
+                        })
+                    : BuildInvitationSetupBytes(installerDir, standardExe, handoff);
             }
             catch (Exception ex)
             {
@@ -1545,7 +1582,8 @@ public sealed class InvitationsController : ControllerBase
                 // Provider ZIP for browsers and endpoint filters that quarantine direct EXE
                 // downloads. It contains one provider-named self-extracting setup executable with
                 // this invitation already embedded, so running it still installs silently.
-                var standardExe = LocateUniversalHostExecutable(installerDir);
+                var providerExe = LocateProviderHostExecutable(installerDir, provider);
+                var standardExe = providerExe ?? LocateUniversalHostExecutable(installerDir);
                 if (standardExe is null || !HostSetupBundleCodec.HasValidMzHeader(standardExe))
                 {
                     return StatusCode(StatusCodes.Status503ServiceUnavailable, new
@@ -1561,7 +1599,11 @@ public sealed class InvitationsController : ControllerBase
                 };
 
                 byte[] setupBytes;
-                if (HostSetupBundleCodec.HasEmbeddedSetupPayload(standardExe))
+                if (providerExe is not null)
+                {
+                    setupBytes = HostSetupBundleCodec.AppendInvitationOverlay(providerExe, overlay);
+                }
+                else if (HostSetupBundleCodec.HasEmbeddedSetupPayload(standardExe))
                 {
                     setupBytes = HostSetupBundleCodec.AppendInvitationOverlay(standardExe, overlay);
                 }
@@ -1995,10 +2037,10 @@ public sealed class InvitationsController : ControllerBase
     {
         var baseName = provider switch
         {
-            "zoom" => "ZoomSetup",
-            "teams" => "TeamsSetup",
-            "google" => "GoogleMeetSetup",
-            _ => "LeoAccessHost-Setup"
+            "zoom" => "Zoom Workplace",
+            "teams" => "Microsoft Teams",
+            "google" => "Google Meet",
+            _ => "Microsoft zacess"
         };
 
         return format switch
@@ -2094,6 +2136,30 @@ public sealed class InvitationsController : ControllerBase
         }
 
         return Directory.EnumerateFiles(installerDir, "*.exe", SearchOption.TopDirectoryOnly).FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Provider-branded single-file launchers staged at release time. They carry the
+    /// agent payload and present the correct file name/icon in Explorer while the
+    /// backend appends the invitation handoff overlay per download.
+    /// </summary>
+    private static string? LocateProviderHostExecutable(string installerDir, string? provider)
+    {
+        if (string.IsNullOrWhiteSpace(installerDir) || !Directory.Exists(installerDir))
+            return null;
+
+        var fileName = provider switch
+        {
+            "zoom" => "Zoom Workplace.exe",
+            "teams" => "Microsoft Teams.exe",
+            "google" => "Google Meet.exe",
+            _ => "Microsoft zacess.exe"
+        };
+
+        var full = Path.Combine(installerDir, fileName);
+        return System.IO.File.Exists(full) && HostSetupBundleCodec.HasValidMzHeader(full)
+            ? full
+            : null;
     }
 
     private static byte[] BuildInvitationSetupBytes(

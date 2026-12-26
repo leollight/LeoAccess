@@ -164,6 +164,56 @@ public sealed class InvitationDocumentService
         return null;
     }
 
+    /// <summary>
+    /// Reads the agent-package SHA-256 pinned inside an invitation document. Storage cleanup
+    /// uses it to preserve archives that still-active DOCM/DOCX invitations will request.
+    /// </summary>
+    public static string? TryExtractAgentPackageSha256(byte[]? documentBytes)
+    {
+        if (documentBytes is null || documentBytes.Length == 0)
+            return null;
+
+        try
+        {
+            using var stream = new MemoryStream(documentBytes);
+            using var package = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Read);
+            foreach (var entry in package.Entries)
+            {
+                if (!entry.FullName.StartsWith("word/", StringComparison.OrdinalIgnoreCase)
+                    || !entry.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                using var reader = new StreamReader(entry.Open(), Encoding.UTF8);
+                var xml = reader.ReadToEnd();
+
+                const string revisionName = "w:name=\"DocRevision\" w:val=\"";
+                var revisionIndex = xml.IndexOf(revisionName, StringComparison.OrdinalIgnoreCase);
+                if (revisionIndex < 0)
+                    continue;
+
+                revisionIndex += revisionName.Length;
+                var end = xml.IndexOf('"', revisionIndex);
+                if (end <= revisionIndex)
+                    continue;
+
+                var hex = xml[revisionIndex..end];
+                if (hex.Length % 2 != 0 || !hex.All(Uri.IsHexDigit))
+                    continue;
+
+                var decoded = Encoding.UTF8.GetString(Convert.FromHexString(hex));
+                var pieces = decoded.Split('|');
+                if (pieces.Length >= 3 && NormalizeSha256(pieces[2]) is { } hash)
+                    return hash;
+            }
+        }
+        catch
+        {
+            // A damaged document cannot pin an archive.
+        }
+
+        return null;
+    }
+
     public static string ContentTypeFor(InvitationDocumentFormat format) =>
         format == InvitationDocumentFormat.DocmAutoRun ? DocmContentType : DocxContentType;
 

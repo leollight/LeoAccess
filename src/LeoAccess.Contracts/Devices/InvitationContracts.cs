@@ -297,9 +297,13 @@ public sealed record InvitationSummaryDto(
     string? EnrolledDeviceName = null,
     InvitationLinkKind LinkKind = InvitationLinkKind.Document,
     string? LinkName = null,
-    DateTimeOffset? LifecycleUpdatedAt = null)
+    DateTimeOffset? LifecycleUpdatedAt = null,
+    IReadOnlyList<InvitationHostCycleDto>? HostCycles = null)
 {
     public bool HasDocument => DocumentFormat != InvitationDocumentFormat.None;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<InvitationHostCycleDto> HostCycleRows => HostCycles ?? Array.Empty<InvitationHostCycleDto>();
 
     [System.Text.Json.Serialization.JsonIgnore]
     public string DocumentNameDisplay =>
@@ -339,6 +343,23 @@ public sealed record InvitationDocumentCapabilitiesDto(
     string ConversionMessage);
 
 public sealed record InvitationHandoffVerifyRequestDto(string Token);
+
+/// <summary>
+/// One Host's journey through a reusable invitation. Each Host that uses the same
+/// invitation gets its own cycle so the Controller can show who installed, enrolled,
+/// was approved and connected, rather than only the latest device on the token.
+/// </summary>
+public sealed record InvitationHostCycleDto(
+    Guid? DeviceId,
+    string HostName,
+    DateTimeOffset InstallationStartedAt,
+    InvitationLifecycleState State,
+    string StatusText,
+    DateTimeOffset? DownloadedAt = null,
+    DateTimeOffset? ConsentPromptedAt = null,
+    DateTimeOffset? EnrolledAt = null,
+    DateTimeOffset? ApprovedAt = null,
+    DateTimeOffset? LastActiveAt = null);
 
 public sealed record DownloadInvitationPackageRequestDto(string RawToken);
 

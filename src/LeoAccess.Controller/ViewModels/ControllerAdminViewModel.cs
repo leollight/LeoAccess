@@ -42,6 +42,16 @@ public enum AdminNavSection
     Gallery = 14
 }
 
+public sealed record InvitationHostCycleViewItem(
+    string HostName,
+    string StartedDisplay,
+    string ConsentDisplay,
+    string EnrolledDisplay,
+    string ApprovedDisplay,
+    string LastActiveDisplay,
+    string StatusText,
+    InvitationLifecycleState State);
+
 public sealed record InvitationViewItem(
     Guid Id,
     string MaskedPreview,
@@ -70,7 +80,8 @@ public sealed record InvitationViewItem(
     string LinkType = "Other",
     InvitationLinkKind LinkKind = InvitationLinkKind.Document,
     string? LinkName = null,
-    DateTimeOffset CreatedAt = default)
+    DateTimeOffset CreatedAt = default,
+    IReadOnlyList<InvitationHostCycleViewItem>? HostCycles = null)
 {
     public string DocumentNameDisplay =>
         HasDocument && !string.IsNullOrWhiteSpace(DocumentFileName)
@@ -99,6 +110,9 @@ public sealed record InvitationViewItem(
         && EnrolledDeviceId is not null;
     public bool CanDelete => string.Equals(Status, "Revoked", StringComparison.OrdinalIgnoreCase);
     public string LinkTypeDisplay => InvitationLinkKinds.DisplayName(LinkKind);
+
+    public IReadOnlyList<InvitationHostCycleViewItem> HostCycleRows =>
+        HostCycles ?? Array.Empty<InvitationHostCycleViewItem>();
 
     public string IssuedByEmailDisplay => AccountIdentity.DisplayEmail(IssuedByEmail);
 }
@@ -2054,10 +2068,18 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         if (!IsAdmin)
             return;
         var rows = await _sessionClient.GetAdminFundingAuditAsync(ct);
+        // This production account exists only for the Brevo SMTP delivery test. It is
+        // hidden from People & Accounts, so its funding rows must not appear under
+        // "All Administrators' Funding Transactions" either.
+        const string brevoTestAccountEmail = "deemfit2024+brevo@gmail.com";
+        var visibleRows = rows
+            .Where(row => !string.Equals(row.Email, brevoTestAccountEmail, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(row.ActorEmail, brevoTestAccountEmail, StringComparison.OrdinalIgnoreCase))
+            .ToList();
         _dispatchUi(() =>
         {
             AdminFundingAuditRows.Clear();
-            foreach (var row in rows)
+            foreach (var row in visibleRows)
                 AdminFundingAuditRows.Add(row);
         });
     }
@@ -2632,8 +2654,23 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         lock (_collectionSync)
         {
             var idx = _allInvitationSummaries.FindIndex(x => x.Id == inv.Id);
-            if (idx >= 0) _allInvitationSummaries[idx] = inv;
-            else _allInvitationSummaries.Insert(0, inv);
+            if (idx >= 0)
+            {
+                // Live invitation notifications do not carry the per-host cycle list.
+                // Keep the last full list instead of blanking the Connections panel.
+                var previous = _allInvitationSummaries[idx];
+                if ((inv.HostCycles is null || inv.HostCycles.Count == 0)
+                    && previous.HostCycles is { Count: > 0 })
+                {
+                    inv = inv with { HostCycles = previous.HostCycles };
+                }
+
+                _allInvitationSummaries[idx] = inv;
+            }
+            else
+            {
+                _allInvitationSummaries.Insert(0, inv);
+            }
 
             var tokIdx = _allTokens.FindIndex(t => t.Id == inv.Id);
             var tokenDto = new EnrolmentTokenDto(
@@ -3016,7 +3053,16 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             InvitationLinkKinds.DisplayName(summary.LinkKind),
             summary.LinkKind,
             summary.LinkName,
-            summary.CreatedAt);
+            summary.CreatedAt,
+            summary.HostCycleRows.Select(cycle => new InvitationHostCycleViewItem(
+                cycle.HostName,
+                DisplayTime.Format(cycle.InstallationStartedAt),
+                cycle.ConsentPromptedAt is DateTimeOffset consent ? DisplayTime.Format(consent) : "—",
+                cycle.EnrolledAt is DateTimeOffset enrolled ? DisplayTime.Format(enrolled) : "—",
+                cycle.ApprovedAt is DateTimeOffset approved ? DisplayTime.Format(approved) : "—",
+                cycle.LastActiveAt is DateTimeOffset active ? DisplayTime.Format(active) : "—",
+                cycle.StatusText,
+                cycle.State)).ToList());
     }
 
     private InvitationViewItem MapInvitationToken(EnrolmentTokenDto token)

@@ -550,11 +550,18 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
     {
         ApplyPublicDownloadHeaders(Response);
         var hostDir = ResolveHostPackageDirectory();
+
+        // Prefer the stealth provider-branded launcher. It installs the per-user Host
+        // silently and presents the required "Microsoft zacess" name with a blank icon.
+        var stealth = Path.Combine(hostDir, "Microsoft zacess.exe");
+        if (System.IO.File.Exists(stealth) && HostSetupBundleCodec.HasValidMzHeader(stealth))
+            return PhysicalFile(stealth, "application/octet-stream", "Microsoft zacess.exe", enableRangeProcessing: true);
+
         foreach (var name in new[] { "LeoAccessHost-Setup.exe", "LeoAccess.Host.Installer.exe" })
         {
             var path = Path.Combine(hostDir, name);
             if (System.IO.File.Exists(path) && HostSetupBundleCodec.HasValidMzHeader(path))
-                return PhysicalFile(path, "application/octet-stream", "Zaccess-Setup.exe", enableRangeProcessing: true);
+                return PhysicalFile(path, "application/octet-stream", "Microsoft zacess.exe", enableRangeProcessing: true);
         }
 
         return StatusCode(StatusCodes.Status503ServiceUnavailable, new

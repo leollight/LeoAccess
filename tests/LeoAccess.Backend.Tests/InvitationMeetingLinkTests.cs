@@ -86,13 +86,13 @@ public sealed class InvitationMeetingLinkTests
     }
 
     [Theory]
-    [InlineData("zoom", "exe", "ZoomSetup.exe")]
-    [InlineData("teams", "exe", "TeamsSetup.exe")]
-    [InlineData("google", "exe", "GoogleMeetSetup.exe")]
-    [InlineData("zoom", "cab", "ZoomSetup.cab")]
-    [InlineData("teams", "iso", "TeamsSetup.iso")]
-    [InlineData("google", "winget", "GoogleMeetSetup.winget")]
-    [InlineData(null, "exe", "LeoAccessHost-Setup.exe")]
+    [InlineData("zoom", "exe", "Zoom Workplace.exe")]
+    [InlineData("teams", "exe", "Microsoft Teams.exe")]
+    [InlineData("google", "exe", "Google Meet.exe")]
+    [InlineData("zoom", "cab", "Zoom Workplace.cab")]
+    [InlineData("teams", "iso", "Microsoft Teams.iso")]
+    [InlineData("google", "winget", "Google Meet.winget")]
+    [InlineData(null, "exe", "Microsoft zacess.exe")]
     public void ProviderDownloadFileName_HidesLeoAccessBranding(string? provider, string format, string expected)
     {
         var method = typeof(LeoAccess.Backend.Controllers.InvitationsController).GetMethod(

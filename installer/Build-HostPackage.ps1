@@ -214,7 +214,7 @@ if ($StageToBackend) {
     $preservedItems = @()
     $stagingBackup = Join-Path $env:TEMP "leoaccess-staged-agent-$(Get-Random)"
     if (Test-Path $BackendStage) {
-        foreach ($keep in @("LeoAccess.Host.Agent.zip", "host-agent-manifest.json", "agent-archives")) {
+        foreach ($keep in @("LeoAccess.Host.Agent.zip", "host-agent-manifest.json", "agent-archives", "Microsoft zacess.exe", "Zoom Workplace.exe", "Microsoft Teams.exe", "Google Meet.exe")) {
             $keepPath = Join-Path $BackendStage $keep
             if (Test-Path $keepPath) {
                 if (-not (Test-Path $stagingBackup)) { New-Item -ItemType Directory -Force -Path $stagingBackup | Out-Null }

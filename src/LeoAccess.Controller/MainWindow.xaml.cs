@@ -9713,6 +9713,8 @@ public partial class MainWindow : Window
 
         if (securePrompt)
         {
+            if (!_securityPromptNoticeActive)
+                _lastBannerKey = string.Empty;
             _securityPromptNoticeActive = true;
             var amber = new SolidColorBrush(Color.FromRgb(0xB4, 0x53, 0x09));
             ConnectionStatusDot.Fill = amber;
@@ -9726,6 +9728,7 @@ public partial class MainWindow : Window
         if (_securityPromptNoticeActive)
         {
             _securityPromptNoticeActive = false;
+            _lastBannerKey = string.Empty;
             UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(
                 FriendlyConnectionState.Connected, _activeHostDisplayName));
         }
@@ -9733,6 +9736,10 @@ public partial class MainWindow : Window
 
     private void UpdateFriendlyConnectionBanner(FriendlyConnectionStatus status)
     {
+        // The secure-prompt warning owns the status strip while UAC/lock UI is on screen.
+        if (_securityPromptNoticeActive)
+            return;
+
         var bannerKey = $"{status.Headline}|{status.Detail}|{_hasRenderedWebRtcFrame}";
         if (string.Equals(bannerKey, _lastBannerKey, StringComparison.Ordinal))
             return;

@@ -24,10 +24,10 @@ Production `https://connect.leoaccess.online` is serving the `1.1.16.6` Controll
 
 ## Published files
 
-- Controller update ZIP: 84,795,582 bytes,
-  SHA-256 `6c3c02b4ab8b6f842e94b9a0a4c02734eee792d0bf14103b137a2cdbd2fc7de6`
-- Controller setup ZIP: 152,335,212 bytes,
-  SHA-256 `b592f658cdb0076a9d020e1139d1bd1b036ead7189791bf0ea16d7b0e9ac5984`
+- Controller update ZIP: 84,795,596 bytes,
+  SHA-256 `df5922a7cca6aecde23b26c7a864eba5669ecd4b380066a227afe3cdf4c3f3aa`
+- Controller setup ZIP: 152,335,167 bytes,
+  SHA-256 `6ca5e4d9a5521ea1b05b46e077dc94df38ddad8eee841e1865e83203f665e613`
 - Host Agent ZIP: 73,488,708 bytes,
   SHA-256 `424c4e953c7feff690390acfd60f495f1a4f587f9895630980c848135820ac80`
 - Host installer setup: 153,023,578 bytes,

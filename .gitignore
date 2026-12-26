@@ -36,3 +36,4 @@ session-signing.key
 
 # Generated release feed and update payloads
 src/LeoAccess.Backend/App_Data/Releases/
+src/LeoAccess.Controller/MainWindow.xaml.cs.backup-*

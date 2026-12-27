@@ -1,4 +1,4 @@
-# Deployment Record - 26 December 2026 (`1.1.16.11` / Host Agent `1.3.73`)
+# Deployment Record - 26-27 December 2026 (`1.1.16.11` / Host Agent `1.3.73`)
 
 ## Result
 
@@ -10,7 +10,7 @@ Production `https://connect.leoaccess.online` is serving:
 - Host installer package: `1.1.16.11`
 - Database schema: unchanged (no EF migration)
 - Health: `status=ok`, `ready=true`, `databaseReady=true`, `relayOnly=true`, `iceTransportPolicy=relay`
-- Disk: 10 GB used / 35 GB free (23%) after the release packages and rollback backups were staged
+- Disk: 9.3 GB used / 35 GB free (21%) after temporary uploads were removed
 
 ## Changes in this batch
 
@@ -67,8 +67,8 @@ Production `https://connect.leoaccess.online` is serving:
 - Security: 91 passed / 0 failed.
 - Contracts: 52 passed / 0 failed.
 - Backend: 187 passed / 4 skipped / 0 failed.
-- Windows integration: 235 passed / 3 skipped / 0 failed.
-- Keylogger suite: 3 passed / 0 failed.
+- Windows integration (Debug and Release): 235 passed / 3 skipped / 0 failed.
+- Keylogger suite: 3 passed / 0 failed (repeated three times in Release).
 - Local Controller upgraded in place to `1.1.16.11` and restarted.
 
 ## Published files
@@ -94,3 +94,4 @@ Production `https://connect.leoaccess.online` is serving:
 - Database schema unchanged; the newest encrypted dumps remain under `/var/backups/leoaccess/postgres`.
 
 Rollback copies the desired `*.bak-*` directory over the live sibling and restarts `leoaccess-backend`.
+

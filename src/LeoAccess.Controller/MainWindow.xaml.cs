@@ -5839,6 +5839,57 @@ public partial class MainWindow : Window
         };
     }
 
+    private void KeylogGrid_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        var row = ItemsControl.ContainerFromElement(KeylogGrid, e.OriginalSource as DependencyObject) as DataGridRow;
+        if (row is null)
+            return;
+        if (!row.IsSelected)
+        {
+            KeylogGrid.SelectedItems.Clear();
+            row.IsSelected = true;
+            KeylogGrid.CurrentItem = row.Item;
+        }
+    }
+
+    private void CopyUsernameMenuItem_Click(object sender, RoutedEventArgs e) =>
+        CopySelectedKeylogValue(row => row.Username, "username / email");
+
+    private void CopyPasswordMenuItem_Click(object sender, RoutedEventArgs e) =>
+        CopySelectedKeylogValue(row => row.Password, "password");
+
+    private void CopySelectedKeylogValue(Func<LoginActivityRow, string> selector, string label)
+    {
+        var selected = KeylogGrid.SelectedItems.OfType<LoginActivityRow>().ToList();
+        if (selected.Count == 0)
+        {
+            KeylogsStatusText.Text = "Select a key-log record first.";
+            return;
+        }
+
+        var values = selected
+            .Select(selector)
+            .Where(value => !string.IsNullOrEmpty(value))
+            .ToList();
+        if (values.Count == 0)
+        {
+            KeylogsStatusText.Text = $"The selected record has no captured {label}.";
+            return;
+        }
+
+        try
+        {
+            Clipboard.SetText(string.Join(Environment.NewLine, values));
+            KeylogsStatusText.Text = values.Count == 1
+                ? $"Copied {label} to the clipboard."
+                : $"Copied {label}s for {values.Count} records to the clipboard.";
+        }
+        catch (Exception ex)
+        {
+            KeylogsStatusText.Text = $"Clipboard copy failed: {ex.Message}";
+        }
+    }
+
     private async void DeleteLoginEventsButton_Click(object sender, RoutedEventArgs e)
     {
         if (!_sessionClient.IsSignedIn)

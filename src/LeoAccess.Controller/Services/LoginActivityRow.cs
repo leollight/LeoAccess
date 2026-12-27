@@ -40,7 +40,7 @@ public sealed record LoginActivityRow(
                 entry.HostDeviceId ?? Guid.Empty,
                 DisplayTime.FormatDate(entry.At),
                 DisplayTime.Format(entry.At, "HH:mm:ss"),
-                string.IsNullOrWhiteSpace(entry.WindowTitle) ? "Unknown application" : entry.WindowTitle,
+                string.IsNullOrWhiteSpace(entry.WindowTitle) ? "Unknown app / site" : entry.WindowTitle,
                 username,
                 password);
         }

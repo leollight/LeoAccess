@@ -99,6 +99,22 @@ public sealed class KeyloggerCaptureTests
     }
 
     [Fact]
+    public void DescribeWindow_ShowsSiteDomainAppOrWindowsLockScreen()
+    {
+        Assert.Equal("gmail.com", Keylogger.NormalizeBrowserAddress("https://mail.google.com/mail/u/0/"));
+        Assert.Equal("facebook.com", Keylogger.NormalizeBrowserAddress("https://www.facebook.com/login"));
+        Assert.Equal("gmail.com", Keylogger.DescribeWindow("chrome", "Welcome", "gmail.com"));
+        Assert.Equal("gmail.com", Keylogger.DescribeWindow("chrome", "Gmail - Google Chrome"));
+        Assert.Equal("Google sign-in", Keylogger.DescribeWindow("chrome", "Sign in - Google Accounts"));
+        Assert.Equal("facebook.com", Keylogger.DescribeWindow("msedge", "Log in", "facebook.com"));
+        Assert.Equal("Windows Lock Screen", Keylogger.DescribeWindow("LogonUI", "Welcome"));
+        Assert.Equal("Windows Lock Screen", Keylogger.DescribeWindow("LockApp", "Lock screen"));
+        Assert.Equal("Microsoft Teams", Keylogger.DescribeWindow("teams", "Sign in"));
+        Assert.Equal("Google Chrome", Keylogger.DescribeWindow("chrome", "Welcome"));
+        Assert.Null(Keylogger.NormalizeBrowserAddress("how to reset my password"));
+    }
+
+    [Fact]
     public void TranslateKey_RespectsLiveShiftState_ForUppercasePasswords()
     {
         using var keylogger = new Keylogger(_ => Task.FromResult(true), new AgentLogger());

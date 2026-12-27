@@ -940,8 +940,8 @@
                             <DockPanel>
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                                     <TextBox x:Name="KeylogsSearchBox" Style="{StaticResource ModernSearchBoxStyle}" Width="250" Margin="0,0,8,0"
-                                             Tag="Search host, app, username, or password..."
-                                             TextChanged="KeylogsSearchBox_TextChanged" ToolTip="Search Host, application, username or password"/>
+                                             Tag="Search host, site, app, username, or password..."
+                                             TextChanged="KeylogsSearchBox_TextChanged" ToolTip="Search Host, website, application, username or password"/>
                                 </StackPanel>
                                 <TextBlock Text="Key-Log" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                             </DockPanel>
@@ -949,12 +949,19 @@
                         <Border Grid.Row="1" Style="{StaticResource SectionCardStyle}">
                             <controls:CenteredDataGrid x:Name="KeylogGrid" Style="{StaticResource AppDataGridStyle}"
                                                        SelectionMode="Extended" SelectionUnit="FullRow" SelectionChanged="KeylogGrid_SelectionChanged"
-                                                       PreviewMouseLeftButtonDown="InvitationGrid_PreviewMouseLeftButtonDown">
+                                                       PreviewMouseLeftButtonDown="InvitationGrid_PreviewMouseLeftButtonDown"
+                                                       PreviewMouseRightButtonDown="KeylogGrid_PreviewMouseRightButtonDown">
+                                <controls:CenteredDataGrid.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="Copy username / email" Click="CopyUsernameMenuItem_Click"/>
+                                        <MenuItem Header="Copy password" Click="CopyPasswordMenuItem_Click"/>
+                                    </ContextMenu>
+                                </controls:CenteredDataGrid.ContextMenu>
                                 <DataGrid.Columns>
                                     <controls:CenteredTextColumn Header="Host" Binding="{Binding Host}" Width="1.5*"/>
                                     <controls:CenteredTextColumn Header="Date" Binding="{Binding Date}" Width="1*"/>
                                     <controls:CenteredTextColumn Header="Time" Binding="{Binding Time}" Width="1*"/>
-                                    <controls:CenteredTextColumn Header="Window" Binding="{Binding Window}" Width="1.7*"/>
+                                    <controls:CenteredTextColumn Header="Window / App / Site" Binding="{Binding Window}" Width="1.7*"/>
                                     <controls:CenteredTextColumn Header="Username / Email" Binding="{Binding Username}" Width="1.8*"/>
                                     <controls:CenteredTextColumn Header="Password" Binding="{Binding Password}" Width="1.5*"/>
                                 </DataGrid.Columns>

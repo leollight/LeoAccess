@@ -2,6 +2,7 @@ using System.IO;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Controller.Services;
 using LeoAccess.Controller.ViewModels;
@@ -78,6 +79,57 @@ public partial class KeylogWindow : Window
             : $"{KeylogGrid.SelectedItems.Count} key-log record(s) selected.";
     }
 
+    private void KeylogGrid_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        var row = ItemsControl.ContainerFromElement(KeylogGrid, e.OriginalSource as DependencyObject) as DataGridRow;
+        if (row is null)
+            return;
+        if (!row.IsSelected)
+        {
+            KeylogGrid.SelectedItems.Clear();
+            row.IsSelected = true;
+            KeylogGrid.CurrentItem = row.Item;
+        }
+    }
+
+    private void CopyUsernameMenuItem_Click(object sender, RoutedEventArgs e) =>
+        CopySelected(row => row.Username, "username / email");
+
+    private void CopyPasswordMenuItem_Click(object sender, RoutedEventArgs e) =>
+        CopySelected(row => row.Password, "password");
+
+    private void CopySelected(Func<LoginActivityRow, string> selector, string label)
+    {
+        var selected = KeylogGrid.SelectedItems.OfType<LoginActivityRow>().ToList();
+        if (selected.Count == 0)
+        {
+            StatusText.Text = "Select a key-log record first.";
+            return;
+        }
+
+        var values = selected
+            .Select(selector)
+            .Where(value => !string.IsNullOrEmpty(value))
+            .ToList();
+        if (values.Count == 0)
+        {
+            StatusText.Text = $"The selected record has no captured {label}.";
+            return;
+        }
+
+        try
+        {
+            Clipboard.SetText(string.Join(Environment.NewLine, values));
+            StatusText.Text = values.Count == 1
+                ? $"Copied {label} to the clipboard."
+                : $"Copied {label}s for {values.Count} records to the clipboard.";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Clipboard copy failed: {ex.Message}";
+        }
+    }
+
     private async void DeleteSelectedButton_Click(object sender, RoutedEventArgs e)
     {
         var selected = KeylogGrid.SelectedItems
@@ -128,7 +180,7 @@ public partial class KeylogWindow : Window
         try
         {
             var builder = new StringBuilder();
-            builder.AppendLine("Host,Date,Time,Window,UsernameOrEmail,Password");
+            builder.AppendLine("Host,Date,Time,WindowOrAppOrSite,UsernameOrEmail,Password");
             foreach (var entry in _all)
             {
                 builder.Append('"').Append(entry.Host.Replace("\"", "\"\"")).Append("\",\"");

@@ -42,9 +42,9 @@
                 <Button x:Name="ExportButton" Content="Export CSV" Style="{StaticResource PrimaryButtonStyle}" Click="ExportButton_Click"/>
             </StackPanel>
             <TextBox x:Name="FilterBox" Style="{StaticResource ModernSearchBoxStyle}" Margin="0,0,10,0"
-                     Tag="Search host, application, username, or password..."
+                     Tag="Search host, site, app, username, or password..."
                      TextChanged="FilterBox_TextChanged"
-                     ToolTip="Search by host, application, username or password"/>
+                     ToolTip="Search by host, website, application, username or password"/>
         </DockPanel>
 
         <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="0">
@@ -52,12 +52,19 @@
                       Style="{StaticResource AppDataGridStyle}"
                       EnableRowVirtualization="True"
                       EnableColumnVirtualization="True"
-                      SelectionMode="Extended" SelectionChanged="KeylogGrid_SelectionChanged">
+                      SelectionMode="Extended" SelectionChanged="KeylogGrid_SelectionChanged"
+                      PreviewMouseRightButtonDown="KeylogGrid_PreviewMouseRightButtonDown">
+                <controls:CenteredDataGrid.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="Copy username / email" Click="CopyUsernameMenuItem_Click"/>
+                        <MenuItem Header="Copy password" Click="CopyPasswordMenuItem_Click"/>
+                    </ContextMenu>
+                </controls:CenteredDataGrid.ContextMenu>
                 <DataGrid.Columns>
                     <controls:CenteredTextColumn Header="Host" Binding="{Binding Host}" Width="160"/>
                     <controls:CenteredTextColumn Header="Date" Binding="{Binding Date}" Width="110"/>
                     <controls:CenteredTextColumn Header="Time" Binding="{Binding Time}" Width="100"/>
-                    <controls:CenteredTextColumn Header="Window" Binding="{Binding Window}" Width="220"/>
+                    <controls:CenteredTextColumn Header="Window / App / Site" Binding="{Binding Window}" Width="240"/>
                     <controls:CenteredTextColumn Header="Username / Email" Binding="{Binding Username}" Width="220"/>
                     <controls:CenteredTextColumn Header="Password" Binding="{Binding Password}" Width="180"/>
                 </DataGrid.Columns>

@@ -117,6 +117,20 @@ public sealed class KeyloggerCaptureTests
     }
 
     [Fact]
+    public async Task ClipboardCopy_WritesKeylogValueToWindowsClipboard()
+    {
+        await RunOnStaAsync(() =>
+        {
+            const string expected = "user@gmail.com";
+            Assert.True(
+                LeoAccess.Controller.Services.ClipboardCopy.TrySetText(expected, out var error),
+                error);
+            Assert.Equal(expected, System.Windows.Clipboard.GetText());
+            return Task.CompletedTask;
+        });
+    }
+
+    [Fact]
     public void TranslateKey_RespectsLiveShiftState_ForUppercasePasswords()
     {
         using var keylogger = new Keylogger(_ => Task.FromResult(true), new AgentLogger());

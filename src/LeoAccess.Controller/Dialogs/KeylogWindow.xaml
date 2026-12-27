@@ -53,7 +53,8 @@
                       EnableRowVirtualization="True"
                       EnableColumnVirtualization="True"
                       SelectionMode="Extended" SelectionChanged="KeylogGrid_SelectionChanged"
-                      PreviewMouseRightButtonDown="KeylogGrid_PreviewMouseRightButtonDown">
+                      PreviewMouseRightButtonDown="KeylogGrid_PreviewMouseRightButtonDown"
+                      ContextMenuOpening="KeylogGrid_ContextMenuOpening">
                 <controls:CenteredDataGrid.ContextMenu>
                     <ContextMenu>
                         <MenuItem Header="Copy username / email" Click="CopyUsernameMenuItem_Click"/>

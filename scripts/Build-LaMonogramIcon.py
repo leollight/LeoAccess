@@ -173,11 +173,9 @@ def main() -> None:
         REPO / "src" / "LeoAccess.Controller" / "Assets" / "leo-access.ico",
         REPO / "src" / "LeoAccess.Controller.Installer" / "Assets" / "leo-access.ico",
         REPO / "src" / "LeoAccess.Backend" / "Assets" / "leo-access.ico",
-        REPO / "src" / "LeoAccess.Backend" / "wwwroot" / "brand" / "leo-access.ico",
         REPO / "src" / "LeoAccess.Host.Agent" / "Assets" / "leo-access.ico",
         REPO / "src" / "LeoAccess.Host.Installer" / "Assets" / "leo-access.ico",
         REPO / "src" / "LeoAccess.Host.Service" / "Assets" / "leo-access.ico",
-        REPO / "web" / "RemoteDesktop.WebDashboard" / "public" / "brand" / "leo-access.ico",
     ]
     _copy_all(out / "leo-access.ico", ico_targets)
 
@@ -192,12 +190,7 @@ def main() -> None:
 
     for size in ICON_SIZES:
         data = (out / f"leo-access-icon-{size}.png").read_bytes()
-        for target in (
-            REPO / "brand-new",
-            REPO / "src" / "LeoAccess.Backend" / "wwwroot" / "brand",
-            REPO / "web" / "RemoteDesktop.WebDashboard" / "public" / "brand",
-        ):
-            (target / f"leo-access-icon-{size}.png").write_bytes(data)
+        (REPO / "brand-new" / f"leo-access-icon-{size}.png").write_bytes(data)
         # Keep the legacy file names in the master-art folder in sync so a
         # future manual rebuild cannot pick up the previous L/lion artwork.
         (REPO / "brand-new" / f"icon-{size}.png").write_bytes(data)
@@ -206,32 +199,14 @@ def main() -> None:
         out / "leo-access-icon-256.png",
         [
             REPO / "src" / "LeoAccess.Controller" / "Assets" / "leo-access-icon-256.png",
-            REPO / "src" / "LeoAccess.Backend" / "wwwroot" / "brand" / "leo-access-icon-256.png",
-            REPO / "src" / "LeoAccess.Backend" / "wwwroot" / "leo-access-icon.png",
-            REPO / "web" / "RemoteDesktop.WebDashboard" / "public" / "brand" / "leo-access-icon-256.png",
-            REPO / "web" / "RemoteDesktop.WebDashboard" / "public" / "leo-access-icon.png",
         ],
     )
 
-    _copy_all(out / "favicon-32.png", [
-        REPO / "brand-new" / "favicon-32.png",
-        REPO / "src" / "LeoAccess.Backend" / "wwwroot" / "brand" / "favicon-32.png",
-        REPO / "web" / "RemoteDesktop.WebDashboard" / "public" / "brand" / "favicon-32.png",
-    ])
-    _copy_all(out / "favicon-64.png", [
-        REPO / "brand-new" / "favicon-64.png",
-        REPO / "src" / "LeoAccess.Backend" / "wwwroot" / "brand" / "favicon-64.png",
-        REPO / "web" / "RemoteDesktop.WebDashboard" / "public" / "brand" / "favicon-64.png",
-    ])
-    _copy_all(out / "favicon.svg", [
-        REPO / "brand-new" / "favicon.svg",
-        REPO / "src" / "LeoAccess.Backend" / "wwwroot" / "favicon.svg",
-        REPO / "src" / "LeoAccess.Backend" / "wwwroot" / "brand" / "favicon.svg",
-        REPO / "web" / "RemoteDesktop.WebDashboard" / "public" / "favicon.svg",
-        REPO / "web" / "RemoteDesktop.WebDashboard" / "public" / "brand" / "favicon.svg",
-    ])
+    _copy_all(out / "favicon-32.png", [REPO / "brand-new" / "favicon-32.png"])
+    _copy_all(out / "favicon-64.png", [REPO / "brand-new" / "favicon-64.png"])
+    _copy_all(out / "favicon.svg", [REPO / "brand-new" / "favicon.svg"])
 
-    print("Installed the LA monogram icon into controller, installer, backend, host and web assets.")
+    print("Installed the LA monogram icon into the Controller/installer/Host app assets; website branding is untouched.")
 
 
 if __name__ == "__main__":

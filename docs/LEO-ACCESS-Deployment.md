@@ -69,12 +69,15 @@ python scripts\Build-LaMonogramIcon.py --install
 ```
 
 - The generated multi-resolution `leo-access.ico` is copied to the Controller, Controller
-  installer, backend, host service/installer and website asset folders.
+  installer, backend embedded assets and host service/installer assets.
+- Website branding is separate and keeps the legacy L/lion logo; do not copy the
+  Controller LA-monogram into `wwwroot` or the web public brand folder.
 - The header **emblem beside the wordmark remains the lion head** (`leo-access-emblem.png`,
   198x108) and must not be replaced by the monogram.
-- `scripts/Verify-ControllerBranding.ps1` locks the master, ICO, icon PNG, lion emblem and
-  header XAML. `Build-ControllerPackage.ps1`, `Build-ReleaseManifest.ps1` and CI run it
-  automatically; a mismatch fails the build before a package can ship.
+- `scripts/Verify-ControllerBranding.ps1` locks the master, ICO, icon PNG, lion emblem,
+  header XAML and the separate website logo. `Build-ControllerPackage.ps1`,
+  `Build-ReleaseManifest.ps1` and CI run it automatically; a mismatch fails the build
+  before a package can ship.
 - Do not use `Build-BrandAssets.py` for the Controller app icon; it produces the legacy
   lion/wordmark icon set.
 

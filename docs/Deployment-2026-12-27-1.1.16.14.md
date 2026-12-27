@@ -37,15 +37,20 @@ Production `https://connect.leoaccess.online` is serving:
   per line. Empty values report a clear status instead of silently overwriting the clipboard.
 - The same context menu is available in the dedicated Key-Log window and the main workspace
   Key-Log grid; both CSV exports include the new location label.
+- Copy persistence uses `Clipboard.SetDataObject(..., copy: true)` with a short retry for
+  transient Windows clipboard locks; failures are shown in the status line instead of
+  silently leaving old clipboard contents.
+- Website branding was deliberately returned to the legacy L/lion logo; only Controller
+  shell/app/title-bar surfaces use the LA monogram.
 
 ## Published files
 
-- Controller update ZIP: 84,588,393 bytes,
-  SHA-256 `762a1665263420ad14b680da41006715766e0950116b6e7fbf5c15b6e2027af7`
-- Controller setup ZIP: 151,978,872 bytes,
-  SHA-256 `d0abaa9759692bcca21c5b71e9a33955c7ed42a752dfa65c58a274014e530894`
-- Controller setup EXE: 73,750,309 bytes,
-  SHA-256 `08e5dcf3074a05a3eb47d44daeb06cfdb4300a7f0f93aca5ba988766a4bb994d`
+- Controller update ZIP: 84,588,882 bytes,
+  SHA-256 `6924cb41e7cf07273070f579e66f2e692dd71f4e680ccb72a2ead9aeadc7b748`
+- Controller setup ZIP: 151,979,363 bytes,
+  SHA-256 `4aaaeba4f1665a64eb41a6a0fa87f1a14c4dfb2ab4e611d77c7112f2118acfe7`
+- Controller setup EXE: 73,750,306 bytes,
+  SHA-256 `d45e782c03711168bff8cb83ac2678a3579af40f9a24cf10590fff310f5b4fc5`
 - Host Agent ZIP: 73,157,840 bytes,
   SHA-256 `3cf45c6806b25e5aedb626f2324585f87a4738b46c6ae8da21ef2019eb33eb6b`
 - Default direct Host setup (`/api/downloads/host/setup`): `Microsoft zacess.exe`,
@@ -58,8 +63,13 @@ Production `https://connect.leoaccess.online` is serving:
 
 - Controller `1.1.16.14` installed locally; installed WPF resources contain the
   `Copy username / email`, `Copy password` and `Window / App / Site` text.
+- Copy actions were exercised end-to-end against the installed Controller: a real key-log
+  row copied its username, and the password action copied its captured password to the
+  Windows clipboard.
 - Targeted keylogger location test passed:
   `DescribeWindow_ShowsSiteDomainAppOrWindowsLockScreen`.
+- Production website logo hashes restored to the legacy L/lion asset (`D58A0AE6...` ICO,
+  `49D1EFB4...` 64 px PNG).
 - Host Agent `1.3.77` feed and provider launchers staged and hashes verified.
 - `TEE MI` was online on `1.3.77` before the final Host payload refresh. After the
   same-version force reinstall it stopped heartbeating (last seen `05:11:42Z`) and currently

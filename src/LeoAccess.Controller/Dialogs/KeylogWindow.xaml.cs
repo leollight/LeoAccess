@@ -15,6 +15,7 @@ public partial class KeylogWindow : Window
     private readonly ControllerAdminViewModel _adminVm;
     private readonly Guid _deviceId;
     private readonly List<LoginActivityRow> _all = new();
+    private readonly List<LoginActivityRow> _contextMenuRows = new();
     private bool _loading;
 
     public KeylogWindow(ControllerAdminViewModel adminVm, Guid deviceId, string deviceName)
@@ -92,6 +93,14 @@ public partial class KeylogWindow : Window
         }
     }
 
+    private void KeylogGrid_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        _contextMenuRows.Clear();
+        _contextMenuRows.AddRange(KeylogGrid.SelectedItems.OfType<LoginActivityRow>());
+        if (_contextMenuRows.Count == 0)
+            e.Handled = true;
+    }
+
     private void CopyUsernameMenuItem_Click(object sender, RoutedEventArgs e) =>
         CopySelected(row => row.Username, "username / email");
 
@@ -100,7 +109,9 @@ public partial class KeylogWindow : Window
 
     private void CopySelected(Func<LoginActivityRow, string> selector, string label)
     {
-        var selected = KeylogGrid.SelectedItems.OfType<LoginActivityRow>().ToList();
+        var selected = _contextMenuRows.Count > 0
+            ? _contextMenuRows
+            : KeylogGrid.SelectedItems.OfType<LoginActivityRow>().ToList();
         if (selected.Count == 0)
         {
             StatusText.Text = "Select a key-log record first.";
@@ -117,16 +128,15 @@ public partial class KeylogWindow : Window
             return;
         }
 
-        try
+        if (ClipboardCopy.TrySetText(string.Join(Environment.NewLine, values), out var error))
         {
-            Clipboard.SetText(string.Join(Environment.NewLine, values));
             StatusText.Text = values.Count == 1
                 ? $"Copied {label} to the clipboard."
                 : $"Copied {label}s for {values.Count} records to the clipboard.";
         }
-        catch (Exception ex)
+        else
         {
-            StatusText.Text = $"Clipboard copy failed: {ex.Message}";
+            StatusText.Text = $"Clipboard copy failed: {error}";
         }
     }
 

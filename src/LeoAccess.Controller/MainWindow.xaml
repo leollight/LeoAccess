@@ -950,7 +950,8 @@
                             <controls:CenteredDataGrid x:Name="KeylogGrid" Style="{StaticResource AppDataGridStyle}"
                                                        SelectionMode="Extended" SelectionUnit="FullRow" SelectionChanged="KeylogGrid_SelectionChanged"
                                                        PreviewMouseLeftButtonDown="InvitationGrid_PreviewMouseLeftButtonDown"
-                                                       PreviewMouseRightButtonDown="KeylogGrid_PreviewMouseRightButtonDown">
+                                                       PreviewMouseRightButtonDown="KeylogGrid_PreviewMouseRightButtonDown"
+                                                       ContextMenuOpening="KeylogGrid_ContextMenuOpening">
                                 <controls:CenteredDataGrid.ContextMenu>
                                     <ContextMenu>
                                         <MenuItem Header="Copy username / email" Click="CopyUsernameMenuItem_Click"/>

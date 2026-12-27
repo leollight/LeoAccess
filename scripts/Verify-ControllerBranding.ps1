@@ -39,15 +39,19 @@ $iconCopies = @(
     "brand-new\leo-access.ico",
     "src\LeoAccess.Controller.Installer\Assets\leo-access.ico",
     "src\LeoAccess.Backend\Assets\leo-access.ico",
-    "src\LeoAccess.Backend\wwwroot\brand\leo-access.ico",
     "src\LeoAccess.Host.Agent\Assets\leo-access.ico",
     "src\LeoAccess.Host.Installer\Assets\leo-access.ico",
-    "src\LeoAccess.Host.Service\Assets\leo-access.ico",
-    "web\RemoteDesktop.WebDashboard\public\brand\leo-access.ico"
+    "src\LeoAccess.Host.Service\Assets\leo-access.ico"
 )
 foreach ($relative in $iconCopies) {
     Assert-Hash (Join-Path $repoRoot $relative) "bf85682709b96d088b37137e1e6218f6fedc7fbf561ccbbbBDDCE64D6928FD9B" "LA-monogram icon copy ($relative)"
 }
+
+# Website branding is intentionally separate: it stays on the legacy L/lion logo.
+$websiteIco = "D58A0AE6CCEF104B7759FD7CE82A936DCD3C7DBE3003C7C0C51D04D4B640CC98"
+Assert-Hash (Join-Path $repoRoot "web\RemoteDesktop.WebDashboard\public\brand\leo-access.ico") $websiteIco "Website logo ICO"
+Assert-Hash (Join-Path $repoRoot "src\LeoAccess.Backend\wwwroot\brand\leo-access.ico") $websiteIco "Served website logo ICO"
+Assert-Hash (Join-Path $repoRoot "web\RemoteDesktop.WebDashboard\public\brand\leo-access-icon-64.png") "49D1EFB48D7555AB41D10C3A23DD848131B858457C8A1564F876E6EDE08D0E9A" "Website logo PNG"
 
 $headerXamlPath = Join-Path $repoRoot "src\LeoAccess.Controller\MainWindow.xaml"
 if (-not (Test-Path -LiteralPath $headerXamlPath)) {
@@ -97,4 +101,4 @@ if ($failures.Count -gt 0) {
     throw "Controller branding changed without updating scripts\Verify-ControllerBranding.ps1."
 }
 
-Write-Host "Controller branding invariants OK: LA monogram for shell/app icons; large lion header emblem; updater preserves both." -ForegroundColor Green
+Write-Host "Controller branding invariants OK: LA monogram for shell/app icons; large lion header emblem; legacy website logo unchanged." -ForegroundColor Green

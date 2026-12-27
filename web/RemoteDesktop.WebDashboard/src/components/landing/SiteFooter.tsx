@@ -6,7 +6,7 @@ export function SiteFooter() {
       <div className="footer-grid">
         <div className="footer-brand-block">
           <div className="footer-brand">
-            <img src="/brand/leo-access-icon-64.png" width="34" height="34" alt="" />
+            <img src="/brand/leo-access-icon-64.png?v=legacy-20261227" width="34" height="34" alt="" />
             <img className="brand-wordmark" src="/brand/leo-access-wordmark.png" alt="LEO ACCESS" />
           </div>
           <p>Connect. Access. Stealth. A single luminous Windows controller for every remote capability.</p>

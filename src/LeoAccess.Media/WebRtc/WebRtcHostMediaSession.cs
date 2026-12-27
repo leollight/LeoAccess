@@ -55,14 +55,13 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
     private readonly Vp8VideoEncoderAdapter _encoder;
 
     /// <summary>
-    /// View Only must stay smooth even when Vpx.Net's inter-frame decoder fails on a
-    /// dropped or reordered RTP packet. Encoding every frame as an independent keyframe
-    /// removes the reference chain entirely: any frame that arrives intact can be decoded,
-    /// and a damaged frame can never corrupt the frames that follow it. 960x540 at this
-    /// quantizer is roughly 2-5 Mbps for desktop and movie content at 20 fps, and stays
-    /// within the encode budget of low-power Hosts.
+    /// A keyframe every 30 frames (about one second at 30 fps) lets VP8 use normal
+    /// inter-frame prediction for crisp desktop text without a long recovery tail. The
+    /// previous intra-only profile encoded every frame at BaseQIndex 58, which was both
+    /// blurry and expensive; a lost intra frame also produced the partly-broken picture
+    /// the Controller showed. Quantizer quality now follows the adaptive bitrate.
     /// </summary>
-    private const int IntraQuantizerIndex = 58;
+    private const int KeyFrameIntervalFrames = 30;
     private readonly OpusAudioCodecAdapter? _audioCodec;
     private readonly IAudioCaptureSource? _audioCaptureSource;
     private readonly IAudioPlaybackSink? _remoteAudioSink;
@@ -182,8 +181,8 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
         }
 
         _adaptiveController = new AdaptiveQualityController(qualityConfig);
-        // Every frame is a keyframe (intra-only). See IntraQuantizerIndex for why.
-        _encoder = new Vp8VideoEncoderAdapter(keyframeIntervalFrames: 1);
+        // Periodic keyframes plus normal inter-frame prediction. See KeyFrameIntervalFrames.
+        _encoder = new Vp8VideoEncoderAdapter(keyframeIntervalFrames: KeyFrameIntervalFrames);
         _latestFrameChannel = Channel.CreateBounded<VideoFrame>(
             new BoundedChannelOptions(1)
             {
@@ -244,6 +243,15 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
     public long EncodedFramesSent => Interlocked.Read(ref _encodedFramesSent);
     public long AudioFramesSent => Interlocked.Read(ref _audioFramesSent);
     public string AudioStatus => Volatile.Read(ref _audioStatus);
+
+    private void SetAudioStatus(string status)
+    {
+        var previous = Volatile.Read(ref _audioStatus);
+        if (string.Equals(previous, status, StringComparison.Ordinal))
+            return;
+        Volatile.Write(ref _audioStatus, status);
+        _logInfo?.Invoke($"Host audio: {status}");
+    }
     public long RejectedRemoteCandidates => Interlocked.Read(ref _rejectedRemoteCandidates);
     public long DroppedLocalCandidates => Interlocked.Read(ref _droppedLocalCandidates);
     public int KeyFramesRequested => Volatile.Read(ref _keyFramesRequested);
@@ -508,7 +516,7 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
         Volatile.Write(ref _audioEnabled, enabled ? 1 : 0);
         if (_audioTrackActive)
         {
-            Volatile.Write(ref _audioStatus, enabled ? "Streaming (Opus)" : "MutedByController");
+            SetAudioStatus(enabled ? "Streaming (Opus)" : "MutedByController");
         }
     }
 
@@ -547,13 +555,13 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
                 AudioCapturePolicyGuard.ValidateCaptureRequest(_audioCaptureSource.SourceKind, _grantedPermissions);
                 if (!_audioCaptureSource.IsSupported())
                 {
-                    Volatile.Write(ref _audioStatus, "Unavailable (NoPlaybackAudioDevice)");
+                    SetAudioStatus("Unavailable (NoPlaybackAudioDevice)");
                     await Task.Delay(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
                     continue;
                 }
 
                 if (Volatile.Read(ref _audioEnabled) != 0)
-                    Volatile.Write(ref _audioStatus, "Capturing (WASAPI Loopback)");
+                    SetAudioStatus("Capturing (WASAPI Loopback)");
                 await _audioCaptureSource.StartAsync(
                     onFrame: (pcmFrame, token) =>
                     {
@@ -562,7 +570,7 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
 
                         if (Volatile.Read(ref _audioEnabled) == 0)
                         {
-                            Volatile.Write(ref _audioStatus, "MutedByController");
+                            SetAudioStatus("MutedByController");
                             return Task.CompletedTask;
                         }
 
@@ -581,7 +589,7 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
                             _peerConnection.SendAudio(AudioFormatSpec.RtpDurationUnitsPerFrame, opus);
                             Interlocked.Increment(ref _audioFramesSent);
                             if (Volatile.Read(ref _audioEnabled) != 0)
-                                Volatile.Write(ref _audioStatus, "Streaming (Opus 48kHz)");
+                                SetAudioStatus("Streaming (Opus 48kHz)");
                         }
 
                         return Task.CompletedTask;
@@ -589,7 +597,7 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
                     onDiagnostics: diag =>
                     {
                         if (!IsDisposed && Volatile.Read(ref _audioEnabled) != 0)
-                            Volatile.Write(ref _audioStatus, diag.Status);
+                            SetAudioStatus(diag.Status);
                     },
                     ct).ConfigureAwait(false);
 
@@ -601,12 +609,12 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
             }
             catch (UnauthorizedAccessException ex)
             {
-                Volatile.Write(ref _audioStatus, $"Blocked: {ex.Message}");
+                SetAudioStatus($"Blocked: {ex.Message}");
                 break;
             }
             catch (Exception ex)
             {
-                Volatile.Write(ref _audioStatus, $"AudioInterrupted ({ex.Message})");
+                SetAudioStatus($"AudioInterrupted ({ex.Message})");
                 try
                 {
                     await Task.Delay(TimeSpan.FromMilliseconds(500), ct).ConfigureAwait(false);
@@ -727,8 +735,7 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
                     frame,
                     currentDecision.TargetBitrateKbps,
                     currentDecision.TargetWidth,
-                    currentDecision.TargetHeight,
-                    IntraQuantizerIndex);
+                    currentDecision.TargetHeight);
                 var encodeMs = Stopwatch.GetElapsedTime(encodeStart).TotalMilliseconds;
 
                 if (encoded.Length == 0 || ct.IsCancellationRequested || IsDisposed || _peerConnection.IsClosed)

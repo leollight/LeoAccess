@@ -11,7 +11,7 @@ export function BrandLogo({ variant = 'light', size = 'md', subtitle }: BrandLog
   return (
     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 11 }}>
       <img
-        src="/leo-access-icon.png"
+        src="/leo-access-icon.png?v=legacy-20261227"
         width={iconPx}
         height={iconPx}
         alt="Leo Access Lion emblem"

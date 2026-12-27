@@ -283,12 +283,31 @@ public sealed class OpusAudioCodecAdapter : IDisposable
         ReadOnlySpan<byte> rawBytes,
         int inputSampleRate,
         int inputChannels,
+        bool isIeeeFloat) =>
+        DownmixAndResampleToMonoPcm16(
+            rawBytes,
+            inputSampleRate,
+            inputChannels,
+            isIeeeFloat ? 32 : 16,
+            isIeeeFloat);
+
+    public static short[] DownmixAndResampleToMonoPcm16(
+        ReadOnlySpan<byte> rawBytes,
+        int inputSampleRate,
+        int inputChannels,
+        int inputBitsPerSample,
         bool isIeeeFloat)
     {
         if (rawBytes.IsEmpty || inputSampleRate <= 0 || inputChannels <= 0)
             return Array.Empty<short>();
 
-        var bytesPerSample = isIeeeFloat ? 4 : 2;
+        var bytesPerSample = inputBitsPerSample / 8;
+        if (bytesPerSample <= 0 || (isIeeeFloat && inputBitsPerSample != 32)
+            || (!isIeeeFloat && inputBitsPerSample is not (16 or 24 or 32)))
+        {
+            return Array.Empty<short>();
+        }
+
         var frameStride = bytesPerSample * inputChannels;
         var inputFrames = rawBytes.Length / frameStride;
         if (inputFrames <= 0)
@@ -307,7 +326,7 @@ public sealed class OpusAudioCodecAdapter : IDisposable
                 mono[i] = (float)(sum / inputChannels);
             }
         }
-        else
+        else if (inputBitsPerSample == 16)
         {
             var shortSpan = MemoryMarshal.Cast<byte, short>(rawBytes[..(inputFrames * frameStride)]);
             for (var i = 0; i < inputFrames; i++)
@@ -316,6 +335,36 @@ public sealed class OpusAudioCodecAdapter : IDisposable
                 var baseIdx = i * inputChannels;
                 for (var ch = 0; ch < inputChannels; ch++)
                     sum += shortSpan[baseIdx + ch] / 32768.0;
+                mono[i] = (float)(sum / inputChannels);
+            }
+        }
+        else if (inputBitsPerSample == 24)
+        {
+            for (var i = 0; i < inputFrames; i++)
+            {
+                double sum = 0;
+                for (var ch = 0; ch < inputChannels; ch++)
+                {
+                    var offset = ((i * inputChannels) + ch) * 3;
+                    var sample = rawBytes[offset]
+                        | (rawBytes[offset + 1] << 8)
+                        | (rawBytes[offset + 2] << 16);
+                    if ((sample & 0x00800000) != 0)
+                        sample |= unchecked((int)0xFF000000);
+                    sum += sample / 8388608.0;
+                }
+                mono[i] = (float)(sum / inputChannels);
+            }
+        }
+        else
+        {
+            var intSpan = MemoryMarshal.Cast<byte, int>(rawBytes[..(inputFrames * frameStride)]);
+            for (var i = 0; i < inputFrames; i++)
+            {
+                double sum = 0;
+                var baseIdx = i * inputChannels;
+                for (var ch = 0; ch < inputChannels; ch++)
+                    sum += intSpan[baseIdx + ch] / 2147483648.0;
                 mono[i] = (float)(sum / inputChannels);
             }
         }

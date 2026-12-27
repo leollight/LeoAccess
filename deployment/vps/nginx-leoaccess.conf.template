@@ -43,5 +43,9 @@ server {
         proxy_set_header X-Forwarded-Host $host;
         proxy_cache_bypass $http_upgrade;
         proxy_read_timeout 3600s;
+
+        # The public site and its brand assets are small; force revalidation so a
+        # restored website logo or updated HTML is not hidden by a stale browser cache.
+        add_header Cache-Control "no-cache, must-revalidate" always;
     }
 }

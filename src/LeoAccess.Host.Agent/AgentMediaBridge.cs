@@ -194,27 +194,22 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                         offer.SessionId,
                         iceConfig,
                         relayOnly ? IceTransportPolicy.RelayOnly : IceTransportPolicy.All,
-                        // Intra-only View Only: 960x540 at 20 fps is the sweet spot for
-                        // low-power Hosts and typical ISP paths. Lower resolutions keep
-                        // the frame rate up under load; 20 fps is fluid for desktop work
-                        // and movies without saturating the upload link.
+                        // Desktop text needs native-ish resolution to stay readable. The old
+                        // 800x450/Q58 profile was then upscaled on the Controller, which made
+                        // every character soft and broken. Start at 1080p, never drop below
+                        // 720p, and let adaptive quality raise/lower the bitrate (and only
+                        // step resolution down when the network genuinely cannot carry it).
                         new MediaQualityConfigDto(
-                            MaxWidth: 800,
-                            MaxHeight: 450,
-                            MinWidth: 640,
-                            MinHeight: 360,
+                            MaxWidth: 1920,
+                            MaxHeight: 1080,
+                            MinWidth: 1280,
+                            MinHeight: 720,
                             MinFps: 15,
-                            TargetFps: 24,
-                            MinBitrateKbps: 1000,
-                            MaxBitrateKbps: 5000,
-                            // Intra-only frames are self-healing. The old adaptive
-                            // controller reacted to every RTCP loss report by dropping
-                            // resolution and frame rate to the floor, which made View Only
-                            // blurry and choppy on a lossy mobile link. Keep the fixed
-                            // 960x540@20 profile; a damaged frame is replaced by the next
-                            // keyframe instead of degrading the whole session.
-                            EnableAdaptation: false),
-                        new CaptureOptions(MonitorIndex: 0, TargetFps: 24, IncludeCursor: true),
+                            TargetFps: 30,
+                            MinBitrateKbps: 2500,
+                            MaxBitrateKbps: 12000,
+                            EnableAdaptation: true),
+                        new CaptureOptions(MonitorIndex: 0, TargetFps: 30, IncludeCursor: true),
                         captureManager,
                         sendAnswerAsync: (answer, _) => _sendAnswer(answer),
                         sendIceCandidateAsync: (candidate, _) => _sendIce(candidate),

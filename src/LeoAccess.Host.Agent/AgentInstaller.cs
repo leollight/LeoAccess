@@ -81,6 +81,7 @@ public static class AgentInstaller
             // only its Control Panel uninstall entry visible. No tray icon, Start Menu
             // shortcut or desktop icon is created.
             HideInstalledFiles(targetDir, agentExe);
+            WarmUpBundle(agentExe, log);
 
             // Per-user config: backend URL + enrolment token (consumed on launch).
             // Never delete an existing device identity when applying a new invitation: preserve the
@@ -344,6 +345,7 @@ public static class AgentInstaller
             RegisterElevatedInteractiveTask(newExe, log);
             TryInstallSecureDesktopService(newExe, log);
             RegisterUninstallEntry(newExe, targetDir);
+            WarmUpBundle(newExe, log);
             StartAgent(newExe);
             RefreshShellIcons();
 
@@ -879,6 +881,25 @@ public static class AgentInstaller
         catch
         {
             return 0;
+        }
+    }
+
+    private static void WarmUpBundle(string agentExe, AgentLogger log)
+    {
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(agentExe, "--bundle-warmup")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                WorkingDirectory = Path.GetDirectoryName(agentExe) ?? Environment.CurrentDirectory
+            });
+            process?.WaitForExit(60000);
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Bundle warm-up skipped: {ex.Message}");
         }
     }
 

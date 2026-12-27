@@ -31,8 +31,8 @@ public sealed class GdiScreenCaptureProvider : IScreenCapture
     private const uint BI_RGB = 0;
     private const uint DIB_RGB_COLORS = 0;
     private const int HALFTONE = 4;
-    private const int MaxMediaWidth = 1280;
-    private const int MaxMediaHeight = 720;
+    private const int MaxMediaWidth = 1920;
+    private const int MaxMediaHeight = 1080;
     private static readonly TimeSpan CaptureTimeout = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan MonitorCheckInterval = TimeSpan.FromSeconds(2);
 

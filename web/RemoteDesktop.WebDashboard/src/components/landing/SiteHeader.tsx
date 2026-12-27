@@ -40,7 +40,7 @@ export function SiteHeader({ theme, onToggleTheme }: SiteHeaderProps) {
   return (
     <header className="site-header">
       <a className="site-brand" href="#top" aria-label="LEO ACCESS home">
-        <img src="/brand/leo-access-icon-64.png" width="40" height="40" alt="" />
+        <img src="/brand/leo-access-icon-64.png?v=legacy-20261227" width="40" height="40" alt="" />
         <img className="brand-wordmark" src={wordmark} alt="LEO ACCESS" />
       </a>
 

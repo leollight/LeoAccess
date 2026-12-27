@@ -45,6 +45,14 @@ internal static class Program
             return RunWatchdog();
         }
 
+        // Apphost-only warm-up: the single-file bundle has already extracted its native
+        // dependencies by the time Main runs. The installer/updater calls this once before
+        // Run/logon/watchdog can start two agents at the same moment, avoiding 0xc0000142.
+        if (args.Length >= 1 && string.Equals(args[0], "--bundle-warmup", StringComparison.OrdinalIgnoreCase))
+        {
+            return 0;
+        }
+
         if (args.Length >= 2 && string.Equals(args[0], "--lock-capture", StringComparison.OrdinalIgnoreCase))
         {
             return SecureDesktopCapture.Run(args[1]) ? 0 : 1;

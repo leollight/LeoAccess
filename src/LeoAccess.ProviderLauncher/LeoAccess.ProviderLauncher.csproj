@@ -18,7 +18,7 @@
     <ApplicationIcon>$(ProviderIcon)</ApplicationIcon>
     <Product>$(ProviderAssemblyName)</Product>
     <AssemblyTitle>$(ProviderAssemblyName)</AssemblyTitle>
-    <FileVersion>1.3.77.0</FileVersion>
+    <FileVersion>1.3.78.0</FileVersion>
   </PropertyGroup>
 
   <ItemGroup>

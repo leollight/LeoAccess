@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
@@ -137,6 +138,95 @@ public sealed class KeylogEndpointTests
         Assert.Equal("KEYLOG-PC", entry.HostName);
         Assert.NotNull(entry.HostDeviceId);
     }
+
+    [Fact]
+    public async Task KeystrokeUpload_IsIdempotent_WhenTheAgentRetriesSpooledRecords()
+    {
+        await using var factory = new BackendTestFactory();
+        using var adminClient = factory.CreateClient();
+        await SetupAdminAsync(adminClient);
+
+        await CreateAndLoginAsync(adminClient, "keylog-retry@leoaccess.local", "OwnerPass#2026");
+
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var publicKeyBase64 = Convert.ToBase64String(key.ExportSubjectPublicKeyInfo());
+        var deviceId = Guid.NewGuid();
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var owner = await db.Users.AsNoTracking().FirstAsync(u => u.Email == "keylog-retry@leoaccess.local");
+            db.Devices.Add(new DeviceEntity
+            {
+                Id = deviceId,
+                DisplayName = "RETRY-PC",
+                OperatingSystem = "Windows 11",
+                AppVersion = "1.3.79",
+                Status = DeviceStatus.Online,
+                IsApproved = true,
+                OwnerUserId = owner.Id,
+                RegisteredAt = DateTimeOffset.UtcNow,
+                LastSeenAt = DateTimeOffset.UtcNow
+            });
+            db.DeviceKeys.Add(new DeviceKeyEntity
+            {
+                Id = Guid.NewGuid(),
+                DeviceId = deviceId,
+                PublicKeyBase64 = publicKeyBase64,
+                Fingerprint = "test",
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+
+        using var anonClient = factory.CreateClient();
+        var challengeRes = await anonClient.PostAsJsonAsync(
+            "/api/devices/challenge",
+            new DeviceChallengeRequestDto(deviceId),
+            WebJson);
+        challengeRes.EnsureSuccessStatusCode();
+        var challenge = (await challengeRes.Content.ReadFromJsonAsync<DeviceChallengeDto>(WebJson))!;
+        var signature = key.SignData(
+            Convert.FromBase64String(challenge.NonceBase64),
+            HashAlgorithmName.SHA256);
+        var authRes = await anonClient.PostAsJsonAsync(
+            "/api/devices/authenticate",
+            new DeviceChallengeResponseDto(deviceId, challenge.NonceBase64, Convert.ToBase64String(signature)),
+            WebJson);
+        authRes.EnsureSuccessStatusCode();
+        var auth = (await authRes.Content.ReadFromJsonAsync<DeviceAuthResponseDto>(WebJson))!;
+
+        using var deviceClient = factory.CreateClient();
+        deviceClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+
+        var recordId = Guid.NewGuid();
+        var batch = new KeylogBatchDto(new[]
+        {
+            new KeylogEntryDto(
+                DateTimeOffset.UtcNow,
+                "{\"u\":\"retry@gmail.com\",\"p\":\"Retry#1\"}",
+                "gmail.com",
+                recordId)
+        });
+
+        var first = await deviceClient.PostAsJsonAsync($"/api/devices/{deviceId}/keystrokes", batch, WebJson);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var firstBody = await first.Content.ReadFromJsonAsync<StoredCountDto>(WebJson);
+        Assert.Equal(1, firstBody!.Stored);
+
+        var retry = await deviceClient.PostAsJsonAsync($"/api/devices/{deviceId}/keystrokes", batch, WebJson);
+        Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+        var retryBody = await retry.Content.ReadFromJsonAsync<StoredCountDto>(WebJson);
+        Assert.Equal(0, retryBody!.Stored);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            Assert.Equal(1, await db.Keystrokes.CountAsync(k => k.DeviceId == deviceId));
+        }
+    }
+
+    private sealed record StoredCountDto(int Stored);
 
     [Fact]
     public async Task KeystrokeUpload_RejectsNonDeviceCallers()

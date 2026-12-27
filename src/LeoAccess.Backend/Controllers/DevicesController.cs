@@ -2404,16 +2404,43 @@ public sealed class DevicesController : ControllerBase
         if (!device.IsApproved || device.IsRevoked)
             return Conflict(new { error = "Cannot store keystrokes for unapproved or revoked devices." });
 
-        var stored = 0;
+        // The Agent supplies a stable Id per login record. Re-using it makes spool
+        // retries and reconnect replays idempotent: a record whose response was lost
+        // is not stored twice on the next upload attempt.
+        var candidates = new List<(Guid Id, KeylogEntryDto Entry, string Text)>();
+        var batchIds = new HashSet<Guid>();
         foreach (var entry in batch.Entries.Take(500))
         {
             var text = entry.Text?.Trim();
             if (string.IsNullOrEmpty(text))
                 continue;
 
+            var entryId = entry.Id == Guid.Empty ? Guid.NewGuid() : entry.Id;
+            if (!batchIds.Add(entryId))
+                continue;
+
+            candidates.Add((entryId, entry, text));
+        }
+
+        if (candidates.Count == 0)
+            return Ok(new { stored = 0 });
+
+        var candidateIds = candidates.Select(candidate => candidate.Id).ToList();
+        var existingIds = await _db.Keystrokes.AsNoTracking()
+            .Where(k => candidateIds.Contains(k.Id))
+            .Select(k => k.Id)
+            .ToListAsync(cancellationToken);
+        var existing = existingIds.ToHashSet();
+
+        var stored = 0;
+        foreach (var (entryId, entry, text) in candidates)
+        {
+            if (!existing.Add(entryId))
+                continue;
+
             _db.Keystrokes.Add(new KeystrokeEntity
             {
-                Id = Guid.NewGuid(),
+                Id = entryId,
                 DeviceId = id,
                 At = entry.At == default ? DateTimeOffset.UtcNow : entry.At,
                 Text = _atRest.ProtectString(text.Length > 2048 ? text[..2048] : text),

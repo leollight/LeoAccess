@@ -136,6 +136,8 @@ public static class HostUpdateLauncher
             script.AppendLine($"copy /y \"{Escape(payloadBrandIcon)}\" \"{Escape(targetBrandIcon)}\" >nul 2>&1");
         }
         script.AppendLine($"if exist \"{Escape(backupExe)}\" del /f /q \"{Escape(backupExe)}\" >nul 2>&1");
+        // Warm the fresh single-file bundle once before Run/watchdog can race another start.
+        script.AppendLine($"start \"\" /wait \"{Escape(targetExe)}\" --bundle-warmup");
         script.AppendLine($"start \"\" \"{Escape(targetExe)}\"{relaunchArgs}");
         script.AppendLine("schtasks /Change /TN \"Zaccess Agent Watchdog\" /ENABLE >nul 2>&1");
         script.AppendLine("schtasks /Change /TN \"LeoAccess Host Agent Watchdog\" /ENABLE >nul 2>&1");

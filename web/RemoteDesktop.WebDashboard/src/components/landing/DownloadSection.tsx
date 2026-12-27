@@ -62,7 +62,7 @@ export function DownloadSection() {
         <div className="download-side">
           <div className="download-icon-wrap">
             <div className="download-icon-glow" aria-hidden="true" />
-            <img src="/brand/leo-access-icon-256.png" width="128" height="128" alt="" />
+            <img src="/brand/leo-access-icon-256.png?v=legacy-20261227" width="128" height="128" alt="" />
           </div>
           <div className="download-facts">
             <span><strong>{version}</strong> · Windows x64</span>

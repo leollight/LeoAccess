@@ -25,11 +25,18 @@ internal static class CoreAudioInterop
     public static readonly Guid SubtypeIeeeFloat = new("00000003-0000-0010-8000-00aa00389b71");
     public static readonly Guid SubtypePcm = new("00000001-0000-0010-8000-00aa00389b71");
 
-    public static bool TryReadWaveFormat(IntPtr ptr, out int sampleRate, out int channels, out bool isFloat, out int blockAlign)
+    public static bool TryReadWaveFormat(
+        IntPtr ptr,
+        out int sampleRate,
+        out int channels,
+        out bool isFloat,
+        out int bitsPerSample,
+        out int blockAlign)
     {
         sampleRate = 0;
         channels = 0;
         isFloat = false;
+        bitsPerSample = 0;
         blockAlign = 0;
         if (ptr == IntPtr.Zero)
             return false;
@@ -37,6 +44,7 @@ internal static class CoreAudioInterop
         var fmt = Marshal.PtrToStructure<WAVEFORMATEX>(ptr);
         sampleRate = (int)fmt.nSamplesPerSec;
         channels = fmt.nChannels;
+        bitsPerSample = fmt.wBitsPerSample;
         blockAlign = fmt.nBlockAlign;
 
         if (fmt.wFormatTag == 3)
@@ -48,7 +56,7 @@ internal static class CoreAudioInterop
         if (fmt.wFormatTag == 1)
         {
             isFloat = false;
-            return fmt.wBitsPerSample == 16;
+            return fmt.wBitsPerSample is 16 or 24 or 32;
         }
 
         if (fmt.wFormatTag == 0xFFFE && fmt.cbSize >= 22)
@@ -59,7 +67,7 @@ internal static class CoreAudioInterop
                 isFloat = true;
                 return true;
             }
-            if (ext.SubFormat == SubtypePcm && fmt.wBitsPerSample == 16)
+            if (ext.SubFormat == SubtypePcm && fmt.wBitsPerSample is 16 or 24 or 32)
             {
                 isFloat = false;
                 return true;
@@ -306,7 +314,7 @@ public sealed class WasapiLoopbackCaptureSource : IAudioCaptureSource
             audioClient = (CoreAudioInterop.IAudioClient)audioObj;
 
             hr = audioClient.GetMixFormat(out mixFormatPtr);
-            if (hr != 0 || !CoreAudioInterop.TryReadWaveFormat(mixFormatPtr, out var devRate, out var devChannels, out var isFloat, out var blockAlign))
+            if (hr != 0 || !CoreAudioInterop.TryReadWaveFormat(mixFormatPtr, out var devRate, out var devChannels, out var isFloat, out var bitsPerSample, out var blockAlign))
                 throw new NotSupportedException($"Unsupported WASAPI mix format (HRESULT=0x{hr:X8}).");
 
             var emptySession = Guid.Empty;
@@ -376,7 +384,7 @@ public sealed class WasapiLoopbackCaptureSource : IAudioCaptureSource
                                 var byteCount = checked((int)numFrames * blockAlign);
                                 var tmp = new byte[byteCount];
                                 Marshal.Copy(dataPtr, tmp, 0, byteCount);
-                                var converted = OpusAudioCodecAdapter.DownmixAndResampleFloatToMonoPcm16(tmp, devRate, devChannels, isFloat);
+                                var converted = OpusAudioCodecAdapter.DownmixAndResampleToMonoPcm16(tmp, devRate, devChannels, bitsPerSample, isFloat);
                                 accumulator.AddRange(converted);
                             }
                         }
@@ -504,7 +512,7 @@ public sealed class WasapiMicrophoneCaptureSource : IAudioCaptureSource
             audioClient = (CoreAudioInterop.IAudioClient)audioObj;
 
             hr = audioClient.GetMixFormat(out mixFormatPtr);
-            if (hr != 0 || !CoreAudioInterop.TryReadWaveFormat(mixFormatPtr, out var devRate, out var devChannels, out var isFloat, out var blockAlign))
+            if (hr != 0 || !CoreAudioInterop.TryReadWaveFormat(mixFormatPtr, out var devRate, out var devChannels, out var isFloat, out var bitsPerSample, out var blockAlign))
                 throw new NotSupportedException($"Unsupported microphone mix format (HRESULT=0x{hr:X8}).");
 
             var emptySession = Guid.Empty;
@@ -574,7 +582,7 @@ public sealed class WasapiMicrophoneCaptureSource : IAudioCaptureSource
                                 var byteCount = checked((int)numFrames * blockAlign);
                                 var tmp = new byte[byteCount];
                                 Marshal.Copy(dataPtr, tmp, 0, byteCount);
-                                var converted = OpusAudioCodecAdapter.DownmixAndResampleFloatToMonoPcm16(tmp, devRate, devChannels, isFloat);
+                                var converted = OpusAudioCodecAdapter.DownmixAndResampleToMonoPcm16(tmp, devRate, devChannels, bitsPerSample, isFloat);
                                 accumulator.AddRange(converted);
                             }
                         }
@@ -650,6 +658,7 @@ public sealed class WasapiAudioPlaybackSink : IAudioPlaybackSink
     private int _devSampleRate;
     private int _devChannels;
     private bool _devIsFloat;
+    private int _devBitsPerSample;
     private uint _bufferFrames;
     private long _framesPlayed;
     private long _framesDropped;
@@ -687,7 +696,7 @@ public sealed class WasapiAudioPlaybackSink : IAudioPlaybackSink
                 _audioClient = (CoreAudioInterop.IAudioClient)objClient;
 
                 hr = _audioClient.GetMixFormat(out mixFormatPtr);
-                if (hr != 0 || !CoreAudioInterop.TryReadWaveFormat(mixFormatPtr, out _devSampleRate, out _devChannels, out _devIsFloat, out _))
+                if (hr != 0 || !CoreAudioInterop.TryReadWaveFormat(mixFormatPtr, out _devSampleRate, out _devChannels, out _devIsFloat, out _devBitsPerSample, out _))
                     throw new NotSupportedException($"Unsupported WASAPI playback mix format (0x{hr:X8}).");
 
                 var emptySession = Guid.Empty;
@@ -780,7 +789,7 @@ public sealed class WasapiAudioPlaybackSink : IAudioPlaybackSink
                             dst[(i * _devChannels) + ch] = sampleF;
                     }
                 }
-                else
+                else if (_devBitsPerSample == 16)
                 {
                     var dst = (short*)renderPtr;
                     for (var i = 0; i < outputFrameCount; i++)
@@ -789,6 +798,40 @@ public sealed class WasapiAudioPlaybackSink : IAudioPlaybackSink
                         for (var ch = 0; ch < _devChannels; ch++)
                             dst[(i * _devChannels) + ch] = sampleS;
                     }
+                }
+                else if (_devBitsPerSample == 24)
+                {
+                    var dst = (byte*)renderPtr;
+                    for (var i = 0; i < outputFrameCount; i++)
+                    {
+                        var sample24 = (int)Math.Clamp(
+                            Math.Round(SampleResampledNormalized(pcm16Samples, i, ratio, outputFrameCount) * 8388607.0f),
+                            -8388608, 8388607);
+                        for (var ch = 0; ch < _devChannels; ch++)
+                        {
+                            var offset = ((i * _devChannels) + ch) * 3;
+                            dst[offset] = (byte)(sample24 & 0xFF);
+                            dst[offset + 1] = (byte)((sample24 >> 8) & 0xFF);
+                            dst[offset + 2] = (byte)((sample24 >> 16) & 0xFF);
+                        }
+                    }
+                }
+                else if (_devBitsPerSample == 32)
+                {
+                    var dst = (int*)renderPtr;
+                    for (var i = 0; i < outputFrameCount; i++)
+                    {
+                        var sample32 = (int)Math.Clamp(
+                            Math.Round(SampleResampledNormalized(pcm16Samples, i, ratio, outputFrameCount) * 2147483647.0f),
+                            int.MinValue, int.MaxValue);
+                        for (var ch = 0; ch < _devChannels; ch++)
+                            dst[(i * _devChannels) + ch] = sample32;
+                    }
+                }
+                else
+                {
+                    Interlocked.Increment(ref _framesDropped);
+                    return;
                 }
 
                 _renderClient.ReleaseBuffer((uint)outputFrameCount, 0);

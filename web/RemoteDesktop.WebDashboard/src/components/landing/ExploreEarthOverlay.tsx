@@ -90,7 +90,7 @@ export function ExploreEarthOverlay({
 
           <header className="explore-header">
             <div className="explore-identity">
-              <img src="/brand/leo-access-icon-64.png" width="36" height="36" alt="" />
+              <img src="/brand/leo-access-icon-64.png?v=legacy-20261227" width="36" height="36" alt="" />
               <span>LEO ACCESS</span>
             </div>
             <button ref={closeRef} type="button" className="explore-close" onClick={onClose}>

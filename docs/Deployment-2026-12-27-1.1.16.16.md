@@ -57,12 +57,18 @@ Production `https://connect.leoaccess.online` is serving:
 
 - Controller `1.1.16.16` built and installed locally.
 - Windows clipboard round-trip test passed with Unicode text.
+- Live clipboard test passed in both directions on `TEE MI`/Controller:
+  - Host copied `HOST-CLIP-*`; Controller clipboard received it.
+  - Controller copied `CTRL-CLIP-*`; Host clipboard received it.
 - Backend `1.1.16.16` is healthy after binary deployment.
+- Host Agent `1.3.79` installed on `TEE MI` and reported online.
+- Host audio diagnostics reached `Streaming (Opus 48kHz)` in the live session.
+- Per-host cycle tests: 3/3.
 - Website branding remains the legacy L/lion set; LA strings are absent from website
   source and production `wwwroot`.
 
 ## Host note
 
-`TEE MI` was online on `1.3.77` in an active session during the deploy. It must reconnect
-or be updated to `1.3.79` to exercise the new clipboard sync. The Host feed and installer
-are ready.
+`TEE MI` was repaired to `1.3.79` through the Host setup path. ApplicationLaunch was
+temporarily granted to run the remote installer and then removed; ClipboardAccess remains
+granted for the new sync feature.

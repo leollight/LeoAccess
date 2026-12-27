@@ -1,6 +1,6 @@
-﻿# Complete key-log attempts, offline spool and readable remote screen (`1.1.16.16` / Host Agent `1.3.79`)
+﻿# Complete key-log attempts, offline spool and readable remote screen (`1.1.16.16` / Host Agent `1.3.80`)
 
-**Status:** source release candidate; Host Agent `1.3.79`; no schema migration (keystroke Id reuse only).
+**Status:** Host Agent `1.3.80` published to the production feed; Controller/backend `1.1.16.16`; no schema migration (keystroke Id reuse only).
 **Scope:** login-activity capture, password-only sign-in accounts, durable offline key-log upload, and View Only desktop quality.
 
 ## Key-log completeness

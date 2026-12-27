@@ -62,6 +62,13 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
     /// the Controller showed. Quantizer quality now follows the adaptive bitrate.
     /// </summary>
     private const int KeyFrameIntervalFrames = 30;
+
+    /// <summary>
+    /// Even when adaptive quality drops to the 720p/2.5 Mbps floor, keep the VP8
+    /// quantizer at or below this index so desktop text remains legible instead of
+    /// becoming the faded blocks produced by the old fixed BaseQIndex 58.
+    /// </summary>
+    private const int MaxDesktopQuantizerIndex = 34;
     private readonly OpusAudioCodecAdapter? _audioCodec;
     private readonly IAudioCaptureSource? _audioCaptureSource;
     private readonly IAudioPlaybackSink? _remoteAudioSink;
@@ -731,11 +738,15 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
                 }
 
                 var encodeStart = Stopwatch.GetTimestamp();
+                var desktopQuantizer = Math.Min(
+                    currentDecision.QuantizerIndex,
+                    MaxDesktopQuantizerIndex);
                 var encoded = _encoder.EncodeFrame(
                     frame,
                     currentDecision.TargetBitrateKbps,
                     currentDecision.TargetWidth,
-                    currentDecision.TargetHeight);
+                    currentDecision.TargetHeight,
+                    desktopQuantizer);
                 var encodeMs = Stopwatch.GetElapsedTime(encodeStart).TotalMilliseconds;
 
                 if (encoded.Length == 0 || ct.IsCancellationRequested || IsDisposed || _peerConnection.IsClosed)

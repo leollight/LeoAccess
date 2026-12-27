@@ -97,6 +97,7 @@ public sealed class SessionClient : IAsyncDisposable
     private CancellationTokenSource? _webRtcSignalWorkerCts;
     private CancellationTokenSource? _activeSessionRecoveryCts;
     private WebRtcControllerMediaSession? _activeWebRtcSession;
+    private LeoAccess.Windows.ClipboardSyncService? _clipboardSync;
     private RecordingAudioPlaybackSink? _activeRecordingAudioSink;
     private bool _lastControlActive;
     private ControlMode _lastControlMode = ControlMode.Shared;
@@ -1356,6 +1357,7 @@ public sealed class SessionClient : IAsyncDisposable
         _intentionalDisconnectInProgress = true;
         // Signing out revokes the session token but keeps securely saved Remember Me credentials.
         _configStore.ClearRememberedSessionToken();
+        StopClipboardSync();
         _auth = null;
         _activeSessionId = null;
         _activeHostDeviceId = null;
@@ -2426,6 +2428,7 @@ public sealed class SessionClient : IAsyncDisposable
         try
         {
             await _hubConnection!.InvokeAsync("JoinSessionChannel", session.Id, ct);
+            StartClipboardSync(session.Id);
         }
         catch
         {
@@ -2478,6 +2481,7 @@ public sealed class SessionClient : IAsyncDisposable
         var isActiveLocal = _activeSessionId == sessionId;
         if (isActiveLocal)
         {
+            StopClipboardSync();
             _intentionalDisconnectInProgress = true;
             _activeSessionId = null;
             _activeHostDeviceId = null;
@@ -2609,6 +2613,31 @@ public sealed class SessionClient : IAsyncDisposable
         EnsureAuthenticated();
         await EnsureControlHubConnectedAsync(ct);
         await _hubConnection!.InvokeAsync("ForwardCameraIceCandidate", candidate, ct);
+    }
+
+    private void StartClipboardSync(Guid sessionId)
+    {
+        StopClipboardSync();
+        if (_hubConnection is null
+            || !_activeSessionPermissions.HasFlag(DevicePermission.ClipboardAccess))
+        {
+            return;
+        }
+
+        var hub = _hubConnection;
+        _clipboardSync = new LeoAccess.Windows.ClipboardSyncService(
+            text => hub.SendAsync(
+                "ForwardClipboardText",
+                new ClipboardTextDto(sessionId, text, DateTimeOffset.UtcNow)),
+            message => StatusMessage?.Invoke(message));
+        _clipboardSync.Start();
+        StatusMessage?.Invoke("Clipboard sync active.");
+    }
+
+    private void StopClipboardSync()
+    {
+        try { _clipboardSync?.Dispose(); } catch { }
+        _clipboardSync = null;
     }
 
     public async Task SendWebRtcIceCandidateAsync(IceCandidateDto candidate, CancellationToken ct = default)
@@ -2921,6 +2950,7 @@ public sealed class SessionClient : IAsyncDisposable
                     if (_hubConnection is not null && _hubConnection.State == HubConnectionState.Connected)
                     {
                         await _hubConnection.InvokeAsync("JoinSessionChannel", sessionId, recoveryCt).ConfigureAwait(false);
+                        StartClipboardSync(sessionId);
                     }
 
                     await TryReportRecoveryStateSafeAsync(
@@ -3622,6 +3652,12 @@ public sealed class SessionClient : IAsyncDisposable
             if (_activeSessionId is not Guid activeId || activeId == Guid.Empty || diag.SessionId != activeId)
                 return;
             RemoteInputDiagnosticsReceived?.Invoke(diag);
+        });
+
+        _hubConnection.On<ClipboardTextDto>("ReceiveClipboardText", payload =>
+        {
+            if (_activeSessionId is Guid activeId && activeId != Guid.Empty && payload.SessionId == activeId)
+                _clipboardSync?.ApplyRemoteText(payload.Text);
         });
         _hubConnection.On<ControlPolicyStateDto>("ReceiveControlPolicyState", policy =>
         {

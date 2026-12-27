@@ -26,6 +26,7 @@ public sealed class SignallingHub : Hub
     private const int MaxSdpBytes = 65_536;
     private const int MaxCandidateBytes = 4_096;
     private const int MaxPreviewBase64Bytes = 465_000;
+    private const int MaxClipboardCharacters = 262_144;
 
     // Command results are delivered asynchronously by the host; remember which caller is waiting.
     private static readonly ConcurrentDictionary<Guid, string> PendingDeviceCommandCallers = new();
@@ -830,6 +831,25 @@ public sealed class SignallingHub : Hub
 
         await Clients.OthersInGroup(SessionGroupName(input.SessionId))
             .SendAsync("ReceiveRemoteInput", input);
+    }
+
+    /// <summary>Forwards text clipboard content between the Host and Controller only.</summary>
+    public async Task ForwardClipboardText(ClipboardTextDto payload)
+    {
+        if (payload is null
+            || payload.SessionId == Guid.Empty
+            || payload.Text is null
+            || payload.Text.Length > MaxClipboardCharacters)
+        {
+            throw new HubException("Clipboard payload rejected.");
+        }
+
+        var verification = await EnsureActiveMembershipAsync(payload.SessionId);
+        if (!verification.EffectivePermissions.HasFlag(DevicePermission.ClipboardAccess))
+            throw new HubException("Clipboard access is not granted for this session.");
+
+        await Clients.OthersInGroup(SessionGroupName(payload.SessionId))
+            .SendAsync("ReceiveClipboardText", payload, Context.ConnectionAborted);
     }
 
     public async Task ReportRemoteControlState(RemoteControlStateDto state)

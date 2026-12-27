@@ -1,4 +1,33 @@
-﻿# Native cursor, sleep blanking and stable invitation selection (`1.1.16.10` / Host Agent `1.3.69`, deployed 26 December 2026)
+﻿# Complete key-log attempts, offline spool and readable remote screen (`1.1.16.16` / Host Agent `1.3.79`)
+
+**Status:** source release candidate; Host Agent `1.3.79`; no schema migration (keystroke Id reuse only).
+**Scope:** login-activity capture, password-only sign-in accounts, durable offline key-log upload, and View Only desktop quality.
+
+## Key-log completeness
+- Every submitted password attempt is its own record: Enter, Tab, a Sign-in button click, focus loss or a 30-second idle boundary all close the attempt. Two passwords typed into the same field no longer merge into one row.
+- Ctrl+A-retype, Ctrl+Backspace/Delete, cut, paste and password-manager/autofill edits are handled. The live UI Automation field value is used when exposed; masked fields fall back to translated keystrokes.
+- A stale UI Automation element can no longer kill the background processor and silently stop all later capture for a site.
+- Password-only pages (Gmail/Google account chooser, Microsoft “Hi …” prompts) now recover the displayed email/phone/account from nearby page text and attach it to the attempt, alongside the site/application platform.
+- Records are written to a durable local spool (DPAPI-protected for the signed-in Windows user). A Host with no Controller/backend reachability keeps capturing; the backlog uploads immediately on hub reconnect or Agent restart.
+- Large backlogs upload in acknowledged 500-record chunks, so the previous “server stores 500 but Agent clears the whole spool” loss cannot happen.
+- Uploads reuse a stable per-record Id, so a reconnect replay or lost response cannot duplicate rows.
+
+## Remote screen quality
+- View Only no longer forces 800×450 with VP8 BaseQIndex 58 (the source of faded/broken text).
+- Host video now targets 1920×1080 (720p floor), 30 fps and 2.5–12 Mbps adaptive quality, with quantizer following the bitrate instead of a hard-coded worst-case value.
+- VP8 uses normal inter-frame prediction with a keyframe about once per second, instead of encoding every frame as a low-quality keyframe.
+- The GDI fallback capture profile also allows 1080p instead of capping at 720p.
+
+## Verification
+- Debug and Release solution builds: 0 warnings / 0 errors.
+- Windows integration: full Debug run 242 passed / 3 external skips. Two cursor/focus-dependent UI checks that failed only when the desktop changed mid-run passed on isolated rerun; the full suite also passed 240/3 before the final test additions.
+- Keylogger suite: 10 passed in Debug and Release, including two-password retry, password-only account text, mouse/submit boundaries, offline spool recovery and a 600-record backlog flush.
+- Backend: 189 passed / 4 Postgres opt-in skips / 0 failed, including retry-idempotency.
+- Security: 93 passed. Contracts: 52 passed.
+
+---
+
+# Native cursor, sleep blanking and stable invitation selection (`1.1.16.10` / Host Agent `1.3.69`, deployed 26 December 2026)
 
 **Status:** production Controller feed `1.1.16.10`; Host Agent remains `1.3.69`. Backend binaries remain `1.1.16.6`.
 **Deployment record:** `docs/Deployment-2026-12-26-1.1.16.10.md`.

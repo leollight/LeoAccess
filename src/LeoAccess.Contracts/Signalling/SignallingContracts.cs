@@ -73,6 +73,12 @@ public sealed record WebRtcNegotiationStateDto(
     string? Detail,
     DateTimeOffset UpdatedAtUtc);
 
+/// <summary>Text clipboard content exchanged only inside an authorised remote session.</summary>
+public sealed record ClipboardTextDto(
+    Guid SessionId,
+    string Text,
+    DateTimeOffset UpdatedAtUtc);
+
 public sealed record MediaQualityConfigDto(
     int MaxWidth = 1920,
     int MaxHeight = 1080,

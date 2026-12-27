@@ -163,6 +163,27 @@ public sealed class Stage4ScreenQualityTests
     }
 
     [Fact]
+    public void ProductionDesktopProfile_UsesReadableQuantizerAndPeriodicKeyframes()
+    {
+        // Host View Only profile: 1080p target, 720p floor, 2.5-12 Mbps.
+        Assert.InRange(AdaptiveQualityController.ComputeQuantizerIndex(6000, 2500, 12000), 4, 32);
+        Assert.InRange(AdaptiveQualityController.ComputeQuantizerIndex(12000, 2500, 12000), 4, 20);
+        Assert.InRange(AdaptiveQualityController.ComputeQuantizerIndex(2500, 2500, 12000), 30, 48);
+
+        const int w = 64;
+        const int h = 48;
+        var bgra = Enumerable.Repeat((byte)128, w * h * 4).ToArray();
+        using var encoder = new Vp8VideoEncoderAdapter(keyframeIntervalFrames: 30);
+        encoder.ForceKeyFrame();
+        var first = encoder.EncodeFrame(new VideoFrame(w, h, 1000, bgra, w * 4, 0), 6000, w, h);
+        var second = encoder.EncodeFrame(new VideoFrame(w, h, 1100, bgra, w * 4, 0), 6000, w, h);
+
+        Assert.True(Vp8FrameInspector.IsKeyFrame(first));
+        Assert.False(Vp8FrameInspector.IsKeyFrame(second));
+        Assert.True(first.Length > 0 && second.Length > 0);
+    }
+
+    [Fact]
     public void AdaptiveQualityController_Uses1080pStartOn4KHosts_AndStepsUpOnlyUnderHealthyTelemetry()
     {
         var now = DateTimeOffset.UtcNow;

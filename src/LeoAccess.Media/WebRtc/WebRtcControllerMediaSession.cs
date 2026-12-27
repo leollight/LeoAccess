@@ -183,9 +183,9 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
         if (_audioSendEnabled)
             _audioSendCodec = new OpusAudioCodecAdapter();
 
-        // The Host sends intra-only frames for View Only, so every queued frame is
-        // independently decodable. A short DropOldest queue keeps latency low: if the
-        // decoder falls behind, the newest frames win instead of building a backlog.
+        // The Host sends normal VP8 inter frames with a keyframe about once a second.
+        // A short DropOldest queue keeps latency low; if a frame is dropped, the next
+        // periodic keyframe restores a clean reference without a long freeze.
         _encodedPacketChannel = Channel.CreateBounded<EncodedVideoPacket>(
             new BoundedChannelOptions(4)
             {
@@ -193,7 +193,18 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
                 SingleReader = true,
                 SingleWriter = false
             },
-            itemDropped: _ => Interlocked.Increment(ref _framesDropped));
+            itemDropped: dropped =>
+            {
+                Interlocked.Increment(ref _framesDropped);
+                if (!dropped.IsKeyFrame)
+                    return;
+
+                // A dropped keyframe invalidates the reference chain. Block later inter
+                // frames until the next periodic keyframe instead of decoding them
+                // against the wrong reference.
+                Interlocked.Exchange(ref _pendingKeyFrameSequence, 0);
+                Volatile.Write(ref _decoderHasReference, 0);
+            });
 
         if (enableAudioReceive)
         {
@@ -810,9 +821,9 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
         {
             if (isKeyFrame)
             {
-                // Intra-only: every frame is independently decodable. Never drain on each
-                // keyframe (that dropped most of a burst); the bounded DropOldest queue
-                // keeps only the newest frames when the decoder is momentarily busy.
+                // Never drain the whole queue on each periodic keyframe (that dropped most
+                // of a burst); the bounded DropOldest queue keeps the newest frames when the
+                // decoder is momentarily busy.
                 Volatile.Write(ref _pendingKeyFrameSequence, packet.Sequence);
                 _encodedPacketChannel.Writer.TryWrite(packet);
             }

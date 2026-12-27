@@ -1,4 +1,5 @@
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using LeoAccess.Contracts.Devices;
@@ -92,10 +93,13 @@ internal sealed class SecureKeylogImporter : IDisposable
                                         _pendingWindowsCredential = parsed.Text;
                                     }
 
+                                    var at = parsed.At == default ? DateTimeOffset.UtcNow : parsed.At;
+                                    var identityAt = parsed.At == default ? DateTimeOffset.UnixEpoch : parsed.At;
                                     entries.Add(new KeylogEntryDto(
-                                        parsed.At == default ? DateTimeOffset.UtcNow : parsed.At,
+                                        at,
                                         parsed.Text,
-                                        window));
+                                        window,
+                                        DeterministicEntryId(identityAt, window, parsed.Text)));
                                 }
                             }
                             catch
@@ -106,7 +110,24 @@ internal sealed class SecureKeylogImporter : IDisposable
 
                         if (entries.Count > 0)
                         {
-                            if (await _upload(entries).ConfigureAwait(false))
+                            // The backend stores at most 500 records per request. Upload
+                            // acknowledged chunks and only advance the file offset after every
+                            // chunk succeeds; deterministic record Ids make a partial retry safe.
+                            var allUploaded = true;
+                            for (var index = 0; index < entries.Count; index += 500)
+                            {
+                                var chunk = entries
+                                    .Skip(index)
+                                    .Take(Math.Min(500, entries.Count - index))
+                                    .ToArray();
+                                if (await _upload(chunk).ConfigureAwait(false))
+                                    continue;
+
+                                allUploaded = false;
+                                break;
+                            }
+
+                            if (allUploaded)
                             {
                                 WriteOffset(offset);
                                 _log.Info($"Uploaded {entries.Count} secure-desktop keylog entry(ies).");
@@ -157,6 +178,16 @@ internal sealed class SecureKeylogImporter : IDisposable
                 break;
             }
         }
+    }
+
+    /// <summary>
+    /// A JSONL line is retried until its upload is acknowledged. Deriving the server Id
+    /// from the immutable record makes that retry idempotent instead of storing a duplicate.
+    /// </summary>
+    private static Guid DeterministicEntryId(DateTimeOffset at, string window, string text)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{at:O}\n{window}\n{text}"));
+        return new Guid(hash.AsSpan(0, 16));
     }
 
     private long ReadOffset()

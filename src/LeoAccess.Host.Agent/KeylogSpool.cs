@@ -1,4 +1,5 @@
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using LeoAccess.Contracts.Devices;
@@ -9,9 +10,13 @@ namespace LeoAccess.Host.Agent;
 /// Durable newline-delimited buffer for login-activity records. It lets the Host keep
 /// auditing logins while the backend/controller is unreachable and transmit the backlog
 /// immediately after the next successful connection or Agent restart.
+/// The file is DPAPI-protected for the signed-in Windows user so an offline backlog does
+/// not leave plaintext passwords on disk.
 /// </summary>
 internal sealed class KeylogSpool
 {
+    private const string Magic = "LKS1";
+    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("LeoAccess.KeylogSpool.v1");
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private readonly string? _path;
@@ -29,12 +34,28 @@ internal sealed class KeylogSpool
 
         try
         {
-            using var stream = new FileStream(
-                _path,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream, Encoding.UTF8);
+            byte[] contents;
+            using (var stream = new FileStream(
+                       _path,
+                       FileMode.Open,
+                       FileAccess.Read,
+                       FileShare.ReadWrite | FileShare.Delete))
+            using (var memory = new MemoryStream())
+            {
+                stream.CopyTo(memory);
+                contents = memory.ToArray();
+            }
+
+            if (contents.Length >= Magic.Length
+                && contents.AsSpan(0, Magic.Length).SequenceEqual(Encoding.ASCII.GetBytes(Magic)))
+            {
+                contents = ProtectedData.Unprotect(
+                    contents.AsSpan(Magic.Length).ToArray(),
+                    Entropy,
+                    DataProtectionScope.CurrentUser);
+            }
+
+            using var reader = new StreamReader(new MemoryStream(contents), Encoding.UTF8);
             while (reader.ReadLine() is { } line)
             {
                 if (string.IsNullOrWhiteSpace(line))
@@ -89,8 +110,24 @@ internal sealed class KeylogSpool
             builder.Append('\n');
         }
 
+        var plain = Encoding.UTF8.GetBytes(builder.ToString());
+        byte[] payload;
+        try
+        {
+            var protectedBytes = ProtectedData.Protect(plain, Entropy, DataProtectionScope.CurrentUser);
+            var magic = Encoding.ASCII.GetBytes(Magic);
+            payload = new byte[magic.Length + protectedBytes.Length];
+            magic.CopyTo(payload, 0);
+            protectedBytes.CopyTo(payload, magic.Length);
+        }
+        catch
+        {
+            // Non-Windows or a DPAPI failure: keep the spool functional as plain JSONL.
+            payload = plain;
+        }
+
         var temp = _path + ".tmp";
-        File.WriteAllText(temp, builder.ToString(), new UTF8Encoding(false));
+        File.WriteAllBytes(temp, payload);
         File.Move(temp, _path, overwrite: true);
     }
 }

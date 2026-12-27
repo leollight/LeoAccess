@@ -78,6 +78,7 @@ public sealed class AgentRuntime
     private Thread? _trayThread;
     private LeoAccess.Windows.WindowsSystemTrayIcon? _trayIcon;
     private System.Windows.Threading.Dispatcher? _trayDispatcher;
+    private LeoAccess.Windows.ClipboardSyncService? _clipboardSync;
 
     public AgentRuntime(AgentOptions options, AgentLogger log)
     {
@@ -217,6 +218,27 @@ public sealed class AgentRuntime
         try { _trayDispatcher?.InvokeShutdown(); } catch { }
         _trayIcon = null;
         _trayDispatcher = null;
+    }
+
+    private void StartClipboardSync(HubConnection hub, Guid sessionId, DevicePermission permissions)
+    {
+        StopClipboardSync();
+        if (!permissions.HasFlag(DevicePermission.ClipboardAccess))
+            return;
+
+        _clipboardSync = new ClipboardSyncService(
+            text => hub.InvokeAsync(
+                "ForwardClipboardText",
+                new ClipboardTextDto(sessionId, text, DateTimeOffset.UtcNow)),
+            message => _log.Info(message));
+        _clipboardSync.Start();
+        _log.Info($"Clipboard sync started for session {sessionId}.");
+    }
+
+    private void StopClipboardSync()
+    {
+        try { _clipboardSync?.Dispose(); } catch { }
+        _clipboardSync = null;
     }
 
     private void StartTrayIconIfConfigured()
@@ -679,6 +701,7 @@ public sealed class AgentRuntime
 
     private async Task ConnectHubAsync(CancellationToken ct)
     {
+        StopClipboardSync();
         if (_hub is not null)
         {
             await _hub.DisposeAsync();
@@ -850,6 +873,7 @@ public sealed class AgentRuntime
             // stayed deferred forever when the Controller closed while the Host was locked.
             if (_activeSessionId == sessionId)
             {
+                StopClipboardSync();
                 _activeSessionId = null;
                 _activeSessionPermissions = DevicePermission.None;
                 var preview = _preview;
@@ -898,6 +922,13 @@ public sealed class AgentRuntime
         hub.On<RemoteInputEventDto>("ReceiveRemoteInput", input =>
         {
             _media?.HandleRemoteInput(input);
+            return Task.CompletedTask;
+        });
+
+        hub.On<ClipboardTextDto>("ReceiveClipboardText", payload =>
+        {
+            if (payload.SessionId == _activeSessionId && _clipboardSync is not null)
+                _clipboardSync.ApplyRemoteText(payload.Text);
             return Task.CompletedTask;
         });
 
@@ -976,6 +1007,7 @@ public sealed class AgentRuntime
             var preview = _preview;
             if (_activeSessionId == termination.SessionId)
             {
+                StopClipboardSync();
                 _activeSessionId = null;
                 _activeSessionPermissions = DevicePermission.None;
             }
@@ -1197,6 +1229,8 @@ public sealed class AgentRuntime
         {
             _log.Warn($"Failed to join signalling session channel {grant.SessionId}: {ex.Message}");
         }
+
+        StartClipboardSync(hub, grant.SessionId, grant.GrantedPermissions);
 
         // Start the live preview first with a fresh publisher. The previous session's
         // capture is fully stopped and disposed before this one starts, so the
@@ -1686,6 +1720,8 @@ public sealed class AgentRuntime
                 $" & del /f /q \"{store.ProgramDir}\\agent-pin.txt\"" +
                 $" & rmdir /s /q \"{store.RootDir}\\HostSecrets\"" +
                 $" & del /f /q \"{store.RootDir}\\agent-config.json\"" +
+                $" & del /f /q \"{store.RootDir}\\keylog-spool.jsonl\"" +
+                $" & del /f /q \"{store.RootDir}\\secure-keylog.offset\"" +
                 $" & rmdir /s /q \"{store.RootDir}\\logs\"" +
                 $" & ping -n 3 127.0.0.1 >nul & del /f /q \"{processPath}\"" +
                 $" & rmdir /s /q \"{store.RootDir}\\HostSecrets\"";

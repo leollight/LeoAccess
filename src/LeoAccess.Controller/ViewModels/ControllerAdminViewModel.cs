@@ -248,6 +248,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private readonly IStepUpAuthPrompt _stepUpPrompt;
     private readonly Action<Action> _dispatchUi;
     private readonly object _collectionSync = new();
+    private readonly HashSet<Guid> _pendingCycleRefreshes = new();
 
     private readonly List<DeviceDto> _allDevices = new();
     private readonly List<DeviceDto> _pendingInvitationRequests = new();
@@ -2691,7 +2692,59 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
             ApplyInvitationFilters();
             RaiseDashboardCountProperties();
+            if (inv.HostCycles is null || inv.HostCycles.Count == 0)
+                QueueInvitationCycleRefresh(inv.Id);
         }
+    }
+
+    /// <summary>
+    /// Live invitation events can omit the per-Host cycle list. Fetch the authoritative
+    /// summary so a reused DOCM immediately shows the new Host from Installation Started.
+    /// </summary>
+    private void QueueInvitationCycleRefresh(Guid invitationId)
+    {
+        if (invitationId == Guid.Empty)
+            return;
+
+        lock (_pendingCycleRefreshes)
+        {
+            if (!_pendingCycleRefreshes.Add(invitationId))
+                return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var scope = IsAdmin ? "mine" : null;
+                var latest = await _sessionClient.ListInvitationsAsync(scope: scope).ConfigureAwait(false);
+                var fresh = latest.FirstOrDefault(item => item.Id == invitationId);
+                if (fresh is null)
+                    return;
+
+                _dispatchUi(() =>
+                {
+                    lock (_collectionSync)
+                    {
+                        var index = _allInvitationSummaries.FindIndex(item => item.Id == invitationId);
+                        if (index >= 0)
+                        {
+                            _allInvitationSummaries[index] = fresh;
+                            ApplyInvitationFilters();
+                        }
+                    }
+                });
+            }
+            catch
+            {
+                // Best effort; the normal refresh/event path will retry.
+            }
+            finally
+            {
+                lock (_pendingCycleRefreshes)
+                    _pendingCycleRefreshes.Remove(invitationId);
+            }
+        });
     }
 
     private bool IsVisibleHostForCaller(DeviceDto device) =>

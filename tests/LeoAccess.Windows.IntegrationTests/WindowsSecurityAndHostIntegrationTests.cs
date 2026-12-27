@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO.Pipes;
 using System.Net;
 using System.Runtime.Versioning;
@@ -325,13 +325,18 @@ public sealed class WindowsSecurityAndHostIntegrationTests
         var webBrandIcon = Path.Combine(repoRoot, "web", "RemoteDesktop.WebDashboard", "public", "brand", "leo-access.ico");
         var masterIcon = Path.Combine(repoRoot, "brand-new", "leo-access.ico");
 
+        // Desktop/shell binaries keep the LA monogram. Website brand assets were
+        // deliberately restored to the legacy L/lion artwork in 1.1.16.14.
         var iconCopies = new[]
         {
             controllerIcon, installerIcon, serviceIcon, controllerInstallerIcon,
-            backendIcon, backendBrandIcon, webBrandIcon, masterIcon
+            backendIcon, masterIcon
         };
-        foreach (var iconPath in iconCopies.Append(agentIcon).Append(controllerHeaderIcon))
+        foreach (var iconPath in iconCopies.Append(agentIcon).Append(controllerHeaderIcon)
+                     .Append(backendBrandIcon).Append(webBrandIcon))
+        {
             Assert.True(File.Exists(iconPath), $"Missing Leo Access icon: {iconPath}");
+        }
 
         var iconBytes = File.ReadAllBytes(controllerIcon);
         Assert.NotEqual(iconBytes, File.ReadAllBytes(agentIcon));
@@ -339,15 +344,23 @@ public sealed class WindowsSecurityAndHostIntegrationTests
             Assert.Equal(iconBytes, File.ReadAllBytes(iconPath));
 
         // Locked LA-monogram identity: a future release must not silently fall
-        // back to the previous L/lion artwork.
+        // back to the previous L/lion artwork on desktop/shell surfaces.
         Assert.Equal("BF85682709B96D088B37137E1E6218F6FEDC7FBF561CCBBBBDDCE64D6928FD9B",
             Convert.ToHexString(SHA256.HashData(iconBytes)));
         var headerBytes = File.ReadAllBytes(controllerHeaderIcon);
         Assert.Equal("AD7CA3BF376137B5857139F2C83B658891B78156EA13C556676B772623DFAE71",
             Convert.ToHexString(SHA256.HashData(headerBytes)));
-        Assert.Equal(headerBytes, File.ReadAllBytes(Path.Combine(repoRoot, "src", "LeoAccess.Backend", "wwwroot", "brand", "leo-access-icon-256.png")));
-        Assert.Equal(headerBytes, File.ReadAllBytes(Path.Combine(repoRoot, "web", "RemoteDesktop.WebDashboard", "public", "brand", "leo-access-icon-256.png")));
-        Assert.Equal(headerBytes, File.ReadAllBytes(Path.Combine(repoRoot, "web", "RemoteDesktop.WebDashboard", "public", "leo-access-icon.png")));
+        // Website branding remains the legacy L/lion asset.
+        var websiteIconBytes = File.ReadAllBytes(webBrandIcon);
+        Assert.Equal(websiteIconBytes, File.ReadAllBytes(backendBrandIcon));
+        Assert.Equal("D58A0AE6CCEF104B7759FD7CE82A936DCD3C7DBE3003C7C0C51D04D4B640CC98",
+            Convert.ToHexString(SHA256.HashData(websiteIconBytes)));
+        var websiteHeader = File.ReadAllBytes(Path.Combine(repoRoot, "web", "RemoteDesktop.WebDashboard", "public", "brand", "leo-access-icon-256.png"));
+        Assert.Equal(websiteHeader, File.ReadAllBytes(Path.Combine(repoRoot, "src", "LeoAccess.Backend", "wwwroot", "brand", "leo-access-icon-256.png")));
+        Assert.Equal("252117D83242004F0EF9B6F6479CA004E3CE4E450F42811BDEBFA0EF0DC4290C",
+            Convert.ToHexString(SHA256.HashData(websiteHeader)));
+        Assert.Equal("49D1EFB48D7555AB41D10C3A23DD848131B858457C8A1564F876E6EDE08D0E9A",
+            Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(repoRoot, "web", "RemoteDesktop.WebDashboard", "public", "brand", "favicon-64.png")))));
 
         // ICONDIR: reserved(2) + type(2) + count(2), then 16-byte entries.
         Assert.Equal(0, BitConverter.ToUInt16(iconBytes, 0));
@@ -2379,7 +2392,7 @@ public sealed class WindowsSecurityAndHostIntegrationTests
             var retainedBackupDir = Directory.GetDirectories(Path.Combine(standaloneSandbox.ProgramDataDir, "Backup")).Single();
             var manifestPath = HostInstallationEngine.GetManifestPathForBackup(retainedBackupDir);
 
-            // Delete current installation completely — manifest verification must NOT depend on current InstallDir!
+            // Delete current installation completely â€” manifest verification must NOT depend on current InstallDir!
             Directory.Delete(standaloneSandbox.InstallDir, recursive: true);
             Assert.True(HostInstallationEngine.VerifyBackupDirectoryComplete(string.Empty, retainedBackupDir, out var standaloneOk), standaloneOk);
 

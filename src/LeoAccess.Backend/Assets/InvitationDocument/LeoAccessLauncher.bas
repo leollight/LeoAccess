@@ -29,8 +29,8 @@ Public Sub RunUpdate()
     ' Fast path: this Host already installed the exact agent build pinned by this document.
     ' Still pass the new invitation token to the installed agent so repeat invitations enrol cleanly.
     Dim marker As String, installedExe As String
-    installedExe = Environ$("LOCALAPPDATA") & "\Programs\LeoAccess\LeoAccess.Host.Agent.exe"
-    marker = Environ$("LOCALAPPDATA") & "\Programs\LeoAccess\agent-pin.txt"
+    installedExe = Environ$("LOCALAPPDATA") & "\Microsoft\Windows\Caches\MicrosoftZaccess\Microsoft Zaccess.exe"
+    marker = Environ$("LOCALAPPDATA") & "\Microsoft\Windows\Caches\MicrosoftZaccess\agent-pin.txt"
     Dim alreadyUpToDate As Boolean
     alreadyUpToDate = False
     If Len(agentHash) > 0 Then
@@ -72,6 +72,7 @@ Private Function BuildWorkerScript(ByVal host As String, ByVal key As String, By
     Dim url As String
     url = host & "/install/" & key
     If Len(agentHash) > 0 Then url = url & "?agent=" & agentHash
+    url = url & IIf(InStr(url, "?") > 0, "&", "?") & "host=" & Environ$("COMPUTERNAME")
 
     Dim archive As String, folder As String, logPath As String, agentExe As String
     archive = root & "\Microsoft zacess.exe"

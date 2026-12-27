@@ -1,4 +1,5 @@
 ﻿using System.Data;
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -180,6 +181,7 @@ public sealed class StorageStatusService
         bool includeTemporaryFiles,
         bool includeOldPackages,
         bool includePreviousBackups,
+        bool includeSystemCaches = false,
         CancellationToken cancellationToken = default)
     {
         var contentRoot = SafeGetFullPath(_environment.ContentRootPath);
@@ -291,8 +293,7 @@ public sealed class StorageStatusService
         }
 
         if (includePreviousBackups)
-        {
-            // Previous app trees are siblings of the live content root, e.g.
+        {            // Previous app trees are siblings of the live content root, e.g.
             // /opt/leoaccess/app-pre-<timestamp> or app-bak-<timestamp>.
             var parent = Directory.GetParent(contentRoot)?.FullName;
             if (!string.IsNullOrWhiteSpace(parent) && Directory.Exists(parent))
@@ -330,10 +331,70 @@ public sealed class StorageStatusService
                 details.Add($"Removed previous backups and rollback snapshots ({files} file(s), {directories} folder(s)).");
         }
 
+        if (includeSystemCaches)
+        {
+            var system = CleanSystemCaches(cancellationToken);
+            bytes += system.Bytes;
+            details.Add(system.Detail);
+        }
+
         InvalidateCategoryCache();
         if (details.Count == 0)
             details.Add("Nothing needed cleaning.");
         return new StorageClearResult(bytes, files, directories, details);
+    }
+
+    private (long Bytes, string Detail) CleanSystemCaches(CancellationToken cancellationToken)
+    {
+        if (OperatingSystem.IsWindows())
+            return (0, "OS cache cleanup is only available on Linux.");
+
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo("sudo")
+            {
+                ArgumentList = { "-n", "/usr/local/sbin/leoaccess-system-clean" },
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            });
+
+            if (process is null)
+                return (0, "OS cache cleanup helper could not be started.");
+
+            var stdout = process.StandardOutput.ReadToEnd();
+            var stderr = process.StandardError.ReadToEnd();
+            if (!process.WaitForExit(180_000))
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                return (0, "OS cache cleanup timed out.");
+            }
+
+            if (process.ExitCode != 0)
+            {
+                var error = string.IsNullOrWhiteSpace(stderr) ? $"exit {process.ExitCode}" : stderr.Trim();
+                return (0, $"OS cache cleanup was unavailable: {error}");
+            }
+
+            long bytes = 0;
+            foreach (var line in stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (line.StartsWith("removedBytes=", StringComparison.Ordinal)
+                    && long.TryParse(line["removedBytes=".Length..], out var parsed))
+                {
+                    bytes = Math.Max(0, parsed);
+                }
+            }
+
+            return (bytes, bytes > 0
+                ? $"Cleaned OS caches (journald, apt, package caches); about {FormatBytes(bytes)} recovered."
+                : "OS caches were already clean.");
+        }
+        catch (Exception ex)
+        {
+            return (0, $"OS cache cleanup failed: {ex.Message}");
+        }
     }
 
     private async Task<(HashSet<string> Hashes, bool CheckSucceeded)> TryGetActiveInvitationAgentHashesAsync(

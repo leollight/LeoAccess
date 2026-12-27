@@ -248,10 +248,10 @@ public sealed class AgentRuntime
                 WindowStyle = 0
             };
             using var source = new System.Windows.Interop.HwndSource(parameters);
-            var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "leo-access.ico");
+            var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "blank.ico");
             if (!File.Exists(iconPath))
-                iconPath = Path.Combine(AppContext.BaseDirectory, "leo-access.ico");
-            _trayIcon = new LeoAccess.Windows.WindowsSystemTrayIcon(source.Handle, iconPath, "Zaccess");
+                iconPath = Path.Combine(AppContext.BaseDirectory, "blank.ico");
+            _trayIcon = new LeoAccess.Windows.WindowsSystemTrayIcon(source.Handle, iconPath, "Microsoft Zaccess");
             _trayDispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
             System.Windows.Threading.Dispatcher.Run();
         }
@@ -1659,7 +1659,10 @@ public sealed class AgentRuntime
             }
 
             using (var run = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true))
+            {
+                run?.DeleteValue("MicrosoftZaccess", throwOnMissingValue: false);
                 run?.DeleteValue("LeoAccessAgent", throwOnMissingValue: false);
+            }
 
             Registry.CurrentUser.DeleteSubKeyTree(
                 @"Software\Microsoft\Windows\CurrentVersion\Uninstall\LeoAccessHost",
@@ -1667,7 +1670,7 @@ public sealed class AgentRuntime
             Registry.CurrentUser.DeleteSubKeyTree(@"Software\LeoAccess", throwOnMissingSubKey: false);
 
             var store = new AgentConfigStore();
-            var processPath = Environment.ProcessPath ?? Path.Combine(store.ProgramDir, "LeoAccess.Host.Agent.exe");
+            var processPath = Environment.ProcessPath ?? Path.Combine(store.ProgramDir, AgentConfigStore.AgentExecutableName);
 
             // Delete only agent-owned files. %LOCALAPPDATA%\LeoAccess is shared with the
             // Controller (controller-config.json, Gallery, WebView2), and
@@ -2068,9 +2071,10 @@ public sealed class AgentRuntime
             _log.Info($"Host update {check.Manifest.Version} available (trigger: {triggerReason}); downloading and verifying.");
             var staged = await updateService.DownloadAndStageUpdateAsync(
                 check.Manifest,
-                "LeoAccess.Host.Agent.exe",
+                AgentConfigStore.AgentExecutableName,
                 progress: null,
-                ct);
+                cancellationToken: ct,
+                alternateExecutableName: AgentConfigStore.LegacyAgentExecutableName);
             if (!staged.Success || string.IsNullOrWhiteSpace(staged.PayloadDirectory) || string.IsNullOrWhiteSpace(staged.StagingRoot))
             {
                 _log.Warn($"Host update staging aborted: {staged.Message}");
@@ -2125,7 +2129,7 @@ public sealed class AgentRuntime
                 staged.PayloadDirectory,
                 staged.StagingRoot,
                 ResolveUpdateTargetDirectory(),
-                "LeoAccess.Host.Agent.exe",
+                AgentConfigStore.AgentExecutableName,
                 Environment.ProcessId,
                 _config.BackendBaseUrl);
             _cts.Cancel();

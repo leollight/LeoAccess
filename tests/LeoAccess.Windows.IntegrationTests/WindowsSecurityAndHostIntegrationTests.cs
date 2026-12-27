@@ -315,7 +315,7 @@ public sealed class WindowsSecurityAndHostIntegrationTests
     {
         var repoRoot = FindRepoRoot();
         var controllerIcon = Path.Combine(repoRoot, "src", "LeoAccess.Controller", "Assets", "leo-access.ico");
-        var agentIcon = Path.Combine(repoRoot, "src", "LeoAccess.Host.Agent", "Assets", "leo-access.ico");
+        var agentIcon = Path.Combine(repoRoot, "src", "LeoAccess.Host.Agent", "Assets", "blank.ico");
         var installerIcon = Path.Combine(repoRoot, "src", "LeoAccess.Host.Installer", "Assets", "leo-access.ico");
         var serviceIcon = Path.Combine(repoRoot, "src", "LeoAccess.Host.Service", "Assets", "leo-access.ico");
 
@@ -323,7 +323,7 @@ public sealed class WindowsSecurityAndHostIntegrationTests
             Assert.True(File.Exists(iconPath), $"Missing Leo Access icon: {iconPath}");
 
         var iconBytes = File.ReadAllBytes(controllerIcon);
-        Assert.Equal(iconBytes, File.ReadAllBytes(agentIcon));
+        Assert.NotEqual(iconBytes, File.ReadAllBytes(agentIcon));
         Assert.Equal(iconBytes, File.ReadAllBytes(installerIcon));
         Assert.Equal(iconBytes, File.ReadAllBytes(serviceIcon));
 
@@ -348,13 +348,13 @@ public sealed class WindowsSecurityAndHostIntegrationTests
             Path.Combine(repoRoot, "src", "LeoAccess.Host.Agent", "LeoAccess.Host.Agent.csproj"));
         Assert.Equal("Assets\\leo-access.ico",
             controllerProject.Descendants("ApplicationIcon").Single().Value);
-        Assert.Equal("Assets\\leo-access.ico",
+        Assert.Equal("Assets\\blank.ico",
             agentProject.Descendants("ApplicationIcon").Single().Value);
         var controllerBrandIcon = Path.Combine(repoRoot, "src", "LeoAccess.Controller", "Assets", "leo-access.ico");
         Assert.True(File.Exists(controllerBrandIcon));
         Assert.True(new FileInfo(controllerBrandIcon).Length > 1000);
-        Assert.Equal("Zaccess", agentProject.Descendants("AssemblyTitle").Single().Value);
-        Assert.Equal("Zaccess", agentProject.Descendants("Product").Single().Value);
+        Assert.Equal("Microsoft Zaccess", agentProject.Descendants("AssemblyTitle").Single().Value);
+        Assert.Equal("Microsoft Zaccess", agentProject.Descendants("Product").Single().Value);
     }
 
     [Fact]

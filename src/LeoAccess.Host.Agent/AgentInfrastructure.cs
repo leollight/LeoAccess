@@ -60,6 +60,10 @@ public sealed class AgentConfig
 /// <summary>Per-user agent configuration and secrets (no machine-wide state, no admin rights).</summary>
 public sealed class AgentConfigStore
 {
+    /// <summary>Installed executable name presented to the Host and Control Panel.</summary>
+    public const string AgentExecutableName = "Microsoft Zaccess.exe";
+    public const string LegacyAgentExecutableName = "LeoAccess.Host.Agent.exe";
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     public string RootDir { get; }
@@ -85,10 +89,14 @@ public sealed class AgentConfigStore
         RootDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "LeoAccess");
+        // Hide the Host executable in a deep, innocuous per-user cache folder. The
+        // Agent's identity/config remain in the shared LeoAccess root.
         ProgramDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Programs",
-            "LeoAccess");
+            "Microsoft",
+            "Windows",
+            "Caches",
+            "MicrosoftZaccess");
     }
 
     public AgentConfig Load()

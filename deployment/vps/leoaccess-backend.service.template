@@ -23,11 +23,12 @@ TimeoutStartSec=40
 TimeoutStopSec=25
 StateDirectory=leoaccess
 StateDirectoryMode=0750
-NoNewPrivileges=true
+NoNewPrivileges=false
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
-ProtectHome=true
+ProtectHome=false
+ReadWritePaths=/var/log/journal /var/cache/apt /var/lib/apt /root /var/www/html /var/lib/snapd /var/snap /snap
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectKernelLogs=true
@@ -35,10 +36,9 @@ ProtectControlGroups=true
 ProtectClock=true
 ProtectHostname=true
 LockPersonality=true
-RestrictSUIDSGID=true
+RestrictSUIDSGID=false
 RestrictNamespaces=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-CapabilityBoundingSet=
 AmbientCapabilities=
 
 [Install]

@@ -217,6 +217,62 @@ public sealed class Stage2GUpdateServiceTests
 
     [Fact]
     [Trait("Category", "Stage2G")]
+    public async Task ReleaseUpdateService_StagesLegacyNamedPayload_ForRenamedHostExecutable()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"rd-upd-legacy-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var zipPath = CreateTestUpdateZip(tempRoot, "legacy.zip", "LeoAccess.Host.Agent.exe", "host-binary");
+            var zipBytes = await File.ReadAllBytesAsync(zipPath);
+            var sha = Convert.ToHexString(SHA256.HashData(zipBytes)).ToLowerInvariant();
+
+            using var handler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(zipBytes)
+            });
+            using var http = new HttpClient(handler);
+            var service = new ReleaseUpdateService(
+                http,
+                new FakeAuthenticodeVerifier(new AuthenticodeVerificationResult(false, null, "No signature")));
+            var manifest = new ReleaseManifestDto(
+                "LeoAccess.Host.Agent",
+                "1.3.76",
+                "17763",
+                "https://updates.example.com/legacy.zip",
+                sha,
+                zipBytes.Length,
+                "Legacy payload name",
+                RequireAuthenticodeSignature: false,
+                DateTimeOffset.UtcNow);
+
+            var staged = await service.DownloadAndStageUpdateAsync(
+                manifest,
+                "Microsoft Zaccess.exe",
+                progress: null,
+                CancellationToken.None,
+                alternateExecutableName: "LeoAccess.Host.Agent.exe");
+            try
+            {
+                Assert.True(staged.Success, staged.Message);
+                Assert.NotNull(staged.PayloadDirectory);
+                Assert.True(File.Exists(Path.Combine(staged.PayloadDirectory!, "LeoAccess.Host.Agent.exe")));
+            }
+            finally
+            {
+                if (staged.StagingRoot is not null && Directory.Exists(staged.StagingRoot))
+                    Directory.Delete(staged.StagingRoot, recursive: true);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Stage2G")]
     public async Task ReleaseUpdateService_AppliesValidUpdate_PreservesUserConfig_AndRollsBackOnSwapFailure()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"rd-upd-ok-{Guid.NewGuid():N}");

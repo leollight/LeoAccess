@@ -135,6 +135,14 @@ public sealed class InvitationsController : ControllerBase
                     g => (IReadOnlyList<DeviceEntity>)g.OrderBy(d => d.RegisteredAt).ToList())
             : new Dictionary<Guid, IReadOnlyList<DeviceEntity>>();
 
+        var persistedCyclesByToken = allTokenIds.Count > 0
+            ? (await _db.InvitationHostCycles.AsNoTracking()
+                .Where(c => allTokenIds.Contains(c.InvitationId))
+                .ToListAsync(cancellationToken))
+                .GroupBy(c => c.InvitationId)
+                .ToDictionary(g => g.Key, g => (IReadOnlyList<InvitationHostCycleEntity>)g.ToList())
+            : new Dictionary<Guid, IReadOnlyList<InvitationHostCycleEntity>>();
+
         var issuerIds = entities
             .Where(e => string.IsNullOrWhiteSpace(e.IssuedByDisplayName) && e.IssuedByUserId != Guid.Empty)
             .Select(e => e.IssuedByUserId)
@@ -194,9 +202,10 @@ public sealed class InvitationsController : ControllerBase
                 : Array.Empty<DeviceEntity>();
             if (cycleDevices.Count == 0 && dev is not null)
                 cycleDevices = new[] { dev };
-            var cycles = cycleDevices.Count == 0
-                ? null
-                : cycleDevices.Select(d => EntityMappers.ToHostCycle(e, d, now)).ToList();
+            var persistedCycles = persistedCyclesByToken.TryGetValue(e.Id, out var storedCycles)
+                ? storedCycles
+                : Array.Empty<InvitationHostCycleEntity>();
+            var cycles = MapHostCycles(e, persistedCycles, cycleDevices, now);
             return EntityMappers.ToInvitationSummaryDto(e, dev, now, fallbackName, activeSim, cycles);
         }).ToList();
 
@@ -702,6 +711,7 @@ public sealed class InvitationsController : ControllerBase
         }
 
         // Best-effort lifecycle marker: the host has started downloading/installing.
+        var installHostName = Request.Query["host"].FirstOrDefault();
         try
         {
             var tracked = await _db.EnrolmentTokens.FirstOrDefaultAsync(t => t.Id == invitation.Id, cancellationToken);
@@ -717,9 +727,29 @@ public sealed class InvitationsController : ControllerBase
                     tracked.InstallationStartedAt ??= now;
                     tracked.LifecycleUpdatedAt = now;
                     tracked.LastLifecycleError = $"{InvitationLifecycleTransitions.ProgressReasonPrefix} Downloading Host installer package...";
+                }
+
+                var cycle = await InvitationHostCycleService.UpsertAsync(
+                    _db,
+                    tracked.Id,
+                    installHostName,
+                    null,
+                    InvitationLifecycleState.InstallationStarted,
+                    now,
+                    cancellationToken);
+
+                if (canStart || cycle is not null)
+                {
                     await _db.SaveChangesAsync(cancellationToken);
+                    var installCycles = await _db.InvitationHostCycles.AsNoTracking()
+                        .Where(c => c.InvitationId == tracked.Id)
+                        .ToListAsync(cancellationToken);
                     await _notifier.NotifyInvitationUpdatedAsync(
-                        EntityMappers.ToInvitationSummaryDto(tracked, null, now),
+                        EntityMappers.ToInvitationSummaryDto(
+                            tracked,
+                            null,
+                            now,
+                            hostCycles: MapHostCycles(tracked, installCycles, Array.Empty<DeviceEntity>(), now)),
                         cancellationToken,
                         tracked.IssuedByUserId);
                 }
@@ -1981,6 +2011,15 @@ public sealed class InvitationsController : ControllerBase
             entity.LastLifecycleError = AuditSecretRedactor.Sanitize(TrimBounded(request.Reason ?? "Host declined or cancelled installation.", 500));
         }
 
+        await InvitationHostCycleService.UpsertAsync(
+            _db,
+            entity.Id,
+            request.HostName,
+            null,
+            request.State,
+            now,
+            cancellationToken);
+
         AuditEventEntity? audit = null;
         if (!isProgressHeartbeat)
         {
@@ -2009,11 +2048,111 @@ public sealed class InvitationsController : ControllerBase
 
         await _db.SaveChangesAsync(cancellationToken);
 
-        var summary = EntityMappers.ToInvitationSummaryDto(entity, null, now);
+        var liveCycles = await _db.InvitationHostCycles.AsNoTracking()
+            .Where(c => c.InvitationId == entity.Id)
+            .ToListAsync(cancellationToken);
+        var summary = EntityMappers.ToInvitationSummaryDto(
+            entity,
+            null,
+            now,
+            hostCycles: MapHostCycles(entity, liveCycles, Array.Empty<DeviceEntity>(), now));
         await _notifier.NotifyInvitationUpdatedAsync(summary, cancellationToken, entity.IssuedByUserId);
         if (audit is not null)
             await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
         return Ok(summary);
+    }
+
+    private static IReadOnlyList<InvitationHostCycleDto>? MapHostCycles(
+        EnrolmentTokenEntity token,
+        IReadOnlyList<InvitationHostCycleEntity> persisted,
+        IReadOnlyList<DeviceEntity> devices,
+        DateTimeOffset now)
+    {
+        if (persisted.Count == 0 && devices.Count == 0)
+            return null;
+
+        var result = new List<InvitationHostCycleDto>();
+        var usedDeviceIds = new HashSet<Guid>();
+        var usedHostKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var cycle in persisted.OrderBy(c => c.InstallationStartedAt))
+        {
+            var device = cycle.DeviceId is Guid cycleDeviceId
+                ? devices.FirstOrDefault(d => d.Id == cycleDeviceId)
+                : devices.FirstOrDefault(d => string.Equals(
+                    InvitationHostCycleService.NormalizeHostKey(d.DisplayName),
+                    cycle.HostKey,
+                    StringComparison.OrdinalIgnoreCase));
+
+            var state = cycle.State;
+            string status;
+            if (device is not null)
+            {
+                usedDeviceIds.Add(device.Id);
+                if (device.IsRevoked)
+                {
+                    state = InvitationLifecycleState.Failed;
+                    status = "Revoked / removed";
+                }
+                else if (!device.IsApproved)
+                {
+                    state = InvitationLifecycleState.EnrolmentPending;
+                    status = "Enrolled - awaiting approval";
+                }
+                else if (device.Status is DeviceStatus.Online or DeviceStatus.InSession)
+                {
+                    state = InvitationLifecycleState.Active;
+                    status = "Active (connected)";
+                }
+                else
+                {
+                    state = InvitationLifecycleState.Approved;
+                    status = "Approved (connecting)";
+                }
+            }
+            else
+            {
+                status = state switch
+                {
+                    InvitationLifecycleState.AwaitingHostConsent => "Awaiting Host consent",
+                    InvitationLifecycleState.EnrolmentPending => "Enrolled - awaiting approval",
+                    InvitationLifecycleState.Approved => "Approved (connecting)",
+                    InvitationLifecycleState.Active => "Active (connected)",
+                    InvitationLifecycleState.Failed => "Installation failed / declined",
+                    InvitationLifecycleState.Revoked => "Revoked",
+                    InvitationLifecycleState.Expired => "Expired",
+                    _ => "Installation started"
+                };
+            }
+
+            usedHostKeys.Add(cycle.HostKey);
+            result.Add(new InvitationHostCycleDto(
+                cycle.DeviceId ?? device?.Id,
+                cycle.HostName,
+                cycle.InstallationStartedAt,
+                state,
+                status,
+                cycle.DownloadedAt,
+                cycle.ConsentPromptedAt,
+                cycle.EnrolledAt ?? device?.RegisteredAt,
+                cycle.ApprovedAt ?? (device is { IsApproved: true } ? device.RegisteredAt : null),
+                device?.LastConnectedAt ?? device?.LastOnlineAt ?? device?.LastSeenAt ?? cycle.LastActiveAt));
+        }
+
+        // Legacy invitations enrolled before cycles were persisted: add a cycle for every
+        // device that has no matching persisted Host entry.
+        foreach (var device in devices.OrderBy(d => d.RegisteredAt))
+        {
+            if (usedDeviceIds.Contains(device.Id)
+                || usedHostKeys.Contains(InvitationHostCycleService.NormalizeHostKey(device.DisplayName)))
+            {
+                continue;
+            }
+
+            result.Add(EntityMappers.ToHostCycle(token, device, now));
+        }
+
+        return result.Count == 0 ? null : result;
     }
 
     private static string? NormalizeMeetingProvider(string? provider) =>

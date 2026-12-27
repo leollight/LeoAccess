@@ -46,7 +46,11 @@ public static class InvitationLifecycleReporter
                 endpoint = new Uri(baseUri, "api/invitations/lifecycle");
             }
 
-            var payload = new InvitationLifecycleReportDto(token.Trim(), state, reason);
+            var payload = new InvitationLifecycleReportDto(
+                token.Trim(),
+                state,
+                reason,
+                Environment.MachineName);
             for (var attempt = 1; attempt <= 2; attempt++)
             {
                 try

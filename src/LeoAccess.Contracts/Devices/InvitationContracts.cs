@@ -384,7 +384,8 @@ public sealed record InvitationResolutionDto(
 public sealed record InvitationLifecycleReportDto(
     string Token,
     InvitationLifecycleState State,
-    string? Reason = null);
+    string? Reason = null,
+    string? HostName = null);
 
 public sealed record HostInvitationHandoffFileDto(
     Guid InvitationId,

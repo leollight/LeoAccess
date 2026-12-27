@@ -26,7 +26,7 @@ Tier 3 was completed later on 26 December 2026:
 - Removed disabled snap revisions for `certbot`, `core18` and `snapd`.
 - Net Tier 3 saving was about 1 GB. Live packages, PostgreSQL, `/etc/leoaccess`, `/tmp/systemd-private-*` and the newest rollback/backup sets were preserved.
 
-The app's Storage dashboard now also protects `agent-archives` entries pinned by still-active invitation documents; cleanup skips those hashes and preserves all archives if the database cannot be checked.
+The app's Storage dashboard now also protects `agent-archives` entries pinned by still-active invitation documents; cleanup skips those hashes and preserves all archives if the database cannot be checked. OS cache cleanup is also available from the Controller through `/usr/local/sbin/leoaccess-system-clean` and the scoped sudoers rule installed by `deployment/vps/install-system-clean.sh`.
 
 ## Top-level usage
 

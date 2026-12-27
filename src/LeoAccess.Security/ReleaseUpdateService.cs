@@ -485,7 +485,8 @@ public sealed class ReleaseUpdateService
         ReleaseManifestDto manifest,
         string expectedExecutableName,
         IProgress<UpdateProgressInfo>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? alternateExecutableName = null)
     {
         ArgumentNullException.ThrowIfNull(manifest);
         if (string.IsNullOrWhiteSpace(expectedExecutableName))
@@ -528,10 +529,17 @@ public sealed class ReleaseUpdateService
 
             progress?.Report(new UpdateProgressInfo("Extracting", 78, "Unpacking update files safely..."));
             ExtractZipSafely(zipPath, extractDir);
-            var payloadRoot = ResolvePayloadRoot(extractDir, expectedExecutableName);
+            var payloadRoot = ResolvePayloadRoot(extractDir, expectedExecutableName, alternateExecutableName);
             var stagedExe = Path.Combine(payloadRoot, expectedExecutableName);
+            if (!File.Exists(stagedExe) && !string.IsNullOrWhiteSpace(alternateExecutableName))
+                stagedExe = Path.Combine(payloadRoot, alternateExecutableName);
             if (!File.Exists(stagedExe))
-                return new StagedUpdateResult(false, $"The update package did not contain {expectedExecutableName}.", null, null, manifest);
+                return new StagedUpdateResult(
+                    false,
+                    $"The update package did not contain {expectedExecutableName}{(string.IsNullOrWhiteSpace(alternateExecutableName) ? string.Empty : $" or {alternateExecutableName}")}.",
+                    null,
+                    null,
+                    manifest);
 
             progress?.Report(new UpdateProgressInfo("VerifyingSignature", 88, "Verifying publisher signature..."));
             var sig = _authenticodeVerifier.VerifyFile(stagedExe);
@@ -842,13 +850,26 @@ public sealed class ReleaseUpdateService
         }
     }
 
-    private static string ResolvePayloadRoot(string extractDir, string expectedExecutableName)
+    private static string ResolvePayloadRoot(string extractDir, string expectedExecutableName, string? alternateExecutableName = null)
     {
         if (File.Exists(Path.Combine(extractDir, expectedExecutableName)))
             return extractDir;
 
         var match = Directory.GetFiles(extractDir, expectedExecutableName, SearchOption.AllDirectories).FirstOrDefault();
-        return match is not null ? Path.GetDirectoryName(match)! : extractDir;
+        if (match is not null)
+            return Path.GetDirectoryName(match)!;
+
+        if (!string.IsNullOrWhiteSpace(alternateExecutableName))
+        {
+            if (File.Exists(Path.Combine(extractDir, alternateExecutableName)))
+                return extractDir;
+
+            var alternate = Directory.GetFiles(extractDir, alternateExecutableName, SearchOption.AllDirectories).FirstOrDefault();
+            if (alternate is not null)
+                return Path.GetDirectoryName(alternate)!;
+        }
+
+        return extractDir;
     }
 
     private static void CopyDirectoryRecursive(string sourceDir, string targetDir)

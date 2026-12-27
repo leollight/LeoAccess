@@ -3109,6 +3109,16 @@ public sealed class DevicesController : ControllerBase
         _db.AuditEvents.Add(mainAudit);
         audits.Add(mainAudit);
 
+        await InvitationHostCycleService.UpsertAsync(
+            _db,
+            tokenEntity.Id,
+            device.DisplayName,
+            device,
+            autoApprove ? InvitationLifecycleState.Approved : InvitationLifecycleState.EnrolmentPending,
+            now,
+            cancellationToken,
+            device.Id);
+
         return (device, null, audits, terminatedSessions, isReEnrol, ownerPermission);
     }
 

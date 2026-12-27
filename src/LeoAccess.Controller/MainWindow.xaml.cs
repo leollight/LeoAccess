@@ -10738,7 +10738,10 @@ public partial class MainWindow : Window
         if (!_confirmationService.Confirm(
                 "Clear Server Storage",
                 "Remove stale temporary files, obsolete package/agent archives, old deployment folders and previous backups?\n\n" +
-                "The live application, live database, current release packages and the newest database backup are preserved.",
+                (StorageIncludeSystemCachesCheck.IsChecked == true
+                    ? "OS caches (journald, apt, package caches and disabled snap revisions) will also be cleaned.\n\n"
+                    : string.Empty) +
+                "The live application, live database, current release packages, the newest database backup and agent archives used by active invitations are preserved.",
                 isDestructive: true))
         {
             return;
@@ -10754,7 +10757,8 @@ public partial class MainWindow : Window
                 new ServerStorageCleanupRequestDto(
                     IncludeTemporaryFiles: true,
                     IncludeOldPackages: true,
-                    IncludePreviousBackups: true));
+                    IncludePreviousBackups: true,
+                    IncludeSystemCaches: StorageIncludeSystemCachesCheck.IsChecked == true));
             if (result is null)
             {
                 StorageDashboardStatusText.Foreground = (Brush)FindResource("DangerBrush");

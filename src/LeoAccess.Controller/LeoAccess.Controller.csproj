@@ -14,6 +14,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets\leo-access.ico" />
+    <Resource Include="Assets\leo-access-icon-256.png" />
     <Resource Include="Assets\leo-access-logo.png" />
     <Resource Include="Assets\leo-access-logo-horizontal.png" />
     <Resource Include="Assets\leo-access-emblem.png" />

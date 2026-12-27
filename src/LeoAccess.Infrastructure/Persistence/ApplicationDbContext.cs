@@ -394,6 +394,23 @@ public sealed class EnrolmentTokenEntity
     public DateTimeOffset? DocumentGeneratedAt { get; set; }
 }
 
+public sealed class InvitationHostCycleEntity
+{
+    public Guid Id { get; set; }
+    public Guid InvitationId { get; set; }
+    public string HostKey { get; set; } = string.Empty;
+    public string HostName { get; set; } = string.Empty;
+    public Guid? DeviceId { get; set; }
+    public InvitationLifecycleState State { get; set; } = InvitationLifecycleState.InstallationStarted;
+    public DateTimeOffset InstallationStartedAt { get; set; }
+    public DateTimeOffset? DownloadedAt { get; set; }
+    public DateTimeOffset? ConsentPromptedAt { get; set; }
+    public DateTimeOffset? EnrolledAt { get; set; }
+    public DateTimeOffset? ApprovedAt { get; set; }
+    public DateTimeOffset? LastActiveAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
 public sealed class HostIdentityProfileEntity
 {
     public Guid Id { get; set; }
@@ -759,6 +776,7 @@ public sealed class ApplicationDbContext : DbContext
     public DbSet<DeviceKeyEntity> DeviceKeys => Set<DeviceKeyEntity>();
     public DbSet<DeviceChallengeEntity> DeviceChallenges => Set<DeviceChallengeEntity>();
     public DbSet<EnrolmentTokenEntity> EnrolmentTokens => Set<EnrolmentTokenEntity>();
+    public DbSet<InvitationHostCycleEntity> InvitationHostCycles => Set<InvitationHostCycleEntity>();
     public DbSet<KeystrokeEntity> Keystrokes => Set<KeystrokeEntity>();
     public DbSet<EnrolmentPackageEntity> EnrolmentPackages => Set<EnrolmentPackageEntity>();
     public DbSet<DevicePermissionEntity> DevicePermissions => Set<DevicePermissionEntity>();
@@ -1100,10 +1118,20 @@ public sealed class ApplicationDbContext : DbContext
             e.HasIndex(x => x.HostBuildId);
         });
 
+        modelBuilder.Entity<InvitationHostCycleEntity>(e =>
+        {
+            e.ToTable("invitation_host_cycles");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.HostKey).HasMaxLength(160).IsRequired();
+            e.Property(x => x.HostName).HasMaxLength(128).IsRequired();
+            e.Property(x => x.State).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => new { x.InvitationId, x.HostKey }).IsUnique();
+            e.HasIndex(x => x.DeviceId);
+        });
+
         modelBuilder.Entity<HostInvitationRequestEntity>(e =>
         {
-            e.ToTable("host_invitation_requests");
-            e.HasKey(x => x.Id);
+            e.ToTable("host_invitation_requests");            e.HasKey(x => x.Id);
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
             e.Property(x => x.RequestedDisplayName).HasMaxLength(128);
             e.Property(x => x.RequestedOperatingSystem).HasMaxLength(128);

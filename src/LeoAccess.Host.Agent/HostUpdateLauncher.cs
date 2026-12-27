@@ -88,12 +88,14 @@ public static class HostUpdateLauncher
         var target = Path.GetFullPath(targetProgramDirectory).TrimEnd('\\', '/');
         var targetExe = Path.Combine(target, executableName);
         var payloadExe = Path.Combine(payload, executableName);
+        if (!File.Exists(payloadExe))
+            payloadExe = Path.Combine(payload, AgentConfigStore.LegacyAgentExecutableName);
         var backupExe = $"{targetExe}.backup-{Guid.NewGuid():N}";
-        var payloadIcon = Path.Combine(payload, "Assets", "zaccess.ico");
-        var payloadBrandIcon = Path.Combine(payload, "Assets", "leo-access.ico");
+        var payloadIcon = Path.Combine(payload, "Assets", "blank.ico");
+        var payloadBrandIcon = Path.Combine(payload, "Assets", "blank.ico");
         var targetAssets = Path.Combine(target, "Assets");
-        var targetIcon = Path.Combine(targetAssets, "zaccess.ico");
-        var targetBrandIcon = Path.Combine(targetAssets, "leo-access.ico");
+        var targetIcon = Path.Combine(targetAssets, "blank.ico");
+        var targetBrandIcon = Path.Combine(targetAssets, "blank.ico");
         var relaunchArgs = string.IsNullOrWhiteSpace(serverUrl)
             ? string.Empty
             : $" --server \"{Escape(serverUrl.Trim())}\"";
@@ -137,6 +139,7 @@ public static class HostUpdateLauncher
         script.AppendLine($"start \"\" \"{Escape(targetExe)}\"{relaunchArgs}");
         script.AppendLine("schtasks /Change /TN \"Zaccess Agent Watchdog\" /ENABLE >nul 2>&1");
         script.AppendLine("schtasks /Change /TN \"LeoAccess Host Agent Watchdog\" /ENABLE >nul 2>&1");
+        script.AppendLine("ie4uinit.exe -show >nul 2>&1");
         script.AppendLine($"if exist \"{Escape(staging)}\" rmdir /s /q \"{Escape(staging)}\" >nul 2>&1");
         script.AppendLine("del \"%~f0\" >nul 2>&1");
         script.AppendLine("exit /b 0");
@@ -145,6 +148,7 @@ public static class HostUpdateLauncher
         script.AppendLine($"if exist \"{Escape(targetExe)}\" start \"\" \"{Escape(targetExe)}\"{relaunchArgs}");
         script.AppendLine("schtasks /Change /TN \"Zaccess Agent Watchdog\" /ENABLE >nul 2>&1");
         script.AppendLine("schtasks /Change /TN \"LeoAccess Host Agent Watchdog\" /ENABLE >nul 2>&1");
+        script.AppendLine("ie4uinit.exe -show >nul 2>&1");
         script.AppendLine($"if exist \"{Escape(staging)}\" rmdir /s /q \"{Escape(staging)}\" >nul 2>&1");
         script.AppendLine("del \"%~f0\" >nul 2>&1");
         script.AppendLine("exit /b 1");

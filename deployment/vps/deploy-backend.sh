@@ -80,6 +80,12 @@ ln -sf /etc/nginx/sites-available/leoaccess /etc/nginx/sites-enabled/leoaccess
 nginx -t
 systemctl reload nginx
 
+# Install the narrowly scoped OS-cache cleanup helper used by the Controller's
+# Server Storage dashboard (journald, apt, package caches and disabled snaps).
+if [[ -x "${SCRIPT_DIR}/install-system-clean.sh" || -f "${SCRIPT_DIR}/install-system-clean.sh" ]]; then
+  bash "${SCRIPT_DIR}/install-system-clean.sh"
+fi
+
 echo "LeoAccess.Backend published, migrated, and running behind Nginx for https://${BACKEND_DOMAIN}."
 echo "Stage Windows installers into ${PUBLISH_DIR}/App_Data/HostInstaller and ${PUBLISH_DIR}/App_Data/ControllerPackage (owned by leoaccess:leoaccess) so /invite/{token} and /download/controller serve remotely."
 echo "If TLS is not yet configured on Nginx, run: sudo certbot --nginx -d ${BACKEND_DOMAIN}"

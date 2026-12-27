@@ -467,6 +467,18 @@ public sealed class ControllerInstallationEngine
             progress?.Report(new ControllerInstallProgress("Complete", 100, "Leo Access is installed and ready!"));
 
             var launched = false;
+            // Refresh Explorer's icon cache so the new L icon replaces any cached
+            // old emblem/lion image in the taskbar, Start Menu and Control Panel.
+            try
+            {
+                var ie4uinit = Path.Combine(Environment.SystemDirectory, "ie4uinit.exe");
+                if (File.Exists(ie4uinit))
+                    _executor.LaunchProcess(ie4uinit, "-show");
+            }
+            catch
+            {
+            }
+
             if (options.LaunchAfterInstall)
                 launched = _executor.LaunchProcess(targetExePath, string.Empty);
 

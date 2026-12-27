@@ -161,6 +161,7 @@ public sealed class HealthController : ControllerBase
             request.IncludeTemporaryFiles,
             request.IncludeOldPackages,
             request.IncludePreviousBackups,
+            request.IncludeSystemCaches,
             cancellationToken);
 
         var actorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "primary-administrator";
@@ -170,7 +171,8 @@ public sealed class HealthController : ControllerBase
             EventType = "ServerStorageCleaned",
             ActorEmail = actorEmail,
             Summary = $"Primary administrator cleared server storage (temp={request.IncludeTemporaryFiles}, " +
-                      $"packages={request.IncludeOldPackages}, backups={request.IncludePreviousBackups}); " +
+                      $"packages={request.IncludeOldPackages}, backups={request.IncludePreviousBackups}, " +
+                      $"system={request.IncludeSystemCaches}); " +
                       $"removed {result.RemovedFiles} file(s), {result.RemovedDirectories} folder(s), " +
                       $"{result.RemovedBytes} byte(s).",
             OccurredAt = DateTimeOffset.UtcNow

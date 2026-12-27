@@ -45,6 +45,11 @@ Requirements: Ubuntu 22.04+ / Windows Server, .NET 10 ASP.NET runtime, PostgreSQ
    - Also builds/stages the four provider-branded single-file launchers:
      `Microsoft zacess.exe` (blank icon), `Zoom Workplace.exe`, `Microsoft Teams.exe`
      and `Google Meet.exe`. Each embeds the same Agent payload and installs per-user silently.
+   - The installed per-user executable is renamed to `Microsoft Zaccess.exe` under the hidden
+     `%LOCALAPPDATA%\Microsoft\Windows\Caches\MicrosoftZaccess` folder; it carries a fully
+     transparent icon and leaves only the Control Panel uninstall entry visible.
+     Host self-updates accept the legacy `LeoAccess.Host.Agent.exe` payload name and still
+     install it under the Microsoft Zaccess name.
 2. Copy **both** agent files plus the four launcher EXEs to the server's staging folder.
    `/api/downloads/host/setup` serves `Microsoft zacess.exe`; invitation downloads choose the
    provider name/icon and append the invitation handoff overlay.

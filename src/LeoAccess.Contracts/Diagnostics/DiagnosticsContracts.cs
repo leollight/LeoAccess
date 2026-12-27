@@ -113,7 +113,8 @@ public sealed record ServerStorageDashboardDto(
 public sealed record ServerStorageCleanupRequestDto(
     bool IncludeTemporaryFiles = true,
     bool IncludeOldPackages = true,
-    bool IncludePreviousBackups = false);
+    bool IncludePreviousBackups = false,
+    bool IncludeSystemCaches = false);
 
 public sealed record ServerStorageCleanupResultDto(
     long RemovedBytes,

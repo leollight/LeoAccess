@@ -69,6 +69,13 @@ internal static class Program
         var options = AgentOptions.Parse(args);
         var log = new AgentLogger();
 
+        if (!options.Install
+            && !options.Uninstall
+            && AgentInstaller.TryMigrateLegacyInstallation(log))
+        {
+            return 0;
+        }
+
         if (options.Uninstall)
         {
             AgentRuntime.UninstallAsync(log).GetAwaiter().GetResult();

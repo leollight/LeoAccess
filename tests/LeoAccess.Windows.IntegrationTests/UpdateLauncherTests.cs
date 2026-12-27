@@ -33,4 +33,13 @@ public sealed class UpdateLauncherTests
         Assert.Equal(TimeSpan.FromMinutes(2), UpdateLauncher.ProcessExitTimeout);
         Assert.Equal(20, UpdateLauncher.MaxSwapAttempts);
     }
+
+    [Fact]
+    public void UpdateLauncher_RefreshesEveryPackagedBrandIcon()
+    {
+        var script = UpdateLauncher.BuildScript();
+        Assert.Contains("leo-access.ico", script);
+        Assert.Contains("zaccess.ico", script);
+        Assert.Contains("leo-access-icon-256.png", script);
+    }
 }

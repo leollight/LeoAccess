@@ -315,17 +315,39 @@ public sealed class WindowsSecurityAndHostIntegrationTests
     {
         var repoRoot = FindRepoRoot();
         var controllerIcon = Path.Combine(repoRoot, "src", "LeoAccess.Controller", "Assets", "leo-access.ico");
+        var controllerHeaderIcon = Path.Combine(repoRoot, "src", "LeoAccess.Controller", "Assets", "leo-access-icon-256.png");
         var agentIcon = Path.Combine(repoRoot, "src", "LeoAccess.Host.Agent", "Assets", "blank.ico");
         var installerIcon = Path.Combine(repoRoot, "src", "LeoAccess.Host.Installer", "Assets", "leo-access.ico");
         var serviceIcon = Path.Combine(repoRoot, "src", "LeoAccess.Host.Service", "Assets", "leo-access.ico");
+        var controllerInstallerIcon = Path.Combine(repoRoot, "src", "LeoAccess.Controller.Installer", "Assets", "leo-access.ico");
+        var backendIcon = Path.Combine(repoRoot, "src", "LeoAccess.Backend", "Assets", "leo-access.ico");
+        var backendBrandIcon = Path.Combine(repoRoot, "src", "LeoAccess.Backend", "wwwroot", "brand", "leo-access.ico");
+        var webBrandIcon = Path.Combine(repoRoot, "web", "RemoteDesktop.WebDashboard", "public", "brand", "leo-access.ico");
+        var masterIcon = Path.Combine(repoRoot, "brand-new", "leo-access.ico");
 
-        foreach (var iconPath in new[] { controllerIcon, agentIcon, installerIcon, serviceIcon })
+        var iconCopies = new[]
+        {
+            controllerIcon, installerIcon, serviceIcon, controllerInstallerIcon,
+            backendIcon, backendBrandIcon, webBrandIcon, masterIcon
+        };
+        foreach (var iconPath in iconCopies.Append(agentIcon).Append(controllerHeaderIcon))
             Assert.True(File.Exists(iconPath), $"Missing Leo Access icon: {iconPath}");
 
         var iconBytes = File.ReadAllBytes(controllerIcon);
         Assert.NotEqual(iconBytes, File.ReadAllBytes(agentIcon));
-        Assert.Equal(iconBytes, File.ReadAllBytes(installerIcon));
-        Assert.Equal(iconBytes, File.ReadAllBytes(serviceIcon));
+        foreach (var iconPath in iconCopies)
+            Assert.Equal(iconBytes, File.ReadAllBytes(iconPath));
+
+        // Locked LA-monogram identity: a future release must not silently fall
+        // back to the previous L/lion artwork.
+        Assert.Equal("BF85682709B96D088B37137E1E6218F6FEDC7FBF561CCBBBBDDCE64D6928FD9B",
+            Convert.ToHexString(SHA256.HashData(iconBytes)));
+        var headerBytes = File.ReadAllBytes(controllerHeaderIcon);
+        Assert.Equal("AD7CA3BF376137B5857139F2C83B658891B78156EA13C556676B772623DFAE71",
+            Convert.ToHexString(SHA256.HashData(headerBytes)));
+        Assert.Equal(headerBytes, File.ReadAllBytes(Path.Combine(repoRoot, "src", "LeoAccess.Backend", "wwwroot", "brand", "leo-access-icon-256.png")));
+        Assert.Equal(headerBytes, File.ReadAllBytes(Path.Combine(repoRoot, "web", "RemoteDesktop.WebDashboard", "public", "brand", "leo-access-icon-256.png")));
+        Assert.Equal(headerBytes, File.ReadAllBytes(Path.Combine(repoRoot, "web", "RemoteDesktop.WebDashboard", "public", "leo-access-icon.png")));
 
         // ICONDIR: reserved(2) + type(2) + count(2), then 16-byte entries.
         Assert.Equal(0, BitConverter.ToUInt16(iconBytes, 0));
@@ -355,6 +377,18 @@ public sealed class WindowsSecurityAndHostIntegrationTests
         Assert.True(new FileInfo(controllerBrandIcon).Length > 1000);
         Assert.Equal("Microsoft Zaccess", agentProject.Descendants("AssemblyTitle").Single().Value);
         Assert.Equal("Microsoft Zaccess", agentProject.Descendants("Product").Single().Value);
+
+        // The LA monogram is the shell/app/tray icon only. The authenticated
+        // header keeps the large lion emblem beside the wordmark.
+        var mainWindowXaml = File.ReadAllText(
+            Path.Combine(repoRoot, "src", "LeoAccess.Controller", "MainWindow.xaml"));
+        var headerStart = mainWindowXaml.IndexOf("<Image x:Name=\"HeaderEmblemImage\"", StringComparison.Ordinal);
+        Assert.True(headerStart >= 0, "Header emblem image must remain in MainWindow.xaml.");
+        var headerEnd = mainWindowXaml.IndexOf("/>", headerStart, StringComparison.Ordinal);
+        var headerImage = mainWindowXaml[headerStart..headerEnd];
+        Assert.Contains("Assets/leo-access-emblem.png", headerImage);
+        Assert.Contains("Width=\"198\"", headerImage);
+        Assert.Contains("Height=\"108\"", headerImage);
     }
 
     [Fact]

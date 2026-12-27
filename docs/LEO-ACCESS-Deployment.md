@@ -59,6 +59,22 @@ Requirements: Ubuntu 22.04+ / Windows Server, .NET 10 ASP.NET runtime, PostgreSQ
 4. Regenerate the golden macro only when `LeoAccessLauncher.bas` changes:
    `powershell -File scripts\Build-InvitationVbaTemplate.ps1` (needs Word + AccessVBOM).
 
+## 3.1 Controller app, taskbar and title-bar icon
+
+The Controller shell icon is the LA monogram. Regenerate it from the checked-in master
+`brand-new/la-monogram-master.png` only:
+
+```powershell
+python scripts\Build-LaMonogramIcon.py --install
+```
+
+- The generated multi-resolution `leo-access.ico` is copied to the Controller, Controller
+  installer, backend, host service/installer and website asset folders.
+- The header **emblem beside the wordmark remains the lion head** (`leo-access-emblem.png`,
+  198x108) and must not be replaced by the monogram.
+- Do not use `Build-BrandAssets.py` for the Controller app icon; it produces the legacy
+  lion/wordmark icon set.
+
 ## 4. Website build (download-only, Node.js 20+)
 
 The website is a single premium landing page with one action: **Download Controller**.

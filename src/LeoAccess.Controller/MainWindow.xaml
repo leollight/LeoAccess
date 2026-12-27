@@ -258,9 +258,9 @@
                         </Grid.ColumnDefinitions>
 
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Image x:Name="HeaderEmblemImage" Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-icon-256.png"
-                                   Width="104"
-                                   Height="104"
+                            <Image x:Name="HeaderEmblemImage" Source="pack://application:,,,/LeoAccess.Controller;component/Assets/leo-access-emblem.png"
+                                   Width="198"
+                                   Height="108"
                                    Stretch="Uniform"
                                    VerticalAlignment="Center"
                                    Margin="0,0,12,0"

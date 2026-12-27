@@ -14,10 +14,9 @@ export function BrandLogo({ variant = 'light', size = 'md', subtitle }: BrandLog
         src="/leo-access-icon.png"
         width={iconPx}
         height={iconPx}
-        alt="Leo Access Lion emblem"
+        alt="Leo Access LA monogram"
         style={{
           flexShrink: 0,
-          borderRadius: Math.round(iconPx * 0.22),
           display: 'block'
         }}
       />

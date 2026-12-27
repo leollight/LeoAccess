@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Builds the LEO ACCESS brand asset set from the supplied master logo.
 
+For the Controller app/tray/title-bar icon use:
+    python scripts/Build-LaMonogramIcon.py --install
+Do not use this legacy generator for the LA-monogram application icon.
+
+
 LEGACY (2026-12-10): this generator predates the corrected 2D wordmark that is live in
 production (verified in wwwroot with SHA-256 848C4C5C5051BD9113FA3EC301870945E3439070D45E96C3D3CEA9AE31437947).
 Its edge flood-fill background removal leaves enclosed counters (O/A letter holes) opaque

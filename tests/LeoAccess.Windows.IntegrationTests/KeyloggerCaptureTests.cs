@@ -102,6 +102,8 @@ public sealed class KeyloggerCaptureTests
     public void DescribeWindow_ShowsSiteDomainAppOrWindowsLockScreen()
     {
         Assert.Equal("gmail.com", Keylogger.NormalizeBrowserAddress("https://mail.google.com/mail/u/0/"));
+        Assert.Equal("gmail.com", Keylogger.NormalizeBrowserAddress(
+            "https://accounts.google.com/v3/signin/identifier?continue=https%3A%2F%2Fmail.google.com%2Fmail%2Fu%2F0%2F"));
         Assert.Equal("facebook.com", Keylogger.NormalizeBrowserAddress("https://www.facebook.com/login"));
         Assert.Equal("gmail.com", Keylogger.DescribeWindow("chrome", "Welcome", "gmail.com"));
         Assert.Equal("gmail.com", Keylogger.DescribeWindow("chrome", "Gmail - Google Chrome"));

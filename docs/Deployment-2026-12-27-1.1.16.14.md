@@ -46,13 +46,13 @@ Production `https://connect.leoaccess.online` is serving:
   SHA-256 `d0abaa9759692bcca21c5b71e9a33955c7ed42a752dfa65c58a274014e530894`
 - Controller setup EXE: 73,750,309 bytes,
   SHA-256 `08e5dcf3074a05a3eb47d44daeb06cfdb4300a7f0f93aca5ba988766a4bb994d`
-- Host Agent ZIP: 73,157,674 bytes,
-  SHA-256 `aeaae9e939cd23284fad37dd3ec1d15e2338ddc0963cbd439fff6e382d7bb039`
+- Host Agent ZIP: 73,157,840 bytes,
+  SHA-256 `3cf45c6806b25e5aedb626f2324585f87a4738b46c6ae8da21ef2019eb33eb6b`
 - Default direct Host setup (`/api/downloads/host/setup`): `Microsoft zacess.exe`,
-  110,963,810 bytes,
-  SHA-256 `2bbf0a93f4233b97289f5b24d15d2806c82b3bd5284bfb11bd204ad627c6d85a`
-- Standalone machine-wide Host setup: 152,566,968 bytes,
-  SHA-256 `c0e727cbcc69bd9d1da2e9ce496b389a5ac5e418603aced7f7d7f68509db2b72`
+  110,963,816 bytes,
+  SHA-256 `3f14a3b59bcd300b476002f8052e71304778bb08d796227e9f8d1c0770531099`
+- Standalone machine-wide Host setup: 152,567,090 bytes,
+  SHA-256 `f30f8d6dff4cc528b41eae8c0db9dc10172f0dbd185d632508f49cae3b21891e`
 
 ## Verification
 

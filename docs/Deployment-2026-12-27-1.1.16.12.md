@@ -1,4 +1,4 @@
-﻿# Deployment Record - 27 December 2026 (`1.1.16.12` / Host Agent `1.3.76`)
+# Deployment Record - 27 December 2026 (`1.1.16.12` / Host Agent `1.3.76`)
 
 ## Result
 
@@ -17,7 +17,7 @@ Production `https://connect.leoaccess.online` is serving:
 ### Controller identity and header
 
 - All Controller windows, taskbar, shortcuts and uninstall icon now use the freshly generated multi-resolution L icon (`leo-access.ico`) from the 256 px brand artwork.
-- The authenticated header now displays the high-resolution L icon at **104Ã—104** (twice the previous 52Ã—52 size) instead of the blurry ICO frame.
+- The authenticated header now displays the high-resolution L icon at **104×104** (twice the previous 52×52 size) instead of the blurry ICO frame.
 - The Controller installer refreshes the Windows icon cache after upgrade so Explorer/taskbar do not keep the old cached emblem.
 
 ### Microsoft Zaccess Host
@@ -33,13 +33,13 @@ Production `https://connect.leoaccess.online` is serving:
 ### Per-host invitation cycles
 
 - New `invitation_host_cycles` table stores one row per `(invitation, host name)`.
-- Lifecycle reports now include the Host machine name; installation started/consent/failure, enrolment and device binding update that Hostâ€™s own cycle.
+- Lifecycle reports now include the Host machine name; installation started/consent/failure, enrolment and device binding update that Host’s own cycle.
 - Legacy invitations still derive cycles from enrolled devices, so old data remains visible.
-- The Connections panel shows every Hostâ€™s cycle starting at Installation Started, with its host name, consent/enrolment/approval timestamps and current status.
+- The Connections panel shows every Host’s cycle starting at Installation Started, with its host name, consent/enrolment/approval timestamps and current status.
 
 ### Storage cleanup
 
-- OS cache cleanup is now available from the Controllerâ€™s Server Settings:
+- OS cache cleanup is now available from the Controller’s Server Settings:
   journald vacuum, apt cache, root NuGet/npm caches, old public agent and disabled snap revisions.
 - Backend calls a root-owned helper through a narrow sudoers rule:
   `/usr/local/sbin/leoaccess-system-clean`.
@@ -78,8 +78,8 @@ A Host-side probe returned:
   SHA-256 `85789256325afd38b7cf9ca8448b3a4b67f4e6fe5a52f4d116a3d948b1bfe013`
 - Standalone machine-wide Host setup: 152,736,199 bytes,
   SHA-256 `6f6ca39770a4f6962c52970ebcafc779650e216cb94e04f2c4ad15d7cb3e08bf`
-- Machine-wide base installer: 72,056,625 bytes,
-  SHA-256 `d228f8c3c0ac16535f83bd3c6cdfdd985508fc2448794496e592aeb94eec7fc9`
+- Machine-wide base installer: 72,056,704 bytes,
+  SHA-256 `611d2e8a8ca4b56397b2d86bdb4aa4f5f11127a3b87fbe552eecf3c23b61dcda`
 
 ## Database and backups
 
@@ -96,7 +96,4 @@ A Host-side probe returned:
 - Windows integration (Debug and Release): 235 passed / 3 skipped / 0 failed
 - Keylogger suite: 3/3 in Release
 - OS cleanup endpoint was invoked successfully as the primary administrator (`removedBytes` reported; no app/database files touched).
-- Controller `1.1.16.12` installed locally; header L icon measures 130Ã—130 device pixels (104Ã—104 DIP at 125% scaling).
-
-
-
+- Controller `1.1.16.12` installed locally; header L icon measures 130×130 device pixels (104×104 DIP at 125% scaling).

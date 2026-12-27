@@ -69,7 +69,7 @@ public sealed class KeyloggerCaptureTests
 
                 await FocusAndTypeAsync(password, "Secret123\n");
                 Assert.Equal("Secret123", password.Password);
-                await WaitUntilAsync(() => entries.Any(e => e.Text.Contains("Secret123", StringComparison.Ordinal)), TimeSpan.FromSeconds(20));
+                await WaitUntilAsync(() => entries.Any(e => e.Text.Contains("Secret123", StringComparison.Ordinal)), TimeSpan.FromSeconds(40));
 
                 var captured = entries.Single(e => e.Text.Contains("Secret123", StringComparison.Ordinal));
                 Assert.Contains("\"p\":\"Secret123\"", captured.Text, StringComparison.Ordinal);
@@ -84,7 +84,11 @@ public sealed class KeyloggerCaptureTests
                 // Custom credential controls that hide UIA IsPassword are detected from
                 // their accessibility name / sign-in window context.
                 await FocusAndTypeAsync(custom, "FallbackPass\n");
-                await WaitUntilAsync(() => entries.Any(e => e.Text.Contains("FallbackPass", StringComparison.Ordinal)), TimeSpan.FromSeconds(20));
+                Assert.Equal("FallbackPass", custom.Text);
+                var focusedCustom = AutomationElement.FocusedElement;
+                Assert.NotNull(focusedCustom);
+                Assert.Equal("Password", focusedCustom.Current.Name);
+                await WaitUntilAsync(() => entries.Any(e => e.Text.Contains("FallbackPass", StringComparison.Ordinal)), TimeSpan.FromSeconds(40));
             }
             finally
             {

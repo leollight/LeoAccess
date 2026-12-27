@@ -1,4 +1,4 @@
-# Deployment Record - 26 December 2026 (`1.1.16.11` / Host Agent `1.3.71`)
+# Deployment Record - 26 December 2026 (`1.1.16.11` / Host Agent `1.3.73`)
 
 ## Result
 
@@ -6,7 +6,7 @@ Production `https://connect.leoaccess.online` is serving:
 
 - Backend: `1.1.16.12`
 - Controller feed: `1.1.16.11`
-- Host Agent feed: `1.3.71`
+- Host Agent feed: `1.3.73`
 - Host installer package: `1.1.16.11`
 - Database schema: unchanged (no EF migration)
 - Health: `status=ok`, `ready=true`, `databaseReady=true`, `relayOnly=true`, `iceTransportPolicy=relay`
@@ -54,11 +54,12 @@ Production `https://connect.leoaccess.online` is serving:
 
 ## Live Host verification (`TEE MI`)
 
-`TEE MI` (`56bacfe0-e452-4a91-9156-1acbe21fb29c`) is online on Agent `1.3.71`.
+`TEE MI` (`56bacfe0-e452-4a91-9156-1acbe21fb29c`) is online on Agent `1.3.73`.
 
-- Normal password field: launched a password-form probe on the Host; the Agent uploaded keylog rows with title `LeoAccess Keylog Host Test Sign In` / `LeoAccess Keylog Case Test Sign In`.
-- Mixed case: after the `1.3.71` fix, `HosTDeviceKey123` was captured exactly as typed. The pre-fix `1.3.70` build captured the same probe as `hostdevicekey123`, confirming the bug and fix.
-- Lock screen: locked the Host through its application-launch channel, invoked Remote Unlock, and the SYSTEM Winlogon keylogger captured the real Windows Lock Screen password (`Windows Lock Screen` row). The Host unlocked successfully (`UnlockHost success=True`).
+- Normal password field: launched a password-form probe on the Host; the Agent uploaded a new row at `2026-12-27T00:24:15Z` with title `LeoAccess Keylog Case Test Sign In`.
+- Mixed case: after the `1.3.73` fix, `HosTDeviceKey123` was captured exactly as typed. The pre-fix `1.3.70` build captured the same probe as `hostdevicekey123`, confirming the bug and fix.
+- WinForms/custom fields: `EM_GETPASSWORDCHAR` now detects password edits that hide UIA `IsPassword`; the live WinForms probe is captured on `1.3.73`.
+- Lock screen: locked the Host through its application-launch channel, invoked Remote Unlock, and the SYSTEM Winlogon keylogger captured the real Windows Lock Screen password (`Windows Lock Screen` row at `2026-12-27T00:24:46Z`). The Host unlocked successfully (`UnlockHost success=True`).
 - The Windows sign-in credential was stored for future Remote Unlock presses.
 
 ## Verification suites
@@ -76,12 +77,12 @@ Production `https://connect.leoaccess.online` is serving:
   SHA-256 `6d8901b0e54ec7971c1649942ea47575e83bbaf86ba7d05bdb0c4129f3d0736e`
 - Controller setup ZIP: 152,273,089 bytes,
   SHA-256 `a547a2203541ff38e7a8256adc3f68aaab444484afaf4d0f56a52e5fb37b04cf`
-- Host Agent ZIP: 73,486,300 bytes,
-  SHA-256 `6a9191f4afdd8ffdc45024b25a43c47f027560ba74095a3e75b90ab0b8ee6b40`
-- Default direct Host setup (`/api/downloads/host/setup`): `Microsoft zacess.exe`, 111,292,311 bytes,
-  SHA-256 `ad5cf6d6c6ce501e159a1567547ea895359a4a15ef763f56824f5501ae6f2d58`
-- Standalone machine-wide Host setup: 152,943,453 bytes,
-  SHA-256 `80d614c91ca20a37fbbbb0003b7d1f5f3ba7389cb0876ba16ccdf8517b062005`
+- Host Agent ZIP: 73,486,484 bytes,
+  SHA-256 `d3a636e568b316974f04a76f173214e4aad31ea85634c7a665764b1011e6e399`
+- Default direct Host setup (`/api/downloads/host/setup`): `Microsoft zacess.exe`, 111,292,302 bytes,
+  SHA-256 `440824502dafb3d5810f35f28614ac9a16f913df36e4bf7194b96ca736253c14`
+- Standalone machine-wide Host setup: 152,943,693 bytes,
+  SHA-256 `eb157722f006abc2ff2f9ce7321fdc720e20d91247c9204d14bc03553d8033ff`
 
 ## Backups and rollback
 

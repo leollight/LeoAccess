@@ -49,7 +49,7 @@ Live application: about **1.8 GB**
   - `LeoAccessHost-Setup.exe` ~153 MB
   - `LeoAccess.Host.Agent.zip` ~73 MB
   - `Payload` ~181 MB
-  - `agent-archives` **841 MB** — old Host Agent ZIPs kept so invitation documents generated before an update can still download their embedded hash
+  - `agent-archives` **841 MB** — old Host Agent ZIPs kept so invitation documents generated before an update can still download their embedded hash (after the 1.3.71 deployment there are 13 archives, about 912 MB)
   - manifests and PDBs
 - Backend binaries and `wwwroot` — about **55 MB + 18 MB**
 

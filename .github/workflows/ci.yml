@@ -34,6 +34,10 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - name: Verify Controller branding invariants
+        shell: pwsh
+        run: ./scripts/Verify-ControllerBranding.ps1
+
       - name: Restore
         run: dotnet restore LeoAccess.sln
 

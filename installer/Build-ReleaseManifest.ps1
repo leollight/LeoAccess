@@ -18,6 +18,12 @@ param(
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 
+$brandingVerifier = Join-Path $repoRoot "scripts\Verify-ControllerBranding.ps1"
+if (-not (Test-Path -LiteralPath $brandingVerifier)) {
+    throw "Branding verifier not found: $brandingVerifier"
+}
+& $brandingVerifier
+
 if ([string]::IsNullOrWhiteSpace($ControllerSetupDirectory)) {
     $ControllerSetupDirectory = Join-Path $repoRoot "artifacts\ControllerSetup"
 }

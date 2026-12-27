@@ -29,6 +29,14 @@ $OutDir = Join-Path $RepoRoot "artifacts\Controller"
 $SetupDir = Join-Path $RepoRoot "artifacts\ControllerSetup"
 $SetupPayloadDir = Join-Path $SetupDir "Payload"
 
+# Release invariant: LA monogram for shell/app/Start Menu/taskbar/title-bar icons,
+# large lion head beside the wordmark. Fail before publishing if either drifted.
+$brandingVerifier = Join-Path $RepoRoot "scripts\Verify-ControllerBranding.ps1"
+if (-not (Test-Path -LiteralPath $brandingVerifier)) {
+    throw "Branding verifier not found: $brandingVerifier"
+}
+& $brandingVerifier
+
 if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
     throw ".NET SDK (dotnet) was not found on PATH."
 }

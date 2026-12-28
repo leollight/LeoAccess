@@ -15,6 +15,11 @@ internal static class Program
         // Wire it for every helper path, including the SYSTEM service child.
         SecureDesktopInput.PasswordFieldAutomation = SecureDesktopAutomation.TrySetPassword;
 
+        if (args.Length >= 2 && string.Equals(args[0], "--secure-desktop-relay", StringComparison.OrdinalIgnoreCase))
+        {
+            return SecureDesktopPipeClient.RunRelay(args[1]);
+        }
+
         if (args.Length >= 1 && string.Equals(args[0], "--secure-desktop-helper", StringComparison.OrdinalIgnoreCase))
         {
             if (args.Any(argument => string.Equals(argument, "--service", StringComparison.OrdinalIgnoreCase)))

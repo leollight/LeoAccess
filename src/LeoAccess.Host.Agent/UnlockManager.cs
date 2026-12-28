@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO;
-using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -360,33 +359,15 @@ public sealed class UnlockManager
         error = null;
         try
         {
-            using var pipe = new NamedPipeClientStream(".", "LeoAccess.SecureDesktop", PipeDirection.InOut);
-            pipe.Connect(1500);
-            using var writer = new StreamWriter(pipe, new System.Text.UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
-            using var reader = new StreamReader(pipe, System.Text.Encoding.UTF8, leaveOpen: true);
             var activeDesktop = Win32MonitorEnumerator.GetInputDesktopName();
             var desktopName = string.IsNullOrWhiteSpace(activeDesktop) ? "Winlogon" : activeDesktop;
-            writer.WriteLine(
+            var response = SecureDesktopPipeClient.Send(
                 "UNLOCK " + Process.GetCurrentProcess().SessionId + " " + desktopName + " "
                 + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(credential)));
-            var line = reader.ReadLine();
-            if (line is not null && line.StartsWith("OK", StringComparison.OrdinalIgnoreCase))
+            if (response is not null && response.StartsWith("OK", StringComparison.OrdinalIgnoreCase))
                 return true;
-            if (!string.IsNullOrWhiteSpace(line))
-                error = line;
-            return false;
-        }
-        catch (TimeoutException)
-        {
-            return false;
-        }
-        catch (IOException)
-        {
-            return false;
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            error = "Access denied to the secure-desktop helper pipe: " + ex.Message;
+            if (!string.IsNullOrWhiteSpace(response))
+                error = response;
             return false;
         }
         catch (Exception ex)

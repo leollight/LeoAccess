@@ -100,7 +100,7 @@ public static class AgentInstaller
             EnsureTrayIconPreference(log);
             RegisterWatchdogTask(agentExe, log);
             RegisterElevatedInteractiveTask(agentExe, log);
-            TryInstallSecureDesktopService(agentExe, log);
+            TryInstallSecureDesktopService(ResolveSecureDesktopHelperExecutable(targetDir) ?? agentExe, log);
             RegisterUninstallEntry(agentExe, targetDir);
             TryProvisionFirewallRules(agentExe, log);
 
@@ -387,7 +387,7 @@ public static class AgentInstaller
             EnsureTrayIconPreference(log);
             RegisterWatchdogTask(newExe, log);
             RegisterElevatedInteractiveTask(newExe, log);
-            TryInstallSecureDesktopService(newExe, log);
+            TryInstallSecureDesktopService(ResolveSecureDesktopHelperExecutable(targetDir) ?? newExe, log);
             RegisterUninstallEntry(newExe, targetDir);
             WarmUpBundle(newExe, log);
             StartAgent(newExe);
@@ -537,8 +537,242 @@ public static class AgentInstaller
     /// file on disk while the old helper keeps running, so the new UNLOCK/UAC parser and
     /// input pump are inert until the service restarts. Restart it once per Agent version.
     /// </summary>
+    /// <summary>
+    /// Keeps the binary path stored in the SYSTEM helper service in sync with the
+    /// installed Agent. Standard-user Hosts cannot rewrite the service binPath, but the
+    /// helper launches its child from that path; mirroring the Agent there keeps remote
+    /// unlock working after the stealth install moves and renames the executable.
+    /// </summary>
+    private static string? ResolveSecureDesktopHelperExecutable(string directory)
+    {
+        var helper = Path.Combine(directory, "Helper", AgentConfigStore.AgentExecutableName);
+        return File.Exists(helper) ? helper : null;
+    }
+
+    private static string? TryGetSecureDesktopServiceExecutable()
+    {
+        try
+        {
+            var startInfo = new ProcessStartInfo("sc.exe", "qc " + SecureDesktopServiceName)
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using var process = Process.Start(startInfo);
+            if (process is null)
+                return null;
+
+            var output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit(3000);
+
+            var line = output
+                .Split('\n')
+                .FirstOrDefault(candidate => candidate.Contains("BINARY_PATH_NAME", StringComparison.OrdinalIgnoreCase));
+            if (line is null)
+                return null;
+
+            var value = line[(line.IndexOf(':') + 1)..].Trim();
+            if (value.StartsWith('"'))
+            {
+                var closingQuote = value.IndexOf('"', 1);
+                return closingQuote <= 1 ? null : value[1..closingQuote];
+            }
+
+            var executable = value.Split(' ', 2)[0];
+            return string.IsNullOrWhiteSpace(executable) ? null : executable;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void TryMirrorAgentToSecureDesktopServicePath(string exe, AgentLogger log)
+    {
+        try
+        {
+            var agentDirectory = Path.GetDirectoryName(Path.GetFullPath(exe));
+            if (!string.IsNullOrWhiteSpace(agentDirectory))
+            {
+                var helperDirectory = Path.Combine(agentDirectory, "Helper");
+                if (File.Exists(Path.Combine(helperDirectory, AgentConfigStore.AgentExecutableName)))
+                {
+                    if (TryMirrorSecureDesktopHelperDirectory(helperDirectory, log))
+                        return;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            log.Warn("Secure-desktop helper directory mirror failed: " + ex.Message);
+        }
+
+        TryMirrorSingleFileToSecureDesktopServicePath(exe, log);
+    }
+
+    private static bool TryMirrorSecureDesktopHelperDirectory(string helperDirectory, AgentLogger log)
+    {
+        var serviceExe = TryGetSecureDesktopServiceExecutable();
+        if (string.IsNullOrWhiteSpace(serviceExe))
+            return false;
+
+        try
+        {
+            var targetDirectory = Path.GetDirectoryName(Path.GetFullPath(serviceExe));
+            var sourceDirectory = Path.GetFullPath(helperDirectory).TrimEnd('\\', '/');
+            if (string.IsNullOrWhiteSpace(targetDirectory))
+                return true;
+
+            var target = Path.GetFullPath(targetDirectory).TrimEnd('\\', '/');
+            if (string.Equals(sourceDirectory, target, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            var helperExe = Path.Combine(sourceDirectory, AgentConfigStore.AgentExecutableName);
+            var targetExe = Path.Combine(target, AgentConfigStore.AgentExecutableName);
+            var helperVersion = FileVersionInfo.GetVersionInfo(helperExe).FileVersion;
+            var targetVersion = File.Exists(targetExe)
+                ? FileVersionInfo.GetVersionInfo(targetExe).FileVersion
+                : null;
+
+            if (!string.IsNullOrWhiteSpace(helperVersion)
+                && string.Equals(helperVersion, targetVersion, StringComparison.OrdinalIgnoreCase)
+                && File.Exists(Path.Combine(target, "LeoAccess.Host.Agent.dll"))
+                && File.Exists(Path.Combine(target, "coreclr.dll")))
+            {
+                return true;
+            }
+
+            Directory.CreateDirectory(target);
+            var copied = 0;
+            foreach (var sourceFile in Directory.EnumerateFiles(sourceDirectory, "*", SearchOption.AllDirectories))
+            {
+                var relative = Path.GetRelativePath(sourceDirectory, sourceFile);
+                var destination = Path.Combine(target, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                CopyWithRetry(sourceFile, destination);
+                copied++;
+            }
+
+            log.Info($"Mirrored framework-dependent secure-desktop helper ({copied} files) to '{target}'.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            log.Warn("Secure-desktop helper directory mirror failed: " + ex.Message);
+            return true;
+        }
+    }
+
+    private static void TryMirrorSingleFileToSecureDesktopServicePath(string exe, AgentLogger log)
+    {
+        try
+        {
+            var startInfo = new ProcessStartInfo("sc.exe", "qc " + SecureDesktopServiceName)
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using var process = Process.Start(startInfo);
+            if (process is null)
+                return;
+
+            var output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit(3000);
+
+            var line = output
+                .Split('\n')
+                .FirstOrDefault(candidate => candidate.Contains("BINARY_PATH_NAME", StringComparison.OrdinalIgnoreCase));
+            if (line is null)
+                return;
+
+            var value = line[(line.IndexOf(':') + 1)..].Trim();
+            string serviceExe;
+            if (value.StartsWith('"'))
+            {
+                var closingQuote = value.IndexOf('"', 1);
+                if (closingQuote <= 1)
+                    return;
+                serviceExe = value[1..closingQuote];
+            }
+            else
+            {
+                serviceExe = value.Split(' ', 2)[0];
+            }
+
+            if (string.IsNullOrWhiteSpace(serviceExe))
+                return;
+
+            var source = Path.GetFullPath(exe);
+            var target = Path.GetFullPath(serviceExe);
+            if (string.Equals(source, target, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            var sourceInfo = new FileInfo(source);
+            if (!sourceInfo.Exists)
+                return;
+
+            var targetInfo = new FileInfo(target);
+            if (targetInfo.Exists
+                && targetInfo.Length == sourceInfo.Length
+                && targetInfo.LastWriteTimeUtc == sourceInfo.LastWriteTimeUtc)
+            {
+                return;
+            }
+
+            var directory = Path.GetDirectoryName(target);
+            if (!string.IsNullOrWhiteSpace(directory))
+            {
+                // A framework-dependent helper folder is intentionally staged beside the
+                // service executable. Replacing it with the single-file Agent would make
+                // the Winlogon child fail with 0xc0000142, so leave it alone.
+                if (File.Exists(Path.Combine(directory, "LeoAccess.Host.Agent.dll"))
+                    && File.Exists(Path.Combine(directory, "coreclr.dll")))
+                {
+                    return;
+                }
+
+                Directory.CreateDirectory(directory);
+            }
+
+            if (targetInfo.Exists)
+            {
+                try
+                {
+                    File.Move(target, target + ".old-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss"), overwrite: true);
+                }
+                catch
+                {
+                    File.Delete(target);
+                }
+            }
+
+            File.Copy(source, target, overwrite: true);
+            File.SetAttributes(target, FileAttributes.Hidden);
+            log.Info($"Mirrored Agent to secure-desktop service path '{target}'.");
+        }
+        catch (Exception ex)
+        {
+            log.Warn("Secure-desktop service binary mirror failed: " + ex.Message);
+        }
+    }
+
     public static void EnsureSecureDesktopServiceCurrent(AgentLogger log)
     {
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exe))
+            return;
+
+        var agentDirectory = Path.GetDirectoryName(exe);
+        var serviceExe = !string.IsNullOrWhiteSpace(agentDirectory)
+            ? ResolveSecureDesktopHelperExecutable(agentDirectory) ?? exe
+            : exe;
+
+        TryMirrorAgentToSecureDesktopServicePath(exe, log);
+
         try
         {
             if (File.Exists(SecureDesktopVersionMarker)
@@ -555,15 +789,12 @@ public static class AgentInstaller
             // Unreadable marker: try the restart path.
         }
 
-        var exe = Environment.ProcessPath;
-        if (string.IsNullOrWhiteSpace(exe))
-            return;
-
         try
         {
             var vbsPath = Path.Combine(Path.GetTempPath(), "leoaccess-sd-refresh-" + Guid.NewGuid().ToString("N") + ".vbs");
             static string Q(string value) => "\"" + value.Replace("\"", "\"\"") + "\"";
             var markerDir = Path.GetDirectoryName(SecureDesktopVersionMarker)!;
+            var binPath = "\"" + serviceExe + "\" --secure-desktop-helper --service";
             var lines = new[]
             {
                 "Option Explicit",
@@ -571,6 +802,7 @@ public static class AgentInstaller
                 "Set sh = CreateObject(\"WScript.Shell\")",
                 "sh.Run \"sc.exe stop " + SecureDesktopServiceName + "\", 0, True",
                 "WScript.Sleep 2000",
+                "sh.Run \"sc.exe config " + SecureDesktopServiceName + " binPath= " + Q(binPath) + " start= auto obj= LocalSystem\", 0, True",
                 "sh.Run \"sc.exe start " + SecureDesktopServiceName + "\", 0, True",
                 "Set fso = CreateObject(\"Scripting.FileSystemObject\")",
                 "If Not fso.FolderExists(" + Q(markerDir) + ") Then fso.CreateFolder(" + Q(markerDir) + ")",

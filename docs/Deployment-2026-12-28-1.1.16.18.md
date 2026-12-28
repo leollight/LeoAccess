@@ -99,3 +99,37 @@ Production was updated to Controller `1.1.16.21` to fix the locked-Host UI:
   SHA-256 `8e4ad6cf3034c0a043eb89ca5eedd05eb3f851014f4d7806a94bf702cdc0a6bc`
 - Controller setup ZIP: 151,990,818 bytes,
   SHA-256 `be39cdf0dc9f390e3f9027c4c1debcfd31b662b36a0f30b01b4952fb625c05fc`
+
+## Follow-up - Host `1.3.88` secure-desktop helper
+
+The per-user invitation now ships a framework-dependent helper alongside the
+single-file Agent:
+
+- `Build-HostAgentPayload.ps1` publishes a second, non-single-file Agent under
+  `Helper\`. The single-file root remains the interactive Agent.
+- The invitation installer points the SYSTEM helper service at
+  `Helper\LeoAccess.Host.Agent.exe`, so its Winlogon child no longer fails with
+  `0xc0000142`.
+- On repeat invitations, the Agent mirrors the Helper folder to the existing
+  service path when a standard user cannot rewrite the service binPath. A
+  framework-dependent folder is never replaced by the single-file image.
+- The SYSTEM pipe accepts both the canonical `LeoAccess.Host.Agent` name and
+  the stealth `Microsoft Zaccess` name.
+- Stealth clients relay unlock/keylog commands through a short-lived copy named
+  `LeoAccess.Host.Agent.exe` when the running helper only accepts the canonical
+  name.
+- The unlock relay now waits 30 seconds, matching the helper's 25-second
+  Winlogon child timeout.
+- The Winlogon child closes a stale `Microsoft Zaccess.exe - Application Error`
+  loader dialog before searching for the password field.
+
+### Published files
+
+- Host Agent ZIP: 150,585,802 bytes,
+  SHA-256 `e177130831abc74853ea4d7dc46a0de6b94fec0ac5eed9347e1cb05fbfd0a982`
+- Host setup EXE: 152,581,777 bytes,
+  SHA-256 `fa5874db37768b5c27050ddf77efc149c28059e989dc66e5301484bf33af6184`
+- Stealth setup launcher (`Microsoft zacess.exe`): 188,392,541 bytes
+
+The Host feed now advertises `1.3.88`; the release gate passes for backend
+`1.1.16.18`, Controller `1.1.16.21`, and Host `1.3.88`.

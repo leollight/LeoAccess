@@ -104,6 +104,10 @@ public static class SecureDesktopHelper
         return 0;
     }
 
+    private static bool IsKnownAgentProcessName(string name) =>
+        name.Equals("LeoAccess.Host.Agent", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("Microsoft Zaccess", StringComparison.OrdinalIgnoreCase);
+
     private static bool IsAuthorizedClient(NamedPipeServerStream pipe, out string detail)
     {
         detail = string.Empty;
@@ -116,7 +120,7 @@ public static class SecureDesktopHelper
             }
 
             using var process = Process.GetProcessById((int)pid);
-            if (!process.ProcessName.Equals("LeoAccess.Host.Agent", StringComparison.OrdinalIgnoreCase))
+            if (!IsKnownAgentProcessName(process.ProcessName))
             {
                 detail = $"unexpected process '{process.ProcessName}' (PID {pid})";
                 return false;

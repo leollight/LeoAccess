@@ -101,6 +101,7 @@ public static class SecureDesktopInput
                 if (!attached)
                     return;
 
+                DismissStuckLoaderDialogs(diagnostics);
                 found = ActivateCredentialWindow(desktopName, diagnostics, out var targetWindow);
                 if (desktopName.Equals("Winlogon", StringComparison.OrdinalIgnoreCase)
                     && targetWindow != IntPtr.Zero)
@@ -222,6 +223,49 @@ public static class SecureDesktopInput
         diagnostics.AppendLine($"typed={typed}/{credential.Length}");
         Thread.Sleep(350);
         PressEnter();
+    }
+
+    /// <summary>
+    /// A failed single-file helper can leave a CSRSS hard-error dialog on the secure
+    /// desktop. That dialog sits above LogonUI and hides the password field from UI
+    /// Automation, so close it before looking for the credential window.
+    /// </summary>
+    private static void DismissStuckLoaderDialogs(StringBuilder diagnostics)
+    {
+        try
+        {
+            EnumWindows((window, _) =>
+            {
+                var className = new StringBuilder(256);
+                if (GetClassName(window, className, className.Capacity) <= 0
+                    || !className.ToString().Equals("#32770", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                var title = new StringBuilder(512);
+                if (GetWindowText(window, title, title.Capacity) <= 0)
+                    return true;
+
+                var text = title.ToString();
+                if (!text.Contains("Application Error", StringComparison.OrdinalIgnoreCase)
+                    && !text.Contains("Microsoft Zaccess", StringComparison.OrdinalIgnoreCase)
+                    && !text.Contains("unable to start correctly", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
+                diagnostics.AppendLine(
+                    $"dismissed-stuck-loader-dialog hwnd=0x{window.ToInt64():X} title='{text}'");
+                Thread.Sleep(400);
+                return true;
+            }, IntPtr.Zero);
+        }
+        catch (Exception ex)
+        {
+            diagnostics.AppendLine("dismiss-stuck-loader-dialog-error: " + ex.Message);
+        }
     }
 
     private static bool ActivateCredentialWindow(
@@ -655,6 +699,9 @@ public static class SecureDesktopInput
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll")]
     private static extern IntPtr SetFocus(IntPtr window);

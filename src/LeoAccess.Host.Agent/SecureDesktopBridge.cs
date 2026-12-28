@@ -1,6 +1,4 @@
 using System.Diagnostics;
-using System.IO;
-using System.IO.Pipes;
 using System.Text;
 using LeoAccess.Media.Windows;
 
@@ -27,14 +25,9 @@ internal static class SecureDesktopBridge
         {
             try
             {
-                using var pipe = new NamedPipeClientStream(".", "LeoAccess.SecureDesktop", PipeDirection.InOut);
-                pipe.Connect(1500);
-                using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
-                using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
                 var payload = Convert.ToBase64String(Encoding.UTF8.GetBytes(pipeName));
                 var token = Convert.ToBase64String(Encoding.UTF8.GetBytes(authToken));
-                writer.WriteLine($"INPUT {sessionId} Winlogon {payload} {token}");
-                var response = reader.ReadLine();
+                var response = SecureDesktopPipeClient.Send($"INPUT {sessionId} Winlogon {payload} {token}");
                 return response is not null
                     && response.StartsWith("OK", StringComparison.OrdinalIgnoreCase);
             }
@@ -57,14 +50,9 @@ internal static class SecureDesktopBridge
             string? response = null;
             try
             {
-                using var pipe = new NamedPipeClientStream(".", "LeoAccess.SecureDesktop", PipeDirection.InOut);
-                pipe.Connect(1500);
-                using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
-                using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
                 var activeDesktop = Win32MonitorEnumerator.GetInputDesktopName();
                 var desktopName = string.IsNullOrWhiteSpace(activeDesktop) ? "Winlogon" : activeDesktop;
-                writer.WriteLine("KEYLOG " + Process.GetCurrentProcess().SessionId + " " + desktopName);
-                response = reader.ReadLine();
+                response = SecureDesktopPipeClient.Send("KEYLOG " + Process.GetCurrentProcess().SessionId + " " + desktopName);
                 _lastResult = response is not null
                     && response.StartsWith("OK", StringComparison.OrdinalIgnoreCase);
             }

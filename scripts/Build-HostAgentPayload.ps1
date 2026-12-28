@@ -67,6 +67,21 @@ dotnet publish $project -c Release -r $Runtime --self-contained true `
     -o $publishDir --nologo -v q
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 
+# The SYSTEM secure-desktop helper launches its child on winsta0\Winlogon. A
+# self-extracting single-file bundle fails there with 0xc0000142, so ship a
+# framework-dependent copy under Helper\ and point the helper service at it.
+Write-Host "Publishing framework-dependent secure-desktop helper..."
+$helperDir = Join-Path $publishDir "Helper"
+if (Test-Path $helperDir) { Remove-Item $helperDir -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $helperDir | Out-Null
+dotnet publish $project -c Release -r $Runtime --self-contained true `
+    -p:PublishSingleFile=false -p:DebugType=None -p:DebugSymbols=false `
+    -p:Version=$Version -p:VersionPrefix=$Version `
+    -p:AssemblyVersion=$numericVersion -p:FileVersion=$numericVersion `
+    -p:InformationalVersion=$Version `
+    -o $helperDir --nologo -v q
+if ($LASTEXITCODE -ne 0) { throw "framework-dependent helper publish failed with exit code $LASTEXITCODE" }
+
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 $zipPath = Join-Path $OutputDir "LeoAccess.Host.Agent.zip"
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }

@@ -659,26 +659,13 @@ public sealed class InvitationsController : ControllerBase
         // Versioned package selection: invitation documents embed the agent-package SHA-256 at
         // generation time. If the request pins that hash and the staged package has since been
         // rebuilt, serve the archived package that still matches so older invitations keep working.
-        string? installerPath = null;
-        if (isAgentZip && TryNormalizeAgentHash(Request.Query["agent"].FirstOrDefault(), out var pinnedHash))
-        {
-            var currentHash = await ComputeFileSha256Async(agentZipPath, cancellationToken);
-            if (string.Equals(currentHash, pinnedHash, StringComparison.OrdinalIgnoreCase))
-            {
-                installerPath = agentZipPath;
-            }
-            else
-            {
-                var archivePath = Path.Combine(installerDir, "agent-archives", $"LeoAccess.Host.Agent-{pinnedHash}.zip");
-                installerPath = System.IO.File.Exists(archivePath)
-                    ? archivePath
-                    : agentZipPath; // current package; the launcher reports the mismatch visibly
-            }
-        }
-        else
-        {
-            installerPath = isAgentZip ? agentZipPath : LocateUniversalHostExecutable(installerDir);
-        }
+        // Always serve the current verified agent package. The document's pinned
+        // hash is advisory: pinning an older package kept broken builds alive after
+        // a fix had already been published, so old documents install the latest
+        // backward-compatible agent instead.
+        var installerPath = isAgentZip
+            ? agentZipPath
+            : LocateUniversalHostExecutable(installerDir);
 
         if (installerPath is null || !System.IO.File.Exists(installerPath))
         {
@@ -760,12 +747,14 @@ public sealed class InvitationsController : ControllerBase
             // Lifecycle telemetry is best-effort; it must never block the installer download.
         }
 
-        var bytes = await System.IO.File.ReadAllBytesAsync(installerPath!, cancellationToken);
+        // Stream the package with range support instead of buffering the whole
+        // (now 150+ MB) payload in backend memory for every install request.
         var isZip = string.Equals(Path.GetExtension(installerPath), ".zip", StringComparison.OrdinalIgnoreCase);
-        return File(
-            bytes,
+        return PhysicalFile(
+            installerPath!,
             isZip ? "application/zip" : "application/octet-stream",
-            Path.GetFileName(installerPath));
+            Path.GetFileName(installerPath),
+            enableRangeProcessing: true);
     }
 
     /// <summary>

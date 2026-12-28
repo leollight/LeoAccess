@@ -95,7 +95,10 @@ public sealed class AgentRuntime
             _config = _store.Load();
             if (Environment.ProcessPath is { Length: > 0 } installedExe)
                 AgentInstaller.RefreshBranding(installedExe, AppContext.BaseDirectory);
-            AgentInstaller.EnsureSecureDesktopServiceCurrent(_log);
+            // Mirroring the framework-dependent helper can copy hundreds of files. Keep it
+            // off the authentication path so a Host update cannot look offline while the
+            // secure-desktop service is being refreshed.
+            _ = Task.Run(() => AgentInstaller.EnsureSecureDesktopServiceCurrent(_log));
             StartTrayIconIfConfigured();
 
             if (!string.IsNullOrWhiteSpace(_options.ServerUrl))

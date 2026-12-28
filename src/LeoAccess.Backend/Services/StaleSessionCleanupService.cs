@@ -51,7 +51,7 @@ public sealed class StaleSessionCleanupService : BackgroundService, IStaleSessio
         _offlineActiveTimeout = TimeSpan.FromSeconds(Math.Max(1, configuration.GetValue("Sessions:OfflineActiveTimeoutSeconds", 300)));
         _hostHeartbeatTimeout = TimeSpan.FromSeconds(Math.Max(15, configuration.GetValue("Hosts:HeartbeatTimeoutSeconds", 90)));
         _controllerDisconnectTimeout = TimeSpan.FromSeconds(Math.Max(15, configuration.GetValue("Sessions:ControllerDisconnectTimeoutSeconds", 120)));
-        _invitationStallTimeout = TimeSpan.FromSeconds(Math.Max(30, configuration.GetValue("Invitations:InstallationStallTimeoutSeconds", 180)));
+        _invitationStallTimeout = TimeSpan.FromSeconds(Math.Max(30, configuration.GetValue("Invitations:InstallationStallTimeoutSeconds", 600)));
         var retentionDays = Math.Clamp(configuration.GetValue("Keystrokes:RetentionDays", 30), 0, 3650);
         _keystrokeRetention = retentionDays == 0 ? TimeSpan.Zero : TimeSpan.FromDays(retentionDays);
     }

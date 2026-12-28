@@ -651,6 +651,16 @@ public static class AgentInstaller
                 var relative = Path.GetRelativePath(sourceDirectory, sourceFile);
                 var destination = Path.Combine(target, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+
+                var sourceInfo = new FileInfo(sourceFile);
+                var destinationInfo = new FileInfo(destination);
+                if (destinationInfo.Exists
+                    && destinationInfo.Length == sourceInfo.Length
+                    && destinationInfo.LastWriteTimeUtc == sourceInfo.LastWriteTimeUtc)
+                {
+                    continue;
+                }
+
                 CopyWithRetry(sourceFile, destination);
                 copied++;
             }

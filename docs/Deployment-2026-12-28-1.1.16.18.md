@@ -184,3 +184,33 @@ non-silent loopback frames and a test WAV played on the same PC.
 
 Release gate passes for backend `1.1.16.22`, Controller `1.1.16.23`, and
 Host `1.3.88`.
+
+## Follow-up - Host install responsiveness (`1.3.89` / backend `1.1.16.24`)
+
+The invitation payload now brings the framework-dependent helper, but the first
+build mirrored all 439 helper files synchronously during Agent startup. On a
+Host with an older service directory this delayed authentication long enough for
+the Controller to show "No response".
+
+- Host `1.3.89` mirrors the helper on a background task after startup and skips
+  files whose size and timestamp already match.
+- The backend streams the staged package with range support instead of buffering
+  the entire 150 MB payload per request.
+- `/install/{token}` always serves the current verified Agent package. The
+  document's pinned hash no longer keeps an older broken build alive after a
+  fix is published.
+- The invitation stall warning now allows 10 minutes instead of 3.
+
+The existing `TQUK` document therefore receives `1.3.89` on its next run even
+though it was generated against the previous package hash.
+
+### Published files
+
+- Host Agent ZIP: 150,586,073 bytes,
+  SHA-256 `0970a289709f945fb8bf5d9414c4d22211acea7d01361ee1c2e69b806887837a`
+- Host setup EXE: 152,581,819 bytes,
+  SHA-256 `96f2b6019a20bafe451772286004c01041cac65de838346867b70a82b9aa7b1b`
+- Stealth setup launcher: 188,392,541 bytes (`1.3.89.0`)
+
+Release gate passes for backend `1.1.16.24`, Controller `1.1.16.23`, and
+Host `1.3.89`.

@@ -85,6 +85,7 @@ public partial class MainWindow : Window
     private bool _remoteControlActive;
     private bool _loopbackSession;
     private bool _loopbackAudioPlaybackMuted;
+    private bool _loopbackAudioUserOverride;
     private ControlMode _preferredControlMode = ControlMode.Shared;
     private bool _preferredPrivacyScreenEnabled;
     private ControlMode _controlMode = ControlMode.Shared;
@@ -649,6 +650,7 @@ public partial class MainWindow : Window
             StopInputHeartbeat();
             _loopbackSession = false;
             _loopbackAudioPlaybackMuted = false;
+            _loopbackAudioUserOverride = false;
             _activeSessionId = null;
             _adminVm.ActiveRemoteScreenDeviceId = null;
             _hasRenderedWebRtcFrame = false;
@@ -744,8 +746,10 @@ public partial class MainWindow : Window
         if (_activeSessionId is not Guid activeId || frame.SessionId != activeId)
             return;
 
-        if (_loopbackSession && !_loopbackAudioPlaybackMuted)
+        if (_loopbackSession && !_loopbackAudioPlaybackMuted && !_loopbackAudioUserOverride)
         {
+            // Auto-mute only once on a same-PC loopback session. If the user turns
+            // Audio on, the next video frame must not immediately mute it again.
             _loopbackAudioPlaybackMuted = true;
             _sessionClient.ActiveWebRtcSession?.SetAudioPlaybackEnabled(false);
         }
@@ -9637,6 +9641,7 @@ public partial class MainWindow : Window
                 SetPrivacySelection(false);
             }
             _loopbackAudioPlaybackMuted = false;
+            _loopbackAudioUserOverride = false;
             _hasRenderedWebRtcFrame = false;
             _hostLockedDuringConnect = false;
             _hostLockedDetail = null;
@@ -10850,6 +10855,7 @@ public partial class MainWindow : Window
                 _adminVm.ActiveRemoteScreenDeviceId = null;
                 _loopbackSession = false;
                 _loopbackAudioPlaybackMuted = false;
+            _loopbackAudioUserOverride = false;
                 _hasRenderedWebRtcFrame = false;
                 _lastInputDiag = null;
                 _lastCaptureDiag = null;
@@ -11254,6 +11260,8 @@ public partial class MainWindow : Window
         }
 
         var next = !_remoteAudioEnabled;
+        if (_loopbackSession)
+            _loopbackAudioUserOverride = true;
         _loopbackAudioPlaybackMuted = _loopbackSession && !next;
         try
         {

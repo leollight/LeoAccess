@@ -162,3 +162,25 @@ Meeting invitations now use the selected meeting type as their default name:
 
 Release gate passes for backend `1.1.16.22`, Controller `1.1.16.22`, and
 Host `1.3.88`.
+
+## Follow-up - loopback audio (`1.1.16.23`)
+
+A same-PC Host/Controller loopback session starts muted to avoid speaker-to-mic
+feedback. The frame handler was re-muting it on the next video frame even after
+the user pressed Audio, because the mute flag was cleared by the toggle and then
+re-applied. `1.1.16.23` records the user's audio override and only auto-mutes
+once per session.
+
+Verified locally: after pressing Audio, the HUD stayed at
+`Playing (48000Hz/2ch) (Recv=393/Play=392/Lost=0)` while the Host streamed
+non-silent loopback frames and a test WAV played on the same PC.
+
+### Published files
+
+- Controller update ZIP: 84,599,360 bytes,
+  SHA-256 `6e49452c4629f7c050f2037d2179bffd51cc7e709e11828d96209089ffd38bfe`
+- Controller setup ZIP: 151,992,125 bytes,
+  SHA-256 `d29b2b7b287162157a31ac23fa78ae3da2e9f52b203acd553d0d16a8369b0206`
+
+Release gate passes for backend `1.1.16.22`, Controller `1.1.16.23`, and
+Host `1.3.88`.

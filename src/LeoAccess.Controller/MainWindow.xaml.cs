@@ -69,6 +69,7 @@ public partial class MainWindow : Window
     private bool _hostLockedDuringConnect;
     private bool _hostConfirmedLocked;
     private string? _hostLockedDetail;
+    private DateTime _hostUnlockedAtUtc = DateTime.MinValue;
     private DateTime _lastWebRtcFrameUtc = DateTime.MinValue;
     private DateTime _lastRenderedFrameUtc = DateTime.MinValue;
     private bool _previewFallbackActive;
@@ -288,6 +289,7 @@ public partial class MainWindow : Window
         {
             RestoreDeviceSelection();
             SynchronizeRemoteHostChoices();
+            ApplyActiveHostLockState();
         });
 
         _videoRenderer = new RemoteVideoRenderer(
@@ -403,6 +405,7 @@ public partial class MainWindow : Window
                 }
 
                 RefreshSelectedDeviceDetails();
+                _ = RefreshActiveHostLockStateAsync();
             }
             catch
             {
@@ -526,11 +529,18 @@ public partial class MainWindow : Window
                 ConnectionHostIpText.Text = $"Host IP: {HostAddressForDisplay(_activeRemoteHost.ObservedPublicIp, _activeRemoteHost.ReportedPrivateIp, _activeRemoteHost)}";
                 if (!dev.IsCurrentlyOnline || dev.HostState == HostState.Hibernating)
                     UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.ForSelectedHost(dev));
-                // Device-list updates can lag behind the Host's immediate HostUnlocked
-                // negotiation event. Only use them to clear a stale Locked badge, never
-                // to re-apply it after the desktop has already unlocked.
-                if (!dev.IsInteractiveSessionLocked)
+                // Device updates may carry the lock state before/after WebRTC negotiation.
+                // Apply a true lock state, but suppress a stale "locked" poll for a short
+                // grace period after the Host explicitly reports HostUnlocked.
+                if (dev.IsInteractiveSessionLocked)
+                {
+                    if (DateTime.UtcNow - _hostUnlockedAtUtc > TimeSpan.FromSeconds(5))
+                        SetHostLockedUi(true);
+                }
+                else
+                {
                     SetHostLockedUi(false);
+                }
                 UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
             }
         });
@@ -571,6 +581,7 @@ public partial class MainWindow : Window
             {
                 _hostLockedDuringConnect = false;
                 _hostLockedDetail = null;
+                _hostUnlockedAtUtc = DateTime.UtcNow;
                 SetHostLockedUi(false);
             }
 
@@ -9585,6 +9596,7 @@ public partial class MainWindow : Window
             _hasRenderedWebRtcFrame = false;
             _hostLockedDuringConnect = false;
             _hostLockedDetail = null;
+            _hostUnlockedAtUtc = DateTime.MinValue;
             _lastWebRtcFrameUtc = DateTime.MinValue;
             _lastRenderedFrameUtc = DateTime.MinValue;
             _previewFallbackActive = false;
@@ -9635,7 +9647,9 @@ public partial class MainWindow : Window
             SetPrivacySelection(false);
             _shortcutMonitor?.SetExclusiveMode(false);
             _shortcutMonitor?.SetEnabled(true);
-            SetHostLockedUi(selected.IsInteractiveSessionLocked);
+            var liveHost = _adminVm.AllDevices.FirstOrDefault(d => d.Id == selected.Id) ?? selected;
+            SetHostLockedUi(liveHost.IsInteractiveSessionLocked);
+            _ = RefreshActiveHostLockStateAsync();
             _remoteAudioEnabled = !_loopbackSession
                 && _sessionClient.ActiveSessionPermissions.HasFlag(DevicePermission.AudioAccess);
             _lastInputDiag = null;
@@ -11284,8 +11298,57 @@ public partial class MainWindow : Window
             _controlTransitionLock.Release();
         }
     }
+    private async Task RefreshActiveHostLockStateAsync()
+    {
+        if (_activeSessionId is null || _activeRemoteHost is not { } activeHost)
+            return;
+
+        try
+        {
+            var devices = await _sessionClient.GetAuthorisedDevicesAsync();
+            var latest = devices.FirstOrDefault(d => d.Id == activeHost.Id);
+            if (latest is null)
+                return;
+
+            if (latest.IsInteractiveSessionLocked)
+            {
+                if (DateTime.UtcNow - _hostUnlockedAtUtc > TimeSpan.FromSeconds(5))
+                    SetHostLockedUi(true);
+            }
+            else
+            {
+                SetHostLockedUi(false);
+            }
+        }
+        catch
+        {
+            // Best-effort; the next periodic refresh retries.
+        }
+    }
+
+    private void ApplyActiveHostLockState()
+    {
+        if (_activeSessionId is null || _activeRemoteHost is not { } activeHost)
+            return;
+
+        var latest = _adminVm.AllDevices.FirstOrDefault(d => d.Id == activeHost.Id);
+        if (latest is null)
+            return;
+
+        if (latest.IsInteractiveSessionLocked)
+        {
+            if (DateTime.UtcNow - _hostUnlockedAtUtc > TimeSpan.FromSeconds(5))
+                SetHostLockedUi(true);
+        }
+        else
+        {
+            SetHostLockedUi(false);
+        }
+    }
+
     private void UpdateSessionControlButtons(bool isConnected, DevicePermission perms)
     {
+        ApplyActiveHostLockState();
         IceRestartButton.IsEnabled = isConnected;
 
         var frameReady = isConnected
@@ -11326,9 +11389,12 @@ public partial class MainWindow : Window
         var canCamera = frameReady && perms.HasFlag(DevicePermission.CameraAccess);
         ToggleCameraButton.IsEnabled = canCamera;
         UpdateCameraButtonState();
+        var currentUnlockHost = _activeRemoteHost is { } activeUnlockHost
+            ? (_adminVm.AllDevices.FirstOrDefault(d => d.Id == activeUnlockHost.Id) ?? activeUnlockHost)
+            : null;
         UnlockRemoteHostButton.IsEnabled = _hostConfirmedLocked
-            && _activeRemoteHost is { } unlockHost
-            && unlockHost.ConsentedPermissions.HasFlag(DevicePermission.RemoteUnlock);
+            && currentUnlockHost is not null
+            && currentUnlockHost.ConsentedPermissions.HasFlag(DevicePermission.RemoteUnlock);
         UpdateRemoteScreenConnectButton();
         UpdateActiveSessionIndicator();
 
@@ -12026,8 +12092,11 @@ public partial class MainWindow : Window
             return;
         _hostConfirmedLocked = locked;
         HostLockedOverlay.Visibility = locked ? Visibility.Visible : Visibility.Collapsed;
+        var unlockHost = _activeRemoteHost is { } activeHost
+            ? (_adminVm.AllDevices.FirstOrDefault(d => d.Id == activeHost.Id) ?? activeHost)
+            : null;
         UnlockRemoteHostButton.IsEnabled = locked
-            && _activeRemoteHost is { } unlockHost
+            && unlockHost is not null
             && unlockHost.ConsentedPermissions.HasFlag(DevicePermission.RemoteUnlock);
         if (locked)
         {

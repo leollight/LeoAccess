@@ -75,3 +75,27 @@ After that, the feed will update it silently to `1.3.84` (or newer) without anot
   SHA-256 `7d5daaf0755a24785983d1e9c6eb0952fa31821d4e23da8c57220157c420190d`
 - Host setup EXE: 152,579,386 bytes,
   SHA-256 `611794182664c336a83c2358bb142a90cecc30942f6a985e250037ac834a0b33`
+
+## Follow-up - Controller `1.1.16.21`
+
+Production was updated to Controller `1.1.16.21` to fix the locked-Host UI:
+
+- The Controller now applies `IsInteractiveSessionLocked=true` from authoritative device refreshes instead of only clearing a stale Locked state.
+- A 5-second grace period after a `HostUnlocked` event prevents a lagging poll from re-locking the UI immediately after a successful unlock.
+- The Unlock button now resolves the Host's current permissions from the live device list, so `RemoteUnlock` enables it as soon as the locked state is shown.
+- The selection refresh, 15-second live-status poll, and session control update all re-apply the live lock state.
+
+### Live verification
+
+- `TEE MI` upgraded from Host Agent `1.3.79` to `1.3.84` and stayed online.
+- Host log: `Host audio: Capturing (WASAPI Loopback)` and `Streaming (Opus 48kHz, nonSilent=2018880)`, with the non-silent count rising by 96,000 per two seconds.
+- Controller HUD: `Playing (48000Hz/2ch) (Recv=863/Play=862/Lost=0)`.
+- Controller showed `Locked` and `Unlock` enabled for the locked Host, including after a fresh session.
+- The Host selector kept `TEE MI` selected throughout the connected session and remained pinned (disabled) while connected.
+
+### Published files
+
+- Controller update ZIP: 84,598,450 bytes,
+  SHA-256 `8e4ad6cf3034c0a043eb89ca5eedd05eb3f851014f4d7806a94bf702cdc0a6bc`
+- Controller setup ZIP: 151,990,818 bytes,
+  SHA-256 `be39cdf0dc9f390e3f9027c4c1debcfd31b662b36a0f30b01b4952fb625c05fc`

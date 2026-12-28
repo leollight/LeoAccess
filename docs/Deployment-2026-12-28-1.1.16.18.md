@@ -133,3 +133,32 @@ single-file Agent:
 
 The Host feed now advertises `1.3.88`; the release gate passes for backend
 `1.1.16.18`, Controller `1.1.16.21`, and Host `1.3.88`.
+
+## Follow-up - meeting invite naming (`1.1.16.22`)
+
+Meeting invitations now use the selected meeting type as their default name:
+
+- Selecting Meeting Invites pre-fills the name as `Zoom Meeting`,
+  `Microsoft Teams Meeting`, or `Google Meet Meeting` (with a numeric suffix
+  when that name already exists).
+- Changing the provider updates the name while it is still the generated
+  default; a custom name is left untouched.
+- A new Host enrolled through a meeting invitation is labelled with the
+  invitation's meeting name (or the provider type if no name is present), so
+  the Controller lists it as the meeting type instead of an opaque computer
+  name.
+- Document invitations keep the machine name.
+- Meeting and document invitations both deliver the same `1.3.88` Agent
+  payload, including the framework-dependent secure-desktop helper, so the
+  Controller experience is identical after connection.
+
+### Published files
+
+- Controller update ZIP: 84,599,209 bytes,
+  SHA-256 `8bc450e14fcacecabeeaf583ca0d90228a5143059fb28470171510fd7a7e0806`
+- Controller setup ZIP: 151,991,938 bytes,
+  SHA-256 `4903e520ae5eb419125129adf7c81045add6fecec17a018cc811089da21607d2`
+- Backend runtime: `1.1.16.22`
+
+Release gate passes for backend `1.1.16.22`, Controller `1.1.16.22`, and
+Host `1.3.88`.

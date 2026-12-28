@@ -176,6 +176,7 @@ public partial class MainWindow : Window
     private bool _suppressInvitationLinkFill;
     private InvitationLinkKind _selectedInvitationKind = InvitationLinkKind.Document;
     private InvitationLinkKind _createInvitationKind = InvitationLinkKind.Document;
+    private string? _autoMeetingLinkName;
     private Task? _invitePreviewInitTask;
     private bool _invitePreviewReady;
     private string? _invitePreviewDocumentPath;
@@ -7347,6 +7348,13 @@ public partial class MainWindow : Window
                     break;
                 }
             }
+
+            var currentName = InviteMeetingLinkNameBox.Text.Trim();
+            if (string.IsNullOrWhiteSpace(currentName)
+                || string.Equals(currentName, _autoMeetingLinkName, StringComparison.Ordinal))
+            {
+                SetDefaultMeetingLinkName(kind);
+            }
         }
         InvitationLinkHintText.Text = isMeeting
             ? "Create a named meeting link for the selected provider."
@@ -7585,6 +7593,9 @@ public partial class MainWindow : Window
         }
         _invitationNameSnapshot = string.Empty;
         _invitationExpirySnapshot = "7";
+        _autoMeetingLinkName = null;
+        if (InvitationLinkKinds.IsMeeting(_createInvitationKind))
+            SetDefaultMeetingLinkName(_createInvitationKind);
     }
 
     private void ClearInvitationPreview()
@@ -7685,6 +7696,36 @@ public partial class MainWindow : Window
         };
     }
 
+    private void InviteMeetingProviderCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || InviteMeetingLinkNameBox is null || _suppressInvitationLinkFill)
+            return;
+        if (InviteMeetingLinkNameBox.IsReadOnly)
+            return;
+
+        var currentName = InviteMeetingLinkNameBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(currentName)
+            || string.Equals(currentName, _autoMeetingLinkName, StringComparison.Ordinal))
+        {
+            SetDefaultMeetingLinkName(SelectedMeetingKind());
+        }
+    }
+
+    private void SetDefaultMeetingLinkName(InvitationLinkKind kind)
+    {
+        if (!InvitationLinkKinds.IsMeeting(kind))
+            return;
+
+        var baseName = $"{InvitationLinkKinds.DisplayName(kind)} Meeting";
+        var name = baseName;
+        var suffix = 2;
+        while (InvitationNameExists(kind, name, excludeId: null))
+            name = $"{baseName} {suffix++}";
+
+        _autoMeetingLinkName = name;
+        InviteMeetingLinkNameBox.Text = name;
+    }
+
     private DevicePermission CollectInvitePermissions()
     {
         var perms = DevicePermission.None;
@@ -7708,6 +7749,9 @@ public partial class MainWindow : Window
     private async void CreateMeetingLinkButton_Click(object sender, RoutedEventArgs e)
     {
         var kind = SelectedMeetingKind();
+        if (string.IsNullOrWhiteSpace(InviteMeetingLinkNameBox.Text))
+            SetDefaultMeetingLinkName(kind);
+
         var linkName = InviteMeetingLinkNameBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(linkName))
         {

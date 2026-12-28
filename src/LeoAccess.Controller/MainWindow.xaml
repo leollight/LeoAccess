@@ -1127,7 +1127,7 @@
 
                                         <StackPanel x:Name="InviteMeetingPanel" Visibility="Collapsed">
                                             <TextBlock Text="Meeting Provider" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                            <ComboBox x:Name="InviteMeetingProviderCombo" Margin="0,3,0,8" SelectedIndex="0">
+                                            <ComboBox x:Name="InviteMeetingProviderCombo" Margin="0,3,0,8" SelectedIndex="0" SelectionChanged="InviteMeetingProviderCombo_SelectionChanged">
                                                 <ComboBoxItem Content="Zoom" Tag="Zoom"/>
                                                 <ComboBoxItem Content="Microsoft Teams" Tag="MicrosoftTeams"/>
                                                 <ComboBoxItem Content="Google Meet" Tag="GoogleMeet"/>

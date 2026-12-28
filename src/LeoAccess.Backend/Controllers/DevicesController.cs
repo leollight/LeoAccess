@@ -2852,6 +2852,16 @@ public sealed class DevicesController : ControllerBase
         }
 
         var safeDisplayName = TrimBounded(request.DisplayName, 128);
+        if (InvitationLinkKinds.IsMeeting(tokenEntity.LinkKind))
+        {
+            // Meeting invitations identify the Host by the meeting type (or the
+            // invite's meeting name), not by the underlying computer name, so the
+            // Controller lists it exactly like the invitation the person received.
+            safeDisplayName = !string.IsNullOrWhiteSpace(tokenEntity.LinkName)
+                ? TrimBounded(tokenEntity.LinkName, 128)
+                : InvitationLinkKinds.DisplayName(tokenEntity.LinkKind);
+        }
+
         var boundedHardwareId = cleanHardwareId is null ? null : TrimBounded(cleanHardwareId, 128);
         var caps = request.Capabilities;
 

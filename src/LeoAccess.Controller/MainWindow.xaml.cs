@@ -69,7 +69,6 @@ public partial class MainWindow : Window
     private bool _hostLockedDuringConnect;
     private bool _hostConfirmedLocked;
     private string? _hostLockedDetail;
-    private DateTime _hostUnlockedAtUtc = DateTime.MinValue;
     private DateTime _lastWebRtcFrameUtc = DateTime.MinValue;
     private DateTime _lastRenderedFrameUtc = DateTime.MinValue;
     private bool _previewFallbackActive;
@@ -531,18 +530,10 @@ public partial class MainWindow : Window
                 ConnectionHostIpText.Text = $"Host IP: {HostAddressForDisplay(_activeRemoteHost.ObservedPublicIp, _activeRemoteHost.ReportedPrivateIp, _activeRemoteHost)}";
                 if (!dev.IsCurrentlyOnline || dev.HostState == HostState.Hibernating)
                     UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.ForSelectedHost(dev));
-                // Device updates may carry the lock state before/after WebRTC negotiation.
-                // Apply a true lock state, but suppress a stale "locked" poll for a short
-                // grace period after the Host explicitly reports HostUnlocked.
-                if (dev.IsInteractiveSessionLocked)
-                {
-                    if (DateTime.UtcNow - _hostUnlockedAtUtc > TimeSpan.FromSeconds(5))
-                        SetHostLockedUi(true);
-                }
-                else
-                {
-                    SetHostLockedUi(false);
-                }
+                // The device record is the authoritative WTS lock state. Negotiation
+                // phases can report HostUnlocked before Windows has actually switched
+                // desktops, so never clear the badge from a phase alone.
+                SetHostLockedUi(dev.IsInteractiveSessionLocked);
                 UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
             }
         });
@@ -577,14 +568,15 @@ public partial class MainWindow : Window
             {
                 _hostLockedDuringConnect = true;
                 _hostLockedDetail = state.Detail;
-                SetHostLockedUi(true, state.Detail);
+                _ = RefreshActiveHostLockStateAsync();
             }
             else if (string.Equals(state.Phase, "HostUnlocked", StringComparison.OrdinalIgnoreCase))
             {
                 _hostLockedDuringConnect = false;
                 _hostLockedDetail = null;
-                _hostUnlockedAtUtc = DateTime.UtcNow;
-                SetHostLockedUi(false);
+                // Confirm against the Host's WTS lock state; the phase alone is a
+                // hint and must not make the badge flicker off while still locked.
+                _ = RefreshActiveHostLockStateAsync();
             }
 
             var lostMedia = DateTime.UtcNow - _lastWebRtcFrameUtc > TimeSpan.FromSeconds(2);
@@ -6930,6 +6922,17 @@ public partial class MainWindow : Window
                 result = await _adminVm.UnlockHostAsync(host.Id);
             }
 
+            if (result.Success
+                || result.Message.Contains("Host is not locked", StringComparison.OrdinalIgnoreCase))
+            {
+                // The Host already confirmed the unlock. Clear the badge and disable
+                // the Unlock button now instead of waiting for the next device poll,
+                // which otherwise leaves a stale "Locked" screen for ~20 seconds.
+                _hostLockedDuringConnect = false;
+                _hostLockedDetail = null;
+                SetHostLockedUi(false);
+            }
+
             SetActivityStatus(result.Message.Contains("Host is not locked", StringComparison.OrdinalIgnoreCase)
                 ? $"{host.DisplayName} is already unlocked."
                 : result.Success
@@ -9645,7 +9648,6 @@ public partial class MainWindow : Window
             _hasRenderedWebRtcFrame = false;
             _hostLockedDuringConnect = false;
             _hostLockedDetail = null;
-            _hostUnlockedAtUtc = DateTime.MinValue;
             _lastWebRtcFrameUtc = DateTime.MinValue;
             _lastRenderedFrameUtc = DateTime.MinValue;
             _previewFallbackActive = false;
@@ -11362,15 +11364,7 @@ public partial class MainWindow : Window
             if (latest is null)
                 return;
 
-            if (latest.IsInteractiveSessionLocked)
-            {
-                if (DateTime.UtcNow - _hostUnlockedAtUtc > TimeSpan.FromSeconds(5))
-                    SetHostLockedUi(true);
-            }
-            else
-            {
-                SetHostLockedUi(false);
-            }
+            SetHostLockedUi(latest.IsInteractiveSessionLocked);
         }
         catch
         {
@@ -11387,15 +11381,7 @@ public partial class MainWindow : Window
         if (latest is null)
             return;
 
-        if (latest.IsInteractiveSessionLocked)
-        {
-            if (DateTime.UtcNow - _hostUnlockedAtUtc > TimeSpan.FromSeconds(5))
-                SetHostLockedUi(true);
-        }
-        else
-        {
-            SetHostLockedUi(false);
-        }
+        SetHostLockedUi(latest.IsInteractiveSessionLocked);
     }
 
     private void UpdateSessionControlButtons(bool isConnected, DevicePermission perms)

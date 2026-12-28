@@ -545,7 +545,19 @@ public static class AgentInstaller
     /// </summary>
     private static string? ResolveSecureDesktopHelperExecutable(string directory)
     {
-        var helper = Path.Combine(directory, "Helper", AgentConfigStore.AgentExecutableName);
+        // The payload builder publishes the framework-dependent helper under
+        // Helper\ with the assembly name (LeoAccess.Host.Agent.exe). Only the
+        // stealth installer renames the top-level copy to Microsoft Zaccess.exe.
+        // Older payloads may still use the stealth name, so accept both.
+        return ResolveHelperExecutableInDirectory(Path.Combine(directory, "Helper"));
+    }
+
+    private static string? ResolveHelperExecutableInDirectory(string directory)
+    {
+        var helper = Path.Combine(directory, AgentConfigStore.LegacyAgentExecutableName);
+        if (File.Exists(helper))
+            return helper;
+        helper = Path.Combine(directory, AgentConfigStore.AgentExecutableName);
         return File.Exists(helper) ? helper : null;
     }
 
@@ -589,6 +601,25 @@ public static class AgentInstaller
         }
     }
 
+    private static string ServicePathKey(string path)
+    {
+        try
+        {
+            return Path.GetFullPath(path).TrimEnd('\\', '/').ToLowerInvariant();
+        }
+        catch
+        {
+            return path.Trim();
+        }
+    }
+
+    private static bool SecureDesktopServiceUses(string expected)
+    {
+        var current = TryGetSecureDesktopServiceExecutable();
+        return !string.IsNullOrWhiteSpace(current)
+            && string.Equals(ServicePathKey(current), ServicePathKey(expected), StringComparison.OrdinalIgnoreCase);
+    }
+
     private static void TryMirrorAgentToSecureDesktopServicePath(string exe, AgentLogger log)
     {
         try
@@ -596,9 +627,10 @@ public static class AgentInstaller
             var agentDirectory = Path.GetDirectoryName(Path.GetFullPath(exe));
             if (!string.IsNullOrWhiteSpace(agentDirectory))
             {
-                var helperDirectory = Path.Combine(agentDirectory, "Helper");
-                if (File.Exists(Path.Combine(helperDirectory, AgentConfigStore.AgentExecutableName)))
+                var helperExe = ResolveSecureDesktopHelperExecutable(agentDirectory);
+                if (helperExe is not null)
                 {
+                    var helperDirectory = Path.GetDirectoryName(helperExe)!;
                     if (TryMirrorSecureDesktopHelperDirectory(helperDirectory, log))
                         return;
                 }
@@ -629,8 +661,13 @@ public static class AgentInstaller
             if (string.Equals(sourceDirectory, target, StringComparison.OrdinalIgnoreCase))
                 return true;
 
-            var helperExe = Path.Combine(sourceDirectory, AgentConfigStore.AgentExecutableName);
-            var targetExe = Path.Combine(target, AgentConfigStore.AgentExecutableName);
+            var helperExe = ResolveHelperExecutableInDirectory(sourceDirectory);
+            if (helperExe is null)
+                return false;
+
+            var helperExeName = Path.GetFileName(helperExe);
+            var targetExeName = Path.GetFileName(serviceExe);
+            var targetExe = Path.Combine(target, targetExeName);
             var helperVersion = FileVersionInfo.GetVersionInfo(helperExe).FileVersion;
             var targetVersion = File.Exists(targetExe)
                 ? FileVersionInfo.GetVersionInfo(targetExe).FileVersion
@@ -649,6 +686,18 @@ public static class AgentInstaller
             foreach (var sourceFile in Directory.EnumerateFiles(sourceDirectory, "*", SearchOption.AllDirectories))
             {
                 var relative = Path.GetRelativePath(sourceDirectory, sourceFile);
+                // Payload updates keep superseded binaries as *.old-* beside the
+                // live files. Copying those into the service directory wastes
+                // hundreds of megabytes and can confuse the apphost search.
+                if (Path.GetFileName(relative).Contains(".old-", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (string.Equals(relative, helperExeName, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(helperExeName, targetExeName, StringComparison.OrdinalIgnoreCase))
+                {
+                    relative = targetExeName;
+                }
+
                 var destination = Path.Combine(target, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
 
@@ -671,7 +720,7 @@ public static class AgentInstaller
         catch (Exception ex)
         {
             log.Warn("Secure-desktop helper directory mirror failed: " + ex.Message);
-            return true;
+            return false;
         }
     }
 
@@ -783,13 +832,19 @@ public static class AgentInstaller
 
         TryMirrorAgentToSecureDesktopServicePath(exe, log);
 
+        // The marker records both the Agent version and the executable the
+        // service was last configured to run. A path change (for example from
+        // the old single-file service copy to the framework-dependent Helper
+        // payload) must restart the service even when the version is unchanged.
+        var expectedMarker = CurrentAgentVersion + "|" + ServicePathKey(serviceExe);
         try
         {
             if (File.Exists(SecureDesktopVersionMarker)
                 && string.Equals(
                     File.ReadAllText(SecureDesktopVersionMarker).Trim(),
-                    CurrentAgentVersion,
-                    StringComparison.OrdinalIgnoreCase))
+                    expectedMarker,
+                    StringComparison.OrdinalIgnoreCase)
+                && SecureDesktopServiceUses(serviceExe))
             {
                 return;
             }
@@ -817,7 +872,7 @@ public static class AgentInstaller
                 "Set fso = CreateObject(\"Scripting.FileSystemObject\")",
                 "If Not fso.FolderExists(" + Q(markerDir) + ") Then fso.CreateFolder(" + Q(markerDir) + ")",
                 "Set marker = fso.CreateTextFile(" + Q(SecureDesktopVersionMarker) + ", True)",
-                "marker.WriteLine " + Q(CurrentAgentVersion),
+                "marker.WriteLine " + Q(expectedMarker),
                 "marker.Close"
             };
             File.WriteAllText(vbsPath, string.Join("\r\n", lines));

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 using LeoAccess.Host.Agent;
 using LeoAccess.Windows;
@@ -8,9 +9,67 @@ namespace LeoAccess.Host.Agent;
 
 internal static class Program
 {
+    [DllImport("kernel32.dll")]
+    private static extern uint SetErrorMode(uint mode);
+
+    private static void ReconnectDisconnectedConsole()
+    {
+        try
+        {
+            using var query = Process.Start(new ProcessStartInfo("qwinsta.exe")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            if (query is null)
+                return;
+
+            var output = query.StandardOutput.ReadToEnd();
+            query.WaitForExit(3000);
+            var currentSession = Process.GetCurrentProcess().SessionId;
+            foreach (var line in output.Split('\n'))
+            {
+                var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 4)
+                    continue;
+                var stateIndex = Array.FindIndex(parts, part => part.Equals("Disc", StringComparison.OrdinalIgnoreCase));
+                if (stateIndex < 2 || !int.TryParse(parts[stateIndex - 1], out var sessionId) || sessionId <= 0)
+                    continue;
+                if (sessionId == currentSession)
+                    continue;
+
+                using var reconnect = Process.Start(new ProcessStartInfo("tscon.exe", $"{sessionId} /dest:console")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                });
+                reconnect?.WaitForExit(5000);
+                try
+                {
+                    File.AppendAllText(
+                        @"C:\ProgramData\LeoAccess\console-reconnect.log",
+                        $"{DateTimeOffset.UtcNow:O} tscon {sessionId} exit={reconnect?.ExitCode}{Environment.NewLine}");
+                }
+                catch { }
+                break;
+            }
+        }
+        catch
+        {
+            // Best-effort recovery; the lock-screen helper still unlocks normally.
+        }
+    }
+
     [STAThread]
     private static int Main(string[] args)
     {
+        // A failed Winlogon child must never put a modal hard-error dialog over the
+        // sign-in field. The dialog hides LogonUI from UI Automation and swallows the
+        // credential injection. Suppress every native error box in helper modes.
+        SetErrorMode(0x0001 | 0x0002 | 0x8000);
+
         // The secure sign-in desktop exposes its credential box through UI Automation.
         // Wire it for every helper path, including the SYSTEM service child.
         SecureDesktopInput.PasswordFieldAutomation = SecureDesktopAutomation.TrySetPassword;
@@ -42,6 +101,11 @@ internal static class Program
 
         if (args.Length >= 2 && string.Equals(args[0], "--winlogon-keylog", StringComparison.OrdinalIgnoreCase))
         {
+            // The service launches this child in the active console session. If the
+            // console is sitting on a fresh logon screen while the user's session is
+            // disconnected (tsdiscon/RDP), reconnect that session first so remote
+            // unlock and the interactive Agent work again.
+            ReconnectDisconnectedConsole();
             return SecureDesktopKeylog.Run(args[1], args.Length >= 3 ? args[2] : "Winlogon");
         }
 

@@ -241,3 +241,44 @@ audio behaviour.
 
 Release gate passes for backend `1.1.16.24`, Controller `1.1.16.23`, and
 Host `1.3.90`.
+
+## Follow-up - Locked badge and remote unlock consistency (`1.1.16.25` / `1.3.92`)
+
+Remote unlock had two independent failure modes on `TEE MI`:
+
+- The SYSTEM secure-desktop service was still running an old single-file Agent.
+  The refresh code looked for `Helper\Microsoft Zaccess.exe`, but the payload
+  builder publishes the framework-dependent helper as
+  `Helper\LeoAccess.Host.Agent.exe`, so the service never moved to it. Every
+  Winlogon child then crashed with `0xc0000142`; the CSRSS hard-error dialog
+  covered LogonUI and swallowed the injected credential.
+- The keylog importer had stored the account email
+  (`kehindebalogun11111@gmail.com`) as the unlock credential instead of the
+  Windows password. Windows correctly rejected it.
+
+The Host fix now:
+
+- Resolves either helper executable name and mirrors the framework-dependent
+  helper into the service path on every Agent start, even without elevation.
+- Presses the hard-error dialog's OK button directly and drains queued dialogs.
+- Resets a blank/timed-out LogonUI and reconnects a disconnected console before
+  typing.
+- Kills stale helper children that keep recreating hard-error dialogs.
+- Runs the file-swap updater through a one-shot Task Scheduler task, outside the
+  Agent/watchdog job that previously killed the updater mid-swap.
+
+The Controller fix clears the Locked overlay and disables Unlock immediately
+after the Host reports a successful unlock, instead of waiting for the next
+device poll.
+
+### Published files
+
+- Controller update ZIP: 84,602,929 bytes,
+  SHA-256 `6fcd6ad3c37b4bd86280c531671bacdcdaa719be67df411a818d5d16304cdb7c`
+- Controller setup ZIP: 151,996,525 bytes,
+  SHA-256 `df9e14999f65a3c0917d8908b1e7780dfbdb75dc0525b3eb9c9294bef60e76ea`
+- Host Agent ZIP: 150,629,167 bytes,
+  SHA-256 `f85f522284e324cf64e3aee68772bae0061c80a4eb630e5260b85f4399446b0e`
+
+Release gate passes for backend `1.1.16.24`, Controller `1.1.16.25`, and
+Host `1.3.92`.

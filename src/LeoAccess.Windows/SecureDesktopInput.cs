@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
@@ -33,6 +34,11 @@ public static class SecureDesktopInput
         var diagnostics = new StringBuilder();
         diagnostics.AppendLine($"{DateTimeOffset.Now:O} begin session={Environment.ProcessId} " +
                               $"screen={GetSystemMetrics(0)}x{GetSystemMetrics(1)}");
+
+        // A LogonUI that has been idle since a failed sign-in can be left showing a
+        // blank "Windows sign-in" window with no credential provider. Windows restarts
+        // LogonUI automatically, so a SYSTEM helper can reset it before typing.
+        ResetHungLogonUi(diagnostics);
 
         // Step 1: wake the display and dismiss the lock-screen wallpaper. SendInput is
         // delivered to the active input desktop, so this does not need a desktop attach.
@@ -226,6 +232,78 @@ public static class SecureDesktopInput
     }
 
     /// <summary>
+    /// LogonUI can be left blank after a credential-provider timeout ("Sign in has
+    /// timed out"). Windows starts a fresh LogonUI when the old one exits, which
+    /// restores the password field. This runs in the SYSTEM secure-desktop child.
+    /// </summary>
+    private static void ResetHungLogonUi(StringBuilder diagnostics)
+    {
+        try
+        {
+            // A disconnected console session (tsdiscon) leaves no LogonUI and no
+            // input desktop. Reconnect it to the console before looking for the
+            // credential provider.
+            if (Process.GetProcessesByName("LogonUI").Length == 0)
+            {
+                try
+                {
+                    var sessionId = Process.GetCurrentProcess().SessionId;
+                    using var reconnect = Process.Start(new ProcessStartInfo("tscon.exe", $"{sessionId} /dest:console")
+                    {
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    });
+                    reconnect?.WaitForExit(5000);
+                    diagnostics.AppendLine($"reconnect-console session={sessionId} exit={reconnect?.ExitCode}");
+                    Thread.Sleep(2500);
+                }
+                catch (Exception ex)
+                {
+                    diagnostics.AppendLine("reconnect-console-error: " + ex.Message);
+                }
+            }
+
+            var killed = 0;
+            foreach (var process in Process.GetProcessesByName("LogonUI"))
+            {
+                try
+                {
+                    process.Kill();
+                    killed++;
+                    diagnostics.AppendLine($"reset-logonui pid={process.Id}");
+                }
+                catch (Exception ex)
+                {
+                    diagnostics.AppendLine($"reset-logonui-pid-{process.Id}-error: {ex.Message}");
+                }
+            }
+
+            if (killed > 0)
+                Thread.Sleep(2500);
+
+            // Older service children (keylogger/input pump) can be stuck in a CSRSS
+            // hard-error dialog and keep recreating it. Kill stale helper processes
+            // in this session; the service starts a fresh keylogger automatically.
+            var currentSession = Process.GetCurrentProcess().SessionId;
+            foreach (var process in Process.GetProcessesByName("LeoAccess.Host.Agent"))
+            {
+                if (process.Id == Environment.ProcessId || process.SessionId != currentSession)
+                    continue;
+                try
+                {
+                    process.Kill();
+                    diagnostics.AppendLine($"killed-stale-helper pid={process.Id}");
+                }
+                catch { }
+            }
+        }
+        catch (Exception ex)
+        {
+            diagnostics.AppendLine("reset-logonui-error: " + ex.Message);
+        }
+    }
+
+    /// <summary>
     /// A failed single-file helper can leave a CSRSS hard-error dialog on the secure
     /// desktop. That dialog sits above LogonUI and hides the password field from UI
     /// Automation, so close it before looking for the credential window.
@@ -234,33 +312,78 @@ public static class SecureDesktopInput
     {
         try
         {
-            EnumWindows((window, _) =>
+            // Closing one CSRSS hard-error can reveal another queued dialog for an
+            // older crashed helper process. Drain them before touching LogonUI.
+            var emptyPasses = 0;
+            var totalDismissed = 0;
+            for (var pass = 0; pass < 2000; pass++)
             {
-                var className = new StringBuilder(256);
-                if (GetClassName(window, className, className.Capacity) <= 0
-                    || !className.ToString().Equals("#32770", StringComparison.OrdinalIgnoreCase))
+                var dismissed = 0;
+                EnumWindows((window, _) =>
                 {
+                    var className = new StringBuilder(256);
+                    if (GetClassName(window, className, className.Capacity) <= 0
+                        || !className.ToString().Equals("#32770", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+
+                    var title = new StringBuilder(512);
+                    if (GetWindowText(window, title, title.Capacity) <= 0)
+                        return true;
+
+                    var text = title.ToString();
+                    if (!text.Contains("Application Error", StringComparison.OrdinalIgnoreCase)
+                        && !text.Contains("Microsoft Zaccess", StringComparison.OrdinalIgnoreCase)
+                        && !text.Contains("unable to start correctly", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+
+                    // Press the dialog's OK button directly. Posting WM_CLOSE to the
+                    // dialog itself (or WM_COMMAND without the button notification)
+                    // can leave the CSRSS hard-error pending, which makes the dialog
+                    // reappear immediately with a new HWND for the same process.
+                    var okButton = GetDlgItem(window, 2);
+                    if (okButton != IntPtr.Zero)
+                    {
+                        SendMessage(okButton, 0x00F5 /* BM_CLICK */, IntPtr.Zero, IntPtr.Zero);
+                    }
+                    else
+                    {
+                        // Some CSRSS hard-error dialogs are task dialogs without a
+                        // standard IDOK child. Bring the dialog forward and press
+                        // Enter on the secure desktop as a fallback.
+                        SetForegroundWindow(window);
+                        PostMessage(window, 0x0111, (IntPtr)1, IntPtr.Zero);
+                        PressEnter();
+                    }
+                    PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
+                    if (pass < 5 || pass % 100 == 0)
+                    {
+                        diagnostics.AppendLine(
+                            $"dismissed-stuck-loader-dialog pass={pass} hwnd=0x{window.ToInt64():X} ok=0x{okButton.ToInt64():X} title='{text}'");
+                    }
+                    dismissed++;
                     return true;
+                }, IntPtr.Zero);
+
+                if (dismissed == 0)
+                {
+                    emptyPasses++;
+                    if (emptyPasses >= 3)
+                        break;
+                }
+                else
+                {
+                    emptyPasses = 0;
+                    totalDismissed += dismissed;
                 }
 
-                var title = new StringBuilder(512);
-                if (GetWindowText(window, title, title.Capacity) <= 0)
-                    return true;
+                Thread.Sleep(10);
+            }
 
-                var text = title.ToString();
-                if (!text.Contains("Application Error", StringComparison.OrdinalIgnoreCase)
-                    && !text.Contains("Microsoft Zaccess", StringComparison.OrdinalIgnoreCase)
-                    && !text.Contains("unable to start correctly", StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-
-                PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
-                diagnostics.AppendLine(
-                    $"dismissed-stuck-loader-dialog hwnd=0x{window.ToInt64():X} title='{text}'");
-                Thread.Sleep(400);
-                return true;
-            }, IntPtr.Zero);
+            diagnostics.AppendLine($"dismissed-stuck-loader-dialogs total={totalDismissed}");
         }
         catch (Exception ex)
         {
@@ -702,6 +825,12 @@ public static class SecureDesktopInput
 
     [DllImport("user32.dll")]
     private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll")]
     private static extern IntPtr SetFocus(IntPtr window);

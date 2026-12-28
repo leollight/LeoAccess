@@ -57,6 +57,7 @@ public static class HostUpdateLauncher
         script.AppendLine($"if exist \"{Escape(backup)}\" rmdir /s /q \"{Escape(backup)}\" >nul 2>&1");
         script.AppendLine($"start \"\" \"{Escape(exe)}\"{relaunchArgs}");
         script.AppendLine($"if exist \"{Escape(staging)}\" rmdir /s /q \"{Escape(staging)}\" >nul 2>&1");
+        script.AppendLine("schtasks /Delete /F /TN \"LeoAccessHostUpdate\" >nul 2>&1");
         script.AppendLine("del \"%~f0\" >nul 2>&1");
         script.AppendLine("exit /b 0");
         script.AppendLine(":rollback");
@@ -64,6 +65,7 @@ public static class HostUpdateLauncher
         script.AppendLine($"if exist \"{Escape(backup)}\" move /y \"{Escape(backup)}\" \"{Escape(target)}\" >nul 2>&1");
         script.AppendLine($"if exist \"{Escape(exe)}\" start \"\" \"{Escape(exe)}\"{relaunchArgs}");
         script.AppendLine($"if exist \"{Escape(staging)}\" rmdir /s /q \"{Escape(staging)}\" >nul 2>&1");
+        script.AppendLine("schtasks /Delete /F /TN \"LeoAccessHostUpdate\" >nul 2>&1");
         script.AppendLine("del \"%~f0\" >nul 2>&1");
         script.AppendLine("exit /b 1");
         return script.ToString();
@@ -143,6 +145,7 @@ public static class HostUpdateLauncher
         script.AppendLine("schtasks /Change /TN \"LeoAccess Host Agent Watchdog\" /ENABLE >nul 2>&1");
         script.AppendLine("ie4uinit.exe -show >nul 2>&1");
         script.AppendLine($"if exist \"{Escape(staging)}\" rmdir /s /q \"{Escape(staging)}\" >nul 2>&1");
+        script.AppendLine("schtasks /Delete /F /TN \"LeoAccessHostUpdate\" >nul 2>&1");
         script.AppendLine("del \"%~f0\" >nul 2>&1");
         script.AppendLine("exit /b 0");
         script.AppendLine(":rollback");
@@ -152,6 +155,7 @@ public static class HostUpdateLauncher
         script.AppendLine("schtasks /Change /TN \"LeoAccess Host Agent Watchdog\" /ENABLE >nul 2>&1");
         script.AppendLine("ie4uinit.exe -show >nul 2>&1");
         script.AppendLine($"if exist \"{Escape(staging)}\" rmdir /s /q \"{Escape(staging)}\" >nul 2>&1");
+        script.AppendLine("schtasks /Delete /F /TN \"LeoAccessHostUpdate\" >nul 2>&1");
         script.AppendLine("del \"%~f0\" >nul 2>&1");
         script.AppendLine("exit /b 1");
         return script.ToString();
@@ -176,6 +180,14 @@ public static class HostUpdateLauncher
 
         // UTF-8 without BOM + chcp keeps non-ASCII profile paths intact.
         File.WriteAllText(scriptPath, "chcp 65001 >nul\r\n" + scriptContent, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+        // Run the swap outside the Agent's process tree. The script ends the
+        // watchdog task, and the running Agent is often a child of that task; a
+        // plain cmd.exe child would be killed with the task before it can swap
+        // the executable. Task Scheduler owns the updater independently.
+        if (TryLaunchScheduledUpdater(scriptPath))
+            return;
+
         Process.Start(new ProcessStartInfo
         {
             FileName = "cmd.exe",
@@ -184,6 +196,49 @@ public static class HostUpdateLauncher
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden
         });
+    }
+
+    private static bool TryLaunchScheduledUpdater(string scriptPath)
+    {
+        const string taskName = "LeoAccessHostUpdate";
+        try
+        {
+            var action = $"cmd.exe /c \"{scriptPath}\"";
+            var create = RunProcess(
+                "schtasks.exe",
+                $"/Create /F /TN \"{taskName}\" /SC ONCE /ST 00:00 /IT /TR \"{action}\"");
+            if (create != 0)
+                return false;
+
+            return RunProcess("schtasks.exe", $"/Run /TN \"{taskName}\"") == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static int RunProcess(string fileName, string arguments)
+    {
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(fileName, arguments)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            if (process is null)
+                return -1;
+            process.WaitForExit(15000);
+            return process.ExitCode;
+        }
+        catch
+        {
+            return -1;
+        }
     }
 
     /// <summary>

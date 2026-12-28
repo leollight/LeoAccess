@@ -106,12 +106,34 @@ public sealed class UnlockManager
                 // The helper can type the credential and complete the sign-in even when its
                 // pipe reply is delayed or reports an ERR. Always give the real desktop a
                 // chance to become available before falling back.
-                if (WaitForUnlock(TimeSpan.FromSeconds(10)))
+                if (WaitForUnlock(TimeSpan.FromSeconds(20)))
                 {
                     _log.Info(serviceUnlock
                         ? "Remote unlock completed by the SYSTEM secure-desktop helper."
                         : "Remote unlock completed after the SYSTEM helper injection despite a helper reply error.");
                     return (true, "Host unlocked successfully.");
+                }
+
+                // A stale loader dialog or a slow LogonUI can consume the first
+                // injection. Give the secure desktop one clean retry before using
+                // the less reliable user-session fallback.
+                if (ActivityMonitor.IsSessionLockedNow())
+                {
+                    Thread.Sleep(1500);
+                    if (TryServiceUnlock(credential, out var retryError))
+                    {
+                        _log.Info("Remote unlock retried through the SYSTEM secure-desktop helper.");
+                    }
+                    else if (!string.IsNullOrWhiteSpace(retryError))
+                    {
+                        _log.Warn($"SYSTEM secure-desktop helper retry returned: {retryError}");
+                    }
+
+                    if (WaitForUnlock(TimeSpan.FromSeconds(20)))
+                    {
+                        _log.Info("Remote unlock completed after the secure-desktop retry.");
+                        return (true, "Host unlocked successfully.");
+                    }
                 }
 
                 // Windows 11 LockApp lives on the interactive Default desktop. The SYSTEM

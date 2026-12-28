@@ -2914,7 +2914,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             SentInvitations.Add(item);
 
         OverviewRecentInvitations.Clear();
-        foreach (var item in responded.Take(10))
+        foreach (var item in allInvitations.Take(10))
             OverviewRecentInvitations.Add(item);
 
         var now = DateTimeOffset.UtcNow;

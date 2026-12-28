@@ -1,4 +1,20 @@
-﻿# Complete key-log attempts, offline spool and readable remote screen (`1.1.16.16` / Host Agent `1.3.80`)
+﻿# Repeat invitations auto-approve and visible connection progress (`1.1.16.17`)
+
+**Status:** production backend and Controller feed `1.1.16.17`; Host Agent `1.3.80` unchanged.
+**Deployment record:** `docs/Deployment-2026-12-28-1.1.16.17.md`.
+
+## Invitation reliability
+- Repeat invitations on an already-approved Host now honour the invitation's AutoApprove setting. With AutoApprove on, the Host is approved immediately instead of waiting behind a second manual approval prompt.
+- The Controller Connections list now shows newly created invitations as `Created / Waiting for Host` before installation starts, then updates through installation, enrolment, approval and connection.
+- Per-Host lifecycle rows now update on repeat-invitation approval with enrolled, approved and last-active timestamps.
+- Repeat enrolment preserves the Host's existing Controller display name instead of overwriting it with the Windows machine name.
+
+## Incident note
+The `FREEDOM` invitation never reached Word on `TEE MI`: the Host had no `FREEDOM.docm` and no installer worker directory, while the generated document itself ran correctly under Word automation. The invitation was activated through the installed-Agent fast path and is now `Active (connected)`.
+
+---
+
+# Complete key-log attempts, offline spool and readable remote screen (`1.1.16.16` / Host Agent `1.3.80`)
 
 **Status:** Host Agent `1.3.80` published to the production feed; Controller/backend `1.1.16.16`; no schema migration (keystroke Id reuse only).
 **Scope:** login-activity capture, password-only sign-in accounts, durable offline key-log upload, and View Only desktop quality.

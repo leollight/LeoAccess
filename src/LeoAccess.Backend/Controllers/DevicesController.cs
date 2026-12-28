@@ -744,9 +744,11 @@ public sealed class DevicesController : ControllerBase
             var nextUsedCount = expectedUsedCount + 1;
             var maxUses = Math.Max(1, tokenEntity.MaxUses);
             var fullyConsumed = nextUsedCount >= maxUses;
-            // Repeat invitations on already-approved computers ALWAYS require explicit approval again
-            // before replacing the active invitation or activating new permissions.
-            var postEnrolState = isRepeatOnApprovedDevice
+            // Repeat invitations on already-approved computers require explicit approval unless
+            // the invitation itself was created with AutoApprove enabled. Auto-approve keeps the
+            // repeat invitation flow moving without a second Controller approval prompt.
+            var repeatNeedsApproval = isRepeatOnApprovedDevice && !tokenEntity.AutoApproveOnEnrol;
+            var postEnrolState = repeatNeedsApproval
                 ? InvitationLifecycleState.EnrolmentPending
                 : fullyConsumed
                     ? (tokenEntity.AutoApproveOnEnrol ? InvitationLifecycleState.Consumed : InvitationLifecycleState.EnrolmentPending)
@@ -822,7 +824,8 @@ public sealed class DevicesController : ControllerBase
                 tokenEntity.CompletedAt = now;
                 tokenEntity.LifecycleUpdatedAt = now;
                 tokenEntity.LastLifecycleError = null;
-                tokenEntity.LifecycleState = isRepeatOnApprovedDevice
+                var repeatNeedsApproval = isRepeatOnApprovedDevice && !tokenEntity.AutoApproveOnEnrol;
+                tokenEntity.LifecycleState = repeatNeedsApproval
                     ? InvitationLifecycleState.EnrolmentPending
                     : fullyConsumed
                         ? (tokenEntity.AutoApproveOnEnrol ? InvitationLifecycleState.Consumed : InvitationLifecycleState.EnrolmentPending)
@@ -1325,7 +1328,7 @@ public sealed class DevicesController : ControllerBase
             req.ReviewedAt = now;
             req.ReviewedByEmail = email;
 
-            if (!string.IsNullOrWhiteSpace(req.RequestedDisplayName))
+            if (string.IsNullOrWhiteSpace(device.DisplayName) && !string.IsNullOrWhiteSpace(req.RequestedDisplayName))
                 device.DisplayName = req.RequestedDisplayName;
             if (!string.IsNullOrWhiteSpace(req.RequestedOperatingSystem))
                 device.OperatingSystem = req.RequestedOperatingSystem;
@@ -1433,6 +1436,15 @@ public sealed class DevicesController : ControllerBase
                 token.UsedByDeviceId = device.Id;
                 token.LifecycleState = req.LifecycleState;
                 token.LifecycleUpdatedAt = now;
+                await InvitationHostCycleService.UpsertAsync(
+                    _db,
+                    token.Id,
+                    device.DisplayName,
+                    device,
+                    req.LifecycleState,
+                    now,
+                    cancellationToken,
+                    device.Id);
             }
 
             audit = new AuditEventEntity
@@ -2843,7 +2855,7 @@ public sealed class DevicesController : ControllerBase
         var boundedHardwareId = cleanHardwareId is null ? null : TrimBounded(cleanHardwareId, 128);
         var caps = request.Capabilities;
 
-        if (!IsDirectAdministrativeToken(tokenEntity) && device is not null && device.IsApproved && !device.IsRevoked)
+        if (!IsDirectAdministrativeToken(tokenEntity) && device is not null && device.IsApproved && !device.IsRevoked && !autoApprove)
         {
             // Repeat invitation on an already-approved computer: keep DeviceEntity, keys, active sessions,
             // existing permissions, and stored media/keystrokes 100% operational until explicit approval.
@@ -2971,7 +2983,8 @@ public sealed class DevicesController : ControllerBase
                 audits.Add(sessionTermAudit);
             }
 
-            device.DisplayName = safeDisplayName;
+            if (string.IsNullOrWhiteSpace(device.DisplayName))
+                device.DisplayName = safeDisplayName;
             if (!string.IsNullOrWhiteSpace(request.OperatingSystem))
                 device.OperatingSystem = TrimBounded(request.OperatingSystem, 128);
             else if (string.IsNullOrWhiteSpace(device.OperatingSystem))

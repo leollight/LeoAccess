@@ -172,6 +172,27 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                         if (loopback.IsSupported())
                         {
                             audioSource = loopback;
+                            if (_permissions.HasFlag(DevicePermission.CameraAccess))
+                            {
+                                try
+                                {
+                                    var microphone = new WasapiMicrophoneCaptureSource();
+                                    if (microphone.IsSupported())
+                                    {
+                                        audioSource = new MixedAudioCaptureSource(loopback, microphone);
+                                        _log.Info("Host audio: mixing WASAPI loopback with the Host microphone.");
+                                    }
+                                    else
+                                    {
+                                        _log.Warn("Host microphone is unavailable; streaming system audio only.");
+                                        await microphone.DisposeAsync();
+                                    }
+                                }
+                                catch (Exception ex)
+                                {
+                                    _log.Warn($"Host microphone capture is unavailable; streaming system audio only: {ex.Message}");
+                                }
+                            }
                         }
                         else
                         {
@@ -184,7 +205,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                         _log.Warn($"System audio capture is unavailable: {ex.Message}");
                     }
 
-                    if (audioSource is null)
+                    if (audioSource is null && _permissions.HasFlag(DevicePermission.CameraAccess))
                     {
                         try
                         {

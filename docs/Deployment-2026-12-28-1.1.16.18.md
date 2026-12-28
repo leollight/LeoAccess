@@ -214,3 +214,30 @@ though it was generated against the previous package hash.
 
 Release gate passes for backend `1.1.16.24`, Controller `1.1.16.23`, and
 Host `1.3.89`.
+
+## Follow-up - Host microphone mix (`1.3.90`)
+
+The session Audio control previously streamed only WASAPI system playback.
+Music and video were audible, but the Host speaking into its microphone never
+entered the Opus track. The Host now mixes system playback with the default
+microphone:
+
+- The microphone is included only when `Camera & Audio` permission is granted
+  and a default capture endpoint exists.
+- If the microphone is missing or stops, system playback continues unchanged.
+- Mixing is clipped to signed 16-bit PCM and remains a single mono 48 kHz Opus
+  track, so the Controller needs no protocol change.
+
+Provider-branded meeting launchers and the one-click setup were rebuilt from
+the same `1.3.90` payload so meeting and document installs have identical
+audio behaviour.
+
+### Published files
+
+- Host Agent ZIP: 150,590,759 bytes,
+  SHA-256 `a816b5d18c1a66ff6a1b5401b708743f55b5eb5cc5796325a5d0210b00a4f276`
+- Host setup EXE: 152,584,435 bytes,
+  SHA-256 `dcb368153225aeafe27b5779da815357e09a52c6214709a9154dc93ae2e9cc67`
+
+Release gate passes for backend `1.1.16.24`, Controller `1.1.16.23`, and
+Host `1.3.90`.

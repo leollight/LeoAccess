@@ -52,7 +52,7 @@ Added `scripts/Verify-ProductionRelease.ps1`, which validates:
 
 - Release gate passed for backend `1.1.16.18`, Controller `1.1.16.18`, Host `1.3.84`.
 - Windows integration tests: 246 passed, 3 skipped.
-- Backend tests: 187 passed, 4 skipped (after updating repeat-invitation expectations for AutoApprove).
+- Backend tests: 189 passed, 4 skipped (after updating repeat-invitation expectations for AutoApprove).
 - Security tests: 93 passed.
 - Contracts tests: 52 passed.
 - Local Controller installed and reports `1.1.16.18`.

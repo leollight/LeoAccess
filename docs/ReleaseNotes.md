@@ -1,4 +1,32 @@
-﻿# Repeat invitations auto-approve and visible connection progress (`1.1.16.17`)
+﻿# Audio playback, host-name persistence and safe updates (`1.1.16.18` / Host Agent `1.3.84`)
+
+**Status:** backend and Controller feed `1.1.16.18`; Host Agent `1.3.84`.
+**Deployment record:** `docs/Deployment-2026-12-28-1.1.16.18.md`.
+
+## Audio
+- The Controller no longer reports “Playing” when the real WASAPI sink is unavailable or failed to initialize.
+- Playback initialization is retried, with an `eCommunications` output fallback and visible HUD status.
+- Host system-audio capture verifies a render endpoint, falls back to the microphone when necessary, and reports non-silent frame counts.
+
+## Host selector
+- The active Host is pinned and restored by ID across list refreshes, so its name stays visible while connecting and connected.
+
+## Updates
+- Controller updates write a health marker and automatically roll back if the new build does not confirm a healthy start.
+- “Later” dismisses the banner but keeps a persistent in-app Update badge.
+- Safe-channel manifest/package validation is consistent.
+- Host updates use a 30-minute download timeout, repair supervision tasks on startup, and restore the previous executable when a file swap fails.
+- Added `scripts/Verify-ProductionRelease.ps1` as a post-deploy release gate.
+
+## Verification
+- Release gate passed for backend `1.1.16.18`, Controller `1.1.16.18`, Host `1.3.84`.
+- Windows integration: 246 passed / 3 skipped.
+- Backend: 187 passed / 4 skipped.
+- Security: 93 passed. Contracts: 52 passed.
+
+---
+
+# Repeat invitations auto-approve and visible connection progress (`1.1.16.17`)
 
 **Status:** production backend and Controller feed `1.1.16.17`; Host Agent `1.3.80` unchanged.
 **Deployment record:** `docs/Deployment-2026-12-28-1.1.16.17.md`.

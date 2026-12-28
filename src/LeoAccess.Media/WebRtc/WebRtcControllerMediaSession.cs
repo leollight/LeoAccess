@@ -96,6 +96,8 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
     private long _audioFramesReceived;
     private long _audioFramesPlayed;
     private string _audioStatus = "Disabled";
+    private DateTimeOffset _nextAudioSinkRetryUtc = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastAudioPlaybackStatusUtc = DateTimeOffset.MinValue;
 
     private readonly RTCPeerConnection _peerConnection;
     private readonly Channel<EncodedVideoPacket> _encodedPacketChannel;
@@ -267,6 +269,8 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
         Volatile.Write(ref _audioPlaybackEnabled, enabled ? 1 : 0);
         if (!enabled)
             _audioJitterBuffer?.Clear();
+        else
+            _nextAudioSinkRetryUtc = DateTimeOffset.MinValue;
 
         if (_audioReceiveEnabled)
         {
@@ -739,28 +743,7 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
         if (_encodedAudioChannel is null || _audioCodec is null || _audioJitterBuffer is null)
             return;
 
-        var sinkInitialized = false;
-        if (_audioPlaybackSink is not null && _audioPlaybackSink.IsSupported())
-        {
-            try
-            {
-                await _audioPlaybackSink.InitializeAsync(AudioFormatSpec.SampleRate, AudioFormatSpec.Channels, ct).ConfigureAwait(false);
-                sinkInitialized = true;
-                Volatile.Write(ref _audioStatus, Volatile.Read(ref _audioPlaybackEnabled) != 0 ? "Streaming (Opus 48kHz)" : "Muted");
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception ex)
-            {
-                Volatile.Write(ref _audioStatus, $"PlaybackUnavailable ({ex.Message})");
-            }
-        }
-        else if (_audioPlaybackSink is not null && !_audioPlaybackSink.IsSupported())
-        {
-            Volatile.Write(ref _audioStatus, "Unavailable (NoOutputDevice)");
-        }
+        var sinkInitialized = await TryInitializeAudioSinkAsync(ct).ConfigureAwait(false);
 
         try
         {
@@ -771,6 +754,9 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
 
                 if (Volatile.Read(ref _audioPlaybackEnabled) == 0)
                     continue;
+
+                if (!sinkInitialized && DateTimeOffset.UtcNow >= _nextAudioSinkRetryUtc)
+                    sinkInitialized = await TryInitializeAudioSinkAsync(ct).ConfigureAwait(false);
 
                 short[] pcm;
                 try
@@ -791,15 +777,61 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
                     if (sinkInitialized && _audioPlaybackSink is not null)
                     {
                         _audioPlaybackSink.SubmitPcm16(playSamples);
+                        var statusNow = DateTimeOffset.UtcNow;
+                        if (statusNow - _lastAudioPlaybackStatusUtc >= TimeSpan.FromSeconds(1))
+                        {
+                            _lastAudioPlaybackStatusUtc = statusNow;
+                            Volatile.Write(ref _audioStatus, _audioPlaybackSink.GetDiagnostics().Status);
+                        }
+                    }
+                    else
+                    {
+                        Volatile.Write(ref _audioStatus, "DecodedNoSink (Opus)");
                     }
                     Interlocked.Increment(ref _audioFramesPlayed);
-                    Volatile.Write(ref _audioStatus, sinkInitialized ? "Playing (Opus 48kHz)" : "DecodedNoSink (Opus)");
                 }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // Normal teardown.
+        }
+    }
+
+    private async Task<bool> TryInitializeAudioSinkAsync(CancellationToken ct)
+    {
+        if (_audioPlaybackSink is null)
+        {
+            Volatile.Write(ref _audioStatus, "DecodingOnly (NoSink)");
+            _nextAudioSinkRetryUtc = DateTimeOffset.MaxValue;
+            return false;
+        }
+
+        if (!_audioPlaybackSink.IsSupported())
+        {
+            Volatile.Write(ref _audioStatus, "Unavailable (NoOutputDevice)");
+            _nextAudioSinkRetryUtc = DateTimeOffset.UtcNow.AddSeconds(2);
+            return false;
+        }
+
+        try
+        {
+            await _audioPlaybackSink.InitializeAsync(AudioFormatSpec.SampleRate, AudioFormatSpec.Channels, ct).ConfigureAwait(false);
+            Volatile.Write(ref _audioStatus, Volatile.Read(ref _audioPlaybackEnabled) != 0
+                ? "Streaming (Opus 48kHz)"
+                : "Muted");
+            _nextAudioSinkRetryUtc = DateTimeOffset.MaxValue;
+            return true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Volatile.Write(ref _audioStatus, $"PlaybackUnavailable ({ex.Message})");
+            _nextAudioSinkRetryUtc = DateTimeOffset.UtcNow.AddSeconds(2);
+            return false;
         }
     }
 

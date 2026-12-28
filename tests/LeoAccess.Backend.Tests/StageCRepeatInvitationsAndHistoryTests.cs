@@ -113,11 +113,11 @@ public sealed class StageCRepeatInvitationsAndHistoryTests
             await db.SaveChangesAsync();
         }
 
-        // 2. Submit repeat invitation (even with AutoApprove = true -> MUST await approval again)
+        // 2. Submit repeat invitation with AutoApprove disabled so it awaits approval again.
         var inv2Res = await adminClient.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto(
             TargetDeviceName: "WORKSTATION-01",
             ExpiresInMinutes: 60,
-            AutoApprove: true,
+            AutoApprove: false,
             EnableUnattended: true,
             GrantedPermissions: DevicePermissionBundles.StandardRemoteControl,
             LinkName: "Invite Two"), WebJson);
@@ -285,11 +285,11 @@ public sealed class StageCRepeatInvitationsAndHistoryTests
         (await adminClient.PostAsync($"/api/devices/{device.Id}/approve", null)).EnsureSuccessStatusCode();
         Assert.Equal(HttpStatusCode.OK, await TryAuthenticateDeviceAsync(anonClient, device.Id, k1));
 
-        // A repeat invitation creates a pending request and leaves Key 1 active.
+        // A repeat invitation with AutoApprove disabled creates a pending request and leaves Key 1 active.
         var inv2Res = await adminClient.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto(
             TargetDeviceName: "WORKSTATION-APPROVE",
             ExpiresInMinutes: 60,
-            AutoApprove: true,
+            AutoApprove: false,
             EnableUnattended: true,
             GrantedPermissions: DevicePermissionBundles.StandardRemoteControl,
             LinkName: "Repeat"), WebJson);

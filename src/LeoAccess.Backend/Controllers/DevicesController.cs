@@ -2929,11 +2929,18 @@ public sealed class DevicesController : ControllerBase
 
         if (device is not null)
         {
+            // An AutoApprove repeat invitation adds the new key without invalidating the
+            // currently running Host's key. This keeps a Host that has not yet promoted its
+            // staged identity connected while the new invitation becomes active.
+            var preserveExistingKeys = autoApprove;
             var revokedKeyCount = 0;
-            foreach (var oldKey in device.Keys.Where(k => k.RevokedAt == null))
+            if (!preserveExistingKeys)
             {
-                oldKey.RevokedAt = now;
-                revokedKeyCount++;
+                foreach (var oldKey in device.Keys.Where(k => k.RevokedAt == null))
+                {
+                    oldKey.RevokedAt = now;
+                    revokedKeyCount++;
+                }
             }
 
             if (revokedKeyCount > 0)
@@ -2952,21 +2959,27 @@ public sealed class DevicesController : ControllerBase
                 audits.Add(keyRevokeAudit);
             }
 
-            await RevokeTrackedDeviceCredentialsAsync(
-                device.Id,
-                "Host device re-enrolled with new cryptographic identity",
-                now,
-                validFingerprintToKeep: fingerprint,
-                explicitJtiToRevoke: null,
-                cancellationToken);
+            if (!preserveExistingKeys)
+            {
+                await RevokeTrackedDeviceCredentialsAsync(
+                    device.Id,
+                    "Host device re-enrolled with new cryptographic identity",
+                    now,
+                    validFingerprintToKeep: fingerprint,
+                    explicitJtiToRevoke: null,
+                    cancellationToken);
+            }
             await InvalidatePendingDeviceChallengesAsync(device.Id, now, cancellationToken);
 
-            terminatedSessions = await TerminateActiveSessionsForDeviceAsync(
-                device.Id,
-                actorLabel,
-                "Host device re-enrolled with new cryptographic identity",
-                now,
-                cancellationToken);
+            if (!preserveExistingKeys)
+            {
+                terminatedSessions = await TerminateActiveSessionsForDeviceAsync(
+                    device.Id,
+                    actorLabel,
+                    "Host device re-enrolled with new cryptographic identity",
+                    now,
+                    cancellationToken);
+            }
             if (terminatedSessions.Count > 0)
             {
                 var sessionTermAudit = new AuditEventEntity

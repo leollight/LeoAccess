@@ -2091,7 +2091,7 @@ public sealed class AgentRuntime
             if (!Uri.TryCreate(_config.BackendBaseUrl, UriKind.Absolute, out var backendUri))
                 return;
 
-            using var updateHttp = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
+            using var updateHttp = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
             updateHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
             var updateService = new ReleaseUpdateService(
                 updateHttp,

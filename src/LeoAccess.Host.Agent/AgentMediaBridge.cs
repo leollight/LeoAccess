@@ -168,7 +168,16 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                     // render endpoint at all.
                     try
                     {
-                        audioSource = new WasapiLoopbackCaptureSource();
+                        var loopback = new WasapiLoopbackCaptureSource();
+                        if (loopback.IsSupported())
+                        {
+                            audioSource = loopback;
+                        }
+                        else
+                        {
+                            _log.Warn("No default Windows playback endpoint is available for system audio; using the Host microphone.");
+                            await loopback.DisposeAsync();
+                        }
                     }
                     catch (Exception ex)
                     {

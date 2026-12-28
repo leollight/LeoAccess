@@ -3153,8 +3153,12 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
     private void ApplySessionFilters()
     {
-        var devicesById = _allDevices.ToDictionary(d => d.Id);
-        var usersById = _allUsers.ToDictionary(u => u.Id, u => u.Email);
+        var devicesById = _allDevices
+            .GroupBy(d => d.Id)
+            .ToDictionary(g => g.Key, g => g.First());
+        var usersById = _allUsers
+            .GroupBy(u => u.Id)
+            .ToDictionary(g => g.Key, g => g.First().Email);
 
         IEnumerable<SessionViewItem> mapped = _allSessions.Select(s =>
         {
@@ -3254,8 +3258,12 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
     private void ApplyPermissionViews()
     {
-        var usersById = _allUsers.ToDictionary(u => u.Id, u => u.Email);
-        var devicesById = _allDevices.ToDictionary(d => d.Id, d => d.DisplayName);
+        var usersById = _allUsers
+            .GroupBy(u => u.Id)
+            .ToDictionary(g => g.Key, g => g.First().Email);
+        var devicesById = _allDevices
+            .GroupBy(d => d.Id)
+            .ToDictionary(g => g.Key, g => g.First().DisplayName);
         var visibleHosts = PermissionHostScope().ToList();
         var visibleHostIds = visibleHosts.Select(d => d.Id).ToHashSet();
 

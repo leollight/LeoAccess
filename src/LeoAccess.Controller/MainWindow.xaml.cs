@@ -134,6 +134,7 @@ public partial class MainWindow : Window
     private RemoteInputDiagnosticsDto? _lastInputDiag;
     private CaptureDiagnosticsDto? _lastCaptureDiag;
     private bool _isClosing;
+    private bool _closeCompleted;
     private RemoteOverlayWindow? _remoteFloatingWindow;
     private Point _overlayToolbarOffset;
     private RemoteOverlayWindow? _remoteFullScreenWindow;
@@ -205,6 +206,8 @@ public partial class MainWindow : Window
     private bool _refreshingGallery;
     private string? _galleryHostFilter;
     private System.ComponentModel.ICollectionView? _remoteHostSelectorView;
+    private Guid? _lastRemoteHostSelectionId;
+    private bool _remoteHostSyncQueued;
     private static readonly Guid TestRemoteControlOptionId = new("7A11E57E-7E57-4A11-9E57-7E57A11E57E0");
     private readonly System.Collections.ObjectModel.ObservableCollection<DeviceDto> _remoteHostChoices = new();
     private Guid? _galleryHostFilterId;
@@ -281,7 +284,11 @@ public partial class MainWindow : Window
             ControllerSounds.Play(ControllerSound.ComputerAvailable);
             SetActivityStatus($"{name} is now available.");
         };
-        _adminVm.DevicesRefreshed += () => BeginUi(RestoreDeviceSelection);
+        _adminVm.DevicesRefreshed += () => BeginUi(() =>
+        {
+            RestoreDeviceSelection();
+            SynchronizeRemoteHostChoices();
+        });
 
         _videoRenderer = new RemoteVideoRenderer(
             RemoteVideoImage,
@@ -360,35 +367,7 @@ public partial class MainWindow : Window
             if (_controlMode != ControlMode.Exclusive)
                 _ = StopRemoteControlAsync(sendReleaseAll: true, "LEO ACCESS window lost focus", silent: true);
         };
-        Closing += async (_, _) =>
-        {
-            _isClosing = true;
-            if (_loopbackSession)
-                EmergencyReleaseSignal.Trigger();
-            _liveStatusTimer?.Stop();
-            _updatePollTimer?.Stop();
-            _diagnosticsPollCts?.Cancel();
-            _inputHeartbeatTimer?.Stop();
-            _moveFlushTimer?.Stop();
-            CancelControlPolicyWait();
-            ReleaseViewportMouseCapture();
-            _shortcutMonitor?.Dispose();
-            _remoteFloatingWindow?.Close();
-            _remoteFullScreenWindow?.Close();
-            _activeCameraWindow?.Close();
-            await StopRemoteControlAsync(sendReleaseAll: true, "LEO ACCESS window closing", releasePrivacy: true);
-            if (_activeSessionId is Guid closingSessionId)
-            {
-                try { await _sessionClient.TerminateSessionAsync(closingSessionId).WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
-            }
-            await _testHostManager.DisposeAsync();
-            LockFilesForSessionEnd();
-            _fileProtection.LockAll();
-            _fileProtection.Dispose();
-            _videoRenderer.Dispose();
-            _injectedInput.Dispose();
-            await _sessionClient.DisposeAsync();
-        };
+        Closing += MainWindow_Closing;
 
         _liveStatusTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
         {
@@ -493,7 +472,7 @@ public partial class MainWindow : Window
         _remoteHostSelectorView.Filter = item => item is DeviceDto host
             && host.IsApproved
             && !host.IsRevoked;
-        _adminVm.AllDevices.CollectionChanged += (_, _) => SynchronizeRemoteHostChoices();
+        _adminVm.AllDevices.CollectionChanged += (_, _) => ScheduleSynchronizeRemoteHostChoices();
         RemoteScreenHostSelector.ItemsSource = _remoteHostChoices;
         SynchronizeRemoteHostChoices();
         OverviewOnlineDevicesList.ItemsSource = _adminVm.OnlineDevices;
@@ -1709,6 +1688,7 @@ public partial class MainWindow : Window
             _updatePollTimer?.Stop();
             _recordedUpdateNotificationVersions.Clear();
             HideApplicationUpdateBanner();
+            SetUpdateBadgeVisibility(false);
         }
         if (isSignedIn && _pendingDeepLinkTarget is not null)
             Dispatcher.BeginInvoke(ApplyPendingDeepLinkTarget, System.Windows.Threading.DispatcherPriority.Background);
@@ -3905,6 +3885,7 @@ public partial class MainWindow : Window
     private void ShowApplicationUpdateBanner(ReleaseManifestDto manifest)
     {
         _availableBannerVersion = manifest.Version;
+        SetUpdateBadgeVisibility(true);
         var size = manifest.ExpectedBytes > 0
             ? $" · {FormatStorageBytes(manifest.ExpectedBytes)}"
             : string.Empty;
@@ -3920,6 +3901,15 @@ public partial class MainWindow : Window
         if (ApplicationUpdateBanner is not null)
             ApplicationUpdateBanner.Visibility = Visibility.Collapsed;
     }
+
+    private void SetUpdateBadgeVisibility(bool visible)
+    {
+        if (HeaderUpdateBadgeButton is not null)
+            HeaderUpdateBadgeButton.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void HeaderUpdateBadgeButton_Click(object sender, RoutedEventArgs e) =>
+        NavigateToSoftwareUpdates();
 
     private void SetApplyUpdateAvailability(bool available)
     {
@@ -3943,11 +3933,13 @@ public partial class MainWindow : Window
                 ShowLatestVersionNotice(currentVersion);
             }
             HideApplicationUpdateBanner();
+            SetUpdateBadgeVisibility(false);
             return;
         }
 
         _pendingUpdateManifest = check.Manifest;
         SetApplyUpdateAvailability(true);
+        SetUpdateBadgeVisibility(true);
         UpdateStatusText.Text = $"Update available: v{check.Manifest.Version} (installed: v{currentVersion}). Click Update Now to install.";
         UpdateReleaseNotesText.Text = check.Manifest.ReleaseNotes ?? string.Empty;
         if (!isBackgroundCheck)
@@ -4135,7 +4127,7 @@ public partial class MainWindow : Window
         try
         {
             var allowLoopback = IsLoopbackUrl(_pendingUpdateManifest.DownloadUrl);
-            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
+            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(15) };
             var service = new ReleaseUpdateService(http, allowInsecureLoopbackForTesting: allowLoopback);
             var progress = new Progress<UpdateProgressInfo>(p =>
             {
@@ -4165,7 +4157,8 @@ public partial class MainWindow : Window
                 staged.StagingRoot,
                 targetDir,
                 "LeoAccess.Controller.exe",
-                Environment.ProcessId);
+                Environment.ProcessId,
+                _pendingUpdateManifest.Version);
 
             SetActivityStatus($"Installing v{_pendingUpdateManifest.Version}. Leo Access will restart automatically.");
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -6988,6 +6981,7 @@ public partial class MainWindow : Window
         if (_activeSessionId is null && RemoteScreenHostSelector.SelectedItem is DeviceDto selected)
         {
             _activeRemoteHost = selected;
+            _lastRemoteHostSelectionId = selected.Id;
             if (selected.Id == TestRemoteControlOptionId)
             {
                 _controlMode = ControlMode.Shared;
@@ -7045,12 +7039,26 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ScheduleSynchronizeRemoteHostChoices()
+    {
+        if (_remoteHostSyncQueued)
+            return;
+
+        _remoteHostSyncQueued = true;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _remoteHostSyncQueued = false;
+            SynchronizeRemoteHostChoices();
+        }), System.Windows.Threading.DispatcherPriority.Background);
+    }
+
     private void SynchronizeRemoteHostChoices()
     {
         if (RemoteScreenHostSelector is null)
             return;
 
-        var selectedId = (RemoteScreenHostSelector.SelectedItem as DeviceDto)?.Id;
+        var selectedId = (RemoteScreenHostSelector.SelectedItem as DeviceDto)?.Id
+            ?? _lastRemoteHostSelectionId;
         _remoteHostChoices.Clear();
         var localName = _testHostManager.TestComputerName;
         _remoteHostChoices.Add(new DeviceDto(
@@ -7078,11 +7086,34 @@ public partial class MainWindow : Window
             _remoteHostChoices.Add(host);
         }
 
+        // A live session must keep the selected Host visible even while a device refresh has
+        // temporarily removed it from AllDevices (offline/revoked/renamed). This is the
+        // invariant behind the "Host name stays in the dropdown throughout" requirement.
+        var activeHost = _activeRemoteHost;
+        if (activeHost is not null
+            && activeHost.Id != TestRemoteControlOptionId
+            && !_remoteHostChoices.Any(choice => choice.Id == activeHost.Id))
+        {
+            _remoteHostChoices.Add(activeHost);
+        }
+
         if (selectedId is Guid id)
         {
             var restore = _remoteHostChoices.FirstOrDefault(choice => choice.Id == id);
             if (restore is not null)
+            {
                 RemoteScreenHostSelector.SelectedItem = restore;
+                _lastRemoteHostSelectionId = restore.Id;
+            }
+        }
+        else if (activeHost is not null && activeHost.Id != TestRemoteControlOptionId)
+        {
+            var activeChoice = _remoteHostChoices.FirstOrDefault(choice => choice.Id == activeHost.Id);
+            if (activeChoice is not null)
+            {
+                RemoteScreenHostSelector.SelectedItem = activeChoice;
+                _lastRemoteHostSelectionId = activeChoice.Id;
+            }
         }
     }
 
@@ -7093,12 +7124,17 @@ public partial class MainWindow : Window
 
         var targetId = preferred?.Id
             ?? _activeRemoteHost?.Id
-            ?? (RemoteScreenHostSelector.SelectedItem as DeviceDto)?.Id;
+            ?? (RemoteScreenHostSelector.SelectedItem as DeviceDto)?.Id
+            ?? _lastRemoteHostSelectionId;
         if (targetId is not Guid id)
             return;
 
         var current = _adminVm.AllDevices.FirstOrDefault(d =>
             d.Id == id && d.IsApproved && !d.IsRevoked);
+        if (current is null && _activeRemoteHost is { } active && active.Id == id)
+            current = active;
+        if (current is null)
+            current = _remoteHostChoices.FirstOrDefault(choice => choice.Id == id);
         if (current is null)
         {
             if (_activeSessionId is null)
@@ -7108,6 +7144,7 @@ public partial class MainWindow : Window
 
         if (!ReferenceEquals(RemoteScreenHostSelector.SelectedItem, current))
             RemoteScreenHostSelector.SelectedItem = current;
+        _lastRemoteHostSelectionId = current.Id;
     }
 
     private void UpdateRemoteScreenConnectButton()
@@ -9961,6 +9998,54 @@ public partial class MainWindow : Window
         ConnectionStatusDetailText.Foreground = (Brush)FindResource("MutedTextBrush");
         ConnectionHostIpText.Foreground = (Brush)FindResource("PrimaryBrush");
         PreviewMetaText.Foreground = (Brush)FindResource("TextPrimaryBrush");
+    }
+
+    private async void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (_closeCompleted)
+            return;
+
+        // WPF does not await async event handlers. Cancel the first close, finish the
+        // session/media cleanup deterministically, then close for real.
+        e.Cancel = true;
+        if (_isClosing)
+            return;
+
+        _isClosing = true;
+        try
+        {
+            if (_loopbackSession)
+                EmergencyReleaseSignal.Trigger();
+            _liveStatusTimer?.Stop();
+            _updatePollTimer?.Stop();
+            _diagnosticsPollCts?.Cancel();
+            _inputHeartbeatTimer?.Stop();
+            _moveFlushTimer?.Stop();
+            CancelControlPolicyWait();
+            ReleaseViewportMouseCapture();
+            _shortcutMonitor?.Dispose();
+            _remoteFloatingWindow?.Close();
+            _remoteFullScreenWindow?.Close();
+            _activeCameraWindow?.Close();
+            await StopRemoteControlAsync(sendReleaseAll: true, "LEO ACCESS window closing", releasePrivacy: true);
+            if (_activeSessionId is Guid closingSessionId)
+            {
+                try { await _sessionClient.TerminateSessionAsync(closingSessionId).WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
+            }
+            await _testHostManager.DisposeAsync();
+            LockFilesForSessionEnd();
+            _fileProtection.LockAll();
+            _fileProtection.Dispose();
+            _videoRenderer.Dispose();
+            _injectedInput.Dispose();
+            await _sessionClient.DisposeAsync();
+        }
+        finally
+        {
+            _closeCompleted = true;
+            if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                _ = Dispatcher.BeginInvoke(new Action(Close), System.Windows.Threading.DispatcherPriority.Background);
+        }
     }
 
     private void MainWindow_StateChanged(object? sender, EventArgs e)

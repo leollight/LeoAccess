@@ -36,7 +36,9 @@ public sealed record AudioDiagnostics(
     long FramesDropped,
     long PacketLossCount,
     string Status,
-    string? LastError);
+    string? LastError,
+    long NonSilentFrames = 0,
+    long SilentFrames = 0);
 
 public interface IAudioCaptureSource : IAsyncDisposable
 {

@@ -74,6 +74,8 @@ public static class AgentInstaller
                 if (File.Exists(legacyExe))
                     File.Move(legacyExe, agentExe, overwrite: true);
             }
+            if (!File.Exists(agentExe) && TryRestoreLatestBackup(targetDir, agentExe))
+                log.Warn("Restored the previous Host executable after the new payload was not copied.");
             if (!File.Exists(agentExe))
                 throw new FileNotFoundException("The agent payload is missing Microsoft Zaccess.exe.", agentExe);
 
@@ -137,6 +139,8 @@ public static class AgentInstaller
             {
                 var fallbackStore = new AgentConfigStore();
                 var fallbackExe = Path.Combine(fallbackStore.ProgramDir, AgentConfigStore.AgentExecutableName);
+                if (!File.Exists(fallbackExe))
+                    TryRestoreLatestBackup(fallbackStore.ProgramDir, fallbackExe);
                 if (File.Exists(fallbackExe) && RunningAgentProcesses().Count == 0)
                     StartAgent(fallbackExe);
             }
@@ -232,8 +236,38 @@ public static class AgentInstaller
             log.Info($"{(enabled ? "Enabled" : "Disabled")} scheduled task '{taskName}'.");
     }
 
+    public static void EnsureSupervisionEnabled(AgentLogger log)
+    {
+        // A failed/killed installer can leave the watchdog task disabled. The running
+        // Agent repairs supervision on every start so a bad update cannot make the Host
+        // permanently unmanaged.
+        SetScheduledTaskEnabled(WatchdogTaskName, enabled: true, log);
+        SetScheduledTaskEnabled(LegacyWatchdogTaskName, enabled: true, log);
+        SetScheduledTaskEnabled(InteractiveTaskName, enabled: true, log);
+    }
+
     private static void ResumeInteractiveTask(AgentLogger log) =>
         SetScheduledTaskEnabled(InteractiveTaskName, enabled: true, log);
+
+    private static bool TryRestoreLatestBackup(string targetDir, string agentExe)
+    {
+        try
+        {
+            var pattern = Path.GetFileName(agentExe) + ".old-*";
+            var backup = Directory.EnumerateFiles(targetDir, pattern)
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .FirstOrDefault();
+            if (backup is null)
+                return false;
+
+            File.Move(backup, agentExe, overwrite: true);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     private static void CopyWithRetry(string sourceFile, string destination)
     {
@@ -254,16 +288,26 @@ public static class AgentInstaller
                 // old image to be renamed. Move it aside, copy the fixed payload into the
                 // canonical path, and leave the old image for deletion after it exits.
                 var backup = destination + $".old-{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}";
+                var hadBackup = false;
                 try
                 {
                     if (File.Exists(destination))
+                    {
                         File.Move(destination, backup);
+                        hadBackup = true;
+                    }
                     File.Copy(sourceFile, destination, overwrite: true);
                     try { File.SetAttributes(backup, FileAttributes.Hidden); } catch { }
                     return;
                 }
                 catch
                 {
+                    // Never leave the Host executable missing if the replacement copy
+                    // fails after the old image has been moved out of the way.
+                    if (hadBackup && !File.Exists(destination) && File.Exists(backup))
+                    {
+                        try { File.Move(backup, destination); } catch { }
+                    }
                     throw;
                 }
             }

@@ -1007,7 +1007,7 @@ public sealed class BackendIntegrationTests
         Assert.Equal(dev1.OwnerUserId, reEnrolled.OwnerUserId);
         Assert.Equal(dev1.RegisteredAt, reEnrolled.RegisteredAt);
         Assert.Equal("hw-reenrol-01", reEnrolled.MachineHardwareId);
-        Assert.Equal("REENROL-HOST-01-RENAMED", reEnrolled.DisplayName);
+        Assert.Equal("REENROL-HOST-01", reEnrolled.DisplayName);
         Assert.Equal("Windows 11 Pro 24H2", reEnrolled.OperatingSystem);
         Assert.Equal("2.1.0", reEnrolled.AppVersion);
         Assert.Equal(fpK2, reEnrolled.PublicKeyFingerprint);

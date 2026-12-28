@@ -11,6 +11,7 @@ internal static class CoreAudioInterop
     public const int ERender = 0;
     public const int ECapture = 1;
     public const int EConsole = 0;
+    public const int ECommunications = 2;
     public const int AudclntShareModeShared = 0;
     public const uint AudclntStreamFlagsLoopback = 0x0002_0000;
     public const uint AudclntBufferFlagsSilent = 0x0002;
@@ -95,6 +96,15 @@ internal static class CoreAudioInterop
                 return false;
 
             var hr = enumerator.GetDefaultAudioEndpoint(ERender, EConsole, out device);
+            if (hr != 0 || device is null)
+            {
+                if (device is not null)
+                {
+                    Marshal.ReleaseComObject(device);
+                    device = null;
+                }
+                hr = enumerator.GetDefaultAudioEndpoint(ERender, ECommunications, out device);
+            }
             return hr == 0 && device is not null;
         }
         catch
@@ -257,6 +267,8 @@ public sealed class WasapiLoopbackCaptureSource : IAudioCaptureSource
 {
     private long _framesCaptured;
     private long _framesDropped;
+    private long _nonSilentFrames;
+    private long _silentFrames;
     private string _status = "Idle";
     private string? _lastError;
     private volatile bool _isActive;
@@ -280,7 +292,9 @@ public sealed class WasapiLoopbackCaptureSource : IAudioCaptureSource
             FramesDropped: Interlocked.Read(ref _framesDropped),
             PacketLossCount: 0,
             Status: _status,
-            LastError: _lastError);
+            LastError: _lastError,
+            NonSilentFrames: Interlocked.Read(ref _nonSilentFrames),
+            SilentFrames: Interlocked.Read(ref _silentFrames));
 
     public async Task StartAsync(
         Func<PcmAudioFrame, CancellationToken, Task> onFrame,
@@ -375,12 +389,14 @@ public sealed class WasapiLoopbackCaptureSource : IAudioCaptureSource
                         {
                             if ((flags & CoreAudioInterop.AudclntBufferFlagsSilent) != 0 || dataPtr == IntPtr.Zero)
                             {
+                                Interlocked.Add(ref _silentFrames, numFrames);
                                 var targetCount = Math.Max(1, (int)Math.Round(numFrames * ((double)AudioFormatSpec.SampleRate / devRate)));
                                 for (var i = 0; i < targetCount; i++)
                                     accumulator.Add(0);
                             }
                             else
                             {
+                                Interlocked.Add(ref _nonSilentFrames, numFrames);
                                 var byteCount = checked((int)numFrames * blockAlign);
                                 var tmp = new byte[byteCount];
                                 Marshal.Copy(dataPtr, tmp, 0, byteCount);
@@ -455,6 +471,8 @@ public sealed class WasapiMicrophoneCaptureSource : IAudioCaptureSource
 {
     private long _framesCaptured;
     private long _framesDropped;
+    private long _nonSilentFrames;
+    private long _silentFrames;
     private string _status = "Idle";
     private string? _lastError;
     private volatile bool _isActive;
@@ -573,12 +591,14 @@ public sealed class WasapiMicrophoneCaptureSource : IAudioCaptureSource
                         {
                             if ((flags & CoreAudioInterop.AudclntBufferFlagsSilent) != 0 || dataPtr == IntPtr.Zero)
                             {
+                                Interlocked.Add(ref _silentFrames, numFrames);
                                 var targetCount = Math.Max(1, (int)Math.Round(numFrames * ((double)AudioFormatSpec.SampleRate / devRate)));
                                 for (var i = 0; i < targetCount; i++)
                                     accumulator.Add(0);
                             }
                             else
                             {
+                                Interlocked.Add(ref _nonSilentFrames, numFrames);
                                 var byteCount = checked((int)numFrames * blockAlign);
                                 var tmp = new byte[byteCount];
                                 Marshal.Copy(dataPtr, tmp, 0, byteCount);
@@ -686,6 +706,15 @@ public sealed class WasapiAudioPlaybackSink : IAudioPlaybackSink
                     ?? throw new PlatformNotSupportedException("Failed to create MMDeviceEnumerator.");
 
                 var hr = _enumerator.GetDefaultAudioEndpoint(CoreAudioInterop.ERender, CoreAudioInterop.EConsole, out _device);
+                if (hr != 0 || _device is null)
+                {
+                    if (_device is not null)
+                    {
+                        Marshal.ReleaseComObject(_device);
+                        _device = null;
+                    }
+                    hr = _enumerator.GetDefaultAudioEndpoint(CoreAudioInterop.ERender, CoreAudioInterop.ECommunications, out _device);
+                }
                 if (hr != 0 || _device is null)
                     throw new InvalidOperationException($"No default audio output device available (0x{hr:X8}).");
 

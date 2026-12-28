@@ -301,6 +301,9 @@
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                             <Ellipse x:Name="ActiveSessionIndicator" Width="10" Height="10" Fill="#DC2626" Visibility="Collapsed"
                                      ToolTip="A remote session is active" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                            <Button x:Name="HeaderUpdateBadgeButton" Style="{StaticResource PrimaryButtonStyle}" Height="34" Padding="12,4" Margin="0,0,8,0" Visibility="Collapsed" ToolTip="A new Leo Access version is available" Click="HeaderUpdateBadgeButton_Click">
+                                <TextBlock Text="Update" FontSize="11" FontWeight="Bold"/>
+                            </Button>
                             <Button x:Name="NotificationBellButton" Style="{StaticResource SecondaryButtonStyle}" Width="42" Height="34" Padding="0" Margin="0,0,8,0" ToolTip="Notifications" Click="NotificationBellButton_Click">
                                 <Grid>
                                     <TextBlock Text="&#x1F514;" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center"/>

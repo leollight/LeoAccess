@@ -15,10 +15,10 @@
     <ApplicationIcon>Assets\blank.ico</ApplicationIcon>
     <!-- The per-user Agent is versioned independently from the Controller/backend.
          Bump this (and Build-HostAgentPayload.ps1 -Version) together for Host hotfixes. -->
-    <Version>1.3.80</Version>
-    <AssemblyVersion>1.3.80.0</AssemblyVersion>
-    <FileVersion>1.3.80.0</FileVersion>
-    <InformationalVersion>1.3.80</InformationalVersion>
+    <Version>1.3.84</Version>
+    <AssemblyVersion>1.3.84.0</AssemblyVersion>
+    <FileVersion>1.3.84.0</FileVersion>
+    <InformationalVersion>1.3.84</InformationalVersion>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets\blank.ico" />

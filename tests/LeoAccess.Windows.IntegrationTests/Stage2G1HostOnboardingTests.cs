@@ -406,11 +406,7 @@ public sealed class Stage2G1HostOnboardingTests
             Assert.Equal(System.Net.HttpStatusCode.Created, enrol2Res.StatusCode);
 
             await vm.RefreshAllAsync();
-            var repeatRow = Assert.Single(
-                vm.PendingApprovalDevices,
-                d => d.Id == host.Id && d.PendingInvitationRequestId.HasValue);
-            await vm.ApprovePendingQueueItemAsync(repeatRow);
-
+            // AutoApprove repeat invitations are applied immediately rather than queued.
             Assert.DoesNotContain(vm.PendingApprovalDevices, d => d.Id == host.Id && d.PendingInvitationRequestId.HasValue);
             Assert.Equal(System.Net.HttpStatusCode.OK, await TryAuthenticateDeviceAsync(anon, host.Id, k2));
             // Key continuity: the old key stays valid through repeat approval, so a running

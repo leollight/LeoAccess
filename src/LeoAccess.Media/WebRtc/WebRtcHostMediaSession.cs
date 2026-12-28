@@ -102,6 +102,7 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
     private long _encodedFramesSent;
     private long _audioFramesSent;
     private string _audioStatus = "Disabled";
+    private DateTimeOffset _lastAudioDiagnosticsReportUtc = DateTimeOffset.MinValue;
     private long _rejectedRemoteCandidates;
     private long _droppedLocalCandidates;
     private int _keyFramesRequested;
@@ -596,7 +597,15 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
                             _peerConnection.SendAudio(AudioFormatSpec.RtpDurationUnitsPerFrame, opus);
                             Interlocked.Increment(ref _audioFramesSent);
                             if (Volatile.Read(ref _audioEnabled) != 0)
-                                SetAudioStatus("Streaming (Opus 48kHz)");
+                            {
+                                var now = DateTimeOffset.UtcNow;
+                                if (now - _lastAudioDiagnosticsReportUtc >= TimeSpan.FromSeconds(2))
+                                {
+                                    _lastAudioDiagnosticsReportUtc = now;
+                                    var diag = _audioCaptureSource.GetDiagnostics();
+                                    SetAudioStatus($"Streaming (Opus 48kHz, nonSilent={diag.NonSilentFrames})");
+                                }
+                            }
                         }
 
                         return Task.CompletedTask;

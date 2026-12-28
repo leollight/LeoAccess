@@ -20,7 +20,8 @@ public static class UpdateLauncher
         string stagingRoot,
         string targetDirectory,
         string executableName,
-        int processId)
+        int processId,
+        string? expectedHealthVersion = null)
     {
         var payload = Path.GetFullPath(payloadDirectory).TrimEnd('\\', '/');
         var staging = Path.GetFullPath(stagingRoot).TrimEnd('\\', '/');
@@ -28,6 +29,9 @@ public static class UpdateLauncher
         var backup = $"{target}.backup-{Guid.NewGuid():N}";
         var scriptPath = Path.Combine(Path.GetTempPath(), $"LeoAccess-Update-{Guid.NewGuid():N}.ps1");
         var logPath = Path.Combine(Path.GetTempPath(), $"LeoAccess-Update-{Guid.NewGuid():N}.log");
+        var healthFile = string.IsNullOrWhiteSpace(expectedHealthVersion)
+            ? string.Empty
+            : Path.Combine(Path.GetTempPath(), $"LeoAccess-Update-{Guid.NewGuid():N}.ready");
 
         var script = BuildScript();
         File.WriteAllText(scriptPath, script, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
@@ -40,7 +44,8 @@ public static class UpdateLauncher
             WorkingDirectory = Path.GetTempPath()
         };
         foreach (var argument in BuildArguments(
-                     scriptPath, payload, staging, target, backup, executableName, processId, logPath))
+                     scriptPath, payload, staging, target, backup, executableName, processId, logPath,
+                     healthFile, expectedHealthVersion))
         {
             psi.ArgumentList.Add(argument);
         }
@@ -56,7 +61,9 @@ public static class UpdateLauncher
         string backup,
         string executableName,
         int processId,
-        string logPath) =>
+        string logPath,
+        string? healthFile = null,
+        string? healthVersion = null) =>
         [
             "-NoProfile",
             "-NonInteractive",
@@ -68,7 +75,9 @@ public static class UpdateLauncher
             "-Backup", backup,
             "-ExecutableName", executableName,
             "-ProcessId", processId.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            "-LogPath", logPath
+            "-LogPath", logPath,
+            "-HealthFile", healthFile ?? string.Empty,
+            "-HealthVersion", healthVersion ?? string.Empty
         ];
 
     internal static string BuildScript() => """
@@ -79,7 +88,9 @@ public static class UpdateLauncher
             [Parameter(Mandatory = $true)][string]$Backup,
             [Parameter(Mandatory = $true)][string]$ExecutableName,
             [Parameter(Mandatory = $true)][int]$ProcessId,
-            [Parameter(Mandatory = $true)][string]$LogPath
+            [Parameter(Mandatory = $true)][string]$LogPath,
+            [string]$HealthFile = '',
+            [string]$HealthVersion = ''
         )
 
         $ErrorActionPreference = 'Stop'
@@ -129,8 +140,43 @@ public static class UpdateLauncher
             $exe = Join-Path $Target $ExecutableName
             if (-not (Test-Path -LiteralPath $exe)) { throw "Updated executable is missing: $exe" }
 
-            Start-Process -FilePath $exe -WorkingDirectory $Target | Out-Null
+            $startArgs = @()
+            if (-not [string]::IsNullOrWhiteSpace($HealthFile)) {
+                $startArgs += @('--update-health-file', ('"' + $HealthFile + '"'))
+                $startArgs += @('--update-health-version', ('"' + $HealthVersion + '"'))
+            }
+            if ($startArgs.Count -gt 0) {
+                $newProcess = Start-Process -FilePath $exe -WorkingDirectory $Target -ArgumentList $startArgs -PassThru
+            } else {
+                $newProcess = Start-Process -FilePath $exe -WorkingDirectory $Target -PassThru
+            }
             Write-UpdateLog 'Updated application started.'
+
+            if (-not [string]::IsNullOrWhiteSpace($HealthFile)) {
+                $healthDeadline = (Get-Date).AddSeconds(45)
+                $healthy = $false
+                while ((Get-Date) -lt $healthDeadline) {
+                    if (Test-Path -LiteralPath $HealthFile) {
+                        $healthText = (Get-Content -LiteralPath $HealthFile -Raw -ErrorAction SilentlyContinue)
+                        if ($null -ne $healthText -and $healthText.Trim() -eq $HealthVersion.Trim()) {
+                            $healthy = $true
+                            break
+                        }
+                    }
+                    if ($null -ne $newProcess -and $newProcess.HasExited) { break }
+                    Start-Sleep -Milliseconds 500
+                }
+                if (-not $healthy) {
+                    Write-UpdateLog ("Updated application health check failed (expected '{0}')." -f $HealthVersion)
+                    if ($null -ne $newProcess -and -not $newProcess.HasExited) {
+                        Stop-Process -Id $newProcess.Id -Force -ErrorAction SilentlyContinue
+                    }
+                    throw 'The updated application did not confirm a healthy start.'
+                }
+                Remove-Item -LiteralPath $HealthFile -Force -ErrorAction SilentlyContinue
+            }
+
+            Write-UpdateLog 'Updated application health confirmed.'
             if (Test-Path -LiteralPath $Backup) { Remove-Item -LiteralPath $Backup -Recurse -Force -ErrorAction SilentlyContinue }
             if (Test-Path -LiteralPath $Staging) { Remove-Item -LiteralPath $Staging -Recurse -Force -ErrorAction SilentlyContinue }
             exit 0

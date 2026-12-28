@@ -22,29 +22,56 @@ public sealed class RecordingAudioPlaybackSink : IAudioPlaybackSink
     private long _dataBytes;
     private bool _playbackInitialized;
     private bool _playbackMuted;
+    private string _playbackStatus = "Idle";
+    private string? _lastPlaybackError;
     private bool _recording;
     private bool _disposed;
 
     public RecordingAudioPlaybackSink(IAudioPlaybackSink? playback = null) => _playback = playback;
 
-    public bool IsSupported() => !_disposed;
+    /// <summary>
+    /// The camera recorder can exist without a speaker sink, but the live Controller session
+    /// must not report playback as available when the real WASAPI sink is missing.
+    /// </summary>
+    public bool IsSupported() =>
+        !_disposed && _playback is not null && _playback.IsSupported();
+
+    public string PlaybackStatus => _playbackStatus;
 
     public async Task InitializeAsync(int sampleRate, int channels, CancellationToken cancellationToken)
     {
         _sampleRate = Math.Max(8_000, sampleRate);
         _channels = Math.Clamp(channels, 1, 2);
 
-        if (_playback is not null && _playback.IsSupported())
+        if (_playback is null)
         {
-            try
-            {
-                await _playback.InitializeAsync(_sampleRate, _channels, cancellationToken).ConfigureAwait(false);
-                _playbackInitialized = true;
-            }
-            catch
-            {
-                _playbackInitialized = false;
-            }
+            _playbackInitialized = false;
+            _playbackStatus = "Unavailable (NoOutputSink)";
+            _lastPlaybackError = "No WASAPI playback sink was supplied.";
+            throw new InvalidOperationException(_lastPlaybackError);
+        }
+
+        if (!_playback.IsSupported())
+        {
+            _playbackInitialized = false;
+            _playbackStatus = "Unavailable (NoOutputDevice)";
+            _lastPlaybackError = "No default Windows playback device is available.";
+            throw new InvalidOperationException(_lastPlaybackError);
+        }
+
+        try
+        {
+            await _playback.InitializeAsync(_sampleRate, _channels, cancellationToken).ConfigureAwait(false);
+            _playbackInitialized = true;
+            _playbackStatus = "Ready";
+            _lastPlaybackError = null;
+        }
+        catch (Exception ex)
+        {
+            _playbackInitialized = false;
+            _playbackStatus = $"PlaybackUnavailable ({ex.Message})";
+            _lastPlaybackError = ex.Message;
+            throw;
         }
     }
 
@@ -52,7 +79,16 @@ public sealed class RecordingAudioPlaybackSink : IAudioPlaybackSink
     {
         if (_playbackInitialized && _playback is not null && !_playbackMuted)
         {
-            try { _playback.SubmitPcm16(pcm16Samples); } catch { }
+            try
+            {
+                _playback.SubmitPcm16(pcm16Samples);
+                _playbackStatus = "Playing (Opus 48kHz)";
+            }
+            catch (Exception ex)
+            {
+                _playbackStatus = $"PlaybackError ({ex.Message})";
+                _lastPlaybackError = ex.Message;
+            }
         }
 
         lock (_sync)
@@ -72,9 +108,9 @@ public sealed class RecordingAudioPlaybackSink : IAudioPlaybackSink
             return _playback.GetDiagnostics();
 
         return new AudioDiagnostics(
-            IsAvailable: true,
-            IsActive: _recording,
-            SourceKind: AudioCaptureSourceKind.Microphone,
+            IsAvailable: IsSupported(),
+            IsActive: _playbackInitialized && !_playbackMuted,
+            SourceKind: AudioCaptureSourceKind.SystemPlaybackLoopback,
             CodecName: "Opus",
             SampleRate: _sampleRate,
             Channels: _channels,
@@ -82,12 +118,17 @@ public sealed class RecordingAudioPlaybackSink : IAudioPlaybackSink
             FramesEncodedOrPlayed: _dataBytes / Math.Max(1, _channels * 2),
             FramesDropped: 0,
             PacketLossCount: 0,
-            Status: _recording ? "Recording" : "Ready",
-            LastError: null);
+            Status: _playbackStatus,
+            LastError: _lastPlaybackError);
     }
 
     /// <summary>Mutes local speaker output while keeping decode/recording intact.</summary>
-    public void SetPlaybackMuted(bool muted) => _playbackMuted = muted;
+    public void SetPlaybackMuted(bool muted)
+    {
+        _playbackMuted = muted;
+        if (_playbackInitialized)
+            _playbackStatus = muted ? "Muted" : "Playing (Opus 48kHz)";
+    }
 
     public void StartRecording()
     {

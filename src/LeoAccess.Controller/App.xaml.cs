@@ -33,7 +33,10 @@ public partial class App : Application
 
         DispatcherUnhandledException += (_, args) =>
         {
+            // WPF terminates the process unless a UI exception is marked handled. Log it,
+            // keep the main window alive, and let the next operation retry.
             DiagnosticLogBuffer.RecordError("WPF.Dispatcher", args.Exception.Message, args.Exception);
+            args.Handled = true;
         };
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
         {
@@ -43,6 +46,7 @@ public partial class App : Application
         TaskScheduler.UnobservedTaskException += (_, args) =>
         {
             DiagnosticLogBuffer.RecordError("TaskScheduler", args.Exception.Message, args.Exception);
+            args.SetObserved();
         };
         DiagnosticLogBuffer.RecordInfo("App", "Leo Access Controller starting.");
 
@@ -122,6 +126,11 @@ public partial class App : Application
         MainWindow = mainWindow;
         mainWindow.Show();
 
+        var updateHealthFile = ReadArgValue(e.Args, "--update-health-file");
+        var updateHealthVersion = ReadArgValue(e.Args, "--update-health-version");
+        if (!string.IsNullOrWhiteSpace(updateHealthFile))
+            _ = WriteUpdateHealthMarkerAsync(updateHealthFile, updateHealthVersion);
+
         _deepLinkService = new DeepLinkService();
         _deepLinkService.Start(target => mainWindow.Dispatcher.BeginInvoke(
             () => mainWindow.HandleDeepLinkTarget($"leoaccess://open?target={target}")));
@@ -134,6 +143,34 @@ public partial class App : Application
         _deepLinkService?.Dispose();
         _singleInstanceMutex?.Dispose();
         base.OnExit(e);
+    }
+
+    private static string? ReadArgValue(string[] args, string name)
+    {
+        for (var i = 0; i < args.Length - 1; i++)
+        {
+            if (string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase))
+                return args[i + 1];
+        }
+        return null;
+    }
+
+    private static async Task WriteUpdateHealthMarkerAsync(string path, string? expectedVersion)
+    {
+        try
+        {
+            // Give the WPF window a chance to render before the updater treats the build
+            // as healthy. A crash/exit before this marker leaves the backup in place.
+            await Task.Delay(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+            var version = string.IsNullOrWhiteSpace(expectedVersion)
+                ? "ready"
+                : expectedVersion.Trim();
+            await File.WriteAllTextAsync(path, version).ConfigureAwait(false);
+        }
+        catch
+        {
+            // The updater will roll back when the marker is missing.
+        }
     }
 
     private static void ActivateExistingWindow(string? requiredExecutablePath = null)

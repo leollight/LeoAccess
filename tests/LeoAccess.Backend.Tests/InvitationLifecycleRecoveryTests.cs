@@ -284,7 +284,7 @@ public sealed class InvitationLifecycleRecoveryTests
         Assert.Equal(InvitationLifecycleState.Failed, inv2Summary.LifecycleState);
         Assert.Contains("cancelled", inv2Summary.LastLifecycleError, StringComparison.OrdinalIgnoreCase);
 
-        // 4. Invitation 3: Repeat invitation on the already-enrolled device -> transitions cleanly out of InstallationStarted to EnrolmentPending!
+        // 4. Invitation 3: AutoApprove repeat invitation on the already-enrolled device -> Approved!
         var inv3Res = await ownerClient.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto(
             TargetDeviceName: "LIFE-HOST-01",
             ExpiresInMinutes: 60,
@@ -316,7 +316,7 @@ public sealed class InvitationLifecycleRecoveryTests
 
         var finalList = await ownerClient.GetFromJsonAsync<List<InvitationSummaryDto>>("/api/invitations", WebJson);
         var inv3After = Assert.Single(finalList!, x => x.Id == inv3.Invitation.Id);
-        Assert.Equal(InvitationLifecycleState.EnrolmentPending, inv3After.LifecycleState);
+        Assert.Equal(InvitationLifecycleState.Approved, inv3After.LifecycleState);
         Assert.Null(inv3After.LastLifecycleError);
 
         // Ensure zero invitations were deleted during reconciliation/sweeps.

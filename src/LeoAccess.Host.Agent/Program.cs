@@ -95,6 +95,8 @@ internal static class Program
             return AgentInstaller.Install(options, log);
         }
 
+        AgentInstaller.EnsureSupervisionEnabled(log);
+
         using var mutex = new Mutex(
             initiallyOwned: false,
             name: BuildInstanceMutexName());

@@ -118,8 +118,22 @@ public sealed class UpdatesController : ControllerBase
     public IActionResult DownloadUpdatePackage()
     {
         var path = Path.Combine(_environment.ContentRootPath, UpdateZipRelativePath);
-        var manifestPath = Path.Combine(_environment.ContentRootPath, ReleaseRelativePath);
-        if (!_releaseIntegrity.TryLoadValidated(manifestPath, path, installerPackagePath: null, out _, out var error))
+        var clientVersion = Request.Headers["X-LeoAccess-Client-Version"].FirstOrDefault()
+            ?? Request.Query["clientVersion"].FirstOrDefault();
+        var canUseSafeChannel = !string.IsNullOrWhiteSpace(clientVersion)
+            && ReleaseVersionComparer.Compare(clientVersion.Trim(), MinimumHeaderGatedClientVersion) >= 0;
+        var manifestPath = Path.Combine(
+            _environment.ContentRootPath,
+            canUseSafeChannel ? SafeChannelReleaseRelativePath : ReleaseRelativePath);
+
+        if (!_releaseIntegrity.TryLoadValidated(manifestPath, path, installerPackagePath: null, out _, out var error)
+            && canUseSafeChannel)
+        {
+            manifestPath = Path.Combine(_environment.ContentRootPath, ReleaseRelativePath);
+            _releaseIntegrity.TryLoadValidated(manifestPath, path, installerPackagePath: null, out _, out error);
+        }
+
+        if (!_releaseIntegrity.TryLoadValidated(manifestPath, path, installerPackagePath: null, out _, out error))
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error });
 
         ApplyFeedHeaders();

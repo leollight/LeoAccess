@@ -82,6 +82,9 @@ restore_previous_tree() {
     mv "${BACKUP_DIR}" "${PUBLISH_DIR}"
     LIVE_ACTIVATED=0
   fi
+  if [[ -d "${PUBLISH_DIR}" && ! -e "${PUBLISH_DIR}/App_Data" && ! -L "${PUBLISH_DIR}/App_Data" ]]; then
+    ln -s "${APP_DATA_DIR}" "${PUBLISH_DIR}/App_Data"
+  fi
   systemctl start "${SERVICE_NAME}" 2>/dev/null || true
   SERVICE_STOPPED=0
 }
@@ -265,6 +268,11 @@ fi
 
 if [[ -d "${PUBLISH_DIR}" ]]; then
   mv "${PUBLISH_DIR}" "${BACKUP_DIR}"
+  # Keep rollback trees free of the App_Data symlink so Storage cleanup can
+  # never traverse into persistent data. The symlink is recreated on rollback.
+  if [[ -L "${BACKUP_DIR}/App_Data" ]]; then
+    rm -f -- "${BACKUP_DIR}/App_Data"
+  fi
 fi
 if ! mv "${STAGING_DIR}" "${PUBLISH_DIR}"; then
   echo "ERROR: could not activate the staged application; restoring the previous tree." >&2

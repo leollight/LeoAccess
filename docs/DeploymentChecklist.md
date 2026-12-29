@@ -47,7 +47,7 @@
 ## 4. Database & Service Rollback
 1. [ ] Stop Backend before restoring DB (`sudo systemctl stop leoaccess-backend`).
 2. [ ] Restore previous backend release artifacts.
-   - Rollback trees under `/opt/leoaccess/app-pre-*` contain an `App_Data` symlink to `/var/lib/leoaccess/App_Data`; live packages, release feeds and storage history are outside the binary tree and need no manual move. `deploy-backend.sh` performs this rollback automatically after a failed start or health probe.
+   - Rollback trees under `/opt/leoaccess/app-pre-*` are binary-only; `deploy-backend.sh` recreates the `App_Data` symlink after restoring a tree. Live packages, release feeds and storage history are outside the binary tree and need no manual move.
 3. [ ] Only when schema/data rollback is needed, verify checksum and pass explicit force flag:
    - Linux VPS: `sudo bash deployment/vps/restore-postgres.sh /var/backups/leoaccess/<file>.dump --force`
    - Windows DB host: `powershell -File .\scripts\Restore-Postgres.ps1 -BackupFile <file>.dump -Database leoaccess_prod -Username rd_app -Force`

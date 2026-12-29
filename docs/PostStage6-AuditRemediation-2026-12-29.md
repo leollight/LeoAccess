@@ -9,7 +9,7 @@
 
 | Finding | Status | Resolution |
 | --- | --- | --- |
-| VPS deploy could delete the only live `App_Data` copy | Fixed | Persistent data moved to `/var/lib/leoaccess/App_Data`; binary trees use a symlink; EXIT cleanup only removes staging binaries; one-time legacy migration is verified before swap |
+| VPS deploy could delete the only live `App_Data` copy | Fixed | Persistent data moved to `/var/lib/leoaccess/App_Data`; the live tree links to it, rollback trees are binary-only, EXIT cleanup only removes staging binaries; one-time legacy migration is verified before swap |
 | Environment file was executed with `source` | Fixed | `KEY=VALUE` parser with no shell evaluation; quoted values and shell metacharacters preserved; `ASPNETCORE_URLS` quotes/semicolon suffixes handled |
 | Interrupted/partial deploy rollback | Fixed | EXIT/INT/TERM trap restores the previous tree, restarts the old service, and never moves persistent data; migration failure restarts old backend |
 | WinGet invitation SHA-256 mismatch | Fixed | WinGet script now verifies the server's `X-Artifact-Sha256` for the exact overlayed download; missing/malformed/mismatched hashes fail closed; base package is still manifest/hash verified server-side |

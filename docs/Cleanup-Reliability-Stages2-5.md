@@ -62,8 +62,9 @@ build, test and release-gate evidence.
 - `deployment/vps/deploy-backend.sh` now publishes to a staging tree, stops the
   service, takes the pre-migration backup, applies migrations, and only then swaps
   the live binary tree. Persistent `App_Data` lives at
-  `/var/lib/leoaccess/App_Data`; the live and rollback trees link to it, so the
-  EXIT cleanup trap can never delete the only copy of installers, feeds or history.
+  `/var/lib/leoaccess/App_Data`; the live tree links to it, while rollback
+  trees are binary-only. The EXIT cleanup trap can never delete the only copy of
+  installers, feeds or history.
 - A one-time deploy migration copies legacy in-tree `App_Data` to the persistent
   directory, verifies file/byte counts, and keeps the old tree as a recovery copy.
 - A failed migration restarts the previous backend. A failed start or `/api/health`

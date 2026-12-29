@@ -15,8 +15,10 @@
    - Linux VPS: `sudo bash deployment/vps/backup-postgres.sh /var/backups/leoaccess`
    - Windows DB host: `powershell -File .\scripts\Backup-Postgres.ps1 -Database leoaccess_prod -Username rd_app`
 2. [ ] Build Release artifacts (`LeoAccess.Backend` + `web/LeoAccess.WebDashboard` `npm install && npm run build`).
-3. [ ] Apply EF Core migrations (`dotnet ef database update --project src/LeoAccess.Infrastructure --startup-project src/LeoAccess.Backend`).
-4. [ ] Deploy binaries, restart `leoaccess-backend`, verify `GET https://<domain>/api/health` returns `200 OK`, `version: "1.0.0-stage2e"`, `databaseReady: true`, `turnConfigured: true`.
+3. [ ] Deploy the backend with the staged, rollback-safe script (publish, pre-migration backup, migrations, atomic tree swap, health probe):
+   - Linux VPS: `sudo bash deployment/vps/deploy-backend.sh <backend-domain>`
+   - The script preserves an existing Certbot-managed HTTPS site; `LEOACCESS_FORCE_NGINX=1` is required to intentionally replace it.
+4. [ ] Verify `GET https://<domain>/api/health` returns `200 OK`, `databaseReady: true`, the expected build `version`, and `turnConfigured: true`. Verify HTTPS is still active when the site was previously Certbot-managed.
 5. [ ] Complete first-run admin setup and enable TOTP MFA + save recovery codes offline.
 
 ## 3. Host & Controller Packaging and Upgrade
@@ -45,6 +47,7 @@
 ## 4. Database & Service Rollback
 1. [ ] Stop Backend before restoring DB (`sudo systemctl stop leoaccess-backend`).
 2. [ ] Restore previous backend release artifacts.
+   - The staged deploy keeps rollback trees as `/opt/leoaccess/app-pre-*` without `App_Data`; when rolling back manually, move the live `App_Data` into the restored tree so packages, the release feed and storage history survive. `deploy-backend.sh` does this automatically on a failed deploy.
 3. [ ] Only when schema/data rollback is needed, verify checksum and pass explicit force flag:
    - Linux VPS: `sudo bash deployment/vps/restore-postgres.sh /var/backups/leoaccess/<file>.dump --force`
    - Windows DB host: `powershell -File .\scripts\Restore-Postgres.ps1 -BackupFile <file>.dump -Database leoaccess_prod -Username rd_app -Force`

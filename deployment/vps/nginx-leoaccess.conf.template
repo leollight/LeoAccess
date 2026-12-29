@@ -2,6 +2,10 @@ server {
     listen 80;
     server_name {{BACKEND_DOMAIN}};
 
+    # HTTP bootstrap site only. deploy-backend.sh preserves an existing site that
+    # already listens on 443 (Certbot-managed); set LEOACCESS_FORCE_NGINX=1 only
+    # when intentionally replacing a TLS site with this template.
+
     # Invitation documents upload up to 20 MB of DOCX as base64 JSON (~27 MB on the wire).
     client_max_body_size 32m;
 

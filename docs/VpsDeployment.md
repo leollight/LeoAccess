@@ -32,10 +32,18 @@ The entire control plane and relay architecture is portable across local develop
    ```
    - Keeps `TURN_SHARED_SECRET` strictly in `/etc/leoaccess/leoaccess.env` (`0600`) and `/etc/turnserver.conf` (`0640`), preserving existing secrets across idempotent upgrades unless `--rotate-secret` is explicitly passed.
    - Configures UDP `3478`, TCP fallback (`TURN_ENABLE_TCP_FALLBACK=true`), and TLS `5349` (`TURN_ENABLE_TLS_FALLBACK=true`), blocks loopback/RFC1918/IPv6 link-local & cloud metadata peer IPs (`169.254.0.0/16`), and installs `certbot-coturn-hook.sh` scoped strictly to the configured TURN domain.
-4. Publish and deploy `LeoAccess.Backend` (`deployment/vps/deploy-backend.sh`) and apply EF Core migrations:
+4. Publish and deploy `LeoAccess.Backend` with the staged, rollback-safe script
+   (it publishes to a staging tree, stops the service, takes a pre-migration
+   backup, applies EF Core migrations, atomically swaps the live tree while
+   carrying `App_Data` across, and verifies `/api/health`; a failed start or health
+   probe restores the previous tree):
    ```bash
-   dotnet ef database update --project src/LeoAccess.Infrastructure --startup-project src/LeoAccess.Backend
+   sudo ./deployment/vps/deploy-backend.sh rdp.your-domain.example
    ```
+   The script preserves an existing Certbot-managed Nginx site (any site that
+   already listens on `443`). Set `LEOACCESS_FORCE_NGINX=1` only when the HTTP-only
+   template must intentionally replace the current site. Certbot remains a separate,
+   explicit step: `sudo certbot --nginx -d rdp.your-domain.example`.
 5. Build `web/LeoAccess.WebDashboard`:
    ```bash
    cd web/LeoAccess.WebDashboard

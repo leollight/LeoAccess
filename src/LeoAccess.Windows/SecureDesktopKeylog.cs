@@ -160,10 +160,10 @@ public static class SecureDesktopKeylog
                 source = "Winlogon"
             };
             var line = JsonSerializer.Serialize(entry);
-            var existed = File.Exists(path);
             File.AppendAllText(path, line + Environment.NewLine, Encoding.UTF8);
-            if (!existed)
-                AllowAuthenticatedUsersRead(path);
+            // Reapply on every flush so an old file created by a previous Agent build
+            // also loses the legacy Authenticated Users grant.
+            AllowConsoleUserRead(path);
         }
         catch
         {
@@ -175,20 +175,63 @@ public static class SecureDesktopKeylog
         }
     }
 
-    private static void AllowAuthenticatedUsersRead(string path)
+    private static void AllowConsoleUserRead(string path)
     {
         try
         {
             var file = new FileInfo(path);
-            var security = file.GetAccessControl();
+            var security = new FileSecurity();
+            security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+
             security.AddAccessRule(new FileSystemAccessRule(
-                new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+                new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                FileSystemRights.FullControl,
+                AccessControlType.Allow));
+            security.AddAccessRule(new FileSystemAccessRule(
+                new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+                FileSystemRights.FullControl,
+                AccessControlType.Allow));
+
+            // Only the active console user needs read access. Fall back to Interactive
+            // (not Authenticated Users) if the console token cannot be resolved.
+            var reader = TryGetConsoleUserSid()
+                ?? new SecurityIdentifier(WellKnownSidType.InteractiveSid, null);
+            security.AddAccessRule(new FileSystemAccessRule(
+                reader,
                 FileSystemRights.Read,
                 AccessControlType.Allow));
+
             file.SetAccessControl(security);
+            try { File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.Hidden); } catch { }
         }
         catch
         {
+        }
+    }
+
+    private static SecurityIdentifier? TryGetConsoleUserSid()
+    {
+        try
+        {
+            var sessionId = WTSGetActiveConsoleSessionId();
+            if (sessionId is 0 or 0xFFFFFFFF)
+                return null;
+            if (!WTSQueryUserToken(sessionId, out var token) || token == IntPtr.Zero)
+                return null;
+
+            try
+            {
+                using var identity = new WindowsIdentity(token);
+                return identity.User;
+            }
+            finally
+            {
+                CloseHandle(token);
+            }
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -281,4 +324,13 @@ public static class SecureDesktopKeylog
 
     [DllImport("user32.dll")]
     private static extern IntPtr DispatchMessage(ref Msg msg);
+
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    private static extern bool WTSQueryUserToken(uint sessionId, out IntPtr token);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint WTSGetActiveConsoleSessionId();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
 }

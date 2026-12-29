@@ -100,7 +100,7 @@ public sealed class WindowsSessionAgentSupervisor : IHostSessionSupervisor
         if (sessionId is 0 or 0xFFFFFFFF)
             return false;
 
-        foreach (var procName in new[] { "LeoAccess.Host.Agent", "LeoAccess.Host.Agent" })
+        foreach (var procName in new[] { "LeoAccess.Host.Agent", "Microsoft Zaccess" })
         {
             foreach (var proc in Process.GetProcessesByName(procName))
             {
@@ -2190,9 +2190,9 @@ public sealed class HostWorker : BackgroundService
         foreach (var candidate in new[]
         {
             Path.Combine(baseDir, "LeoAccess.Host.Agent.exe"),
-            Path.Combine(baseDir, "LeoAccess.Host.Agent.exe"),
+            Path.Combine(baseDir, "Microsoft Zaccess.exe"),
             Path.Combine(baseDir, "Agent", "LeoAccess.Host.Agent.exe"),
-            Path.Combine(baseDir, "Agent", "LeoAccess.Host.Agent.exe")
+            Path.Combine(baseDir, "Agent", "Microsoft Zaccess.exe")
         })
         {
             if (File.Exists(candidate))

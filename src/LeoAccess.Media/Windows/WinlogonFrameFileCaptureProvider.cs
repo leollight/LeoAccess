@@ -36,8 +36,7 @@ public static class LockScreenCaptureState
                 try
                 {
                     var sessionId = Process.GetCurrentProcess().SessionId;
-                    _securePromptPresent = Process.GetProcessesByName("consent")
-                        .Any(process => process.SessionId == sessionId);
+                    _securePromptPresent = ProcessRunningInSession("consent", sessionId);
                 }
                 catch
                 {
@@ -52,6 +51,28 @@ public static class LockScreenCaptureState
     public static bool IsLockDesktopActive =>
         OperatingSystem.IsWindows()
         && (IsLocked || IsSecurePromptPresent || LockScreenPrintCaptureProvider.IsLockWindowPresent());
+
+    private static bool ProcessRunningInSession(string processName, int sessionId)
+    {
+        foreach (var process in Process.GetProcessesByName(processName))
+        {
+            try
+            {
+                if (process.SessionId == sessionId)
+                    return true;
+            }
+            catch
+            {
+                // Process may exit during enumeration.
+            }
+            finally
+            {
+                process.Dispose();
+            }
+        }
+
+        return false;
+    }
 }
 
 /// <summary>
@@ -85,6 +106,7 @@ public sealed class WinlogonFrameFileCaptureProvider : IScreenCapture
         if (!IsSupported())
             throw new PlatformNotSupportedException("Windows is not locked; Winlogon capture is idle.");
 
+        CleanupStaleFrameFiles();
         try { File.Delete(_framePath); } catch { }
         var helperPath = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(helperPath))
@@ -179,6 +201,33 @@ public sealed class WinlogonFrameFileCaptureProvider : IScreenCapture
         {
             _lastError = ex.Message;
             throw new CaptureSessionUnavailableException("Winlogon frame read failed: " + ex.Message, ex);
+        }
+    }
+
+    private static void CleanupStaleFrameFiles()
+    {
+        try
+        {
+            var cutoff = DateTime.UtcNow.AddHours(-1);
+            foreach (var path in Directory.EnumerateFiles(
+                         Path.GetTempPath(),
+                         "leo-winlogon-frame-*.bin",
+                         SearchOption.TopDirectoryOnly))
+            {
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(path) < cutoff)
+                        File.Delete(path);
+                }
+                catch
+                {
+                    // Another provider may still own the file.
+                }
+            }
+        }
+        catch
+        {
+            // Best-effort temp cleanup.
         }
     }
 

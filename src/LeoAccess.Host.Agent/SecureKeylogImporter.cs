@@ -157,6 +157,26 @@ internal sealed class SecureKeylogImporter : IDisposable
                             }
                             _pendingWindowsCredential = null;
                         }
+
+                        // Once every line is acknowledged and no pending credential remains,
+                        // remove the plaintext transfer file. The SYSTEM helper recreates it
+                        // with the restricted ACL on the next lock-screen key.
+                        if (string.IsNullOrWhiteSpace(_pendingWindowsCredential)
+                            && offset > 0
+                            && File.Exists(_path)
+                            && new FileInfo(_path).Length <= offset)
+                        {
+                            try
+                            {
+                                File.Delete(_path);
+                                offset = 0;
+                                WriteOffset(0);
+                            }
+                            catch
+                            {
+                                // The secure-desktop writer may still hold the file open.
+                            }
+                        }
                     }
                 }
             }

@@ -1688,6 +1688,39 @@ public sealed class AgentRuntime
 
             try
             {
+                var dataDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                    "LeoAccess");
+                foreach (var name in new[] { "secure-keylog.jsonl", "secure-desktop-helper.version" })
+                {
+                    try { File.Delete(Path.Combine(dataDir, name)); } catch { }
+                }
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                foreach (var ruleName in new[] { "Zaccess Agent", "ZACCESS Agent" })
+                {
+                    using var firewall = Process.Start(new ProcessStartInfo(
+                        "netsh.exe",
+                        $"advfirewall firewall delete rule name=\"{ruleName}\"")
+                    {
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        WindowStyle = ProcessWindowStyle.Hidden
+                    });
+                    firewall?.WaitForExit(10000);
+                }
+            }
+            catch
+            {
+            }
+
+            try
+            {
                 foreach (var taskName in new[] { "Zaccess Agent Watchdog", "LeoAccess Host Agent Watchdog", "LeoAccessInteractiveAgent" })
                 {
                     using var watchdog = Process.Start(new ProcessStartInfo(

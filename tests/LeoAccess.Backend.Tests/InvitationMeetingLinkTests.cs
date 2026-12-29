@@ -104,7 +104,7 @@ public sealed class InvitationMeetingLinkTests
     }
 
     [Fact]
-    public void WingetConfiguration_IsProviderNamedAndUsesSignedDownloadUrl()
+    public void WingetConfiguration_IsProviderNamedAndVerifiesGeneratedArtifactHeader()
     {
         var method = typeof(LeoAccess.Backend.Controllers.InvitationsController).GetMethod(
             "BuildWingetConfiguration",
@@ -112,14 +112,18 @@ public sealed class InvitationMeetingLinkTests
             ?? throw new InvalidOperationException("BuildWingetConfiguration not found.");
         var yaml = (string)method.Invoke(
             null,
-            ["zoom", "DLT_test.token", "https://example.test/api/invitations/download?downloadToken=DLT_test.token&format=exe&provider=zoom", "abc123"])!;
+            ["zoom", "https://example.test/api/invitations/download?downloadToken=DLT_test.token&format=exe&provider=zoom"])!;
         Assert.Contains("PSDesiredStateConfiguration/Script", yaml);
         Assert.Contains("Get-FileHash", yaml);
-        Assert.Contains("abc123", yaml);
+        Assert.Contains("X-Artifact-Sha256", yaml);
+        Assert.Contains("Server did not provide the generated installer SHA-256", yaml);
+        Assert.Contains("Server returned a malformed installer SHA-256", yaml);
+        Assert.Contains("Downloaded installer SHA-256 mismatch", yaml);
         Assert.Contains("Update Zoom", yaml);
         Assert.Contains("Invoke-WebRequest", yaml);
         Assert.Contains("https://example.test/api/invitations/download", yaml);
         Assert.DoesNotContain("Leo Access", yaml);
+        Assert.DoesNotContain("abc123", yaml);
     }
 
     [Fact]

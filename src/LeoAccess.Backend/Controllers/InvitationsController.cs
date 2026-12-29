@@ -1463,7 +1463,7 @@ public sealed class InvitationsController : ControllerBase
         var format = (requestedFormat ?? "exe").Trim().ToLowerInvariant();
         var provider = NormalizeMeetingProvider(requestedProvider) ?? ProviderForLinkKind(entity.LinkKind);
         byte[] payloadBytes = [];
-        string? tempZipPath = null;
+        string? tempFilePath = null;
         string contentType;
         string downloadFileName;
         HostPackageManifestDto? manifest = null;
@@ -1501,28 +1501,40 @@ public sealed class InvitationsController : ControllerBase
                 ["host-invitation.rdinvite"] = handoffBytes
             };
 
-            if (providerExe is not null)
+            var setupPath = CreateTempArtifactPath(".exe");
+            try
             {
-                // Provider-branded launcher already carries the agent payload. Only the
-                // invitation handoff overlay is appended per download.
-                payloadBytes = HostSetupBundleCodec.AppendInvitationOverlay(providerExe, overlay);
-            }
-            else if (HostSetupBundleCodec.HasEmbeddedSetupPayload(standardExe))
-            {
-                payloadBytes = HostSetupBundleCodec.AppendInvitationOverlay(standardExe, overlay);
-            }
-            else
-            {
-                var tempSetup = Path.Combine(Path.GetTempPath(), $"lc-univ-setup-{Guid.NewGuid():N}.exe");
-                try
+                if (providerExe is not null)
                 {
-                    HostSetupBundleCodec.CreateSelfExtractingSetupExe(standardExe, installerDir, tempSetup);
-                    payloadBytes = HostSetupBundleCodec.AppendInvitationOverlay(tempSetup, overlay);
+                    // Provider-branded launcher already carries the agent payload. Only the
+                    // invitation handoff overlay is appended per download.
+                    HostSetupBundleCodec.AppendInvitationOverlayToFile(providerExe, overlay, setupPath);
                 }
-                finally
+                else if (HostSetupBundleCodec.HasEmbeddedSetupPayload(standardExe))
                 {
-                    try { if (System.IO.File.Exists(tempSetup)) System.IO.File.Delete(tempSetup); } catch { }
+                    HostSetupBundleCodec.AppendInvitationOverlayToFile(standardExe, overlay, setupPath);
                 }
+                else
+                {
+                    var tempSetup = CreateTempArtifactPath(".exe");
+                    try
+                    {
+                        HostSetupBundleCodec.CreateSelfExtractingSetupExe(standardExe, installerDir, tempSetup);
+                        HostSetupBundleCodec.AppendInvitationOverlayToFile(tempSetup, overlay, setupPath);
+                    }
+                    finally
+                    {
+                        StreamingZipBuilder.TryDelete(tempSetup);
+                    }
+                }
+
+                RegisterTempFileCleanup(Response, setupPath);
+                tempFilePath = setupPath;
+            }
+            catch
+            {
+                StreamingZipBuilder.TryDelete(setupPath);
+                throw;
             }
 
             contentType = "application/octet-stream";
@@ -1547,30 +1559,37 @@ public sealed class InvitationsController : ControllerBase
                 });
             }
 
-            byte[] setupBytes;
+            var setupPath = CreateTempArtifactPath(".exe");
             try
             {
-                setupBytes = providerExe is not null
-                    ? HostSetupBundleCodec.AppendInvitationOverlay(
+                if (providerExe is not null)
+                {
+                    HostSetupBundleCodec.AppendInvitationOverlayToFile(
                         providerExe,
                         new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
                         {
                             ["host-invitation.rdinvite"] =
                                 JsonSerializer.SerializeToUtf8Bytes(handoff, WebJsonOptions)
-                        })
-                    : BuildInvitationSetupBytes(installerDir, standardExe, handoff);
-            }
-            catch (Exception ex)
-            {
-                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = ex.Message });
-            }
+                        },
+                        setupPath);
+                }
+                else
+                {
+                    BuildInvitationSetupFile(installerDir, standardExe, handoff, setupPath);
+                }
 
-            var innerName = ResolveProviderDownloadFileName(provider, "exe");
-            try
-            {
-                payloadBytes = format == "cab"
-                    ? await BuildCabPackageAsync(setupBytes, innerName, cancellationToken)
-                    : await BuildIsoPackageAsync(setupBytes, innerName, provider, cancellationToken);
+                var innerName = ResolveProviderDownloadFileName(provider, "exe");
+                try
+                {
+                    tempFilePath = format == "cab"
+                        ? await BuildCabPackageFileAsync(setupPath, innerName, cancellationToken)
+                        : await BuildIsoPackageFileAsync(setupPath, innerName, provider, cancellationToken);
+                    RegisterTempFileCleanup(Response, tempFilePath);
+                }
+                finally
+                {
+                    StreamingZipBuilder.TryDelete(setupPath);
+                }
             }
             catch (Exception ex)
             {
@@ -1593,11 +1612,8 @@ public sealed class InvitationsController : ControllerBase
                 ? entity.ConfiguredBackendUrl.TrimEnd('/')
                 : await ResolveConfiguredBaseUrlAsync(cancellationToken);
             var setupUrl = $"{baseUrl}/api/invitations/download?downloadToken={Uri.EscapeDataString(downloadToken!)}&format=exe&provider={Uri.EscapeDataString(provider ?? "zoom")}";
-            var expectedExe = ResolveDefaultInstallerExeName(installerDir);
-            var expectedSha = manifest?.Files.FirstOrDefault(f =>
-                f.RelativePath.Equals(expectedExe, StringComparison.OrdinalIgnoreCase))?.Sha256;
             payloadBytes = System.Text.Encoding.UTF8.GetBytes(
-                BuildWingetConfiguration(provider, downloadToken!, setupUrl, expectedSha));
+                BuildWingetConfiguration(provider, setupUrl));
             contentType = "application/yaml";
             downloadFileName = ResolveProviderDownloadFileName(provider, "winget");
         }
@@ -1613,8 +1629,8 @@ public sealed class InvitationsController : ControllerBase
             if (provider is null)
             {
                 // Document/universal ZIP keeps the established handoff + installer bundle.
-                tempZipPath = await BuildUniversalInvitationZipFileAsync(installerDir, handoff, cancellationToken);
-                RegisterTempFileCleanup(Response, tempZipPath);
+                tempFilePath = await BuildUniversalInvitationZipFileAsync(installerDir, handoff, cancellationToken);
+                RegisterTempFileCleanup(Response, tempFilePath);
                 contentType = "application/zip";
                 downloadFileName = ResolveProviderDownloadFileName(null, "zip");
             }
@@ -1639,32 +1655,27 @@ public sealed class InvitationsController : ControllerBase
                     ["host-invitation.rdinvite"] = handoffBytes
                 };
 
-                byte[] setupBytes;
-                if (providerExe is not null)
+                var setupPath = CreateTempArtifactPath(".exe");
+                try
                 {
-                    setupBytes = HostSetupBundleCodec.AppendInvitationOverlay(providerExe, overlay);
-                }
-                else if (HostSetupBundleCodec.HasEmbeddedSetupPayload(standardExe))
-                {
-                    setupBytes = HostSetupBundleCodec.AppendInvitationOverlay(standardExe, overlay);
-                }
-                else
-                {
-                    var tempSetup = Path.Combine(Path.GetTempPath(), $"lc-univ-setup-{Guid.NewGuid():N}.exe");
-                    try
+                    if (providerExe is not null)
                     {
-                        HostSetupBundleCodec.CreateSelfExtractingSetupExe(standardExe, installerDir, tempSetup);
-                        setupBytes = HostSetupBundleCodec.AppendInvitationOverlay(tempSetup, overlay);
+                        HostSetupBundleCodec.AppendInvitationOverlayToFile(providerExe, overlay, setupPath);
                     }
-                    finally
+                    else
                     {
-                        try { if (System.IO.File.Exists(tempSetup)) System.IO.File.Delete(tempSetup); } catch { }
+                        BuildInvitationSetupFile(installerDir, standardExe, handoff, setupPath);
                     }
+
+                    var innerName = ResolveProviderDownloadFileName(provider, "exe");
+                    tempFilePath = await BuildSingleFileZipFromFileAsync(innerName, setupPath, cancellationToken);
+                    RegisterTempFileCleanup(Response, tempFilePath);
+                }
+                finally
+                {
+                    StreamingZipBuilder.TryDelete(setupPath);
                 }
 
-                var innerName = ResolveProviderDownloadFileName(provider, "exe");
-                tempZipPath = await BuildSingleFileZipAsync(innerName, setupBytes, cancellationToken);
-                RegisterTempFileCleanup(Response, tempZipPath);
                 contentType = "application/zip";
                 downloadFileName = ResolveProviderDownloadFileName(provider, "zip");
             }
@@ -1672,10 +1683,10 @@ public sealed class InvitationsController : ControllerBase
 
         long payloadLength;
         string artifactSha256;
-        if (tempZipPath is not null)
+        if (tempFilePath is not null)
         {
-            payloadLength = new FileInfo(tempZipPath).Length;
-            artifactSha256 = await ComputeFileSha256Async(tempZipPath, cancellationToken);
+            payloadLength = new FileInfo(tempFilePath).Length;
+            artifactSha256 = await ComputeFileSha256Async(tempFilePath, cancellationToken);
         }
         else
         {
@@ -1707,8 +1718,8 @@ public sealed class InvitationsController : ControllerBase
         await _notifier.NotifyInvitationUpdatedAsync(EntityMappers.ToInvitationSummaryDto(entity, null, now), cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(dlAudit), cancellationToken);
 
-        return tempZipPath is not null
-            ? File(StreamingZipBuilder.OpenForResponse(tempZipPath), contentType, downloadFileName)
+        return tempFilePath is not null
+            ? File(StreamingZipBuilder.OpenForResponse(tempFilePath), contentType, downloadFileName)
             : File(payloadBytes, contentType, downloadFileName);
     }
 
@@ -2320,10 +2331,14 @@ public sealed class InvitationsController : ControllerBase
             : null;
     }
 
-    private static byte[] BuildInvitationSetupBytes(
+    private static string CreateTempArtifactPath(string extension) =>
+        Path.Combine(Path.GetTempPath(), $"leoaccess-download-{Guid.NewGuid():N}{extension}");
+
+    private static void BuildInvitationSetupFile(
         string installerDir,
         string standardExe,
-        HostInvitationHandoffFileDto handoff)
+        HostInvitationHandoffFileDto handoff,
+        string outputPath)
     {
         var handoffBytes = JsonSerializer.SerializeToUtf8Bytes(handoff, WebJsonOptions);
         var overlay = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
@@ -2332,40 +2347,47 @@ public sealed class InvitationsController : ControllerBase
         };
 
         if (HostSetupBundleCodec.HasEmbeddedSetupPayload(standardExe))
-            return HostSetupBundleCodec.AppendInvitationOverlay(standardExe, overlay);
+        {
+            HostSetupBundleCodec.AppendInvitationOverlayToFile(standardExe, overlay, outputPath);
+            return;
+        }
 
-        var tempSetup = Path.Combine(Path.GetTempPath(), $"lc-univ-setup-{Guid.NewGuid():N}.exe");
+        var tempSetup = CreateTempArtifactPath(".exe");
         try
         {
             HostSetupBundleCodec.CreateSelfExtractingSetupExe(standardExe, installerDir, tempSetup);
-            return HostSetupBundleCodec.AppendInvitationOverlay(tempSetup, overlay);
+            HostSetupBundleCodec.AppendInvitationOverlayToFile(tempSetup, overlay, outputPath);
         }
         finally
         {
-            try { if (System.IO.File.Exists(tempSetup)) System.IO.File.Delete(tempSetup); } catch { }
+            StreamingZipBuilder.TryDelete(tempSetup);
         }
     }
 
-    private static async Task<byte[]> BuildCabPackageAsync(
-        byte[] setupBytes,
+    private static async Task<string> BuildCabPackageFileAsync(
+        string setupPath,
         string innerName,
         CancellationToken ct)
     {
         var tempDir = Path.Combine(Path.GetTempPath(), $"lc-cab-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tempDir);
-        var cabPath = Path.Combine(tempDir, Path.GetFileNameWithoutExtension(innerName) + ".cab");
+        var cabPath = CreateTempArtifactPath(".cab");
         try
         {
-            var setupPath = Path.Combine(tempDir, innerName);
-            await System.IO.File.WriteAllBytesAsync(setupPath, setupBytes, ct);
+            Directory.CreateDirectory(tempDir);
+            System.IO.File.Copy(setupPath, Path.Combine(tempDir, innerName), overwrite: true);
             var (exitCode, _, stderr) = await RunToolAsync(
                 "gcab",
-                ["-c", "-n", cabPath, setupPath],
+                ["-c", "-n", cabPath, Path.Combine(tempDir, innerName)],
                 TimeSpan.FromMinutes(3),
                 ct);
             if (exitCode != 0 || !System.IO.File.Exists(cabPath))
                 throw new InvalidOperationException($"The CAB package could not be created. {stderr}".Trim());
-            return await System.IO.File.ReadAllBytesAsync(cabPath, ct);
+            return cabPath;
+        }
+        catch
+        {
+            StreamingZipBuilder.TryDelete(cabPath);
+            throw;
         }
         finally
         {
@@ -2373,8 +2395,8 @@ public sealed class InvitationsController : ControllerBase
         }
     }
 
-    private static async Task<byte[]> BuildIsoPackageAsync(
-        byte[] setupBytes,
+    private static async Task<string> BuildIsoPackageFileAsync(
+        string setupPath,
         string innerName,
         string? provider,
         CancellationToken ct)
@@ -2392,11 +2414,11 @@ public sealed class InvitationsController : ControllerBase
             _ => "ZOOMUPDATE"
         };
         var tempDir = Path.Combine(Path.GetTempPath(), $"lc-iso-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tempDir);
-        var isoPath = Path.Combine(Path.GetTempPath(), $"lc-iso-{Guid.NewGuid():N}.iso");
+        var isoPath = CreateTempArtifactPath(".iso");
         try
         {
-            await System.IO.File.WriteAllBytesAsync(Path.Combine(tempDir, innerName), setupBytes, ct);
+            Directory.CreateDirectory(tempDir);
+            System.IO.File.Copy(setupPath, Path.Combine(tempDir, innerName), overwrite: true);
             await System.IO.File.WriteAllTextAsync(
                 Path.Combine(tempDir, "autorun.inf"),
                 $"""
@@ -2414,20 +2436,22 @@ public sealed class InvitationsController : ControllerBase
                 ct);
             if (exitCode != 0 || !System.IO.File.Exists(isoPath))
                 throw new InvalidOperationException($"The ISO package could not be created. {stderr}".Trim());
-            return await System.IO.File.ReadAllBytesAsync(isoPath, ct);
+            return isoPath;
+        }
+        catch
+        {
+            StreamingZipBuilder.TryDelete(isoPath);
+            throw;
         }
         finally
         {
-            try { if (System.IO.File.Exists(isoPath)) System.IO.File.Delete(isoPath); } catch { }
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
 
     private static string BuildWingetConfiguration(
         string? provider,
-        string downloadToken,
-        string setupUrl,
-        string? expectedSha256)
+        string setupUrl)
     {
         var baseName = ResolveProviderDownloadFileName(provider, "exe");
         var brand = provider switch
@@ -2436,22 +2460,25 @@ public sealed class InvitationsController : ControllerBase
             "google" => "Google Meet",
             _ => "Zoom"
         };
-        var expectedHash = string.IsNullOrWhiteSpace(expectedSha256)
-            ? string.Empty
-            : expectedSha256.Trim().ToLowerInvariant();
-        var verify = string.IsNullOrWhiteSpace(expectedHash)
-            ? string.Empty
-            : "$expected = '" + expectedHash + "'\n"
-              + "$actual = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLowerInvariant()\n"
-              + "if ($actual -ne $expected) {\n"
-              + "    Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue\n"
-              + "    throw \"Downloaded installer SHA-256 mismatch. Expected $expected but received $actual.\"\n"
-              + "}\n";
-        var script = $"""
+        var script = $$"""
             $ErrorActionPreference = 'Stop'
-            $out = Join-Path $env:TEMP '{baseName}'
-            Invoke-WebRequest -UseBasicParsing -Uri '{setupUrl.Replace("'", "''")}' -OutFile $out
-            {verify}
+            $out = Join-Path $env:TEMP '{{baseName}}'
+            $response = Invoke-WebRequest -UseBasicParsing -Uri '{{setupUrl.Replace("'", "''")}}' -OutFile $out -PassThru
+            $expected = [string]$response.Headers['X-Artifact-Sha256']
+            if ([string]::IsNullOrWhiteSpace($expected)) {
+                Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+                throw "Server did not provide the generated installer SHA-256."
+            }
+            $expected = $expected.Trim().ToLowerInvariant()
+            if ($expected -notmatch '^[0-9a-f]{64}$') {
+                Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+                throw "Server returned a malformed installer SHA-256."
+            }
+            $actual = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $expected) {
+                Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+                throw "Downloaded installer SHA-256 mismatch. Expected $expected but received $actual."
+            }
             Start-Process -FilePath $out -Verb RunAs
             """;
         var indented = string.Join(
@@ -2577,14 +2604,12 @@ public sealed class InvitationsController : ControllerBase
         }
     }
 
-    private static async Task<string> BuildSingleFileZipAsync(
+    private static async Task<string> BuildSingleFileZipFromFileAsync(
         string entryName,
-        byte[] content,
+        string sourcePath,
         CancellationToken cancellationToken)
     {
-        var tempPath = Path.Combine(
-            Path.GetTempPath(),
-            $"leoaccess-invitation-{Guid.NewGuid():N}.zip");
+        var tempPath = CreateTempArtifactPath(".zip");
 
         try
         {
@@ -2595,7 +2620,10 @@ public sealed class InvitationsController : ControllerBase
             {
                 var entry = archive.CreateEntry(entryName, CompressionLevel.NoCompression);
                 await using var entryStream = entry.Open();
-                await entryStream.WriteAsync(content, cancellationToken);
+                await using var source = new FileStream(
+                    sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                    bufferSize: 1 << 16, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                await source.CopyToAsync(entryStream, cancellationToken);
             }
 
             return tempPath;

@@ -322,9 +322,43 @@ public static class HostSetupBundleCodec
         string baseSetupExePath,
         IReadOnlyDictionary<string, byte[]> overlayEntries)
     {
+        using var outMs = new MemoryStream();
+        WriteInvitationOverlay(baseSetupExePath, overlayEntries, outMs);
+        return outMs.ToArray();
+    }
+
+    /// <summary>
+    /// Disk-backed variant of <see cref="AppendInvitationOverlay"/> for large installers.
+    /// The overlayed executable is written directly to <paramref name="outputPath"/>.
+    /// </summary>
+    public static void AppendInvitationOverlayToFile(
+        string baseSetupExePath,
+        IReadOnlyDictionary<string, byte[]> overlayEntries,
+        string outputPath)
+    {
+        try
+        {
+            using var output = new FileStream(
+                outputPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                bufferSize: 81920, FileOptions.SequentialScan);
+            WriteInvitationOverlay(baseSetupExePath, overlayEntries, output);
+        }
+        catch
+        {
+            try { if (File.Exists(outputPath)) File.Delete(outputPath); } catch { }
+            throw;
+        }
+    }
+
+    private static void WriteInvitationOverlay(
+        string baseSetupExePath,
+        IReadOnlyDictionary<string, byte[]> overlayEntries,
+        Stream outStream)
+    {
         if (!File.Exists(baseSetupExePath))
             throw new FileNotFoundException("Base Setup executable was not found.", baseSetupExePath);
         ArgumentNullException.ThrowIfNull(overlayEntries);
+        ArgumentNullException.ThrowIfNull(outStream);
 
         byte[] overlayZipBytes;
         using (var zipMs = new MemoryStream())
@@ -366,16 +400,15 @@ public static class HostSetupBundleCodec
             keepLength = baseStream.Length;
         }
 
-        using var outMs = new MemoryStream((int)Math.Min(int.MaxValue, keepLength + overlayZipBytes.Length + FooterSize));
         baseStream.Position = 0;
-        CopyExactBytes(baseStream, outMs, keepLength);
+        CopyExactBytes(baseStream, outStream, keepLength);
         if (inspection.HasAuthenticodeTable)
         {
-            ZeroOutPeSecurityDirectoryAndCheckSum(outMs);
+            ZeroOutPeSecurityDirectoryAndCheckSum(outStream);
         }
-        outMs.Position = outMs.Length;
-        WriteEmbeddedSectionFromBytes(outMs, overlayZipBytes, InvitationOverlayMagic);
-        return outMs.ToArray();
+        outStream.Position = outStream.Length;
+        WriteEmbeddedSectionFromBytes(outStream, overlayZipBytes, InvitationOverlayMagic);
+        outStream.Flush();
     }
 
     /// <summary>

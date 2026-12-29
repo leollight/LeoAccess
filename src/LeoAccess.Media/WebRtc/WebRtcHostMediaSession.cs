@@ -1158,7 +1158,10 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
         var pending = new[] { capTask, encTask, audTask, remoteAudTask }.Where(t => t is not null).Cast<Task>().ToArray();
         if (pending.Length > 0)
         {
-            await Task.WhenAny(Task.WhenAll(pending), Task.Delay(TimeSpan.FromSeconds(2))).ConfigureAwait(false);
+            var allTasks = Task.WhenAll(pending);
+            var completed = await Task.WhenAny(allTasks, Task.Delay(TimeSpan.FromSeconds(10))).ConfigureAwait(false);
+            if (completed != allTasks)
+                _logWarning?.Invoke("WebRTC media tasks did not stop within 10 seconds; disposing after cancellation.");
         }
 
         try

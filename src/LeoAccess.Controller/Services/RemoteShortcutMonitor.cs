@@ -111,20 +111,6 @@ public sealed class RemoteShortcutMonitor : IDisposable
         _captureRemoteKeys = capture;
         if (capture)
             Start();
-        TraceCapture($"capture={capture} hook={_hook} running={IsRunning} thread={_thread?.IsAlive} enabled={_enabled}");
-    }
-
-    private static void TraceCapture(string message)
-    {
-        try
-        {
-            File.AppendAllText(
-                Path.Combine(Path.GetTempPath(), "leo-remote-capture.log"),
-                $"{DateTimeOffset.Now:O} {message}{Environment.NewLine}");
-        }
-        catch
-        {
-        }
     }
 
     public string CurrentShortcut => _modeShortcutText;
@@ -372,8 +358,6 @@ public sealed class RemoteShortcutMonitor : IDisposable
         try
         {
             var data = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
-            if (data.vkCode is 0x5B or 0x5C or 0x45 or 0x4C)
-                TraceCapture($"RAW vk=0x{data.vkCode:X2} flags=0x{data.flags:X} capture={_captureRemoteKeys} fg={IsForegroundLeoAccess()} enabled={_enabled}");
             if ((data.flags & LLKHF_INJECTED) != 0)
                 return CallNextHookEx(_hook, nCode, wParam, lParam);
 
@@ -403,8 +387,6 @@ public sealed class RemoteShortcutMonitor : IDisposable
 
         var win = _physWinLeft || _physWinRight || IsDown(0x5B) || IsDown(0x5C);
         var altNow = _physAltLeft || _physAltRight || IsDown(ControlShortcutParser.VkMenu);
-        if (_captureRemoteKeys && (vk is 0x5B or 0x5C or 0x4C || win || altNow))
-            TraceCapture($"key vk=0x{vk:X2} down={isKeyDown} win={win} alt={altNow} foreground={isForegroundOverride ?? IsForegroundLeoAccess()} hook={_hook}");
         if (_captureRemoteKeys && (isForegroundOverride ?? IsForegroundLeoAccess())
             && (win || vk is 0x5B or 0x5C || (altNow && vk is 0x09 or 0x73)))
         {

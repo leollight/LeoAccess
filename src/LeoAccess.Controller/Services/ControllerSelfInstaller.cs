@@ -203,15 +203,27 @@ public static class ControllerSelfInstaller
 
         if (removeUserConfig)
         {
-            try
+            // Remove only Controller-owned files. The LeoAccess data directory is shared
+            // with the Host Agent (identity, HostSecrets and Host preferences), so deleting
+            // the whole folder would silently destroy an installed Host.
+            var cfgPath = ControllerConfigStore.GetConfigPath();
+            foreach (var path in new[]
+                     {
+                         cfgPath,
+                         cfgPath + ".key.dat",
+                         cfgPath + ".session.dat",
+                         cfgPath + ".credentials.dat"
+                     })
             {
-                var cfgDir = Path.GetDirectoryName(ControllerConfigStore.GetConfigPath());
-                if (!string.IsNullOrWhiteSpace(cfgDir) && Directory.Exists(cfgDir))
-                    Directory.Delete(cfgDir, recursive: true);
-            }
-            catch
-            {
-                // Best-effort config cleanup.
+                try
+                {
+                    if (File.Exists(path))
+                        File.Delete(path);
+                }
+                catch
+                {
+                    // Best-effort config cleanup.
+                }
             }
         }
 

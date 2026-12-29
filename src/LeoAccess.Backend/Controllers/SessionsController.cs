@@ -800,7 +800,11 @@ public sealed class SessionsController : ControllerBase
         await _notifier.NotifySessionUpdatedAsync(dto, cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
         if (SessionStateTransitions.IsTerminal(request.NextState))
+        {
+            _tracker.ClearRemoteInputState(session.Id);
+            Hubs.SignallingHub.ClearSessionAnswerOwner(session.Id);
             await _notifier.DetachDeviceFromSessionChannelAsync(session.HostDeviceId, session.Id, cancellationToken);
+        }
         return Ok(dto);
     }
 }

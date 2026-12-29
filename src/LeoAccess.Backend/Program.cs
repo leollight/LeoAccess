@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using LeoAccess.Backend.Configuration;
 using LeoAccess.Backend.Hubs;
@@ -47,6 +48,7 @@ builder.Services.AddOptions<ForwardedHeadersOptions>()
         }
     });
 
+builder.Services.AddMemoryCache();
 builder.Services.AddControllers()
     .AddJsonOptions(opt => opt.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddSignalR(opt => opt.MaximumReceiveMessageSize = 512_000)
@@ -282,9 +284,24 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
                 var jti = context.Principal?.FindFirst("jti")?.Value;
                 if (!string.IsNullOrWhiteSpace(jti))
                 {
-                    var revoked = await db.RevokedCredentials.AnyAsync(
-                        r => r.CredentialJti == jti,
-                        context.HttpContext.RequestAborted);
+                    if (JwtRevocationCache.IsRevoked(jti))
+                    {
+                        context.Fail("Access token has been revoked.");
+                        return;
+                    }
+
+                    var cache = context.HttpContext.RequestServices.GetRequiredService<IMemoryCache>();
+                    var revoked = await cache.GetOrCreateAsync(
+                        $"jwt-revoked:{JwtRevocationCache.Version}:{jti}",
+                        async entry =>
+                        {
+                            // A short TTL keeps logout/revocation responsive while avoiding
+                            // one database round-trip for every authenticated request.
+                            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(5);
+                            return await db.RevokedCredentials.AnyAsync(
+                                r => r.CredentialJti == jti,
+                                context.HttpContext.RequestAborted);
+                        });
                     if (revoked)
                     {
                         context.Fail("Access token has been revoked.");
@@ -442,7 +459,8 @@ if (!app.Configuration.GetValue("Testing:UseInMemoryDatabase", false))
     var startupDb = startupScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
     if (app.Configuration.GetValue("Database:AutoMigrateOnStartup", false))
     {
-        await startupDb.Database.MigrateAsync();
+        using var migrationCts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        await startupDb.Database.MigrateAsync(migrationCts.Token);
     }
 
     // Prompt 5 Genuine Availability: at backend startup, ZERO Hosts hold live connections yet.

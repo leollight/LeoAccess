@@ -607,11 +607,15 @@ public sealed class UsersController : ControllerBase
                 && s.State != SessionState.Revoked)
             .ToListAsync(cancellationToken);
 
+        var revokedSessions = new List<(Guid SessionId, string Reason)>();
+        var cameraRevokedSessions = new List<Guid>();
+
         foreach (var session in sessions)
         {
             if (!notifyCameraOnly
                 && lost.HasFlag(LeoAccess.Contracts.Permissions.DevicePermission.ViewScreen))
             {
+                var previousState = session.State;
                 session.State = SessionState.Revoked;
                 session.EndedAt = now;
                 session.EndReason = "ViewScreen permission revoked by Administrator";
@@ -619,20 +623,28 @@ public sealed class UsersController : ControllerBase
                 {
                     Id = Guid.NewGuid(),
                     SessionId = session.Id,
-                    PreviousState = SessionState.Authorised,
+                    PreviousState = previousState,
                     NewState = SessionState.Revoked,
                     ActorIdentity = actorEmail,
                     Note = session.EndReason,
                     OccurredAt = now
                 });
-                await _notifier.NotifySessionRevokedAsync(session.Id, session.EndReason, cancellationToken);
+                revokedSessions.Add((session.Id, session.EndReason));
             }
 
             if (lost.HasFlag(LeoAccess.Contracts.Permissions.DevicePermission.CameraAccess))
-                await _notifier.NotifyCameraRevokedAsync(session.Id, "Camera permission revoked by Administrator", cancellationToken);
+                cameraRevokedSessions.Add(session.Id);
         }
 
+        // Commit the state change before telling clients, so a failed save cannot leave
+        // Controller/Host UIs showing a revocation that never reached the database.
         await _db.SaveChangesAsync(cancellationToken);
+
+        foreach (var (sessionId, reason) in revokedSessions)
+            await _notifier.NotifySessionRevokedAsync(sessionId, reason, cancellationToken);
+
+        foreach (var sessionId in cameraRevokedSessions)
+            await _notifier.NotifyCameraRevokedAsync(sessionId, "Camera permission revoked by Administrator", cancellationToken);
     }
 
     /// <summary>

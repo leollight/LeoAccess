@@ -742,6 +742,15 @@ public sealed class AgentRuntime
                     catch (Exception ex)
                     {
                         _log.Warn($"Token refresh during hub connect failed: {ex.Message}");
+                        try
+                        {
+                            await AuthenticateAsync(force: true, CancellationToken.None);
+                        }
+                        catch (Exception retryEx)
+                        {
+                            _log.Warn($"Forced Agent re-authentication failed: {retryEx.Message}");
+                            return null;
+                        }
                     }
                     return _accessToken;
                 };

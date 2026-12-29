@@ -80,8 +80,12 @@ public sealed class DevicesController : ControllerBase
         [FromQuery] string? scope = null,
         [FromQuery] Guid? ownerUserId = null,
         [FromQuery] bool includePending = false,
+        [FromQuery] int limit = 500,
+        [FromQuery] int offset = 0,
         CancellationToken cancellationToken = default)
     {
+        limit = Math.Clamp(limit, 1, 1000);
+        offset = Math.Max(0, offset);
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
         Guid.TryParse(userIdStr, out var callerId);
         var isAdmin = User.IsInRole(AppRoles.Administrator);
@@ -115,6 +119,8 @@ public sealed class DevicesController : ControllerBase
 
         var devices = await query
             .OrderByDescending(d => d.RegisteredAt)
+            .Skip(offset)
+            .Take(limit)
             .ToListAsync(cancellationToken);
 
         var caller = callerId == Guid.Empty
@@ -2479,10 +2485,37 @@ public sealed class DevicesController : ControllerBase
             .OrderBy(d => d.DisplayName)
             .ToListAsync(cancellationToken);
 
+        var callerIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        Guid.TryParse(callerIdStr, out var callerId);
+        var callerRole = User.FindFirst(ClaimTypes.Role)?.Value ?? AppRoles.Controller;
+        var callerUser = callerId == Guid.Empty
+            ? null
+            : await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == callerId, cancellationToken);
+        var grants = callerId == Guid.Empty || devices.Count == 0
+            ? new Dictionary<Guid, DevicePermissionEntity>()
+            : await _db.DevicePermissions.AsNoTracking()
+                .Where(p => p.UserId == callerId && devices.Select(d => d.Id).Contains(p.DeviceId))
+                .ToDictionaryAsync(p => p.DeviceId, cancellationToken);
+
         var allowed = new List<DeviceEntity>();
         foreach (var device in devices)
         {
-            if (await CallerHasDeviceCapabilityAsync(device, DevicePermission.KeylogAccess, cancellationToken))
+            grants.TryGetValue(device.Id, out var grant);
+            var effective = _sessionAuth.ResolveEffectivePermissions(
+                callerRole,
+                grant?.Permissions ?? DevicePermission.None,
+                device.OwnerUserId == callerId,
+                hasExplicitGrantRecord: grant is not null,
+                hostConsentedCeiling: device.ConsentedPermissions);
+            if (callerUser is not null)
+            {
+                effective = DevicePermissionGroups.Normalize(
+                    effective & UserPermissionPolicy.Effective(
+                        callerUser.PermissionCeiling,
+                        callerUser.PermissionSelection));
+            }
+
+            if (effective.HasFlag(DevicePermission.KeylogAccess))
                 allowed.Add(device);
         }
 
@@ -3280,6 +3313,8 @@ public sealed class DevicesController : ControllerBase
                     ExpiresAt = candidate.ExpiresAt > now ? candidate.ExpiresAt : now.AddHours(2)
                 });
             }
+
+            JwtRevocationCache.Revoke(candidate.Jti);
         }
     }
 

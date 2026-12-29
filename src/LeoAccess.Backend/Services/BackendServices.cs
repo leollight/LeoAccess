@@ -23,6 +23,43 @@ using LeoAccess.Security;
 
 namespace LeoAccess.Backend.Services;
 
+/// <summary>
+/// Epoch for the short-lived JWT revocation negative cache. Any revocation increments
+/// the epoch so an already-cached "not revoked" answer cannot outlive the logout that
+/// made it wrong.
+/// </summary>
+public static class JwtRevocationCache
+{
+    private static readonly ConcurrentDictionary<string, DateTimeOffset> RecentlyRevoked = new(StringComparer.Ordinal);
+    private static long _version;
+
+    public static long Version => Volatile.Read(ref _version);
+
+    public static bool IsRevoked(string jti) =>
+        !string.IsNullOrWhiteSpace(jti) && RecentlyRevoked.ContainsKey(jti);
+
+    public static void Revoke(string jti)
+    {
+        if (string.IsNullOrWhiteSpace(jti))
+            return;
+
+        RecentlyRevoked[jti] = DateTimeOffset.UtcNow;
+        if (RecentlyRevoked.Count > 4096)
+        {
+            var cutoff = DateTimeOffset.UtcNow.AddHours(-1);
+            foreach (var pair in RecentlyRevoked)
+            {
+                if (pair.Value < cutoff)
+                    RecentlyRevoked.TryRemove(pair.Key, out _);
+            }
+        }
+
+        Invalidate();
+    }
+
+    public static void Invalidate() => Interlocked.Increment(ref _version);
+}
+
 public sealed record SessionParticipantVerification(
     bool IsAuthorised,
     string ParticipantRole,
@@ -238,7 +275,13 @@ public sealed class SignallingConnectionTracker
         {
             connections.TryRemove(connectionId, out _);
             if (connections.IsEmpty)
-                _userConnections.TryRemove(userId, out _);
+            {
+                // Remove the exact dictionary instance. A blind TryRemove(userId) can
+                // discard a fresh connection registered by another request between the
+                // IsEmpty check and the removal.
+                _userConnections.TryRemove(
+                    new KeyValuePair<Guid, ConcurrentDictionary<string, DateTimeOffset>>(userId, connections));
+            }
         }
     }
 
@@ -876,6 +919,7 @@ public sealed class ControlPlaneNotifier
     {
         SignallingHub.InvalidateSessionVerifications(sessionId: sessionId);
         SignallingHub.ClearSessionAnswerOwner(sessionId);
+        _tracker.ClearRemoteInputState(sessionId);
         return _hubContext.Clients.Group(SignallingHub.SessionGroupName(sessionId))
             .SendAsync("SessionRevoked", new SessionTerminationDto(sessionId, reason), ct);
     }
@@ -1263,7 +1307,8 @@ public static class EntityMappers
         DateTimeOffset now,
         string? fallbackDisplayName = null,
         int activeSimultaneousSessions = 0,
-        IReadOnlyList<InvitationHostCycleDto>? hostCycles = null)
+        IReadOnlyList<InvitationHostCycleDto>? hostCycles = null,
+        int? documentSizeBytes = null)
     {
         var effectiveState = entity.LifecycleState;
         if (entity.RevokedAt is not null)
@@ -1346,7 +1391,7 @@ public static class EntityMappers
             entity.Notes,
             entity.DocumentFormat,
             entity.DocumentFileName,
-            entity.DocumentBytes?.Length ?? 0,
+            documentSizeBytes ?? entity.DocumentBytes?.Length ?? 0,
             enrolledDevice?.DisplayName,
             entity.LinkKind,
             entity.LinkName,

@@ -65,6 +65,7 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
     private DateTimeOffset _previewRetryAtUtc = DateTimeOffset.MinValue;
     private int _previewNullFrames;
     private int _started;
+    private int _audioStarted;
     private int _disposed;
     private long _frames;
     private long _audioFrames;
@@ -231,6 +232,8 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
     private void StartAudioLoop()
     {
         if (_microphone is null || _audioCodec is null)
+            return;
+        if (Interlocked.CompareExchange(ref _audioStarted, 1, 0) != 0)
             return;
         _audioTask = Task.Run(() => RunAudioLoopAsync(_cts.Token));
     }

@@ -43,6 +43,7 @@ public sealed class GdiScreenCaptureProvider : IScreenCapture
     private IntPtr _bitmap;
     private IntPtr _previousBitmap;
     private byte[] _buffer = Array.Empty<byte>();
+    private byte[] _spareBuffer = Array.Empty<byte>();
     private int _monitorLeft;
     private int _monitorTop;
     private int _sourceWidth;
@@ -251,8 +252,12 @@ public sealed class GdiScreenCaptureProvider : IScreenCapture
                 nowMs = _lastTimestampMs + 1;
             _lastTimestampMs = nowMs;
 
-            var pixels = new byte[_buffer.Length];
-            Buffer.BlockCopy(_buffer, 0, pixels, 0, _buffer.Length);
+            // Hand the just-filled buffer to the consumer and keep the previous frame
+            // as the next DIB target. Two buffers are enough for the capture/encode
+            // pipeline and avoid a full-frame allocation every tick.
+            var pixels = _buffer;
+            _buffer = _spareBuffer;
+            _spareBuffer = pixels;
 
             if (_includeCursor && !_scaled)
             {
@@ -331,7 +336,10 @@ public sealed class GdiScreenCaptureProvider : IScreenCapture
 
         var requiredBytes = _width * _height * 4;
         if (_buffer.Length != requiredBytes)
+        {
             _buffer = new byte[requiredBytes];
+            _spareBuffer = new byte[requiredBytes];
+        }
 
         _isDisposed = false;
     }

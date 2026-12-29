@@ -58,6 +58,7 @@ public partial class CameraWindow : Window
     private bool _isClosing;
     private string? _hostTerminalError;
     private byte[]? _lastJpeg;
+    private WriteableBitmap? _liveBitmap;
     private bool _polling;
     private bool _videoMode;
     private bool _recording;
@@ -381,25 +382,35 @@ public partial class CameraWindow : Window
             if (frame.Width <= 0 || frame.Height <= 0 || frame.Bgr24Pixels.Length < frame.Stride * frame.Height)
                 return;
 
-            var bitmap = BitmapSource.Create(
-                frame.Width,
-                frame.Height,
-                96,
-                96,
-                PixelFormats.Bgr24,
-                null,
+            var bitmap = _liveBitmap;
+            if (bitmap is null || bitmap.PixelWidth != frame.Width || bitmap.PixelHeight != frame.Height)
+            {
+                bitmap = new WriteableBitmap(
+                    frame.Width,
+                    frame.Height,
+                    96,
+                    96,
+                    PixelFormats.Bgr24,
+                    null);
+                _liveBitmap = bitmap;
+            }
+
+            bitmap.WritePixels(
+                new Int32Rect(0, 0, frame.Width, frame.Height),
                 frame.Bgr24Pixels,
-                frame.Stride);
-            bitmap.Freeze();
+                frame.Stride,
+                0);
             SnapshotImage.Source = bitmap;
             SnapshotImage.Visibility = Visibility.Visible;
             PlaceholderText.Visibility = Visibility.Collapsed;
             _cameraFirstFrameAt ??= DateTime.UtcNow;
             _usingLiveTrack = true;
             _liveTimer.Stop();
-            _lastJpeg = EncodeJpeg(bitmap);
-            if (_recording && _lastJpeg is not null)
+            if (_recording)
+            {
+                _lastJpeg = EncodeJpeg(bitmap);
                 AppendRecordingFrame(_lastJpeg);
+            }
             if (!_recording && !_finalizingRecording
                 && DateTimeOffset.UtcNow > _statusHoldUntil
                 && (_lastLiveStatusAt == DateTime.MinValue || DateTime.UtcNow - _lastLiveStatusAt > TimeSpan.FromMilliseconds(600)))
@@ -549,6 +560,7 @@ public partial class CameraWindow : Window
 
         var peer = _livePeer;
         _livePeer = null;
+        _liveBitmap = null;
         if (peer is not null)
         {
             try { await peer.DisposeAsync(); } catch { }
@@ -730,6 +742,11 @@ public partial class CameraWindow : Window
             // Reuse the current live frame. The old implementation always asked the Host for a
             // fresh still and waited 250 ms, which made a shutter press feel disconnected.
             var jpeg = _lastJpeg;
+            if ((jpeg is null || jpeg.Length == 0) && _liveBitmap is not null)
+            {
+                jpeg = EncodeJpeg(_liveBitmap);
+                _lastJpeg = jpeg;
+            }
             if (jpeg is null || jpeg.Length == 0)
             {
                 try
@@ -786,6 +803,9 @@ public partial class CameraWindow : Window
 
     private void StartRecording(byte[]? firstJpeg)
     {
+        if ((firstJpeg is null || firstJpeg.Length == 0) && _liveBitmap is not null)
+            firstJpeg = EncodeJpeg(_liveBitmap);
+
         if (firstJpeg is null || firstJpeg.Length == 0)
         {
             StatusText.Text = "No camera frame is available yet.";

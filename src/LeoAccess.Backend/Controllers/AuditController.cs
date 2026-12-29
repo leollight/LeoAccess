@@ -242,6 +242,7 @@ public sealed class AuditController : ControllerBase
         var devicesById = devices.ToDictionary(d => d.Id);
         var grantLookup = permissions.ToDictionary(p => (p.UserId, p.DeviceId));
         var callerRole = isAdmin ? AppRoles.Administrator : AppRoles.User;
+        var callerUser = users.FirstOrDefault(u => u.Id == callerId);
         var sessionDtos = sessions.Select(s =>
         {
             usersById.TryGetValue(s.ControllerUserId, out var u);
@@ -308,6 +309,13 @@ public sealed class AuditController : ControllerBase
                         d.OwnerUserId == callerId,
                         hasExplicitGrantRecord: grant is not null,
                         hostConsentedCeiling: d.ConsentedPermissions);
+                if (!isAdmin && callerUser is not null)
+                {
+                    effective = LeoAccess.Contracts.Permissions.DevicePermissionGroups.Normalize(
+                        effective & LeoAccess.Contracts.Permissions.UserPermissionPolicy.Effective(
+                            callerUser.PermissionCeiling,
+                            callerUser.PermissionSelection));
+                }
                 return EntityMappers.ToDto(
                     d,
                     includeNetworkAddresses: isAdmin,

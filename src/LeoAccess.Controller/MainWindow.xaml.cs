@@ -122,6 +122,7 @@ public partial class MainWindow : Window
     private bool _remoteAudioEnabled = true;
     private int _remoteVideoWidth = 1280;
     private int _remoteVideoHeight = 720;
+    private bool _remoteVideoSurfaceInitialized;
     private HostCursorPositionDto? _lastHostCursor;
     private bool _hostUnavailable;
     private long _hostUnavailableFrameCount;
@@ -134,6 +135,7 @@ public partial class MainWindow : Window
     private readonly HashSet<int> _textInputKeys = [];
     private RemoteInputDiagnosticsDto? _lastInputDiag;
     private CaptureDiagnosticsDto? _lastCaptureDiag;
+    private Microsoft.Win32.SessionSwitchEventHandler? _sessionSwitchHandler;
     private bool _isClosing;
     private bool _closeCompleted;
     private RemoteOverlayWindow? _remoteFloatingWindow;
@@ -315,22 +317,36 @@ public partial class MainWindow : Window
                 }
             },
             onFrameDropped: sessionId => _sessionClient.RecordWebRtcPreRenderDrop(sessionId));
-        _videoRenderer.BitmapChanged += bitmap => BeginUi(() =>
+        _videoRenderer.BitmapChanged += bitmap =>
         {
             if (bitmap is null || bitmap.PixelWidth <= 0 || bitmap.PixelHeight <= 0)
                 return;
-            _remoteVideoWidth = bitmap.PixelWidth;
-            _remoteVideoHeight = bitmap.PixelHeight;
-            // Lock the rendered surface to the first frame's aspect ratio. WebRTC can
-            // change the encoded resolution mid-session; without this the Uniform image
-            // visibly zooms in and out whenever the stream resolution changes.
-            if (double.IsNaN(RemoteVideoSurface.Width) || RemoteVideoSurface.Width <= 0)
+
+            var width = bitmap.PixelWidth;
+            var height = bitmap.PixelHeight;
+            if (width == _remoteVideoWidth
+                && height == _remoteVideoHeight
+                && _remoteVideoSurfaceInitialized)
             {
-                RemoteVideoSurface.Width = bitmap.PixelWidth;
-                RemoteVideoSurface.Height = bitmap.PixelHeight;
+                return;
             }
-            RepositionHostCursor();
-        });
+
+            BeginUi(() =>
+            {
+                _remoteVideoWidth = width;
+                _remoteVideoHeight = height;
+                // Lock the rendered surface to the first frame's aspect ratio. WebRTC can
+                // change the encoded resolution mid-session; without this the Uniform image
+                // visibly zooms in and out whenever the stream resolution changes.
+                if (double.IsNaN(RemoteVideoSurface.Width) || RemoteVideoSurface.Width <= 0)
+                {
+                    RemoteVideoSurface.Width = width;
+                    RemoteVideoSurface.Height = height;
+                }
+                _remoteVideoSurfaceInitialized = true;
+                RepositionHostCursor();
+            });
+        };
 
         _testHostManager = new LoopbackTestHostManager(
             _sessionClient,
@@ -343,7 +359,7 @@ public partial class MainWindow : Window
         });
         SettingsTestComputerNameText.Text = _testHostManager.TestComputerName;
 
-        Microsoft.Win32.SystemEvents.SessionSwitch += (_, args) =>
+        _sessionSwitchHandler = (_, args) =>
         {
             if (args.Reason is Microsoft.Win32.SessionSwitchReason.SessionLock
                 or Microsoft.Win32.SessionSwitchReason.ConsoleDisconnect
@@ -352,6 +368,7 @@ public partial class MainWindow : Window
                 _fileProtection.LockAll();
             }
         };
+        Microsoft.Win32.SystemEvents.SessionSwitch += _sessionSwitchHandler;
 
         InitializeUiBindings();
         WireSessionClientEvents();
@@ -599,6 +616,13 @@ public partial class MainWindow : Window
         {
             _lastCaptureDiag = diag;
             UpdateSecurityPromptNotice(diag);
+            if (!_hasRenderedWebRtcFrame
+                && _sessionClient.ActiveSessionId is Guid activeId
+                && diag.SessionId == activeId
+                && diag.SessionId == _activeSessionId)
+            {
+                PreviewMetaText.Text = string.Empty;
+            }
         });
         _sessionClient.ControlPolicyStateReceived += policy => BeginUi(() => OnControlPolicyStateReceived(policy));
         _sessionClient.RemoteInputDiagnosticsReceived += diag => BeginUi(() => _lastInputDiag = diag);
@@ -654,6 +678,7 @@ public partial class MainWindow : Window
             _lastInputDiag = null;
             _lastCaptureDiag = null;
             _videoRenderer.ClearSession();
+            _remoteVideoSurfaceInitialized = false;
             RemoteVideoSurface.Width = double.NaN;
             RemoteVideoSurface.Height = double.NaN;
             _lastHostCursor = null;
@@ -668,15 +693,6 @@ public partial class MainWindow : Window
             PreviewMetaText.Text = string.Empty;
             LockFilesForSessionEnd();
             SyncChromeFromViewModel();
-        });
-
-        _sessionClient.CaptureDiagnosticsReceived += diag => BeginUi(() =>
-        {
-            if (_hasRenderedWebRtcFrame)
-                return;
-            if (_sessionClient.ActiveSessionId is not Guid activeId || diag.SessionId != activeId || diag.SessionId != _activeSessionId)
-                return;
-            PreviewMetaText.Text = string.Empty;
         });
 
         _sessionClient.CapturedFrameReceived += frame => BeginUi(() =>
@@ -9756,6 +9772,7 @@ public partial class MainWindow : Window
             _lastCaptureDiag = null;
             _lastHostCursor = null;
             HideRemoteCursor();
+            _remoteVideoSurfaceInitialized = false;
             _videoRenderer.BeginSession(session.Id);
             UpdateSessionControlButtons(isConnected: true, _sessionClient.ActiveSessionPermissions);
             UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.WaitingForOtherComputer, _activeHostDisplayName));
@@ -10116,6 +10133,12 @@ public partial class MainWindow : Window
 
     private async void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        if (_sessionSwitchHandler is not null)
+        {
+            try { Microsoft.Win32.SystemEvents.SessionSwitch -= _sessionSwitchHandler; } catch { }
+            _sessionSwitchHandler = null;
+        }
+
         if (_closeCompleted)
             return;
 

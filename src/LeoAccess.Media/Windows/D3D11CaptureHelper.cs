@@ -30,6 +30,8 @@ internal sealed unsafe class D3D11CaptureHelper : IDisposable
     private int _stagingWidth;
     private int _stagingHeight;
     private uint _stagingFormat;
+    private byte[] _frameBuffer = Array.Empty<byte>();
+    private byte[] _spareFrameBuffer = Array.Empty<byte>();
     private bool _disposed;
 
     public IntPtr DevicePtr => _device;
@@ -98,7 +100,15 @@ internal sealed unsafe class D3D11CaptureHelper : IDisposable
                 throw new InvalidOperationException($"Mapped D3D11 staging surface returned invalid pitch/pointer (RowPitch={mapped.RowPitch}, ExpectedStride={stride}).");
 
             var requiredSize = checked(stride * height);
-            var frameBytes = new byte[requiredSize];
+            if (_frameBuffer.Length != requiredSize)
+            {
+                _frameBuffer = new byte[requiredSize];
+                _spareFrameBuffer = new byte[requiredSize];
+            }
+
+            var frameBytes = _frameBuffer;
+            _frameBuffer = _spareFrameBuffer;
+            _spareFrameBuffer = frameBytes;
 
             var srcBase = (byte*)mapped.pData;
             fixed (byte* dstBase = frameBytes)

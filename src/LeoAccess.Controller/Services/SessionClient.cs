@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -86,6 +86,7 @@ public sealed class SessionClient : IAsyncDisposable
     private readonly Func<IAudioCaptureSource>? _microphoneSourceFactory;
     private readonly IServerMigrationSignatureVerifier _serverMigrationVerifier;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
+    private readonly SemaphoreSlim _controlHubConnectLock = new(1, 1);
     private readonly SemaphoreSlim _inputSendGate = new(1, 1);
     private readonly SemaphoreSlim _webRtcSessionLock = new(1, 1);
     private readonly SemaphoreSlim _recoveryLock = new(1, 1);
@@ -956,7 +957,7 @@ public sealed class SessionClient : IAsyncDisposable
         {
             Content = JsonContent.Create(new DownloadInvitationPackageRequestDto(rawToken.Trim()), options: JsonOptions)
         };
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+        Authorize(req);
         using var res = await _httpClient.SendAsync(req, ct);
         if (!res.IsSuccessStatusCode)
         {
@@ -975,7 +976,7 @@ public sealed class SessionClient : IAsyncDisposable
     {
         EnsureAuthenticated();
         using var req = new HttpRequestMessage(HttpMethod.Get, $"{_backendBaseUrl}/api/invitations/{invitationId}/document");
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+        Authorize(req);
         using var res = await _httpClient.SendAsync(req, ct);
         if (!res.IsSuccessStatusCode)
         {
@@ -994,7 +995,7 @@ public sealed class SessionClient : IAsyncDisposable
     {
         EnsureAuthenticated();
         using var req = new HttpRequestMessage(HttpMethod.Get, $"{_backendBaseUrl}/api/invitations/{invitationId}/preview");
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+        Authorize(req);
         using var res = await _httpClient.SendAsync(req, ct);
         if (!res.IsSuccessStatusCode)
         {
@@ -1050,7 +1051,7 @@ public sealed class SessionClient : IAsyncDisposable
         {
             Content = JsonContent.Create(new LeoAccess.Contracts.Devices.DeleteLoginEventsRequestDto(ids))
         };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+        Authorize(request);
         using var res = await _httpClient.SendAsync(request, ct);
         if (!res.IsSuccessStatusCode)
         {
@@ -1223,6 +1224,12 @@ public sealed class SessionClient : IAsyncDisposable
     /// retrying once after a 401. Used by binary downloads and low-frequency commands that previously
     /// failed outright once the one-hour access token expired.
     /// </summary>
+    private void Authorize(HttpRequestMessage request)
+    {
+        EnsureAuthenticated();
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+    }
+
     private async Task<HttpResponseMessage> SendAuthorizedAsync(
         HttpMethod method,
         string url,
@@ -1239,7 +1246,7 @@ public sealed class SessionClient : IAsyncDisposable
         async Task<HttpResponseMessage> SendOnceAsync()
         {
             using var request = new HttpRequestMessage(method, url);
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+            Authorize(request);
             var stepUp = ValidStepUpToken;
             if (!string.IsNullOrWhiteSpace(stepUp))
                 request.Headers.TryAddWithoutValidation("X-Step-Up-Token", stepUp);
@@ -1260,7 +1267,10 @@ public sealed class SessionClient : IAsyncDisposable
             }
             catch
             {
-                response = await SendOnceAsync();
+                // Do not replay the request with the same expired token: it only adds a
+                // guaranteed 401 round-trip and hides the real refresh failure.
+                SessionInvalidated?.Invoke("Your session could not be refreshed. Sign in again.");
+                throw;
             }
         }
 
@@ -1277,7 +1287,7 @@ public sealed class SessionClient : IAsyncDisposable
         {
             Content = JsonContent.Create(new DownloadInvitationPackageRequestDto(rawToken.Trim()), options: JsonOptions)
         };
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+        Authorize(req);
         using var res = await _httpClient.SendAsync(req, ct);
         if (!res.IsSuccessStatusCode)
         {
@@ -1345,7 +1355,7 @@ public sealed class SessionClient : IAsyncDisposable
                 {
                     Content = JsonContent.Create(new LogoutRequestDto(_auth.RefreshToken), options: JsonOptions)
                 };
-                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth.AccessToken);
+                Authorize(req);
                 await _httpClient.SendAsync(req, ct);
             }
             catch
@@ -1654,7 +1664,7 @@ public sealed class SessionClient : IAsyncDisposable
     {
         EnsureAuthenticated();
         using var req = new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/devices/enrolment-token/{tokenId}/revoke");
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+        Authorize(req);
         using var res = await _httpClient.SendAsync(req, ct);
         if (!res.IsSuccessStatusCode)
         {
@@ -1670,7 +1680,7 @@ public sealed class SessionClient : IAsyncDisposable
     {
         EnsureAuthenticated();
         using var req = new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/devices/enrolment-packages/{packageId}/revoke");
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+        Authorize(req);
         using var res = await _httpClient.SendAsync(req, ct);
         if (!res.IsSuccessStatusCode)
         {
@@ -2059,7 +2069,7 @@ public sealed class SessionClient : IAsyncDisposable
         await _configStore.DiscoverRuntimeConfigAsync(_httpClient, _backendBaseUrl, _auth.AccessToken, ct);
         await EnsureControlHubConnectedAsync(ct);
         await RegisterCurrentControllerDeviceBestEffortAsync(ct);
-        StatusMessage?.Invoke($"Activated and signed in as {_auth.Email} ({_auth.Role}) â€” User workstation trust: {_currentControllerTrustStatus}.");
+        StatusMessage?.Invoke($"Activated and signed in as {_auth.Email} ({_auth.Role}) — User workstation trust: {_currentControllerTrustStatus}.");
         return _auth;
     }
 
@@ -2366,7 +2376,7 @@ public sealed class SessionClient : IAsyncDisposable
                     LocalMachineHardwareId: localMachineHardwareId),
                 options: JsonOptions)
         };
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+        Authorize(req);
 
         using var res = await _httpClient.SendAsync(req, ct);
         if (!res.IsSuccessStatusCode)
@@ -2416,11 +2426,11 @@ public sealed class SessionClient : IAsyncDisposable
         }
 
         using var turnReq = new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/sessions/{session.Id}/turn-credentials");
-        turnReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth.AccessToken);
+        Authorize(turnReq);
         using var turnRes = await _httpClient.SendAsync(turnReq, ct);
 
         string relayDetail;
-        var isAdmin = AppRoles.IsAdministrator(_auth.Role);
+        var isAdmin = AppRoles.IsAdministrator(_auth!.Role);
         if (turnRes.IsSuccessStatusCode)
         {
             var creds = await turnRes.Content.ReadFromJsonAsync<TurnCredentialsDto>(JsonOptions, ct);
@@ -2507,7 +2517,7 @@ public sealed class SessionClient : IAsyncDisposable
                 new TransitionSessionRequestDto(nextState, null, cleanReason),
                 options: JsonOptions)
         };
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+        Authorize(req);
         using var res = await _httpClient.SendAsync(req, ct);
         if (!res.IsSuccessStatusCode)
         {
@@ -3105,13 +3115,15 @@ public sealed class SessionClient : IAsyncDisposable
             Volatile.Write(ref _activeWebRtcSession, session);
             Volatile.Write(ref _activeRecordingAudioSink, audioSink);
             EnsureWebRtcSignalWorkerStarted();
+
+            // Start under the same lock that StopWebRtcMediaSessionAsync uses. Otherwise a
+            // concurrent stop can dispose the session between registration and offer start.
+            await session.StartAndSendOfferAsync(ct).ConfigureAwait(false);
         }
         finally
         {
             _webRtcSessionLock.Release();
         }
-
-        await session.StartAndSendOfferAsync(ct);
     }
 
     private void OnControllerPeerConnectionStateChanged(
@@ -3354,7 +3366,7 @@ public sealed class SessionClient : IAsyncDisposable
         {
             Content = JsonContent.Create(payload, options: JsonOptions)
         };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+        Authorize(request);
         return request;
     }
 
@@ -3488,6 +3500,22 @@ public sealed class SessionClient : IAsyncDisposable
         if (_hubConnection is not null && _hubConnection.State == HubConnectionState.Connected)
             return;
 
+        await _controlHubConnectLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_hubConnection is not null && _hubConnection.State == HubConnectionState.Connected)
+                return;
+
+            await EnsureControlHubConnectedCoreAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _controlHubConnectLock.Release();
+        }
+    }
+
+    private async Task EnsureControlHubConnectedCoreAsync(CancellationToken ct)
+    {
         if (_hubConnection is not null)
             await _hubConnection.DisposeAsync();
 
@@ -3688,7 +3716,7 @@ public sealed class SessionClient : IAsyncDisposable
                     DateTimeOffset.UtcNow.AddSeconds(2),
                     _recoveryDeadlineUtc,
                     "Reconnecting",
-                    "Control connection interrupted â€” automatically reconnecting to the LeoAccess server...",
+                    "Control connection interrupted — automatically reconnecting to the LeoAccess server...",
                     CanCancel: true,
                     CanRetryNow: true,
                     RequiresNewConnection: false));
@@ -3771,7 +3799,7 @@ public sealed class SessionClient : IAsyncDisposable
                         DateTimeOffset.UtcNow.AddSeconds(2),
                         _recoveryDeadlineUtc,
                         "Reconnecting",
-                        "Control connection closed unexpectedly â€” retrying within the session grace window...",
+                        "Control connection closed unexpectedly — retrying within the session grace window...",
                         CanCancel: true,
                         CanRetryNow: true,
                         RequiresNewConnection: false));
@@ -3889,7 +3917,7 @@ public sealed class SessionClient : IAsyncDisposable
             var current = ActiveWebRtcSession;
             if (wasHostUnavailable && (current is null || current.IsDisposed || !current.IsPeerConnected))
             {
-                // Host woke up and re-registered â€” reset exhausted retry counter so wake recovery always runs cleanly!
+                // Host woke up and re-registered — reset exhausted retry counter so wake recovery always runs cleanly!
                 Volatile.Write(ref _consecutiveRecoveryFailures, 0);
                 EnqueueWebRtcSignal(async () =>
                 {
@@ -3923,7 +3951,7 @@ public sealed class SessionClient : IAsyncDisposable
                 null,
                 _recoveryDeadlineUtc,
                 Headline: isSleep ? "Waiting for Windows to Resume" : "Host Sleeping or Unreachable",
-                Detail: sess.InterruptionReason ?? "Host connection interrupted â€” holding session open during grace period for automatic reconnection.",
+                Detail: sess.InterruptionReason ?? "Host connection interrupted — holding session open during grace period for automatic reconnection.",
                 CanCancel: !_recoveryCancelledByUser,
                 CanRetryNow: true,
                 RequiresNewConnection: false));
@@ -4052,7 +4080,7 @@ public sealed class SessionClient : IAsyncDisposable
                         null,
                         null,
                         "Session Active",
-                        "Windows unlocked on Host â€” remote viewing and control resumed.",
+                        "Windows unlocked on Host — remote viewing and control resumed.",
                         CanCancel: false,
                         CanRetryNow: false,
                         RequiresNewConnection: false));
@@ -4076,7 +4104,7 @@ public sealed class SessionClient : IAsyncDisposable
             req.Content = new StringContent(json, Encoding.UTF8, "application/json");
         }
 
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
+        Authorize(req);
         var stepUp = ValidStepUpToken;
         if (!string.IsNullOrWhiteSpace(stepUp))
             req.Headers.TryAddWithoutValidation("X-Step-Up-Token", stepUp);
@@ -4084,7 +4112,7 @@ public sealed class SessionClient : IAsyncDisposable
 
         if (res.StatusCode == System.Net.HttpStatusCode.Unauthorized
             && allowRefreshRetry
-            && !string.IsNullOrWhiteSpace(_auth.RefreshToken))
+            && !string.IsNullOrWhiteSpace(_auth!.RefreshToken))
         {
             try
             {
@@ -4236,6 +4264,7 @@ public sealed class SessionClient : IAsyncDisposable
         _httpClient.Dispose();
         _mediaHttpClient.Dispose();
         _refreshLock.Dispose();
+        _controlHubConnectLock.Dispose();
         _inputSendGate.Dispose();
         _webRtcSessionLock.Dispose();
         _recoveryLock.Dispose();

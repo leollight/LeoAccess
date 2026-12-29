@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Credits;
 using LeoAccess.Contracts.EmailNotifications;
@@ -637,75 +637,6 @@ public sealed class HostCreditService
             Summary = $"Consumed {charged} Leon for User {controller.Email} on session {session.Id} (Remaining={controller.HostCreditBalance}).",
             OccurredAt = DateTimeOffset.UtcNow
         };
-
-    /// <summary>
-    /// Converts an existing reservation into the final connection charge exactly once.
-    /// Falls back to a direct atomic charge for sessions created before reservations existed.
-    /// </summary>
-    public async Task<bool> ConsumeLeonForConnectedSessionAsync(SessionEntity session, CancellationToken ct = default)
-    {
-        var reservationKey = $"session-reserve:{session.Id}";
-        var lockHeld = true;
-        await WalletLock.WaitAsync(ct);
-        try
-        {
-            var controller = await _db.Users.FirstOrDefaultAsync(u => u.Id == session.ControllerUserId, ct);
-            if (controller is null)
-                return false;
-            if (AppRoles.IsAdministrator(controller.Role))
-                return true;
-
-            var reservation = await _db.HostCreditTransactions
-                .FirstOrDefaultAsync(t => t.IdempotencyKey == reservationKey, ct);
-            if (reservation is not null)
-            {
-                if (reservation.TransactionType == HostCreditTransactionType.ConnectionConsumption)
-                    return false;
-                if (reservation.TransactionType != HostCreditTransactionType.ConnectionReservation)
-                    return false;
-
-                var price = Math.Max(0, session.LeonCharged > 0
-                    ? session.LeonCharged
-                    : ConnectionAccessPolicy.Cost(session.AccessLevel));
-                var charged = Math.Min(price, Math.Max(0, controller.HostCreditBalance));
-                controller.HostCreditBalance -= charged;
-                var reference = string.IsNullOrWhiteSpace(reservation.Reference)
-                    ? CreditReferencePolicy.Create(reservation.Id)
-                    : reservation.Reference;
-                reservation.TransactionType = HostCreditTransactionType.ConnectionConsumption;
-                reservation.Delta = -charged;
-                reservation.BalanceAfter = controller.HostCreditBalance;
-                reservation.Reference = reference;
-                reservation.Reason = $"Consumed {charged} Leon ({ConnectionAccessPolicy.DisplayName(session.AccessLevel)}) on successful connection to {session.HostDevice?.DisplayName ?? session.HostDeviceId.ToString()}.";
-                session.LeonCharged = charged;
-                session.LeonReference = reference;
-                _db.AuditEvents.Add(new AuditEventEntity
-                {
-                    Id = Guid.NewGuid(),
-                    EventType = "LeonConsumed",
-                    ActorUserId = controller.Id,
-                    ActorEmail = controller.Email,
-                    TargetDeviceId = session.HostDeviceId,
-                    SessionId = session.Id,
-                    Summary = $"Consumed {charged} Leon for User {controller.Email} on session {session.Id} (Remaining={controller.HostCreditBalance}).",
-                    OccurredAt = DateTimeOffset.UtcNow
-                });
-                await _db.SaveChangesAsync(ct);
-                return true;
-            }
-
-            // Sessions created before the reservation ledger existed fall back to the original
-            // idempotent charge path. Release the lock first because that path takes it itself.
-            WalletLock.Release();
-            lockHeld = false;
-            return await TryConsumeCreditForConnectedSessionAsync(session, ct);
-        }
-        finally
-        {
-            if (lockHeld)
-                WalletLock.Release();
-        }
-    }
 
     /// <summary>
     /// Deducts exactly 1 Host credit once a Controller's remote session achieves a qualifying Connected state.

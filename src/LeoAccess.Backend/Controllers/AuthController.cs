@@ -2055,6 +2055,8 @@ public sealed class AuthController : ControllerBase
                     ExpiresAt = now.Add(_securityOptions.AccessTokenLifetime).AddMinutes(5)
                 });
             }
+
+            JwtRevocationCache.Revoke(jti);
         }
 
         if (!string.IsNullOrWhiteSpace(request?.RefreshToken))
@@ -2074,6 +2076,7 @@ public sealed class AuthController : ControllerBase
         }
 
         await _db.SaveChangesAsync(cancellationToken);
+        JwtRevocationCache.Invalidate();
         return Ok(new { status = "signed_out" });
     }
 
@@ -2686,6 +2689,19 @@ public sealed class AuthController : ControllerBase
     {
         if (tracker.TryGetValue(key, out var last) && now - last < cooldown)
             return false;
+
+        // The key space is caller-controlled (remote IP + email/identifier). Prune
+        // expired entries when the tracker grows so a stream of unique keys cannot
+        // retain memory indefinitely.
+        if (tracker.Count > 1024)
+        {
+            foreach (var pair in tracker)
+            {
+                if (now - pair.Value >= cooldown)
+                    tracker.TryRemove(pair.Key, out _);
+            }
+        }
+
         tracker[key] = now;
         return true;
     }
@@ -2974,148 +2990,6 @@ public sealed class AuthController : ControllerBase
             EmailTwoFactorEnabled: user.EmailTwoFactorEnabled,
             IsPrimaryAdministrator: isPrimaryAdministrator,
             AccountId: user.AccountCode));
-    }
-
-    private async Task<(bool Passed, ActionResult<LoginResponseDto>? FailureResponse)> EvaluateEmailTwoFactorOnLoginAsync(
-        UserEntity user,
-        LoginRequestDto request,
-        string remoteIp,
-        DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(request.EmailTwoFactorCode))
-        {
-            var priorChallenges = await _db.EmailTwoFactorChallenges
-                .Where(c => c.UserId == user.Id && c.ConsumedAt == null && c.InvalidatedAt == null)
-                .ToListAsync(cancellationToken);
-            foreach (var c in priorChallenges)
-                c.InvalidatedAt = now;
-
-            var rawCode = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
-            var challenge = new EmailTwoFactorChallengeEntity
-            {
-                Id = Guid.NewGuid(),
-                UserId = user.Id,
-                CodeHash = _tokenService.HashOpaqueToken(rawCode),
-                CreatedAt = now,
-                LastSentAt = now,
-                ExpiresAt = now.AddMinutes(10),
-                AttemptCount = 0,
-                MaxAttempts = 5,
-                ResendCount = 0,
-                RequestedFromIp = remoteIp
-            };
-            _db.EmailTwoFactorChallenges.Add(challenge);
-            _db.AuditEvents.Add(new AuditEventEntity
-            {
-                Id = Guid.NewGuid(),
-                EventType = "EmailTwoFactorCodeSent",
-                ActorUserId = user.Id,
-                ActorEmail = user.Email,
-                Summary = $"Issued 6-digit email verification code challenge {challenge.Id} for {user.Email} from {remoteIp}.",
-                OccurredAt = now
-            });
-            await _db.SaveChangesAsync(cancellationToken);
-
-            var msg = AccountEmailComposer.BuildEmailTwoFactorCodeMessage(
-                user.Email,
-                user.DisplayName,
-                rawCode,
-                challenge.ExpiresAt,
-                GetOrganisationName());
-            await _emailSender.SendAsync(msg, cancellationToken);
-
-            return (false, Unauthorized(new
-            {
-                error = "A 6-digit verification code has been sent to your email address. Enter it to complete sign-in.",
-                code = "email_2fa_required",
-                emailTwoFactorRequired = true,
-                emailTwoFactorChallengeId = challenge.Id
-            }));
-        }
-
-        EmailTwoFactorChallengeEntity? activeChallenge = null;
-        if (request.EmailTwoFactorChallengeId is Guid cid && cid != Guid.Empty)
-        {
-            activeChallenge = await _db.EmailTwoFactorChallenges
-                .FirstOrDefaultAsync(c => c.Id == cid && c.UserId == user.Id, cancellationToken);
-        }
-        else
-        {
-            activeChallenge = await _db.EmailTwoFactorChallenges
-                .Where(c => c.UserId == user.Id && c.ConsumedAt == null && c.InvalidatedAt == null)
-                .OrderByDescending(c => c.CreatedAt)
-                .FirstOrDefaultAsync(cancellationToken);
-        }
-
-        if (activeChallenge is null || activeChallenge.ConsumedAt is not null || activeChallenge.InvalidatedAt is not null)
-        {
-            return (false, Unauthorized(new
-            {
-                error = "Your email verification code is invalid or no longer active. Sign in again to request a fresh code.",
-                code = "email_2fa_invalid",
-                emailTwoFactorRequired = true
-            }));
-        }
-
-        if (activeChallenge.ExpiresAt <= now)
-        {
-            activeChallenge.InvalidatedAt = now;
-            await _db.SaveChangesAsync(cancellationToken);
-            return (false, Unauthorized(new
-            {
-                error = "Your email verification code has expired. Sign in again to request a new code.",
-                code = "email_2fa_expired",
-                emailTwoFactorRequired = true
-            }));
-        }
-
-        if (activeChallenge.AttemptCount >= activeChallenge.MaxAttempts)
-        {
-            activeChallenge.InvalidatedAt = now;
-            await _db.SaveChangesAsync(cancellationToken);
-            return (false, StatusCode(StatusCodes.Status429TooManyRequests, new AuthErrorResponseDto(
-                "Too many incorrect email verification attempts. Start sign-in again to request a new code.",
-                "email_2fa_attempts_exceeded")));
-        }
-
-        var suppliedHash = _tokenService.HashOpaqueToken(request.EmailTwoFactorCode.Trim());
-        var expectedBytes = Encoding.UTF8.GetBytes(activeChallenge.CodeHash);
-        var suppliedBytes = Encoding.UTF8.GetBytes(suppliedHash);
-        if (expectedBytes.Length != suppliedBytes.Length || !CryptographicOperations.FixedTimeEquals(expectedBytes, suppliedBytes))
-        {
-            activeChallenge.AttemptCount += 1;
-            var exhausted = activeChallenge.AttemptCount >= activeChallenge.MaxAttempts;
-            if (exhausted)
-                activeChallenge.InvalidatedAt = now;
-            await RecordFailedUserAttemptAsync(user, user.Email, remoteIp, "Invalid email 2FA verification code.", now, cancellationToken);
-            if (exhausted)
-            {
-                return (false, StatusCode(StatusCodes.Status429TooManyRequests, new AuthErrorResponseDto(
-                    "Too many incorrect email verification attempts. Start sign-in again to request a new code.",
-                    "email_2fa_attempts_exceeded")));
-            }
-            return (false, Unauthorized(new
-            {
-                error = "Incorrect verification code. Please check your email and try again.",
-                code = "email_2fa_invalid",
-                emailTwoFactorRequired = true,
-                emailTwoFactorChallengeId = activeChallenge.Id
-            }));
-        }
-
-        activeChallenge.ConsumedAt = now;
-        _db.AuditEvents.Add(new AuditEventEntity
-        {
-            Id = Guid.NewGuid(),
-            EventType = "EmailTwoFactorVerified",
-            ActorUserId = user.Id,
-            ActorEmail = user.Email,
-            Summary = $"Verified email two-factor challenge {activeChallenge.Id} for {user.Email} from {remoteIp}.",
-            OccurredAt = now
-        });
-        await _db.SaveChangesAsync(cancellationToken);
-        return (true, null);
     }
 
     private async Task RecordFailedUserAttemptAsync(

@@ -96,10 +96,63 @@ public sealed class InvitationsController : ControllerBase
             query = query.Where(t => t.IssuedByUserId == callerUserId || t.OwnerUserId == null || t.OwnerUserId == callerUserId);
         }
 
+        // Project only the columns the summary uses. Loading full entities pulled every
+        // generated DOCM/DOCX blob (DocumentBytes) for up to 150 invitations per refresh.
         var entities = await query
             .OrderByDescending(t => t.CreatedAt)
             .Take(150)
+            .Select(t => new EnrolmentTokenEntity
+            {
+                Id = t.Id,
+                TokenPreview = t.TokenPreview,
+                IssuedByUserId = t.IssuedByUserId,
+                IssuedByEmail = t.IssuedByEmail,
+                IssuedByDisplayName = t.IssuedByDisplayName,
+                ControllerDeviceName = t.ControllerDeviceName,
+                OrganisationName = t.OrganisationName,
+                ConfiguredBackendUrl = t.ConfiguredBackendUrl,
+                TargetDeviceName = t.TargetDeviceName,
+                OwnerUserId = t.OwnerUserId,
+                GrantedPermissions = t.GrantedPermissions,
+                AutoApproveOnEnrol = t.AutoApproveOnEnrol,
+                EnableUnattendedOnEnrol = t.EnableUnattendedOnEnrol,
+                LifecycleState = t.LifecycleState,
+                CreatedAt = t.CreatedAt,
+                ExpiresAt = t.ExpiresAt,
+                DeliveredAt = t.DeliveredAt,
+                OpenedAt = t.OpenedAt,
+                DownloadedAt = t.DownloadedAt,
+                DownloadCount = t.DownloadCount,
+                ConsentPromptedAt = t.ConsentPromptedAt,
+                InstallationStartedAt = t.InstallationStartedAt,
+                LifecycleUpdatedAt = t.LifecycleUpdatedAt,
+                LastLifecycleError = t.LastLifecycleError,
+                UsedAt = t.UsedAt,
+                UsedByDeviceId = t.UsedByDeviceId,
+                RevokedAt = t.RevokedAt,
+                MaxUses = t.MaxUses,
+                UsedCount = t.UsedCount,
+                LimitMode = t.LimitMode,
+                IsReusable = t.IsReusable,
+                Notes = t.Notes,
+                DocumentFormat = t.DocumentFormat,
+                DocumentFileName = t.DocumentFileName,
+                LinkKind = t.LinkKind,
+                LinkName = t.LinkName
+            })
             .ToListAsync(cancellationToken);
+
+        var listedIds = entities.Select(e => e.Id).ToList();
+        var documentSizes = listedIds.Count == 0
+            ? new Dictionary<Guid, int>()
+            : await query
+                .Where(t => listedIds.Contains(t.Id))
+                .Select(t => new
+                {
+                    t.Id,
+                    Size = t.DocumentBytes == null ? 0 : t.DocumentBytes.Length
+                })
+                .ToDictionaryAsync(t => t.Id, t => t.Size, cancellationToken);
 
         var deviceIds = entities
             .Where(e => e.UsedByDeviceId.HasValue)
@@ -206,7 +259,14 @@ public sealed class InvitationsController : ControllerBase
                 ? storedCycles
                 : Array.Empty<InvitationHostCycleEntity>();
             var cycles = MapHostCycles(e, persistedCycles, cycleDevices, now);
-            return EntityMappers.ToInvitationSummaryDto(e, dev, now, fallbackName, activeSim, cycles);
+            return EntityMappers.ToInvitationSummaryDto(
+                e,
+                dev,
+                now,
+                fallbackName,
+                activeSim,
+                cycles,
+                documentSizes.GetValueOrDefault(e.Id));
         }).ToList();
 
         return Ok(result);

@@ -33,10 +33,16 @@ public partial class App : Application
 
         DispatcherUnhandledException += (_, args) =>
         {
-            // WPF terminates the process unless a UI exception is marked handled. Log it,
-            // keep the main window alive, and let the next operation retry.
             DiagnosticLogBuffer.RecordError("WPF.Dispatcher", args.Exception.Message, args.Exception);
-            args.Handled = true;
+
+            // Only absorb failures that leave the visual tree in a known-usable state.
+            // Swallowing every exception can keep a corrupted UI alive indefinitely.
+            args.Handled = args.Exception is InvalidOperationException
+                or ArgumentException
+                or IOException
+                or UnauthorizedAccessException
+                or TaskCanceledException
+                or System.Runtime.InteropServices.COMException;
         };
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
         {

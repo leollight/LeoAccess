@@ -64,6 +64,7 @@ public sealed class ControllerConfigStore
     private const string LegacyIpEndpoint = "https://132.145.31.227";
     private const string LegacyIpUpdateFeed = "https://132.145.31.227/api/updates/latest";
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private static readonly object ConfigSaveGate = new();
     private static readonly byte[] RememberMeEntropy = Encoding.UTF8.GetBytes("LeoAccess.Controller.RememberMe.v1");
     private static readonly byte[] RememberedCredentialEntropy = Encoding.UTF8.GetBytes("LeoAccess.Controller.RememberedCredentials.v1");
     private readonly string? _configFilePathOverride;
@@ -479,7 +480,35 @@ public sealed class ControllerConfigStore
 
     public void Save(ControllerConfiguration config)
     {
-        File.WriteAllText(ResolveConfigPath(), JsonSerializer.Serialize(config, JsonOptions));
+        var path = ResolveConfigPath();
+        var tempPath = path + ".tmp";
+        lock (ConfigSaveGate)
+        {
+            try
+            {
+                using (var stream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                using (var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)))
+                {
+                    writer.Write(JsonSerializer.Serialize(config, JsonOptions));
+                    writer.Flush();
+                    stream.Flush(flushToDisk: true);
+                }
+
+                File.Move(tempPath, path, overwrite: true);
+            }
+            finally
+            {
+                try
+                {
+                    if (File.Exists(tempPath))
+                        File.Delete(tempPath);
+                }
+                catch
+                {
+                    // Best-effort temp-file cleanup.
+                }
+            }
+        }
     }
 
     public async Task<RuntimeConfigurationDto> DiscoverRuntimeConfigAsync(

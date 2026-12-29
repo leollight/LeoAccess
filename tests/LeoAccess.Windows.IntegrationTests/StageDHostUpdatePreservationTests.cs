@@ -60,8 +60,8 @@ public sealed class StageDHostUpdatePreservationTests
             Assert.Equal(originalKeyBytes, File.ReadAllBytes(identityPath));
             Assert.Equal("KEEP-ME-INTACT", File.ReadAllText(userDocPath));
 
-            // 3. Batch script preserves --server argument and targets ProgramDir
-            var script = HostUpdateLauncher.BuildUpdaterScript(
+            // 3. Batch script preserves an HTTPS --server argument and targets ProgramDir
+            var script = HostUpdateLauncher.BuildFileUpdaterScript(
                 payloadDir,
                 Path.Combine(sandboxRoot, "Staging"),
                 programDir,
@@ -71,6 +71,17 @@ public sealed class StageDHostUpdatePreservationTests
             Assert.Contains("--server \"https://server.leoaccess.test\"", script);
             Assert.Contains(programDir, script);
             Assert.Contains(":rollback", script);
+
+            // 4. A non-HTTPS or malformed server URL is dropped rather than passed
+            //    to the relaunched agent (which only trusts HTTPS backends).
+            var insecureScript = HostUpdateLauncher.BuildFileUpdaterScript(
+                payloadDir,
+                Path.Combine(sandboxRoot, "Staging"),
+                programDir,
+                "LeoAccess.Host.Agent.exe",
+                processId: 4242,
+                serverUrl: "http://server.leoaccess.test");
+            Assert.DoesNotContain("--server", insecureScript);
         }
         finally
         {
@@ -89,7 +100,6 @@ public sealed class StageDHostUpdatePreservationTests
             Directory.CreateDirectory(Path.Combine(payloadDir, "Assets"));
             Directory.CreateDirectory(machineHostDir);
             File.WriteAllText(Path.Combine(payloadDir, "LeoAccess.Host.Agent.exe"), "NEW-AGENT");
-            File.WriteAllBytes(Path.Combine(payloadDir, "Assets", "blank.ico"), [0x00, 0x00, 0x01, 0x00]);
             File.WriteAllBytes(Path.Combine(payloadDir, "Assets", "blank.ico"), [0x00, 0x00, 0x02, 0x00]);
             File.WriteAllText(Path.Combine(machineHostDir, "LeoAccess.Host.Service.exe"), "SERVICE");
             File.WriteAllText(Path.Combine(machineHostDir, "LeoAccess.Host.Agent.exe"), "OLD-AGENT");
@@ -105,7 +115,6 @@ public sealed class StageDHostUpdatePreservationTests
                 processId: 4242,
                 serverUrl: "https://server.leoaccess.test");
 
-            Assert.Contains(Path.Combine(machineHostDir, "Assets", "blank.ico"), script);
             Assert.Contains(Path.Combine(machineHostDir, "Assets", "blank.ico"), script);
         }
         finally

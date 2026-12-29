@@ -11,71 +11,10 @@ namespace LeoAccess.Host.Agent;
 /// </summary>
 public static class HostUpdateLauncher
 {
-    public static string BuildUpdaterScript(
-        string payloadDirectory,
-        string stagingRoot,
-        string targetProgramDirectory,
-        string executableName,
-        int processId,
-        string? serverUrl = null)
-    {
-        var payload = Path.GetFullPath(payloadDirectory).TrimEnd('\\', '/');
-        var staging = Path.GetFullPath(stagingRoot).TrimEnd('\\', '/');
-        var target = Path.GetFullPath(targetProgramDirectory).TrimEnd('\\', '/');
-        var backup = $"{target}.backup-{Guid.NewGuid():N}";
-        var exe = Path.Combine(target, executableName);
-        var safeServerUrl = NormalizeServerUrl(serverUrl);
-        var relaunchArgs = safeServerUrl is null
-            ? string.Empty
-            : $" --server \"{Escape(safeServerUrl)}\"";
-
-        var script = new StringBuilder();
-        script.AppendLine("@echo off");
-        script.AppendLine("setlocal");
-        script.AppendLine("set waitTries=0");
-        script.AppendLine(":wait_for_exit");
-        script.AppendLine($"tasklist /FI \"PID eq {processId}\" /NH 2>nul | find \"{processId}\" >nul");
-        script.AppendLine("if not errorlevel 1 (");
-        script.AppendLine("  set /a waitTries+=1");
-        script.AppendLine("  if %waitTries% GEQ 30 goto swap_start");
-        script.AppendLine("  timeout /t 1 /nobreak >nul");
-        script.AppendLine("  goto wait_for_exit");
-        script.AppendLine(")");
-        script.AppendLine(":swap_start");
-        script.AppendLine("set tries=0");
-        script.AppendLine(":wait_for_swap");
-        script.AppendLine($"if not exist \"{Escape(target)}\" goto copy_payload");
-        script.AppendLine($"move /y \"{Escape(target)}\" \"{Escape(backup)}\" >nul 2>&1");
-        script.AppendLine($"if not exist \"{Escape(target)}\" goto copy_payload");
-        script.AppendLine("set /a tries+=1");
-        script.AppendLine("if %tries% GEQ 20 goto rollback");
-        script.AppendLine("timeout /t 1 /nobreak >nul");
-        script.AppendLine("goto wait_for_swap");
-        script.AppendLine(":copy_payload");
-        script.AppendLine($"robocopy \"{Escape(payload)}\" \"{Escape(target)}\" /MIR /R:2 /W:1 /NFL /NDL /NJH /NJS /NP >nul");
-        script.AppendLine("if errorlevel 8 goto rollback");
-        script.AppendLine($"if not exist \"{Escape(exe)}\" goto rollback");
-        script.AppendLine($"if exist \"{Escape(backup)}\" rmdir /s /q \"{Escape(backup)}\" >nul 2>&1");
-        script.AppendLine($"start \"\" \"{Escape(exe)}\"{relaunchArgs}");
-        script.AppendLine($"if exist \"{Escape(staging)}\" rmdir /s /q \"{Escape(staging)}\" >nul 2>&1");
-        script.AppendLine("schtasks /Delete /F /TN \"LeoAccessHostUpdate\" >nul 2>&1");
-        script.AppendLine("del \"%~f0\" >nul 2>&1");
-        script.AppendLine("exit /b 0");
-        script.AppendLine(":rollback");
-        script.AppendLine($"if exist \"{Escape(target)}\" rmdir /s /q \"{Escape(target)}\" >nul 2>&1");
-        script.AppendLine($"if exist \"{Escape(backup)}\" move /y \"{Escape(backup)}\" \"{Escape(target)}\" >nul 2>&1");
-        script.AppendLine($"if exist \"{Escape(exe)}\" start \"\" \"{Escape(exe)}\"{relaunchArgs}");
-        script.AppendLine($"if exist \"{Escape(staging)}\" rmdir /s /q \"{Escape(staging)}\" >nul 2>&1");
-        script.AppendLine("schtasks /Delete /F /TN \"LeoAccessHostUpdate\" >nul 2>&1");
-        script.AppendLine("del \"%~f0\" >nul 2>&1");
-        script.AppendLine("exit /b 1");
-        return script.ToString();
-    }
-
     /// <summary>
     /// File-level updater for the per-user single-file agent. The agent's ProgramDir is
     /// shared with the Controller installation (%LOCALAPPDATA%\Programs\LeoAccess\Controller),
-    /// so the legacy directory-level /MIR swap would delete the Controller. This script only
+    /// so a directory-level /MIR swap would delete the Controller. This script only
     /// replaces the agent executable and never touches sibling directories.
     /// </summary>
     public static string BuildFileUpdaterScript(

@@ -1,5 +1,5 @@
 ﻿using System.Data;
-using System.Diagnostics;
+using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -349,47 +349,25 @@ public sealed class StorageStatusService
         if (OperatingSystem.IsWindows())
             return (0, "OS cache cleanup is only available on Linux.");
 
+        var socketPath = _configuration.GetValue(
+            "Storage:SystemCleanSocket", "/run/leoaccess-system-clean.sock")!;
+        if (!Path.Exists(socketPath))
+            return (0, "OS cache cleanup helper is not installed on this server.");
+
         try
         {
-            using var process = Process.Start(new ProcessStartInfo("sudo")
-            {
-                ArgumentList = { "-n", "/usr/local/sbin/leoaccess-system-clean" },
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            });
-
-            if (process is null)
-                return (0, "OS cache cleanup helper could not be started.");
-
-            // Drain both pipes concurrently. Reading one stream before the other can
-            // deadlock once the unread 4 KB pipe buffer fills.
-            var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-            var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
+            using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(180));
 
-            try
-            {
-                await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                try { process.Kill(entireProcessTree: true); } catch { }
-                try { await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
-                return cancellationToken.IsCancellationRequested
-                    ? (0, "OS cache cleanup was cancelled.")
-                    : (0, "OS cache cleanup timed out.");
-            }
+            await socket.ConnectAsync(new UnixDomainSocketEndPoint(socketPath), timeout.Token)
+                .ConfigureAwait(false);
+            await using var stream = new NetworkStream(socket, ownsSocket: false);
+            await stream.WriteAsync("\n"u8.ToArray(), timeout.Token).ConfigureAwait(false);
 
-            var stdout = await stdoutTask.ConfigureAwait(false);
-            var stderr = await stderrTask.ConfigureAwait(false);
-            if (process.ExitCode != 0)
-            {
-                var error = string.IsNullOrWhiteSpace(stderr) ? $"exit {process.ExitCode}" : stderr.Trim();
-                return (0, $"OS cache cleanup was unavailable: {error}");
-            }
+            using var output = new MemoryStream();
+            await stream.CopyToAsync(output, timeout.Token).ConfigureAwait(false);
+            var stdout = System.Text.Encoding.UTF8.GetString(output.ToArray());
 
             long bytes = 0;
             foreach (var line in stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -401,13 +379,22 @@ public sealed class StorageStatusService
                 }
             }
 
+            if (bytes == 0 && !stdout.Contains("removedBytes=", StringComparison.Ordinal))
+                return (0, "OS cache cleanup helper returned no result.");
+
             return (bytes, bytes > 0
                 ? $"Cleaned OS caches (journald, apt, package caches); about {FormatBytes(bytes)} recovered."
                 : "OS caches were already clean.");
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
-            return (0, "OS cache cleanup was cancelled.");
+            return cancellationToken.IsCancellationRequested
+                ? (0, "OS cache cleanup was cancelled.")
+                : (0, "OS cache cleanup timed out.");
+        }
+        catch (SocketException)
+        {
+            return (0, "OS cache cleanup helper is not accepting requests.");
         }
         catch (Exception ex)
         {

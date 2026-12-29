@@ -1,0 +1,12 @@
+[Unit]
+Description=Leo Access privileged OS cache cleanup socket
+
+[Socket]
+ListenStream=/run/leoaccess-system-clean.sock
+SocketMode=0660
+SocketUser=root
+SocketGroup=leoaccess
+Accept=yes
+
+[Install]
+WantedBy=sockets.target

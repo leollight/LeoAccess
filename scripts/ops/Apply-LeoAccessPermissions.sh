@@ -4,6 +4,7 @@
 set -euo pipefail
 
 APP_ROOT="${LEO_APP_ROOT:-/opt/leoaccess}"
+DATA_ROOT="${LEO_DATA_ROOT:-/var/lib/leoaccess}"
 OWNER="${LEO_APP_OWNER:-leoaccess:leoaccess}"
 APPLY=0
 [[ "${1:-}" == "--apply" ]] && APPLY=1
@@ -23,10 +24,11 @@ fi
 
 for path in \
     "$APP_ROOT/app" \
-    "$APP_ROOT/app/App_Data" \
-    "$APP_ROOT/app/App_Data/Releases" \
-    "$APP_ROOT/app/App_Data/ControllerPackage" \
-    "$APP_ROOT/app/App_Data/HostInstaller"
+    "$DATA_ROOT" \
+    "$DATA_ROOT/App_Data" \
+    "$DATA_ROOT/App_Data/Releases" \
+    "$DATA_ROOT/App_Data/ControllerPackage" \
+    "$DATA_ROOT/App_Data/HostInstaller"
 do
     [[ -d "$path" ]] || continue
     run chown -R "$OWNER" "$path"

@@ -23,12 +23,15 @@ TimeoutStartSec=40
 TimeoutStopSec=25
 StateDirectory=leoaccess
 StateDirectoryMode=0750
-NoNewPrivileges=false
+NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=false
-ReadWritePaths=/var/log/journal /var/cache/apt /var/lib/apt /root /var/www/html /var/lib/snapd /var/snap /snap
+# Runtime data lives under /var/lib/leoaccess. /opt/leoaccess remains writable only
+# for the Storage dashboard's rollback-tree cleanup; OS cache cleanup runs through the
+# separate root-owned leoaccess-system-clean socket service.
+ReadWritePaths=/var/lib/leoaccess /opt/leoaccess
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectKernelLogs=true
@@ -36,7 +39,7 @@ ProtectControlGroups=true
 ProtectClock=true
 ProtectHostname=true
 LockPersonality=true
-RestrictSUIDSGID=false
+RestrictSUIDSGID=true
 RestrictNamespaces=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 AmbientCapabilities=

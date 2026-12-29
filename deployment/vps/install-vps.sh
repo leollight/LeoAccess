@@ -28,9 +28,11 @@ if ! id -u leoaccess >/dev/null 2>&1; then
   useradd --system --home-dir /opt/leoaccess --shell /usr/sbin/nologin leoaccess
 fi
 
-mkdir -p /opt/leoaccess /etc/leoaccess
+mkdir -p /opt/leoaccess /etc/leoaccess /var/lib/leoaccess/App_Data
 chown root:leoaccess /etc/leoaccess
 chmod 750 /etc/leoaccess
+chown -R leoaccess:leoaccess /var/lib/leoaccess
+chmod 750 /var/lib/leoaccess /var/lib/leoaccess/App_Data
 
 ENV_FILE="/etc/leoaccess/leoaccess.env"
 LEGACY_ENV_FILE="/etc/leoaccess/server.env"

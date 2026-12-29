@@ -1,0 +1,27 @@
+[Unit]
+Description=Leo Access OS cache cleanup (per socket connection)
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/leoaccess-system-clean
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+User=root
+Group=root
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=false
+ReadWritePaths=/var/log/journal /var/cache/apt /var/lib/apt /root /var/www/html /var/lib/snapd /var/snap /snap
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+LockPersonality=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_UNIX

@@ -4,6 +4,7 @@
 set -euo pipefail
 
 APP_ROOT="${LEO_APP_ROOT:-/opt/leoaccess}"
+APP_DATA="${LEO_APP_DATA:-/var/lib/leoaccess/App_Data}"
 APPLY=0
 [[ "${1:-}" == "--apply" ]] && APPLY=1
 if [[ "$APPLY" -eq 1 && "${LEO_CLEANUP_CONFIRM:-}" != "YES" ]]; then
@@ -43,10 +44,10 @@ find /tmp -maxdepth 1 -type f -name 'LeoAccess.Backend.dll.20*' -print0 | while 
 done
 
 echo "== superseded package backups =="
-find "$APP_ROOT/app/App_Data" -maxdepth 2 -type d -name 'ControllerPackage.bak-*' -print0 | while IFS= read -r -d '' path; do
+find "$APP_DATA" -maxdepth 2 -type d -name 'ControllerPackage.bak-*' -print0 | while IFS= read -r -d '' path; do
     remove_path "$path"
 done
-find "$APP_ROOT/app/App_Data/Releases" -maxdepth 1 -type f -name 'ControllerUpdate.zip.bak-*' -print0 | while IFS= read -r -d '' path; do
+find "$APP_DATA/Releases" -maxdepth 1 -type f -name 'ControllerUpdate.zip.bak-*' -print0 | while IFS= read -r -d '' path; do
     remove_path "$path"
 done
 

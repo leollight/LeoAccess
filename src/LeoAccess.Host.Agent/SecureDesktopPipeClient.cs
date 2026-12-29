@@ -22,19 +22,22 @@ internal static class SecureDesktopPipeClient
     // report its result, so the relay must outlive that wait.
     private const int RelayTimeoutMs = 30000;
 
-    public static string? Send(string commandLine)
+    public static string? Send(string commandLine) =>
+        SendAsync(commandLine, CancellationToken.None).GetAwaiter().GetResult();
+
+    public static async Task<string?> SendAsync(string commandLine, CancellationToken cancellationToken = default)
     {
         if (IsExpectedHelperClientName(Process.GetCurrentProcess().ProcessName))
-            return SendDirect(commandLine);
+            return await SendDirectAsync(commandLine, cancellationToken).ConfigureAwait(false);
 
         // Older helpers accept only the canonical process name. Try a direct
         // connection first so updated helpers avoid the relay copy/spawn cost,
         // then fall back when the helper rejects the stealth process name.
-        var direct = SendDirect(commandLine);
+        var direct = await SendDirectAsync(commandLine, cancellationToken).ConfigureAwait(false);
         if (direct is not null && !direct.StartsWith("ERR unauthorized client", StringComparison.OrdinalIgnoreCase))
             return direct;
 
-        return SendViaRelay(commandLine);
+        return await SendViaRelayAsync(commandLine, cancellationToken).ConfigureAwait(false);
     }
 
     public static int RunRelay(string encodedCommand)
@@ -50,21 +53,30 @@ internal static class SecureDesktopPipeClient
             return 1;
         }
 
-        var response = SendDirect(commandLine);
+        var response = SendDirectAsync(commandLine, CancellationToken.None).GetAwaiter().GetResult();
         Console.Out.WriteLine(response ?? "ERR no response from secure-desktop helper");
         return response?.StartsWith("OK", StringComparison.OrdinalIgnoreCase) == true ? 0 : 1;
     }
 
-    internal static string? SendDirect(string commandLine)
+    internal static async Task<string?> SendDirectAsync(
+        string commandLine,
+        CancellationToken cancellationToken = default)
     {
         try
         {
             using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut);
-            pipe.Connect(ConnectTimeoutMs);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(RelayTimeoutMs);
+
+            await pipe.ConnectAsync(ConnectTimeoutMs, timeout.Token).ConfigureAwait(false);
             using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
             using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
-            writer.WriteLine(commandLine);
-            return reader.ReadLine();
+            await writer.WriteLineAsync(commandLine.AsMemory(), timeout.Token).ConfigureAwait(false);
+            return await reader.ReadLineAsync(timeout.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
         }
         catch (TimeoutException)
         {
@@ -84,36 +96,73 @@ internal static class SecureDesktopPipeClient
         }
     }
 
-    private static string? SendViaRelay(string commandLine)
+    private static async Task<string?> SendViaRelayAsync(string commandLine, CancellationToken cancellationToken)
     {
         var relay = EnsureRelayExecutable();
         if (relay is null)
             return "Secure-desktop relay executable is unavailable";
 
+        return await RunRelayProcessAsync(
+            relay,
+            ["--secure-desktop-relay", Convert.ToBase64String(Encoding.UTF8.GetBytes(commandLine))],
+            TimeSpan.FromMilliseconds(RelayTimeoutMs),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<string?> RunRelayProcessAsync(
+        string fileName,
+        IReadOnlyList<string> arguments,
+        TimeSpan timeout,
+        CancellationToken cancellationToken)
+    {
         try
         {
-            var startInfo = new ProcessStartInfo(relay)
+            var startInfo = new ProcessStartInfo(fileName)
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
-            startInfo.ArgumentList.Add("--secure-desktop-relay");
-            startInfo.ArgumentList.Add(Convert.ToBase64String(Encoding.UTF8.GetBytes(commandLine)));
+            foreach (var argument in arguments)
+                startInfo.ArgumentList.Add(argument);
 
             using var process = Process.Start(startInfo);
             if (process is null)
                 return "Secure-desktop relay could not start";
 
-            var responseTask = process.StandardOutput.ReadLineAsync();
-            if (!responseTask.Wait(RelayTimeoutMs))
+            // Both pipes are drained concurrently. Reading only stdout while a
+            // chatty helper fills stderr deadlocks the relay.
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(timeout);
+
+            try
+            {
+                await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
-                return "Secure-desktop relay timed out";
+                try { await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
+                return cancellationToken.IsCancellationRequested
+                    ? "Secure-desktop relay was cancelled"
+                    : "Secure-desktop relay timed out";
             }
 
-            return responseTask.Result;
+            var stdout = await stdoutTask.ConfigureAwait(false);
+            var stderr = await stderrTask.ConfigureAwait(false);
+            var firstLine = stdout
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(firstLine))
+                return firstLine;
+
+            if (!string.IsNullOrWhiteSpace(stderr))
+                return "Secure-desktop relay error: " + stderr.Trim();
+
+            return $"Secure-desktop relay exited with code {process.ExitCode}";
         }
         catch (Exception ex)
         {

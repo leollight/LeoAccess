@@ -952,7 +952,7 @@ public sealed class HostWorker : BackgroundService
 
         _hubConnection = _options.HubReconnectDelays is { Length: > 0 } delays
             ? hubBuilder.WithAutomaticReconnect(delays).Build()
-            : hubBuilder.WithAutomaticReconnect().Build();
+            : hubBuilder.WithAutomaticReconnect(new InfiniteHubRetryPolicy()).Build();
 
         _hubConnection.Reconnecting += ex =>
         {

@@ -101,7 +101,7 @@ public sealed class UnlockManager
                 }
 
                 var injectionTarget = DescribeInputDesktop();
-                var serviceUnlock = TryServiceUnlock(credential, out var serviceError);
+                var (serviceUnlock, serviceError) = await TryServiceUnlockAsync(credential, ct).ConfigureAwait(false);
                 if (!serviceUnlock)
                     _log.Warn($"SYSTEM secure-desktop helper returned: {serviceError}");
 
@@ -122,7 +122,8 @@ public sealed class UnlockManager
                 if (ActivityMonitor.IsSessionLockedNow())
                 {
                     await Task.Delay(1500, ct).ConfigureAwait(false);
-                    if (TryServiceUnlock(credential, out var retryError))
+                    var (retrySuccess, retryError) = await TryServiceUnlockAsync(credential, ct).ConfigureAwait(false);
+                    if (retrySuccess)
                     {
                         _log.Info("Remote unlock retried through the SYSTEM secure-desktop helper.");
                     }
@@ -391,26 +392,25 @@ public sealed class UnlockManager
         return !ActivityMonitor.IsSessionLockedNow();
     }
 
-    private static bool TryServiceUnlock(string credential, out string? error)
+    private static async Task<(bool Success, string? Error)> TryServiceUnlockAsync(
+        string credential,
+        CancellationToken cancellationToken)
     {
-        error = null;
         try
         {
             var activeDesktop = Win32MonitorEnumerator.GetInputDesktopName();
             var desktopName = string.IsNullOrWhiteSpace(activeDesktop) ? "Winlogon" : activeDesktop;
-            var response = SecureDesktopPipeClient.Send(
+            var response = await SecureDesktopPipeClient.SendAsync(
                 "UNLOCK " + Process.GetCurrentProcess().SessionId + " " + desktopName + " "
-                + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(credential)));
+                + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(credential)),
+                cancellationToken).ConfigureAwait(false);
             if (response is not null && response.StartsWith("OK", StringComparison.OrdinalIgnoreCase))
-                return true;
-            if (!string.IsNullOrWhiteSpace(response))
-                error = response;
-            return false;
+                return (true, null);
+            return (false, string.IsNullOrWhiteSpace(response) ? null : response);
         }
         catch (Exception ex)
         {
-            error = "Secure-desktop helper error: " + ex.Message;
-            return false;
+            return (false, "Secure-desktop helper error: " + ex.Message);
         }
     }
 

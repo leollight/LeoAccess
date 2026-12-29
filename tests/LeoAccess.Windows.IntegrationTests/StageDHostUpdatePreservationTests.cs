@@ -82,6 +82,39 @@ public sealed class StageDHostUpdatePreservationTests
                 processId: 4242,
                 serverUrl: "http://server.leoaccess.test");
             Assert.DoesNotContain("--server", insecureScript);
+
+            // 5. cmd.exe metacharacters and environment-variable expansions are rejected.
+            foreach (var hostile in new[]
+                     {
+                         "https://server.leoaccess.test/%PATH%",
+                         "https://server.leoaccess.test/?next=%OS%",
+                         "https://server.leoaccess.test/a&calc",
+                         "https://server.leoaccess.test/a|calc",
+                         "https://server.leoaccess.test/a^calc",
+                         "https://server.leoaccess.test/a<b>",
+                         "https://server.leoaccess.test/a\r\ncalc",
+                         "https://server.leoaccess.test/\"calc\""
+                     })
+            {
+                var hostileScript = HostUpdateLauncher.BuildFileUpdaterScript(
+                    payloadDir,
+                    Path.Combine(sandboxRoot, "Staging"),
+                    programDir,
+                    "LeoAccess.Host.Agent.exe",
+                    processId: 4242,
+                    serverUrl: hostile);
+                Assert.DoesNotContain("--server", hostileScript);
+            }
+
+            // 6. A safe HTTPS sub-path is preserved.
+            var pathScript = HostUpdateLauncher.BuildFileUpdaterScript(
+                payloadDir,
+                Path.Combine(sandboxRoot, "Staging"),
+                programDir,
+                "LeoAccess.Host.Agent.exe",
+                processId: 4242,
+                serverUrl: "https://server.leoaccess.test/leo");
+            Assert.Contains("--server \"https://server.leoaccess.test/leo\"", pathScript);
         }
         finally
         {

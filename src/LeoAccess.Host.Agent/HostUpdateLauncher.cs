@@ -259,12 +259,21 @@ public static class HostUpdateLauncher
 
         if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri)
             || uri.Scheme != Uri.UriSchemeHttps
-            || string.IsNullOrWhiteSpace(uri.Host))
+            || string.IsNullOrWhiteSpace(uri.Host)
+            || !string.IsNullOrWhiteSpace(uri.UserInfo)
+            || !string.IsNullOrWhiteSpace(uri.Query)
+            || !string.IsNullOrWhiteSpace(uri.Fragment))
         {
             return null;
         }
 
-        return uri.ToString().TrimEnd('/');
+        // Emit only the HTTPS origin/path. cmd.exe expands %VAR% even inside quotes,
+        // and &, |, ^, <, > and newlines can break out of the relaunch command line.
+        var normalized = uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
+        if (normalized.IndexOfAny(['%', '"', '&', '|', '<', '>', '^', '\r', '\n']) >= 0)
+            return null;
+
+        return normalized;
     }
 
     private static string Escape(string value) => value.Replace("\"", "\"\"");

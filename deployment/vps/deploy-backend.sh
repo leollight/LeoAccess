@@ -100,6 +100,9 @@ cleanup_on_exit() {
       restore_previous_tree
     elif [[ ! -e "${PUBLISH_DIR}" && -d "${BACKUP_DIR}" ]]; then
       mv "${BACKUP_DIR}" "${PUBLISH_DIR}"
+      if [[ ! -e "${PUBLISH_DIR}/App_Data" && ! -L "${PUBLISH_DIR}/App_Data" ]]; then
+        ln -s "${APP_DATA_DIR}" "${PUBLISH_DIR}/App_Data"
+      fi
       systemctl start "${SERVICE_NAME}" 2>/dev/null || true
     elif [[ "${SERVICE_STOPPED}" == "1" && -d "${PUBLISH_DIR}" ]]; then
       systemctl start "${SERVICE_NAME}" 2>/dev/null || true

@@ -60,7 +60,6 @@ public sealed class Vp8VideoEncoderAdapter : LeoAccess.Media.IVideoEncoder
     private int _codecWidth;
     private int _codecHeight;
     private byte[] _i420Scratch = Array.Empty<byte>();
-    private byte[] _i420ExactScratch = Array.Empty<byte>();
     private int _currentQuantizerIndex = 36;
     private int _disposed;
 
@@ -151,26 +150,14 @@ public sealed class Vp8VideoEncoderAdapter : LeoAccess.Media.IVideoEncoder
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
-            if (_i420Scratch.Length < requiredBytes)
+            if (_i420Scratch.Length != requiredBytes)
                 _i420Scratch = new byte[requiredBytes];
 
-            VideoFrameConverter.ConvertBgraToI420(frame, targetW, targetH, _i420Scratch.AsSpan(0, requiredBytes));
-
-            // VP8Codec.EncodeVideo reads exactly width*height*3/2 bytes for I420.
-            // Reuse an exact-sized buffer instead of allocating a new array per frame
-            // when adaptive resolution leaves the scratch larger than the frame.
-            byte[] encodeInput;
-            if (_i420Scratch.Length == requiredBytes)
-            {
-                encodeInput = _i420Scratch;
-            }
-            else
-            {
-                if (_i420ExactScratch.Length != requiredBytes)
-                    _i420ExactScratch = new byte[requiredBytes];
-                Buffer.BlockCopy(_i420Scratch, 0, _i420ExactScratch, 0, requiredBytes);
-                encodeInput = _i420ExactScratch;
-            }
+            // Convert directly into the exact-size encoder buffer. The previous
+            // approach converted into a grow-only scratch buffer and copied again
+            // whenever adaptive resolution changed the frame size.
+            VideoFrameConverter.ConvertBgraToI420(frame, targetW, targetH, _i420Scratch);
+            var encodeInput = _i420Scratch;
 
             lock (CodecStaticSync)
             {
@@ -224,7 +211,6 @@ public sealed class Vp8VideoEncoderAdapter : LeoAccess.Media.IVideoEncoder
                 _codec.Dispose();
             }
             _i420Scratch = Array.Empty<byte>();
-            _i420ExactScratch = Array.Empty<byte>();
         }
     }
 }

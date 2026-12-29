@@ -93,6 +93,31 @@ public sealed class WebRtcMediaPipelineTests
     }
 
     [Fact]
+    public void ConvertBgraToI420_ParallelPath_MatchesScalarOutputExactly()
+    {
+        const int width = 1280;
+        const int height = 720;
+        const int stride = width * 4 + 64;
+        var bgra = new byte[stride * height];
+        var pattern = BuildPatternBgra(width, height, seed: 73);
+        for (var y = 0; y < height; y++)
+            Buffer.BlockCopy(pattern, y * width * 4, bgra, y * stride, width * 4);
+
+        var frame = new VideoFrame(width, height, 1, bgra, stride, MonitorIndex: 0);
+
+        foreach (var (targetW, targetH) in new[] { (width, height), (960, 540), (640, 360) })
+        {
+            var scalar = new byte[VideoFrameConverter.GetI420BufferSize(targetW, targetH)];
+            VideoFrameConverter.ConvertBgraToI420(frame, targetW, targetH, scalar.AsSpan());
+
+            var parallel = new byte[scalar.Length];
+            VideoFrameConverter.ConvertBgraToI420(frame, targetW, targetH, parallel);
+
+            Assert.Equal(scalar, parallel);
+        }
+    }
+
+    [Fact]
     public void Vp8EncoderAndDecoder_RoundTripsRealVideoFrame_AndEnforcesDisposal()
     {
         using var encoder = new Vp8VideoEncoderAdapter();

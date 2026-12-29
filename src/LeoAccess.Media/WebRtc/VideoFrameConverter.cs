@@ -194,6 +194,160 @@ public static class VideoFrameConverter
         return requiredSize;
     }
 
+    /// <summary>
+    /// Row-parallel conversion used by the live encoder. Writes exactly the same
+    /// I420 bytes as <see cref="ConvertBgraToI420(VideoFrame,int,int,Span{byte})"/>,
+    /// but splits independent row pairs across the thread pool for large frames.
+    /// </summary>
+    public static int ConvertBgraToI420(
+        VideoFrame frame,
+        int targetWidth,
+        int targetHeight,
+        byte[] destination)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        ArgumentNullException.ThrowIfNull(destination);
+        if (frame.Width <= 0 || frame.Height <= 0)
+            throw new ArgumentException("Frame dimensions must be positive.", nameof(frame));
+
+        var requiredSize = GetI420BufferSize(targetWidth, targetHeight);
+        if (destination.Length < requiredSize)
+            throw new ArgumentException($"Destination buffer ({destination.Length} bytes) is smaller than required I420 buffer ({requiredSize} bytes).", nameof(destination));
+
+        var stride = frame.EffectiveStride;
+        var minRowBytes = frame.Width * 4;
+        if (stride < minRowBytes)
+            throw new ArgumentException($"Frame stride {stride} is smaller than minimum BGRA row width {minRowBytes}.", nameof(frame));
+
+        var minBufferBytes = (frame.Height - 1) * stride + minRowBytes;
+        if (frame.BgraData.Length < minBufferBytes)
+            throw new ArgumentException($"Frame BGRA buffer ({frame.BgraData.Length} bytes) is shorter than expected ({minBufferBytes} bytes).", nameof(frame));
+
+        if (targetWidth * targetHeight < 640 * 360
+            || !System.Runtime.InteropServices.MemoryMarshal.TryGetArray(frame.BgraData, out var sourceSegment)
+            || sourceSegment.Array is null)
+        {
+            return ConvertBgraToI420(frame, targetWidth, targetHeight, destination.AsSpan(0, requiredSize));
+        }
+
+        var src = sourceSegment.Array;
+        var srcOffset = sourceSegment.Offset;
+        var yPlaneSize = targetWidth * targetHeight;
+        var uvWidth = targetWidth / 2;
+        var uvHeight = targetHeight / 2;
+        var uOffset = yPlaneSize;
+        var vOffset = yPlaneSize + (uvWidth * uvHeight);
+        var sameSize = targetWidth == frame.Width && targetHeight == frame.Height;
+
+        if (sameSize)
+        {
+            Parallel.For(0, targetHeight / 2, pair =>
+            {
+                var y = pair * 2;
+                var row0 = srcOffset + (y * stride);
+                var row1 = srcOffset + ((y + 1) * stride);
+                var yOut0 = y * targetWidth;
+                var yOut1 = (y + 1) * targetWidth;
+                var uvRow = (y / 2) * uvWidth;
+
+                for (var x = 0; x < targetWidth; x += 2)
+                {
+                    var p00 = row0 + (x * 4);
+                    var p01 = p00 + 4;
+                    var q00 = row1 + (x * 4);
+                    var q01 = q00 + 4;
+
+                    int b00 = src[p00], g00 = src[p00 + 1], r00 = src[p00 + 2];
+                    int b01 = src[p01], g01 = src[p01 + 1], r01 = src[p01 + 2];
+                    int b10 = src[q00], g10 = src[q00 + 1], r10 = src[q00 + 2];
+                    int b11 = src[q01], g11 = src[q01 + 1], r11 = src[q01 + 2];
+
+                    destination[yOut0 + x] = RgbToY(r00, g00, b00);
+                    destination[yOut0 + x + 1] = RgbToY(r01, g01, b01);
+                    destination[yOut1 + x] = RgbToY(r10, g10, b10);
+                    destination[yOut1 + x + 1] = RgbToY(r11, g11, b11);
+
+                    var avgR = (r00 + r01 + r10 + r11 + 2) >> 2;
+                    var avgG = (g00 + g01 + g10 + g11 + 2) >> 2;
+                    var avgB = (b00 + b01 + b10 + b11 + 2) >> 2;
+
+                    var uvIdx = uvRow + (x >> 1);
+                    destination[uOffset + uvIdx] = RgbToU(avgR, avgG, avgB);
+                    destination[vOffset + uvIdx] = RgbToV(avgR, avgG, avgB);
+                }
+            });
+        }
+        else
+        {
+            var srcWidth = frame.Width;
+            var srcHeight = frame.Height;
+            var scaleX = (double)srcWidth / targetWidth;
+            var scaleY = (double)srcHeight / targetHeight;
+
+            Parallel.For(0, targetHeight / 2, pair =>
+            {
+                var y = pair * 2;
+                var sy0f = y * scaleY;
+                var sy1f = (y + 1) * scaleY;
+                var y0a = Math.Clamp((int)sy0f, 0, srcHeight - 1);
+                var y0b = Math.Clamp(y0a + 1, 0, srcHeight - 1);
+                var y1a = Math.Clamp((int)sy1f, 0, srcHeight - 1);
+                var y1b = Math.Clamp(y1a + 1, 0, srcHeight - 1);
+
+                var row0a = srcOffset + (y0a * stride);
+                var row0b = srcOffset + (y0b * stride);
+                var row1a = srcOffset + (y1a * stride);
+                var row1b = srcOffset + (y1b * stride);
+
+                var yOut0 = y * targetWidth;
+                var yOut1 = (y + 1) * targetWidth;
+                var uvRow = (y / 2) * uvWidth;
+
+                for (var x = 0; x < targetWidth; x += 2)
+                {
+                    var x0a = Math.Clamp((int)(x * scaleX), 0, srcWidth - 1);
+                    var x0b = Math.Clamp(x0a + 1, 0, srcWidth - 1);
+                    var x1a = Math.Clamp((int)((x + 1) * scaleX), 0, srcWidth - 1);
+                    var x1b = Math.Clamp(x1a + 1, 0, srcWidth - 1);
+
+                    int p00a = x0a * 4, p00b = x0b * 4;
+                    int p01a = x1a * 4, p01b = x1b * 4;
+
+                    int b00 = (src[row0a + p00a] + src[row0a + p00b] + src[row0b + p00a] + src[row0b + p00b] + 2) >> 2;
+                    int g00 = (src[row0a + p00a + 1] + src[row0a + p00b + 1] + src[row0b + p00a + 1] + src[row0b + p00b + 1] + 2) >> 2;
+                    int r00 = (src[row0a + p00a + 2] + src[row0a + p00b + 2] + src[row0b + p00a + 2] + src[row0b + p00b + 2] + 2) >> 2;
+
+                    int b01 = (src[row0a + p01a] + src[row0a + p01b] + src[row0b + p01a] + src[row0b + p01b] + 2) >> 2;
+                    int g01 = (src[row0a + p01a + 1] + src[row0a + p01b + 1] + src[row0b + p01a + 1] + src[row0b + p01b + 1] + 2) >> 2;
+                    int r01 = (src[row0a + p01a + 2] + src[row0a + p01b + 2] + src[row0b + p01a + 2] + src[row0b + p01b + 2] + 2) >> 2;
+
+                    int b10 = (src[row1a + p00a] + src[row1a + p00b] + src[row1b + p00a] + src[row1b + p00b] + 2) >> 2;
+                    int g10 = (src[row1a + p00a + 1] + src[row1a + p00b + 1] + src[row1b + p00a + 1] + src[row1b + p00b + 1] + 2) >> 2;
+                    int r10 = (src[row1a + p00a + 2] + src[row1a + p00b + 2] + src[row1b + p00a + 2] + src[row1b + p00b + 2] + 2) >> 2;
+
+                    int b11 = (src[row1a + p01a] + src[row1a + p01b] + src[row1b + p01a] + src[row1b + p01b] + 2) >> 2;
+                    int g11 = (src[row1a + p01a + 1] + src[row1a + p01b + 1] + src[row1b + p01a + 1] + src[row1b + p01b + 1] + 2) >> 2;
+                    int r11 = (src[row1a + p01a + 2] + src[row1a + p01b + 2] + src[row1b + p01a + 2] + src[row1b + p01b + 2] + 2) >> 2;
+
+                    destination[yOut0 + x] = RgbToY(r00, g00, b00);
+                    destination[yOut0 + x + 1] = RgbToY(r01, g01, b01);
+                    destination[yOut1 + x] = RgbToY(r10, g10, b10);
+                    destination[yOut1 + x + 1] = RgbToY(r11, g11, b11);
+
+                    var avgR = (r00 + r01 + r10 + r11 + 2) >> 2;
+                    var avgG = (g00 + g01 + g10 + g11 + 2) >> 2;
+                    var avgB = (b00 + b01 + b10 + b11 + 2) >> 2;
+
+                    var uvIdx = uvRow + (x >> 1);
+                    destination[uOffset + uvIdx] = RgbToU(avgR, avgG, avgB);
+                    destination[vOffset + uvIdx] = RgbToV(avgR, avgG, avgB);
+                }
+            });
+        }
+
+        return requiredSize;
+    }
+
     // Full-range YUV matrix matching Vpx.Net.VP8Codec DecodeVideo(VideoPixelFormatsEnum.Bgr):
     // preserves true black (0,0,0), true white (255,255,255), neutral greys (U=V=128), and accurate desktop colours.
     private static byte RgbToY(int r, int g, int b)

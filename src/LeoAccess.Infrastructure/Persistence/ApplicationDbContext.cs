@@ -648,24 +648,6 @@ public sealed class HostCreditTransactionEntity
     public UserEntity User { get; set; } = null!;
 }
 
-public sealed class CreditRedemptionCodeEntity
-{
-    public Guid Id { get; set; }
-    public string CodeHash { get; set; } = string.Empty;
-    public string CodePreview { get; set; } = string.Empty;
-    public int Credits { get; set; }
-    public Guid IssuedByUserId { get; set; }
-    public string IssuedByEmail { get; set; } = string.Empty;
-    public string? Note { get; set; }
-    public DateTimeOffset CreatedAt { get; set; }
-    public DateTimeOffset ExpiresAt { get; set; }
-    public DateTimeOffset? RevokedAt { get; set; }
-    public string? RevokedByEmail { get; set; }
-    public DateTimeOffset? RedeemedAt { get; set; }
-    public Guid? RedeemedByUserId { get; set; }
-    public string? RedeemedByEmail { get; set; }
-}
-
 public sealed class EmailTwoFactorChallengeEntity
 {
     public Guid Id { get; set; }
@@ -792,7 +774,6 @@ public sealed class ApplicationDbContext : DbContext
     public DbSet<HostIdentityProfileEntity> HostIdentityProfiles => Set<HostIdentityProfileEntity>();
     public DbSet<HostProfileBuildEntity> HostProfileBuilds => Set<HostProfileBuildEntity>();
     public DbSet<HostCreditTransactionEntity> HostCreditTransactions => Set<HostCreditTransactionEntity>();
-    public DbSet<CreditRedemptionCodeEntity> CreditRedemptionCodes => Set<CreditRedemptionCodeEntity>();
     public DbSet<EmailTwoFactorChallengeEntity> EmailTwoFactorChallenges => Set<EmailTwoFactorChallengeEntity>();
     public DbSet<UserNotificationEntity> UserNotifications => Set<UserNotificationEntity>();
     public DbSet<EmailTemplateEntity> EmailTemplates => Set<EmailTemplateEntity>();
@@ -1393,20 +1374,6 @@ public sealed class ApplicationDbContext : DbContext
                 .WithMany(u => u.CreditTransactions)
                 .HasForeignKey(x => x.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
-        });
-
-        modelBuilder.Entity<CreditRedemptionCodeEntity>(e =>
-        {
-            e.ToTable("credit_redemption_codes");
-            e.HasKey(x => x.Id);
-            e.Property(x => x.CodeHash).HasMaxLength(128).IsRequired();
-            e.Property(x => x.CodePreview).HasMaxLength(32).IsRequired();
-            e.Property(x => x.IssuedByEmail).HasMaxLength(256).IsRequired();
-            e.Property(x => x.Note).HasMaxLength(512);
-            e.Property(x => x.RevokedByEmail).HasMaxLength(256);
-            e.Property(x => x.RedeemedByEmail).HasMaxLength(256);
-            e.HasIndex(x => x.CodeHash).IsUnique();
-            e.HasIndex(x => x.ExpiresAt);
         });
 
         modelBuilder.Entity<EmailTwoFactorChallengeEntity>(e =>

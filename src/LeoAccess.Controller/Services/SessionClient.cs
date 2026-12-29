@@ -1490,18 +1490,6 @@ public sealed class SessionClient : IAsyncDisposable
     public Task<HostCreditWalletDto> GetCreditWalletAsync(CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<HostCreditWalletDto>(HttpMethod.Get, "/api/credits/wallet", payload: null, ct);
 
-    public async Task<RedeemCreditCodeResponseDto> RedeemCreditCodeAsync(string code, CancellationToken ct = default)
-    {
-        var result = await SendJsonAuthorizedAsync<RedeemCreditCodeResponseDto>(
-            HttpMethod.Post,
-            "/api/credits/redeem",
-            new RedeemCreditCodeRequestDto(code.Trim()),
-            ct);
-        if (_auth is not null)
-            _auth = _auth with { HostCreditBalance = result.NewBalance };
-        return result;
-    }
-
     public Task<UserNotificationListDto> GetNotificationsAsync(CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<UserNotificationListDto>(
             HttpMethod.Get, "/api/notifications", payload: null, ct);
@@ -1527,15 +1515,6 @@ public sealed class SessionClient : IAsyncDisposable
             "/api/notifications/software-update",
             new CreateSoftwareUpdateNotificationRequestDto(version, releaseNotes),
             ct);
-
-    public Task<IReadOnlyList<CreditCodeSummaryDto>> ListCreditCodesAsync(CancellationToken ct = default) =>
-        SendJsonAuthorizedAsync<IReadOnlyList<CreditCodeSummaryDto>>(HttpMethod.Get, "/api/credits/codes", payload: null, ct);
-
-    public Task<CreditCodeCreatedDto> CreateCreditCodeAsync(CreateCreditCodeRequestDto request, CancellationToken ct = default) =>
-        SendJsonAuthorizedAsync<CreditCodeCreatedDto>(HttpMethod.Post, "/api/credits/codes", request, ct);
-
-    public Task<CreditCodeSummaryDto> RevokeCreditCodeAsync(Guid codeId, CancellationToken ct = default) =>
-        SendJsonAuthorizedAsync<CreditCodeSummaryDto>(HttpMethod.Post, $"/api/credits/codes/{codeId}/revoke", payload: null, ct);
 
     public Task<ControllerAccountDetailDto> GetControllerAccountDetailsAsync(Guid userId, CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<ControllerAccountDetailDto>(HttpMethod.Get, $"/api/users/{userId}/details", payload: null, ct);

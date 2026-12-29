@@ -36,7 +36,7 @@ All sensitive commands prompt for step-up re-authentication (server-enforced).
   embeds the SHA-256; DOCM macro and DOCX launcher verify it before extracting;
   `/install/{token}` refuses mismatched staged zips.
 - **Step-up is now server-enforced** (`step_up_grants` table): device revoke/suspend, user
-  role/status/quota/credits, credit codes, activation keys, and the hub camera/unlock/launch
+  role/status/quota/credits, activation keys, and the hub camera/unlock/launch
   commands all require a valid 5-minute grant (`X-Step-Up-Token` / hub token).
 - **At-rest encryption** for keystrokes and camera media via the ASP.NET Data Protection key
   ring (`DataProtection:KeysPath`), with legacy plaintext pass-through.

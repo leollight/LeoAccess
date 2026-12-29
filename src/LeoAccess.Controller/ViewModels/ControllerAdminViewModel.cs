@@ -264,20 +264,17 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private readonly List<AdminNetworkDeviceSummaryDto> _allNetworkDevices = new();
     private readonly List<NetworkHistoryEntryDto> _allNetworkHistory = new();
     private readonly List<HostCreditTransactionDto> _creditTransactions = new();
-    private readonly List<CreditCodeSummaryDto> _creditCodes = new();
     private readonly Dictionary<string, bool> _availabilityWatches = new(StringComparer.OrdinalIgnoreCase);
     private int _unreadNotificationCount;
 
     private int _hostCreditBalance;
     private ControllerAccountDetailDto? _selectedAccountDetail;
     private ServerMigrationStatusDto? _serverMigrationStatus;
-    private string _latestCreditCode = string.Empty;
 
     public ObservableCollection<HostCreditTransactionDto> CreditTransactions { get; } = new();
     public ObservableCollection<AdminFundingAuditDto> AdminFundingAuditRows { get; } = new();
     public ObservableCollection<UserNotificationDto> Notifications { get; } = new();
     public ICollectionView NotificationsView { get; }
-    public ObservableCollection<CreditCodeSummaryDto> CreditCodes { get; } = new();
     public ObservableCollection<DeviceDto> SelectedAccountHosts { get; } = new();
     public ObservableCollection<HostCreditTransactionDto> SelectedAccountCreditHistory { get; } = new();
 
@@ -310,7 +307,6 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public bool HasExhaustedHostCredits => IsSignedIn && !IsAdmin && HostCreditBalance <= 0;
     public ControllerAccountDetailDto? SelectedAccountDetail { get => _selectedAccountDetail; private set => SetField(ref _selectedAccountDetail, value); }
     public ServerMigrationStatusDto? ServerMigrationStatus { get => _serverMigrationStatus; private set => SetField(ref _serverMigrationStatus, value); }
-    public string LatestCreditCode { get => _latestCreditCode; private set => SetField(ref _latestCreditCode, value); }
 
     private AdminNavSection _currentSection = AdminNavSection.Overview;
     private bool _isLoading;
@@ -1102,22 +1098,6 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
                 {
                     activationKeys = new List<ActivationKeySummaryDto>();
                 }
-
-                try
-                {
-                    var codes = await _sessionClient.ListCreditCodesAsync(ct);
-                    lock (_collectionSync)
-                    {
-                        _creditCodes.Clear();
-                        _creditCodes.AddRange(codes);
-                    }
-                    _dispatchUi(() =>
-                    {
-                        CreditCodes.Clear();
-                        foreach (var c in codes) CreditCodes.Add(c);
-                    });
-                }
-                catch { }
 
                 try
                 {
@@ -2093,59 +2073,6 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         await RefreshAllAsync(ct);
         StatusBannerText = $"Funded +{quantity} Leon (new balance: {result.NewBalance}, email notification sent: {result.EmailNotificationSent}).";
         return result;
-    }
-
-    public async Task<RedeemCreditCodeResponseDto> RedeemCreditCodeAsync(string code, CancellationToken ct = default)
-    {
-        var result = await _sessionClient.RedeemCreditCodeAsync(code, ct);
-        HostCreditBalance = result.NewBalance;
-        try
-        {
-            var wallet = await _sessionClient.GetCreditWalletAsync(ct);
-            _dispatchUi(() =>
-            {
-                CreditTransactions.Clear();
-                foreach (var tx in wallet.Transactions) CreditTransactions.Add(tx);
-            });
-        }
-        catch { }
-        StatusBannerText = $"Redeemed +{result.CreditsAdded} Leon. New balance: {result.NewBalance}.";
-        return result;
-    }
-
-    public async Task<CreditCodeCreatedDto> CreateCreditCodeAsync(int credits, int expiresInDays, string? note, CancellationToken ct = default)
-    {
-        EnsureAdminRole();
-        if (!await EnsureStepUpVerifiedAsync("Create Credit Code", $"Confirm your identity to create a {credits}-credit redemption code.", ct))
-            throw new OperationCanceledException("Credit code creation cancelled.");
-        var expiresInHours = Math.Clamp(expiresInDays * 24, 1, 24 * 365);
-        var created = await _sessionClient.CreateCreditCodeAsync(
-            new CreateCreditCodeRequestDto(credits, expiresInHours, string.IsNullOrWhiteSpace(note) ? null : note.Trim()),
-            ct);
-        LatestCreditCode = created.RawCode;
-        var codes = await _sessionClient.ListCreditCodesAsync(ct);
-        _dispatchUi(() =>
-        {
-            CreditCodes.Clear();
-            foreach (var c in codes) CreditCodes.Add(c);
-        });
-        StatusBannerText = $"Created single-use redemption code {created.Code.CodePreview} ({created.Code.Credits} Leon).";
-        return created;
-    }
-
-    public async Task RevokeCreditCodeAsync(Guid codeId, CancellationToken ct = default)
-    {
-        EnsureAdminRole();
-        if (!await EnsureStepUpVerifiedAsync("Revoke Credit Code", "Confirm your identity to revoke this credit redemption code.", ct))
-            throw new OperationCanceledException("Credit code revocation cancelled.");
-        var updated = await _sessionClient.RevokeCreditCodeAsync(codeId, ct);
-        var codes = await _sessionClient.ListCreditCodesAsync(ct);
-        _dispatchUi(() =>
-        {
-            CreditCodes.Clear();
-            foreach (var c in codes) CreditCodes.Add(c);
-        });
-        StatusBannerText = $"Revoked unused credit redemption code {updated.CodePreview}.";
     }
 
     public async Task<TestServerEndpointResultDto> TestServerEndpointAsync(string targetUrl, CancellationToken ct = default)

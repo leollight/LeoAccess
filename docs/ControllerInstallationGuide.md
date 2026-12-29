@@ -17,7 +17,7 @@ All Controllers use the **same standard Windows Controller desktop application**
 4. Your first Controller workstation is automatically trusted (`Trusted`) so you can manage your own Hosts immediately without waiting for an Administrator to be online.
 
 ## 3. Managing Host Credits, Invitations & Your Hosts
-- **Host Credits:** Open **My Profile** to inspect your live Host-credit balance, view your credit transaction ledger, or redeem Administrator-issued single-use `CRD_...` credit codes. Exactly 1 credit is deducted only after a qualifying remote session actually reaches `Connected` (failed/cancelled attempts and invitation generation never deduct credits).
+- **Host Credits:** Open **My Profile** to inspect your live Host-credit balance and view your credit transaction ledger. Exactly 1 credit is deducted only after a qualifying remote session actually reaches `Connected` (failed/cancelled attempts and invitation generation never deduct credits).
 - **Generate Connection Invitation:** Click **Generate Invitation**, set expiry date/time, connection limit (`TotalConnections` or `SimultaneousUsers`), single-use or reusable policy, and access permissions (`ViewScreen`, `ControlMouse`, `ControlKeyboard`, `ClipboardAccess`, `FileTransfer`, `AudioAccess`), then click **Copy & Share Link**.
 - **Autonomous Host Management:** Approve, reject, suspend, unsuspend, rename, revoke, and adjust permissions (within the Host-owner consent ceiling) for your own Hosts directly from **Computers** without requiring an Administrator online.
 

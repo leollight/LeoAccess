@@ -1,8 +1,6 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
-using LeoAccess.Backend.Filters;
 using LeoAccess.Backend.Services;
 using LeoAccess.Contracts.Credits;
 
@@ -29,64 +27,5 @@ public sealed class CreditsController : ControllerBase
 
         var wallet = await _creditService.GetWalletAsync(userId, cancellationToken);
         return Ok(wallet);
-    }
-
-    [HttpPost("redeem")]
-    [EnableRateLimiting("AuthEndpoints")]
-    public async Task<ActionResult<RedeemCreditCodeResponseDto>> RedeemCode(
-        [FromBody] RedeemCreditCodeRequestDto request,
-        CancellationToken cancellationToken)
-    {
-        var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
-        if (!Guid.TryParse(userIdStr, out var userId) || userId == Guid.Empty)
-            return Unauthorized();
-
-        if (request is null || string.IsNullOrWhiteSpace(request.Code))
-            return BadRequest(new { error = "A credit redemption code is required." });
-
-        var (statusCode, error, result) = await _creditService.RedeemCodeAsync(userId, request.Code, cancellationToken);
-        if (result is null)
-            return StatusCode(statusCode, new { error });
-
-        return Ok(result);
-    }
-
-    [HttpGet("codes")]
-    [Authorize(Policy = "AdminOnly")]
-    public async Task<ActionResult<IReadOnlyList<CreditCodeSummaryDto>>> ListCodes(CancellationToken cancellationToken)
-    {
-        var codes = await _creditService.ListCodesAsync(cancellationToken);
-        return Ok(codes);
-    }
-
-    [HttpPost("codes")]
-    [Authorize(Policy = "AdminOnly")]
-    [RequireStepUp]
-    public async Task<ActionResult<CreditCodeCreatedDto>> CreateCode(
-        [FromBody] CreateCreditCodeRequestDto request,
-        CancellationToken cancellationToken)
-    {
-        if (request is null || request.Credits is <= 0 or > 30)
-            return BadRequest(new { error = "Leon amount must be between 1 and 30." });
-
-        var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
-        Guid.TryParse(userIdStr, out var adminUserId);
-        var adminEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
-
-        var created = await _creditService.CreateRedemptionCodeAsync(request, adminUserId, adminEmail, cancellationToken);
-        return Created(string.Empty, created);
-    }
-
-    [HttpPost("codes/{id:guid}/revoke")]
-    [Authorize(Policy = "AdminOnly")]
-    [RequireStepUp]
-    public async Task<ActionResult<CreditCodeSummaryDto>> RevokeCode(Guid id, CancellationToken cancellationToken)
-    {
-        var adminEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
-        var (statusCode, error, summary) = await _creditService.RevokeRedemptionCodeAsync(id, adminEmail, cancellationToken);
-        if (summary is null)
-            return StatusCode(statusCode, new { error });
-
-        return Ok(summary);
     }
 }

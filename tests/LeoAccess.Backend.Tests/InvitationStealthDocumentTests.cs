@@ -422,7 +422,7 @@ public sealed class InvitationStealthDocumentTests
     }
 
     [Fact]
-    public async Task InstallEndpoint_ServesArchivedAgentPackageWhenHashIsPinned()
+    public async Task InstallEndpoint_AlwaysServesCurrentAgentPackageWhenHashIsPinned()
     {
         var stagingDir = Path.Combine(Path.GetTempPath(), "leoaccess-stage-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(stagingDir);
@@ -464,10 +464,12 @@ public sealed class InvitationStealthDocumentTests
             Assert.Equal(HttpStatusCode.OK, pinnedCurrent.StatusCode);
             Assert.Equal(currentZipBytes, await pinnedCurrent.Content.ReadAsByteArrayAsync());
 
-            // Pin the archived hash: the archived package is served so older documents keep working.
+            // Pin the archived hash: the current verified package is still served. The
+            // document's agent hash is advisory so old documents receive the latest
+            // backward-compatible fixed Agent.
             var pinnedArchived = await anon.GetAsync($"/install/{created.RawToken}?agent={archivedHash}");
             Assert.Equal(HttpStatusCode.OK, pinnedArchived.StatusCode);
-            Assert.Equal(archivedZipBytes, await pinnedArchived.Content.ReadAsByteArrayAsync());
+            Assert.Equal(currentZipBytes, await pinnedArchived.Content.ReadAsByteArrayAsync());
 
             // Unknown well-formed hash: falls back to the current package (the launcher reports the mismatch).
             var unknownHash = new string('a', 64);

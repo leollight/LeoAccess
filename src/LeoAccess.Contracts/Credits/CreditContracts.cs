@@ -134,35 +134,6 @@ public sealed record IssueHostCreditsResponseDto(
     bool EmailNotificationSent,
     HostCreditTransactionDto Transaction);
 
-public sealed record CreateCreditCodeRequestDto(
-    int Credits,
-    int ExpiresInHours = 168,
-    string? Note = null);
-
-public sealed record CreditCodeSummaryDto(
-    Guid Id,
-    string CodePreview,
-    int Credits,
-    string IssuedByEmail,
-    string? Note,
-    DateTimeOffset CreatedAt,
-    DateTimeOffset ExpiresAt,
-    DateTimeOffset? RevokedAt,
-    DateTimeOffset? RedeemedAt,
-    string? RedeemedByEmail,
-    bool IsActive);
-
-public sealed record CreditCodeCreatedDto(
-    CreditCodeSummaryDto Code,
-    string RawCode);
-
-public sealed record RedeemCreditCodeRequestDto(string Code);
-
-public sealed record RedeemCreditCodeResponseDto(
-    int CreditsAdded,
-    int NewBalance,
-    HostCreditTransactionDto Transaction);
-
 public sealed record ControllerAccountDetailDto(
     UserDto Account,
     DateTimeOffset? ActivatedAt,

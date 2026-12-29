@@ -277,11 +277,10 @@ public sealed class SystemDiagnosticsService : ISystemDiagnosticsService
         var userCount = await db.Users.AsNoTracking().CountAsync(ct);
         var deviceCount = await db.Devices.AsNoTracking().CountAsync(ct);
         var tokenCount = await db.EnrolmentTokens.AsNoTracking().CountAsync(ct);
-        var creditCodeCount = await db.CreditRedemptionCodes.AsNoTracking().CountAsync(ct);
 
         return new CheckOutcome(
             DiagnosticCheckStatus.Passed,
-            $"Database connected and essential tables verified ({userCount} users, {deviceCount} hosts, {tokenCount} invitations, {creditCodeCount} credit codes).",
+            $"Database connected and essential tables verified ({userCount} users, {deviceCount} hosts, {tokenCount} invitations).",
             $"Provider: {db.Database.ProviderName ?? "EF Core"}.",
             null);
     }

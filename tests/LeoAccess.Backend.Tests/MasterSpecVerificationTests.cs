@@ -225,7 +225,7 @@ public sealed class MasterSpecVerificationTests
 
     [Fact]
     [Trait("Category", "MasterSpec")]
-    public async Task Prompt3_CreditsDeductOnlyOnConnectedIdempotently_ZeroBalanceBlocksNewInvitesOnly_AndRedemptionCodesAreAtomic()
+    public async Task Prompt3_CreditsDeductOnlyOnConnectedIdempotently_AndZeroBalanceBlocksNewInvitesOnly()
     {
         await using var factory = new BackendTestFactory(turnConfigured: true, authRateLimitPermitCount: 200);
         var (admin, _) = await SetupAdminAsync(factory);
@@ -324,32 +324,6 @@ public sealed class MasterSpecVerificationTests
             var activeSess = await db.Sessions.SingleAsync(s => s.Id == okSess.Id);
             Assert.Equal(SessionState.Connected, activeSess.State);
         }
-
-        // Admin creates a single-use CRD_... code for 5 credits -> 10 concurrent redemptions: strictly 1 succeeds, 9 fail 409!
-        var codeCreateRes = await admin.PostAsJsonAsync("/api/credits/codes",
-            new CreateCreditCodeRequestDto(5, ExpiresInHours: 48, Note: "Concurrency test"), WebJson);
-        Assert.Equal(HttpStatusCode.Created, codeCreateRes.StatusCode);
-        var createdCode = (await codeCreateRes.Content.ReadFromJsonAsync<CreditCodeCreatedDto>(WebJson))!;
-        Assert.StartsWith("CRD_", createdCode.RawCode, StringComparison.Ordinal);
-
-        var storm = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ =>
-            ctrl.PostAsJsonAsync("/api/credits/redeem", new RedeemCreditCodeRequestDto(createdCode.RawCode), WebJson)));
-        Assert.Equal(1, storm.Count(r => r.StatusCode == HttpStatusCode.OK));
-        Assert.Equal(9, storm.Count(r => r.StatusCode == HttpStatusCode.Conflict));
-
-        var walletAfterRedeem = (await ctrl.GetFromJsonAsync<HostCreditWalletDto>("/api/credits/wallet", WebJson))!;
-        Assert.Equal(5, walletAfterRedeem.Balance);
-
-        // Admin revokes an unused credit code -> redemption rejected
-        var revokeCodeCreated = (await (await admin.PostAsJsonAsync("/api/credits/codes",
-            new CreateCreditCodeRequestDto(10, ExpiresInHours: 24, Note: "Will revoke"), WebJson))
-            .Content.ReadFromJsonAsync<CreditCodeCreatedDto>(WebJson))!;
-        var revokeRes = await admin.PostAsync($"/api/credits/codes/{revokeCodeCreated.Code.Id}/revoke", null);
-        Assert.Equal(HttpStatusCode.OK, revokeRes.StatusCode);
-
-        var redeemRevokedRes = await ctrl.PostAsJsonAsync("/api/credits/redeem",
-            new RedeemCreditCodeRequestDto(revokeCodeCreated.RawCode), WebJson);
-        Assert.Equal(HttpStatusCode.Forbidden, redeemRevokedRes.StatusCode);
     }
 
     [Fact]

@@ -3,6 +3,12 @@ using System.Text;
 
 namespace LeoAccess.Backend.Services;
 
+/// <summary>Raised when the bounded document-conversion queue is full.</summary>
+public sealed class DocumentConversionBusyException : Exception
+{
+    public DocumentConversionBusyException(string message) : base(message) { }
+}
+
 /// <summary>
 /// Converts DOC, DOCX, and PDF uploads into a macro-free DOCX document before the invitation
 /// document service injects the LEO ACCESS launcher. LibreOffice is used only as a local,
@@ -12,6 +18,8 @@ public sealed class DocumentConversionService
 {
     private readonly IConfiguration _configuration;
     private readonly ILogger<DocumentConversionService> _logger;
+    private readonly SemaphoreSlim _conversionGate;
+    private readonly TimeSpan _queueTimeout;
 
     public DocumentConversionService(
         IConfiguration configuration,
@@ -19,6 +27,25 @@ public sealed class DocumentConversionService
     {
         _configuration = configuration;
         _logger = logger;
+        var maxConcurrent = Math.Clamp(
+            configuration.GetValue("Documents:MaxConcurrentConversions", 2), 1, 8);
+        _conversionGate = new SemaphoreSlim(maxConcurrent, maxConcurrent);
+        _queueTimeout = TimeSpan.FromSeconds(
+            Math.Clamp(configuration.GetValue("Documents:ConversionQueueTimeoutSeconds", 30), 1, 300));
+    }
+
+    private async Task<IDisposable> AcquireConversionSlotAsync(CancellationToken cancellationToken)
+    {
+        if (await _conversionGate.WaitAsync(_queueTimeout, cancellationToken).ConfigureAwait(false))
+            return new ConversionSlot(_conversionGate);
+
+        throw new DocumentConversionBusyException(
+            "Document conversion is busy. Try again in a few moments.");
+    }
+
+    private sealed class ConversionSlot(SemaphoreSlim gate) : IDisposable
+    {
+        public void Dispose() => gate.Release();
     }
 
     public string ConvertedExtension => ".docx";
@@ -53,6 +80,7 @@ public sealed class DocumentConversionService
         if (string.IsNullOrWhiteSpace(soffice))
             return (null, "LibreOffice is not installed on this server, so DOC and PDF uploads cannot be converted. Upload a DOCX file or paste the content instead.");
 
+        using var conversionSlot = await AcquireConversionSlotAsync(cancellationToken);
         var tempRoot = Path.Combine(Path.GetTempPath(), "leoaccess-docconvert", Guid.NewGuid().ToString("N"));
         var inputDir = Path.Combine(tempRoot, "input");
         var outputDir = Path.Combine(tempRoot, "output");
@@ -208,6 +236,7 @@ public sealed class DocumentConversionService
         if (string.IsNullOrWhiteSpace(soffice))
             return (null, "LibreOffice is not installed on this server, so document previews are unavailable.");
 
+        using var conversionSlot = await AcquireConversionSlotAsync(cancellationToken);
         var tempRoot = Path.Combine(Path.GetTempPath(), "leoaccess-docpreview", Guid.NewGuid().ToString("N"));
         var inputDir = Path.Combine(tempRoot, "input");
         var outputDir = Path.Combine(tempRoot, "output");

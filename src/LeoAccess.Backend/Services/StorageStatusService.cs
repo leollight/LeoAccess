@@ -333,7 +333,7 @@ public sealed class StorageStatusService
 
         if (includeSystemCaches)
         {
-            var system = CleanSystemCaches(cancellationToken);
+            var system = await CleanSystemCachesAsync(cancellationToken);
             bytes += system.Bytes;
             details.Add(system.Detail);
         }
@@ -344,7 +344,7 @@ public sealed class StorageStatusService
         return new StorageClearResult(bytes, files, directories, details);
     }
 
-    private (long Bytes, string Detail) CleanSystemCaches(CancellationToken cancellationToken)
+    private async Task<(long Bytes, string Detail)> CleanSystemCachesAsync(CancellationToken cancellationToken)
     {
         if (OperatingSystem.IsWindows())
             return (0, "OS cache cleanup is only available on Linux.");
@@ -363,14 +363,28 @@ public sealed class StorageStatusService
             if (process is null)
                 return (0, "OS cache cleanup helper could not be started.");
 
-            var stdout = process.StandardOutput.ReadToEnd();
-            var stderr = process.StandardError.ReadToEnd();
-            if (!process.WaitForExit(180_000))
+            // Drain both pipes concurrently. Reading one stream before the other can
+            // deadlock once the unread 4 KB pipe buffer fills.
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(180));
+
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
-                return (0, "OS cache cleanup timed out.");
+                try { await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
+                return cancellationToken.IsCancellationRequested
+                    ? (0, "OS cache cleanup was cancelled.")
+                    : (0, "OS cache cleanup timed out.");
             }
 
+            var stdout = await stdoutTask.ConfigureAwait(false);
+            var stderr = await stderrTask.ConfigureAwait(false);
             if (process.ExitCode != 0)
             {
                 var error = string.IsNullOrWhiteSpace(stderr) ? $"exit {process.ExitCode}" : stderr.Trim();
@@ -390,6 +404,10 @@ public sealed class StorageStatusService
             return (bytes, bytes > 0
                 ? $"Cleaned OS caches (journald, apt, package caches); about {FormatBytes(bytes)} recovered."
                 : "OS caches were already clean.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return (0, "OS cache cleanup was cancelled.");
         }
         catch (Exception ex)
         {

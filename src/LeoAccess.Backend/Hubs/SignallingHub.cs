@@ -29,7 +29,10 @@ public sealed class SignallingHub : Hub
     private const int MaxClipboardCharacters = 262_144;
 
     // Command results are delivered asynchronously by the host; remember which caller is waiting.
-    private static readonly ConcurrentDictionary<Guid, string> PendingDeviceCommandCallers = new();
+    // Entries are pruned because a Host may disappear without ever reporting a result.
+    private static readonly ConcurrentDictionary<Guid, PendingDeviceCommand> PendingDeviceCommandCallers = new();
+    private static readonly TimeSpan PendingDeviceCommandLifetime = TimeSpan.FromMinutes(5);
+    private sealed record PendingDeviceCommand(string ConnectionId, DateTimeOffset CreatedAt);
 
     // Only one Host connection may answer a session's offer. With the legacy Host service and
     // the per-user Agent both connected to the same device group, both used to answer, producing
@@ -368,7 +371,9 @@ public sealed class SignallingHub : Hub
         var commandId = request.CommandId.GetValueOrDefault();
         if (commandId == Guid.Empty)
             commandId = Guid.NewGuid();
-        PendingDeviceCommandCallers[commandId] = Context.ConnectionId;
+        PrunePendingDeviceCommands(DateTimeOffset.UtcNow);
+        PendingDeviceCommandCallers[commandId] = new PendingDeviceCommand(
+            Context.ConnectionId, DateTimeOffset.UtcNow);
         var routed = request with { CommandId = commandId };
         await Clients.Group(DeviceGroupName(request.DeviceId))
             .SendAsync("UnlockHost", routed, Context.ConnectionAborted);
@@ -390,9 +395,9 @@ public sealed class SignallingHub : Hub
             throw new HubException("Only the authenticated host may report a device command result.");
         }
 
-        if (PendingDeviceCommandCallers.TryRemove(result.CommandId, out var callerConnectionId))
+        if (PendingDeviceCommandCallers.TryRemove(result.CommandId, out var pendingCommand))
         {
-            await Clients.Client(callerConnectionId)
+            await Clients.Client(pendingCommand.ConnectionId)
                 .SendAsync("DeviceCommandResult", result, Context.ConnectionAborted);
         }
 
@@ -1107,10 +1112,29 @@ public sealed class SignallingHub : Hub
             .SendAsync("ReceiveHostCursor", cursor);
     }
 
+    private static void PrunePendingDeviceCommands(DateTimeOffset now)
+    {
+        foreach (var pair in PendingDeviceCommandCallers)
+        {
+            if (now - pair.Value.CreatedAt >= PendingDeviceCommandLifetime)
+                PendingDeviceCommandCallers.TryRemove(pair.Key, out _);
+        }
+    }
+
+    private static void RemovePendingDeviceCommandsForConnection(string connectionId)
+    {
+        foreach (var pair in PendingDeviceCommandCallers)
+        {
+            if (string.Equals(pair.Value.ConnectionId, connectionId, StringComparison.Ordinal))
+                PendingDeviceCommandCallers.TryRemove(pair.Key, out _);
+        }
+    }
+
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
         var removedMemberships = _tracker.RemoveConnectionWithMemberships(Context.ConnectionId);
         ValidatedDeviceConnections.TryRemove(Context.ConnectionId, out _);
+        RemovePendingDeviceCommandsForConnection(Context.ConnectionId);
         foreach (var key in SessionVerifications.Keys)
         {
             if (string.Equals(key.ConnectionId, Context.ConnectionId, StringComparison.Ordinal))

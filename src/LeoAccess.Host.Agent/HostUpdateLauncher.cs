@@ -24,9 +24,10 @@ public static class HostUpdateLauncher
         var target = Path.GetFullPath(targetProgramDirectory).TrimEnd('\\', '/');
         var backup = $"{target}.backup-{Guid.NewGuid():N}";
         var exe = Path.Combine(target, executableName);
-        var relaunchArgs = string.IsNullOrWhiteSpace(serverUrl)
+        var safeServerUrl = NormalizeServerUrl(serverUrl);
+        var relaunchArgs = safeServerUrl is null
             ? string.Empty
-            : $" --server \"{Escape(serverUrl.Trim())}\"";
+            : $" --server \"{Escape(safeServerUrl)}\"";
 
         var script = new StringBuilder();
         script.AppendLine("@echo off");
@@ -94,13 +95,12 @@ public static class HostUpdateLauncher
             payloadExe = Path.Combine(payload, AgentConfigStore.LegacyAgentExecutableName);
         var backupExe = $"{targetExe}.backup-{Guid.NewGuid():N}";
         var payloadIcon = Path.Combine(payload, "Assets", "blank.ico");
-        var payloadBrandIcon = Path.Combine(payload, "Assets", "blank.ico");
         var targetAssets = Path.Combine(target, "Assets");
         var targetIcon = Path.Combine(targetAssets, "blank.ico");
-        var targetBrandIcon = Path.Combine(targetAssets, "blank.ico");
-        var relaunchArgs = string.IsNullOrWhiteSpace(serverUrl)
+        var safeServerUrl = NormalizeServerUrl(serverUrl);
+        var relaunchArgs = safeServerUrl is null
             ? string.Empty
-            : $" --server \"{Escape(serverUrl.Trim())}\"";
+            : $" --server \"{Escape(safeServerUrl)}\"";
 
         var script = new StringBuilder();
         script.AppendLine("@echo off");
@@ -131,11 +131,6 @@ public static class HostUpdateLauncher
         {
             script.AppendLine($"if not exist \"{Escape(targetAssets)}\" mkdir \"{Escape(targetAssets)}\" >nul 2>&1");
             script.AppendLine($"copy /y \"{Escape(payloadIcon)}\" \"{Escape(targetIcon)}\" >nul 2>&1");
-        }
-        if (File.Exists(payloadBrandIcon))
-        {
-            script.AppendLine($"if not exist \"{Escape(targetAssets)}\" mkdir \"{Escape(targetAssets)}\" >nul 2>&1");
-            script.AppendLine($"copy /y \"{Escape(payloadBrandIcon)}\" \"{Escape(targetBrandIcon)}\" >nul 2>&1");
         }
         script.AppendLine($"if exist \"{Escape(backupExe)}\" del /f /q \"{Escape(backupExe)}\" >nul 2>&1");
         // Warm the fresh single-file bundle once before Run/watchdog can race another start.
@@ -232,7 +227,19 @@ public static class HostUpdateLauncher
             });
             if (process is null)
                 return -1;
-            process.WaitForExit(15000);
+
+            // Drain both redirected pipes while the process runs; waiting first can
+            // deadlock once an unread pipe buffer fills.
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(15000))
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                try { Task.WaitAll(new[] { stdout, stderr }, 1000); } catch { }
+                return -1;
+            }
+
+            try { Task.WaitAll(new[] { stdout, stderr }, 1000); } catch { }
             return process.ExitCode;
         }
         catch
@@ -304,6 +311,21 @@ public static class HostUpdateLauncher
             var destSub = Path.Combine(destinationDir, Path.GetFileName(dir));
             CopyDirectoryRecursive(dir, destSub);
         }
+    }
+
+    private static string? NormalizeServerUrl(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+
+        if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri)
+            || uri.Scheme != Uri.UriSchemeHttps
+            || string.IsNullOrWhiteSpace(uri.Host))
+        {
+            return null;
+        }
+
+        return uri.ToString().TrimEnd('/');
     }
 
     private static string Escape(string value) => value.Replace("\"", "\"\"");

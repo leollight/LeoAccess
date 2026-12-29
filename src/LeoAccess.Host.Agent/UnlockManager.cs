@@ -22,6 +22,7 @@ public sealed class UnlockManager
     private readonly AgentConfigStore _store = new();
     private readonly AgentLogger _log;
     private readonly object _sync = new();
+    private readonly SemaphoreSlim _unlockGate = new(1, 1);
     private DateTimeOffset _lastUnlockAttemptUtc = DateTimeOffset.MinValue;
 
     public UnlockManager(AgentLogger log) => _log = log;
@@ -59,7 +60,8 @@ public sealed class UnlockManager
 
     public async Task<(bool Success, string Message)> UnlockAsync(CancellationToken ct = default)
     {
-        lock (_sync)
+        await _unlockGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
             try
             {
@@ -106,7 +108,7 @@ public sealed class UnlockManager
                 // The helper can type the credential and complete the sign-in even when its
                 // pipe reply is delayed or reports an ERR. Always give the real desktop a
                 // chance to become available before falling back.
-                if (WaitForUnlock(TimeSpan.FromSeconds(20)))
+                if (await WaitForUnlockAsync(TimeSpan.FromSeconds(20), ct).ConfigureAwait(false))
                 {
                     _log.Info(serviceUnlock
                         ? "Remote unlock completed by the SYSTEM secure-desktop helper."
@@ -119,7 +121,7 @@ public sealed class UnlockManager
                 // the less reliable user-session fallback.
                 if (ActivityMonitor.IsSessionLockedNow())
                 {
-                    Thread.Sleep(1500);
+                    await Task.Delay(1500, ct).ConfigureAwait(false);
                     if (TryServiceUnlock(credential, out var retryError))
                     {
                         _log.Info("Remote unlock retried through the SYSTEM secure-desktop helper.");
@@ -129,7 +131,7 @@ public sealed class UnlockManager
                         _log.Warn($"SYSTEM secure-desktop helper retry returned: {retryError}");
                     }
 
-                    if (WaitForUnlock(TimeSpan.FromSeconds(20)))
+                    if (await WaitForUnlockAsync(TimeSpan.FromSeconds(20), ct).ConfigureAwait(false))
                     {
                         _log.Info("Remote unlock completed after the secure-desktop retry.");
                         return (true, "Host unlocked successfully.");
@@ -144,7 +146,7 @@ public sealed class UnlockManager
                 {
                     // The helper may have unlocked the desktop just after OpenInputDesktop
                     // failed with access denied. Verify once more before reporting failure.
-                    if (WaitForUnlock(TimeSpan.FromSeconds(5)))
+                    if (await WaitForUnlockAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false))
                     {
                         _log.Info("Remote unlock completed after the fallback desktop check.");
                         return (true, "Host unlocked successfully.");
@@ -160,6 +162,10 @@ public sealed class UnlockManager
                 _log.Warn($"Unlock failed: {ex.Message}");
                 return (false, $"Unlock failed on the Host: {ex.Message}");
             }
+        }
+        finally
+        {
+            _unlockGate.Release();
         }
 
         // Report the real outcome instead of claiming success merely because SendInput
@@ -364,15 +370,24 @@ public sealed class UnlockManager
         return true;
     }
 
-    private static bool WaitForUnlock(TimeSpan timeout)
+    private static async Task<bool> WaitForUnlockAsync(TimeSpan timeout, CancellationToken ct)
     {
         var deadline = DateTimeOffset.UtcNow + timeout;
         while (DateTimeOffset.UtcNow < deadline)
         {
             if (!ActivityMonitor.IsSessionLockedNow())
                 return true;
-            Thread.Sleep(250);
+
+            try
+            {
+                await Task.Delay(250, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return !ActivityMonitor.IsSessionLockedNow();
+            }
         }
+
         return !ActivityMonitor.IsSessionLockedNow();
     }
 

@@ -746,14 +746,7 @@ public sealed class AgentRuntime
             })
             .AddJsonProtocol(options =>
                 options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()))
-            .WithAutomaticReconnect(new[]
-            {
-                TimeSpan.Zero,
-                TimeSpan.FromSeconds(2),
-                TimeSpan.FromSeconds(5),
-                TimeSpan.FromSeconds(10),
-                TimeSpan.FromSeconds(30)
-            })
+            .WithAutomaticReconnect(new InfiniteHubRetryPolicy())
             .Build();
 
         hub.Reconnecting += ex =>

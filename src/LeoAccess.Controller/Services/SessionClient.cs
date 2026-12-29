@@ -3517,7 +3517,7 @@ public sealed class SessionClient : IAsyncDisposable
 
         _hubConnection = _hubReconnectDelays is { Length: > 0 } delays
             ? hubBuilder.WithAutomaticReconnect(delays).Build()
-            : hubBuilder.WithAutomaticReconnect().Build();
+            : hubBuilder.WithAutomaticReconnect(new InfiniteHubRetryPolicy()).Build();
 
         _hubConnection.On<DeviceDto>("DeviceUpdated", dev =>
         {

@@ -444,10 +444,20 @@ public sealed class InvitationsController : ControllerBase
                 }
                 else
                 {
-                    var (converted, conversionError) = await _documentConversion.ConvertToDocxAsync(
-                        upload,
-                        uploadName,
-                        cancellationToken);
+                    byte[]? converted;
+                    string? conversionError;
+                    try
+                    {
+                        (converted, conversionError) = await _documentConversion.ConvertToDocxAsync(
+                            upload,
+                            uploadName,
+                            cancellationToken);
+                    }
+                    catch (DocumentConversionBusyException busy)
+                    {
+                        return StatusCode(StatusCodes.Status429TooManyRequests, new { error = busy.Message });
+                    }
+
                     if (converted is null)
                         return BadRequest(new { error = conversionError ?? "The uploaded document could not be converted." });
                     documentBase64 = Convert.ToBase64String(converted);
@@ -604,10 +614,20 @@ public sealed class InvitationsController : ControllerBase
         var fileName = InvitationDocumentService.NormalizeFileName(
             invitation.DocumentFileName,
             invitation.DocumentFormat);
-        var (pdf, error) = await _documentConversion.ConvertToPdfAsync(
-            invitation.DocumentBytes,
-            fileName,
-            cancellationToken);
+        byte[]? pdf;
+        string? error;
+        try
+        {
+            (pdf, error) = await _documentConversion.ConvertToPdfAsync(
+                invitation.DocumentBytes,
+                fileName,
+                cancellationToken);
+        }
+        catch (DocumentConversionBusyException busy)
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { error = busy.Message });
+        }
+
         if (pdf is null)
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error });
 

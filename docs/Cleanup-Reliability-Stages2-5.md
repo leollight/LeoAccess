@@ -1,7 +1,9 @@
 # Reliability, performance and deployment cleanup (Stages 2–5)
 
 **Status:** source cleanup on `antigravity-remote-fixes`; not deployed and no
-production database migration applied.
+production database migration applied. See
+[Cleanup-Verification-2026-12-29.md](Cleanup-Verification-2026-12-29.md) for the
+build, test and release-gate evidence.
 
 ## Stage 2 — reliability
 

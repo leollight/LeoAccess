@@ -61,11 +61,22 @@ build, test and release-gate evidence.
 
 - `deployment/vps/deploy-backend.sh` now publishes to a staging tree, stops the
   service, takes the pre-migration backup, applies migrations, and only then swaps
-  the live tree. `App_Data` is moved (not copied) into the new tree, so packages and
-  the release feed survive without extra disk or deploy time.
+  the live binary tree. Persistent `App_Data` lives at
+  `/var/lib/leoaccess/App_Data`; the live and rollback trees link to it, so the
+  EXIT cleanup trap can never delete the only copy of installers, feeds or history.
+- A one-time deploy migration copies legacy in-tree `App_Data` to the persistent
+  directory, verifies file/byte counts, and keeps the old tree as a recovery copy.
 - A failed migration restarts the previous backend. A failed start or `/api/health`
-  probe moves `App_Data` back and restores the previous tree. The three newest
-  `app-pre-*` trees are retained; older ones are pruned.
+  probe restores the previous binary tree without touching persistent data. The
+  three newest `app-pre-*` trees are retained; older ones are pruned.
+- The script no longer overwrites a Certbot-managed Nginx site. An existing site
+  that listens on 443 is preserved; `LEOACCESS_FORCE_NGINX=1` is required to replace
+  it with the HTTP-only bootstrap template.
+- The backend unit has `NoNewPrivileges=true`, `RestrictSUIDSGID=true`, and writes
+  only to `/var/lib/leoaccess` and `/opt/leoaccess`. OS-cache cleanup moved from
+  passwordless `sudo` to the root-owned `leoaccess-system-clean.socket` service.
+- `docs/VpsDeployment.md` and `docs/DeploymentChecklist.md` document the staged
+  deploy, HTTPS preservation and post-deploy health verification.
 - The script no longer overwrites a Certbot-managed Nginx site. An existing site
   that listens on 443 is preserved; `LEOACCESS_FORCE_NGINX=1` is required to replace
   it with the HTTP-only bootstrap template.

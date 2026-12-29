@@ -40,7 +40,7 @@ Backend reads configuration from `appsettings.json`, `appsettings.<Environment>.
 
 ## 3. Signing Key Handling & Emergency Bootstrap
 - Live signing keys must **never** be committed to git or bundled into release archives.
-- On Linux VPS (`deployment/vps/leoaccess-backend.service.template`), keep `/etc/leoaccess/leoaccess.env` mode `0600` (`root:root`) and `session-signing.key` outside source trees with `0600` permissions.
+- On Linux VPS (`deployment/vps/leoaccess-backend.service.template`), keep `/etc/leoaccess/leoaccess.env` mode `0600` (`root:root`) and `session-signing.key` outside source trees with `0600` permissions. Runtime `App_Data` lives at `/var/lib/leoaccess/App_Data`; the app sees it through `<ContentRoot>/App_Data`.
 - Existing `src/LeoAccess.Backend/App_Data/session-signing.key` in local workspaces is preserved by `ServerSecretProvisioner` (`FileMode.CreateNew` guard) and must never be overwritten.
 - `ADMIN_PASSCODE` / `ADMIN_EMERGENCY_LOGIN_ENABLED=true` / `ADMIN_PASSCODE_EXPIRES_AT` exist solely for gated break-glass recovery without disabling MFA checks.
 

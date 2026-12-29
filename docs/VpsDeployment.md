@@ -34,9 +34,12 @@ The entire control plane and relay architecture is portable across local develop
    - Configures UDP `3478`, TCP fallback (`TURN_ENABLE_TCP_FALLBACK=true`), and TLS `5349` (`TURN_ENABLE_TLS_FALLBACK=true`), blocks loopback/RFC1918/IPv6 link-local & cloud metadata peer IPs (`169.254.0.0/16`), and installs `certbot-coturn-hook.sh` scoped strictly to the configured TURN domain.
 4. Publish and deploy `LeoAccess.Backend` with the staged, rollback-safe script
    (it publishes to a staging tree, stops the service, takes a pre-migration
-   backup, applies EF Core migrations, atomically swaps the live tree while
-   carrying `App_Data` across, and verifies `/api/health`; a failed start or health
-   probe restores the previous tree):
+   backup, applies EF Core migrations, atomically swaps the live binary tree, and
+   verifies `/api/health`; a failed start or health probe restores the previous
+   tree). Persistent runtime data lives at `/var/lib/leoaccess/App_Data` and is
+   linked into the application as `App_Data`; a one-time deploy migrates any legacy
+   in-tree data before creating the symlink. The EXIT trap can delete only staging
+   binaries, never the persistent data:
    ```bash
    sudo ./deployment/vps/deploy-backend.sh rdp.your-domain.example
    ```
@@ -44,6 +47,10 @@ The entire control plane and relay architecture is portable across local develop
    already listens on `443`). Set `LEOACCESS_FORCE_NGINX=1` only when the HTTP-only
    template must intentionally replace the current site. Certbot remains a separate,
    explicit step: `sudo certbot --nginx -d rdp.your-domain.example`.
+   The `leoaccess-backend` unit runs with `NoNewPrivileges=true`,
+   `RestrictSUIDSGID=true`, and writes only to `/var/lib/leoaccess` and the app tree.
+   Privileged OS-cache cleanup runs through the root-owned
+   `leoaccess-system-clean.socket` service, not through backend `sudo`.
 5. Build `web/LeoAccess.WebDashboard`:
    ```bash
    cd web/LeoAccess.WebDashboard

@@ -45,6 +45,9 @@ Older servers that do not expose the dashboard endpoint fall back to the existin
 - application: content root, `AppContext.BaseDirectory`, configured
   `HostPackage:Directory`, `ControllerPackage:Directory`, and on Linux the usual
   `/opt/leoaccess` and `/var/www` paths;
+- persistent runtime data: `/var/lib/leoaccess/App_Data` on Linux (linked into the
+  application tree as `App_Data`), including installers, release feed, history and
+  signing material;
 - backup: `Backups`, `App_Data/Backups`, `App_Data/HostInstaller/agent-archives`,
   configured `Storage:BackupDirectories`, and on Linux `/var/backups/leoaccess`,
   `/opt/leoaccess-backups`, `/opt/backups/leoaccess`;
@@ -56,6 +59,16 @@ Older servers that do not expose the dashboard endpoint fall back to the existin
 Directories are de-duplicated by containment, inaccessible/reparse-point directories
 are skipped, and scans are capped at 25,000 entries per category so a large volume
 cannot block a health request indefinitely. No Linux-only shell command is required.
+
+### Privileged OS cache cleanup
+
+On Linux, the Storage dashboard's optional system-cache cleanup connects to
+`/run/leoaccess-system-clean.sock` (configurable with `Storage:SystemCleanSocket`).
+The socket is owned by `root:leoaccess` mode `0660` and is implemented by
+`leoaccess-system-clean.socket` plus the per-connection
+`leoaccess-system-clean@.service`. The backend no longer needs `sudo` or setuid
+privileges; the helper service is the only component that touches journald, apt,
+root build caches, `/var/www/html` and disabled snap revisions.
 
 ### History
 

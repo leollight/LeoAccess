@@ -9,8 +9,8 @@
 
 | Resource | Planned Test-Only Value |
 | :--- | :--- |
-| Public IPv4 (OCI 1:1 NAT) | `132.145.31.227` |
-| Private VNIC IPv4 | `10.0.0.234` (`enp0s6`) |
+| Public IPv4 (OCI 1:1 NAT) | `<test-public-ip>` (`LEOACCESS_STAGE2G15_PUBLIC_IP`) |
+| Private VNIC IPv4 | `<test-private-vnic-ip>` (`LEOACCESS_STAGE2G15_PRIVATE_IP`) (`enp0s6`) |
 | Backend systemd unit | `leoaccess-stage2g15-test.service` (`Type=simple`) |
 | Dedicated Linux account / group | `leoaccess-stage2g15-test` (never reuses production `leoaccess`) |
 | Backend listener | `http://127.0.0.1:55180` (loopback-only; never exposed publicly) |
@@ -27,6 +27,14 @@
 | HTTP-01 challenge webroot | `/var/www/acme-challenge-stage2g15` |
 | Certbot renewal deploy hook | `/etc/letsencrypt/renewal-hooks/deploy/stage2g15-test-tls-sync.sh` (`root:root` `0750`) |
 | Firewall rule tag | `iptables` `INPUT` rules tagged `stage2g15-test:*` (inserted above `REJECT`; **NO UFW**) |
+
+Set the environment-specific addresses before running the scripts:
+
+```bash
+export LEOACCESS_STAGE2G15_PUBLIC_IP=<test-public-ip>
+export LEOACCESS_STAGE2G15_PRIVATE_IP=<test-private-vnic-ip>
+export LEOACCESS_STAGE2G15_CERT_NAME=<test-public-ip>
+```
 
 ---
 
@@ -52,7 +60,7 @@ Before approving any future remote deployment:
 2. **PostgreSQL Isolation Prerequisite:** `provision-test-db.sh` verifies read-only that `leoaccess_prod` does **not** grant `CONNECT` to `PUBLIC`. If `PUBLIC` has `CONNECT` on `leoaccess_prod`, provisioning **stops safely** without changing production ACLs — a separately approved production change would be required first.
 3. **Coexistence Stop Conditions:** Deployment **stops before mutating** if:
    - `ufw` is active or OCI's `InstanceServices` chain / SSH `22/tcp` rule is missing.
-   - Any existing Nginx site already binds `server_name 132.145.31.227` or listens on port `443`.
+   - Any existing Nginx site already binds `server_name <test-public-ip>` or listens on port `443`.
    - Stock `coturn.service` is active/enabled, or an unrelated process binds ports `3478`, `5349`, or `55180`.
    - `leoaccess_stage2g15_test`, `leoaccess_stage2g15_app`, or `/etc/leoaccess/stage2g15-test.env` already exists without a matching Stage 2G.1.5 provenance record in `/var/lib/leoaccess-stage2g15-test-meta/provenance.json`.
    - Outdated Ubuntu `apt` `certbot` (`2.9.0`) is installed.
@@ -65,7 +73,7 @@ Before approving any future remote deployment:
 | :--- | :--- | :--- | :--- |
 | `configure-oci-iptables-stage2g15-test.sh` | `--dry-run` | Creates fresh timestamped live + `rules.v4` backups (`0600`), inserts 7 tagged `stage2g15-test:*` rules above `INPUT REJECT`, persists via `netfilter-persistent save`. | Rule insertions are sequential (not atomic). Any insert or persistence error prints exact inserted rules, notes live-vs-persisted drift, and provides `--rollback` recovery instructions. |
 | `provision-test-db.sh` | `--dry-run` | Creates dedicated user `leoaccess-stage2g15-test`, creates `leoaccess_stage2g15_app` + `leoaccess_stage2g15_test`, revokes `PUBLIC` on test DB, writes `REMOTEDESKTOP_DB` to `stage2g15-test.env` (`root:root 0600`), records OID provenance, runs positive & negative isolation checks. | Stops before mutation on any `leoaccess_prod` `PUBLIC` ACL issue or ambiguous existing role/DB. Shreds temp SQL on trap; never echoes passwords. Supports `--verify-only` read-only checks. |
-| `certbot-stage2g15-deploy-hook.sh` | Invoked by Certbot (`--dry-run` / `--test-mode` available) | Validates cert expiry, IP SAN (`132.145.31.227`), and cert/key pubkey match (ECDSA & RSA), copies dereferenced PEMs into `rev-<stamp>/` (`root:turnserver 0640`), flips `current` symlink atomically (`mv -Tf`), runs `nginx -t && systemctl reload nginx`, restarts `coturn-stage2g15-test.service`. | Fails closed (non-zero) if cert/key mismatch, IP SAN missing, `turnserver` user absent, `nginx -t` fails, or `coturn-stage2g15-test.service` fails to restart. Staging dir cleaned on failure; previous `current` target stays intact. |
+| `certbot-stage2g15-deploy-hook.sh` | Invoked by Certbot (`--dry-run` / `--test-mode` available) | Validates cert expiry, IP SAN (`<test-public-ip>`), and cert/key pubkey match (ECDSA & RSA), copies dereferenced PEMs into `rev-<stamp>/` (`root:turnserver 0640`), flips `current` symlink atomically (`mv -Tf`), runs `nginx -t && systemctl reload nginx`, restarts `coturn-stage2g15-test.service`. | Fails closed (non-zero) if cert/key mismatch, IP SAN missing, `turnserver` user absent, `nginx -t` fails, or `coturn-stage2g15-test.service` fails to restart. Staging dir cleaned on failure; previous `current` target stays intact. |
 | `deploy-stage2g15-test.sh` | `--dry-run` | Runs 10 tracked stages (`stage-1-packages` .. `stage-10-verify`). Publishes Backend & verifies `win-x64` Host/ControllerSetup SHA-256 manifests inside a sibling temp dir BEFORE switching `/opt/leoaccess/stage2g15-test`. | Writes progress to `deploy-state.json`. On any error, `ERR` trap stops at the failing stage, preserves all backups & state, does **not** run a broad automatic rollback, and prints exact manual recovery steps without disclosing secrets. |
 | `rollback-stage2g15-test.sh` | `--dry-run` (`--confirm-rollback` required) | Removes ONLY proven `stage2g15-test` units, test Nginx vhost (validates `nginx -t` before & after, never stops Nginx), isolated Coturn files, hook, shredded test env file, app/state dirs, tagged iptables rules, and provenance-verified test DB/role. | Refuses to drop DB or role if `provenance.json` is absent or OID/owner mismatches. Rejects unexpected symlinks or path traversal. Leaves shared services, OS packages, backups, and `leoaccess_prod` intact. |
 
@@ -82,9 +90,9 @@ Before approving any future remote deployment:
 
 ## 6. Certificate Issuance, Renewal & Runtime Assumptions
 
-- **Certbot version:** Ubuntu 24.04 `apt` `certbot` is `2.9.0-1` (unsupported). Domain-free IPv4 certificates require **Snap Certbot `>= 5.4.0`** with `--preferred-profile shortlived --webroot --ip-address 132.145.31.227 --cert-name 132.145.31.227`.
+- **Certbot version:** Ubuntu 24.04 `apt` `certbot` is `2.9.0-1` (unsupported). Domain-free IPv4 certificates require **Snap Certbot `>= 5.4.0`** with `--preferred-profile shortlived --webroot --ip-address <test-public-ip> --cert-name <test-public-ip>`.
 - **Short-lived renewal (~160 hours / ~6 days):** Port `80/tcp` must remain reachable so `/.well-known/acme-challenge/` succeeds automatically ~every 3 days via `snap.certbot.renew.timer`.
-- **Coturn syntax & TURNS IP SAN:** `turnserver-stage2g15-test.conf.template` targets Ubuntu 24.04 ARM64 `coturn 4.6.1-1build4` (observed via `apt-cache policy` in Phase 1). Neither Coturn runtime startup nor SIPSorcery `turns:132.145.31.227:5349` IP-SAN TLS handshakes have been live-tested yet; both must be explicitly verified after an approved deployment.
+- **Coturn syntax & TURNS IP SAN:** `turnserver-stage2g15-test.conf.template` targets Ubuntu 24.04 ARM64 `coturn 4.6.1-1build4` (observed via `apt-cache policy` in Phase 1). Neither Coturn runtime startup nor SIPSorcery `turns:<test-public-ip>:5349` IP-SAN TLS handshakes have been live-tested yet; both must be explicitly verified after an approved deployment.
 - **Nginx logging vs query strings:** `proxy_pass http://127.0.0.1:55180;` (no trailing slash) preserves query strings upstream (required for SignalR `?id=...&access_token=...` and admin search filters), while `log_format leoaccess_stage2g15_safe` logs `$uri` (omitting query strings) and `/hubs/signalling` + `/invite/` disable access logging completely. Backend env also sets `Logging__LogLevel__Microsoft.AspNetCore.Hosting.Diagnostics=Warning` so raw invitation/token URLs are not written to `journald`.
 
 ---
@@ -94,8 +102,8 @@ Before approving any future remote deployment:
 | Validation Level | What It Verifies | What It Does NOT Verify |
 | :--- | :--- | :--- |
 | **1. Local static validation (completed on dev PC)** | Shell syntax (`bash -n` if available), PowerShell AST/parser check, LF line endings, forbidden/dangerous command scans, production guard presence, template placeholder & config checks, secret hygiene. | Real Linux package installation, OCI VCN firewall reachability, live Let's Encrypt issuance, live Coturn `4.6.1` config load, live PostgreSQL 17 ACLs, or real WebRTC/TURN traffic. |
-| **2. Controlled disposable-environment test (optional pre-VPS)** | Running `certbot-stage2g15-deploy-hook.sh --test-mode` against a disposable self-signed IP-SAN cert, or testing scripts inside a disposable Ubuntu 24.04 VM/container with mock `nginx`/`coturn`/PostgreSQL 17. | Real Oracle Cloud 1:1 NAT (`132.145.31.227/10.0.0.234`), OCI VCN Security List, or cross-country internet NAT traversal. |
-| **3. Actual Oracle Cloud VPS deployment (requires separate explicit approval)** | End-to-end HTTPS/WSS (`https://132.145.31.227`), live short-lived IP cert renewal (`certbot renew --dry-run`), live Coturn `3478`/`5349`/`49152–65535`, direct WebRTC STUN, forced TURN `RelayOnly=true`, and 18 two-PC acceptance tests. | **Not yet authorized or executed.** |
+| **2. Controlled disposable-environment test (optional pre-VPS)** | Running `certbot-stage2g15-deploy-hook.sh --test-mode` against a disposable self-signed IP-SAN cert, or testing scripts inside a disposable Ubuntu 24.04 VM/container with mock `nginx`/`coturn`/PostgreSQL 17. | Real Oracle Cloud 1:1 NAT (`<test-public-ip>/<test-private-vnic-ip>`), OCI VCN Security List, or cross-country internet NAT traversal. |
+| **3. Actual Oracle Cloud VPS deployment (requires separate explicit approval)** | End-to-end HTTPS/WSS (`https://<test-public-ip>`), live short-lived IP cert renewal (`certbot renew --dry-run`), live Coturn `3478`/`5349`/`49152–65535`, direct WebRTC STUN, forced TURN `RelayOnly=true`, and 18 two-PC acceptance tests. | **Not yet authorized or executed.** |
 
 ### Local Static Validation Commands (Zero Remote Access)
 

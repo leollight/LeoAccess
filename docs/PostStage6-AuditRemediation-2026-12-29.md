@@ -19,7 +19,7 @@
 | Installer downloads buffered whole files | Fixed | `format=exe`, provider ZIP, CAB and ISO now use disk-backed temp artifacts and streamed responses; overlays/integrity/content length preserved; temp cleanup registered |
 | BGRA-to-I420 scalar conversion/copy | Improved | Row-parallel converter for large frames and direct conversion into the exact encoder buffer; output byte-identical in tests |
 | Backend systemd privileges | Reduced | `NoNewPrivileges=true`, `RestrictSUIDSGID=true`, write access limited to `/var/lib/leoaccess` and `/opt/leoaccess`; `sudo` cleanup replaced by root socket service |
-| Hardcoded deployment IPs | Fixed in source scripts | Stage 2G.15 scripts require `LEOACCESS_STAGE2G15_PUBLIC_IP`/`PRIVATE_IP`/`CERT_NAME`; offsite backup host is a documented placeholder |
+| Hardcoded deployment IPs | Fixed in source scripts | Stage 2G.15 scripts require `LEOACCESS_STAGE2G15_PUBLIC_IP`/`PRIVATE_IP`/`CERT_NAME`; offsite backup host is a documented placeholder; Host ICE probe takes a `stun:`/`stuns:` URL or `LEOACCESS_STUN_URL`; the Controller keeps the old IP only as a documented saved-config migration constant |
 | WPF rapid re-entry | Fixed for critical commands | Reusable `AsyncOperationGuard` applied to connect, host delete/user delete, invitation create/revoke/delete, and storage cleanup handlers |
 | Duplicate Controller installer existence check | Fixed | Removed duplicate identical `File.Exists` |
 | Temporary-file cleanup | Hardened | Controller and invitation downloads use delete-on-close plus completion cleanup; invitation temp files checked for leaks after tests |

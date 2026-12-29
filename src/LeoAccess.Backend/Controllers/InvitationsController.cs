@@ -2374,7 +2374,11 @@ public sealed class InvitationsController : ControllerBase
         try
         {
             Directory.CreateDirectory(tempDir);
-            System.IO.File.Copy(setupPath, Path.Combine(tempDir, innerName), overwrite: true);
+            await using (var source = new FileStream(setupPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            await using (var destination = new FileStream(Path.Combine(tempDir, innerName), FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                await source.CopyToAsync(destination, ct);
+            }
             var (exitCode, _, stderr) = await RunToolAsync(
                 "gcab",
                 ["-c", "-n", cabPath, Path.Combine(tempDir, innerName)],
@@ -2418,7 +2422,11 @@ public sealed class InvitationsController : ControllerBase
         try
         {
             Directory.CreateDirectory(tempDir);
-            System.IO.File.Copy(setupPath, Path.Combine(tempDir, innerName), overwrite: true);
+            await using (var source = new FileStream(setupPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            await using (var destination = new FileStream(Path.Combine(tempDir, innerName), FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                await source.CopyToAsync(destination, ct);
+            }
             await System.IO.File.WriteAllTextAsync(
                 Path.Combine(tempDir, "autorun.inf"),
                 $"""

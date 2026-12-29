@@ -59,6 +59,8 @@ public sealed record RememberedCredentialRecord(
 
 public sealed class ControllerConfigStore
 {
+    // Historical production endpoint. Kept only to migrate saved configurations
+    // written before the customer-specific IP was replaced by a DNS endpoint.
     private const string LegacyIpEndpoint = "https://132.145.31.227";
     private const string LegacyIpUpdateFeed = "https://132.145.31.227/api/updates/latest";
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };

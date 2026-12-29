@@ -134,7 +134,7 @@ internal static class Program
 
         if (args.Length >= 2 && string.Equals(args[0], "--ice-test", StringComparison.OrdinalIgnoreCase))
         {
-            return IceProbe.Run(args[1]);
+            return IceProbe.Run(args[1], args.Length >= 3 ? args[2] : null);
         }
 
         if (args.Length >= 4 && string.Equals(args[0], "--unlock-helper", StringComparison.OrdinalIgnoreCase))

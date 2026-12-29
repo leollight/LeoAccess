@@ -11,16 +11,29 @@ namespace LeoAccess.Host.Agent;
 /// </summary>
 internal static class IceProbe
 {
-    public static int Run(string resultPath)
+    public static int Run(string resultPath, string? stunUrl = null)
     {
         var log = new StringBuilder();
         try
         {
+            stunUrl = string.IsNullOrWhiteSpace(stunUrl)
+                ? Environment.GetEnvironmentVariable("LEOACCESS_STUN_URL")
+                : stunUrl;
+            if (string.IsNullOrWhiteSpace(stunUrl))
+                stunUrl = "stun:turn.example.com:3478";
+            if (!Uri.TryCreate(stunUrl, UriKind.Absolute, out var stunUri)
+                || stunUri.Scheme is not ("stun" or "stuns")
+                || string.IsNullOrWhiteSpace(stunUri.Host))
+            {
+                throw new InvalidOperationException(
+                    "ICE test requires a valid stun:/stuns: URL (argument or LEOACCESS_STUN_URL).");
+            }
+
             var config = new RTCConfiguration
             {
                 iceServers =
                 [
-                    new RTCIceServer { urls = "stun:132.145.31.227:3478" }
+                    new RTCIceServer { urls = stunUrl }
                 ],
                 iceTransportPolicy = RTCIceTransportPolicy.all
             };

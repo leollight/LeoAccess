@@ -16,7 +16,7 @@ set -euo pipefail
 #   6. Supports `--dry-run` and `--test-mode` for safe local testing with disposable test certificates.
 #
 # Usage:
-#   RENEWED_LINEAGE=/etc/letsencrypt/live/132.145.31.227 /etc/letsencrypt/renewal-hooks/deploy/stage2g15-test-tls-sync.sh
+#   RENEWED_LINEAGE=/etc/letsencrypt/live/<test-public-ip> /etc/letsencrypt/renewal-hooks/deploy/stage2g15-test-tls-sync.sh
 #   RENEWED_LINEAGE=/tmp/test-cert bash certbot-stage2g15-deploy-hook.sh --test-mode --dry-run
 
 if [[ "$-" == *x* ]]; then
@@ -42,7 +42,7 @@ COTURN_CERT_ROOT="/etc/coturn/stage2g15-test-certs"
 COTURN_SERVICE="coturn-stage2g15-test.service"
 TARGET_GROUP="turnserver"
 SKIP_SYSTEMCTL="false"
-EXPECTED_CERT_NAME="132.145.31.227"
+EXPECTED_CERT_NAME="${LEOACCESS_STAGE2G15_CERT_NAME:-}"
 
 if [[ "${TEST_MODE}" == "true" ]]; then
   if [[ -z "${STAGE2G15_CERT_ROOT:-}" ]]; then

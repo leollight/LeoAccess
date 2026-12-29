@@ -47,6 +47,7 @@ public sealed class AgentRuntime
     private readonly CancellationTokenSource _cts = new();
     private readonly SemaphoreSlim _authLock = new(1, 1);
     private readonly HttpClient _http;
+    private readonly HttpClient _updateHttp;
 
     private AgentConfig _config = new();
     private string? _accessToken;
@@ -85,6 +86,7 @@ public sealed class AgentRuntime
         _options = options;
         _log = log;
         _http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        _updateHttp = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
     }
 
     public async Task RunAsync()
@@ -2087,10 +2089,9 @@ public sealed class AgentRuntime
             if (!Uri.TryCreate(_config.BackendBaseUrl, UriKind.Absolute, out var backendUri))
                 return;
 
-            using var updateHttp = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
-            updateHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
+            _updateHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
             var updateService = new ReleaseUpdateService(
-                updateHttp,
+                _updateHttp,
                 allowInsecureLoopbackForTesting: IsLoopbackUri(backendUri));
 
             var feedUrl = $"{_config.BackendBaseUrl.TrimEnd('/')}/api/updates/host/latest";

@@ -4,8 +4,8 @@ set -Eeuo pipefail
 # Stage 2G.1.5 Isolated Test — Oracle Cloud ARM64 Transactional Deployment Script
 #
 # Architecture & planned test-only identifiers:
-#   - Public IPv4 (OCI 1:1 NAT) : 132.145.31.227
-#   - Private VNIC IPv4         : 10.0.0.234
+#   - Public IPv4 (OCI 1:1 NAT) : <test-public-ip>
+#   - Private VNIC IPv4         : <test-private-vnic-ip>
 #   - Isolated Backend Service  : leoaccess-stage2g15-test.service -> http://127.0.0.1:55180
 #   - Dedicated Linux Account   : leoaccess-stage2g15-test (never reuses production 'leoaccess')
 #   - Isolated Test DB / Role   : leoaccess_stage2g15_test / leoaccess_stage2g15_app
@@ -41,8 +41,8 @@ ACME_EMAIL=""
 SKIP_STAGING_CERT="false"
 ROTATE_SECRETS="false"
 
-readonly PUBLIC_IP="132.145.31.227"
-readonly PRIVATE_VNIC_IP="10.0.0.234"
+readonly PUBLIC_IP="${LEOACCESS_STAGE2G15_PUBLIC_IP:?Set LEOACCESS_STAGE2G15_PUBLIC_IP to the test VPS public IPv4}"
+readonly PRIVATE_VNIC_IP="${LEOACCESS_STAGE2G15_PRIVATE_IP:?Set LEOACCESS_STAGE2G15_PRIVATE_IP to the test VPS private VNIC IPv4}"
 readonly BACKEND_PORT="55180"
 readonly TURN_PORT="3478"
 readonly TURN_TLS_PORT="5349"

@@ -13,7 +13,7 @@ The encrypted dump and checksum are read through the existing SSH key.
 #>
 [CmdletBinding()]
 param(
-    [string]$RemoteHost = 'ubuntu@132.145.31.227',
+    [string]$RemoteHost = 'ubuntu@leoaccess-vps.example.com',
     [string]$KeyPath = "$env:USERPROFILE\.ssh\oracle-remotedesktop.key",
     [string]$RemoteStatusPath = '/var/backups/leoaccess/postgres/backup-status.json',
     [string]$Destination = 'C:\Users\deenl\Documents\LeoAccess-Server-Backups\Automated',

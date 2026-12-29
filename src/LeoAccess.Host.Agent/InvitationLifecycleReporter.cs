@@ -11,6 +11,8 @@ namespace LeoAccess.Host.Agent;
 /// </summary>
 public static class InvitationLifecycleReporter
 {
+    private static readonly HttpClient SharedClient = new() { Timeout = TimeSpan.FromSeconds(10) };
+
     public static async Task<bool> ReportAsync(
         HttpClient? existingClient,
         string? serverUrl,
@@ -22,7 +24,6 @@ public static class InvitationLifecycleReporter
         if (string.IsNullOrWhiteSpace(token))
             return false;
 
-        HttpClient? ownedClient = null;
         try
         {
             HttpClient client;
@@ -41,8 +42,7 @@ public static class InvitationLifecycleReporter
                     return false;
                 }
 
-                ownedClient = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-                client = ownedClient;
+                client = SharedClient;
                 endpoint = new Uri(baseUri, "api/invitations/lifecycle");
             }
 
@@ -83,10 +83,6 @@ public static class InvitationLifecycleReporter
         catch
         {
             return false;
-        }
-        finally
-        {
-            ownedClient?.Dispose();
         }
     }
 

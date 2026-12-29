@@ -323,10 +323,18 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
             throw;
         }
 
-        return File(
-            StreamingZipBuilder.OpenForResponse(tempZip!),
-            "application/zip",
-            "LeoAccess-Controller-Setup.zip");
+        try
+        {
+            return File(
+                StreamingZipBuilder.OpenForResponse(tempZip!),
+                "application/zip",
+                "LeoAccess-Controller-Setup.zip");
+        }
+        catch
+        {
+            StreamingZipBuilder.TryDelete(tempZip!);
+            throw;
+        }
     }
 
     private string ResolveControllerPackageDirectory()
@@ -346,8 +354,7 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
         manifest = null;
         var requireStaged = _configuration.GetValue("ControllerPackage:RequireStagedBinaries", false);
         var manifestPath = Path.Combine(controllerDir, "controller-package-manifest.json");
-        var hasSetupExe = System.IO.File.Exists(Path.Combine(controllerDir, "LeoAccess.Controller.Installer.exe"))
-            || System.IO.File.Exists(Path.Combine(controllerDir, "LeoAccess.Controller.Installer.exe"));
+        var hasSetupExe = System.IO.File.Exists(Path.Combine(controllerDir, "LeoAccess.Controller.Installer.exe"));
 
         if (!Directory.Exists(controllerDir) || (!hasSetupExe && !System.IO.File.Exists(manifestPath)))
         {

@@ -28,7 +28,7 @@ MODE="dry-run"
 KEEP_IPTABLES="false"
 DELETE_CERT="false"
 
-readonly PUBLIC_IP="132.145.31.227"
+readonly PUBLIC_IP="${LEOACCESS_STAGE2G15_PUBLIC_IP:?Set LEOACCESS_STAGE2G15_PUBLIC_IP to the test VPS public IPv4}"
 readonly TEST_DB="leoaccess_stage2g15_test"
 readonly TEST_ROLE="leoaccess_stage2g15_app"
 readonly PROD_DB="leoaccess_prod"

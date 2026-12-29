@@ -98,6 +98,7 @@ public sealed class SessionClient : IAsyncDisposable
     private CancellationTokenSource? _webRtcSignalWorkerCts;
     private CancellationTokenSource? _activeSessionRecoveryCts;
     private WebRtcControllerMediaSession? _activeWebRtcSession;
+    private int _webRtcSessionStarting;
     private LeoAccess.Windows.ClipboardSyncService? _clipboardSync;
     private RecordingAudioPlaybackSink? _activeRecordingAudioSink;
     private bool _lastControlActive;
@@ -108,7 +109,7 @@ public sealed class SessionClient : IAsyncDisposable
     private int _connectedReportInFlight;
     private long _lastConnectedReportTicks;
     private HubConnection? _hubConnection;
-    private LoginResponseDto? _auth;
+    private volatile LoginResponseDto? _auth;
     private string _backendBaseUrl = string.Empty;
     private Guid _controllerDeviceId;
     private string _controllerDeviceName = Environment.MachineName;
@@ -952,13 +953,12 @@ public sealed class SessionClient : IAsyncDisposable
 
     public async Task<byte[]> DownloadInvitationPackageZipAsync(Guid invitationId, string rawToken, CancellationToken ct = default)
     {
-        EnsureAuthenticated();
-        using var req = new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/invitations/{invitationId}/package-zip")
-        {
-            Content = JsonContent.Create(new DownloadInvitationPackageRequestDto(rawToken.Trim()), options: JsonOptions)
-        };
-        Authorize(req);
-        using var res = await _httpClient.SendAsync(req, ct);
+        using var res = await SendAuthorizedAsync(
+            () => new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/invitations/{invitationId}/package-zip")
+            {
+                Content = JsonContent.Create(new DownloadInvitationPackageRequestDto(rawToken.Trim()), options: JsonOptions)
+            },
+            ct);
         if (!res.IsSuccessStatusCode)
         {
             var err = await res.Content.ReadAsStringAsync(ct);
@@ -974,10 +974,9 @@ public sealed class SessionClient : IAsyncDisposable
     /// </summary>
     public async Task<(byte[] Bytes, string FileName)> DownloadInvitationDocumentAsync(Guid invitationId, CancellationToken ct = default)
     {
-        EnsureAuthenticated();
-        using var req = new HttpRequestMessage(HttpMethod.Get, $"{_backendBaseUrl}/api/invitations/{invitationId}/document");
-        Authorize(req);
-        using var res = await _httpClient.SendAsync(req, ct);
+        using var res = await SendAuthorizedAsync(
+            () => new HttpRequestMessage(HttpMethod.Get, $"{_backendBaseUrl}/api/invitations/{invitationId}/document"),
+            ct);
         if (!res.IsSuccessStatusCode)
         {
             var err = await res.Content.ReadAsStringAsync(ct);
@@ -993,10 +992,9 @@ public sealed class SessionClient : IAsyncDisposable
 
     public async Task<byte[]> DownloadInvitationPreviewAsync(Guid invitationId, CancellationToken ct = default)
     {
-        EnsureAuthenticated();
-        using var req = new HttpRequestMessage(HttpMethod.Get, $"{_backendBaseUrl}/api/invitations/{invitationId}/preview");
-        Authorize(req);
-        using var res = await _httpClient.SendAsync(req, ct);
+        using var res = await SendAuthorizedAsync(
+            () => new HttpRequestMessage(HttpMethod.Get, $"{_backendBaseUrl}/api/invitations/{invitationId}/preview"),
+            ct);
         if (!res.IsSuccessStatusCode)
         {
             var err = await res.Content.ReadAsStringAsync(ct);
@@ -1046,13 +1044,12 @@ public sealed class SessionClient : IAsyncDisposable
     /// <summary>Permanently deletes selected login activity records for a Host.</summary>
     public async Task<int> DeleteLoginEventsAsync(Guid deviceId, IReadOnlyList<Guid> ids, CancellationToken ct = default)
     {
-        EnsureAuthenticated();
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/devices/{deviceId}/login-events/delete")
-        {
-            Content = JsonContent.Create(new LeoAccess.Contracts.Devices.DeleteLoginEventsRequestDto(ids))
-        };
-        Authorize(request);
-        using var res = await _httpClient.SendAsync(request, ct);
+        using var res = await SendAuthorizedAsync(
+            () => new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/devices/{deviceId}/login-events/delete")
+            {
+                Content = JsonContent.Create(new LeoAccess.Contracts.Devices.DeleteLoginEventsRequestDto(ids))
+            },
+            ct);
         if (!res.IsSuccessStatusCode)
         {
             var err = await res.Content.ReadAsStringAsync(ct);
@@ -1231,6 +1228,60 @@ public sealed class SessionClient : IAsyncDisposable
     }
 
     private async Task<HttpResponseMessage> SendAuthorizedAsync(
+        Func<HttpRequestMessage> requestFactory,
+        CancellationToken ct,
+        HttpClient? client = null)
+    {
+        EnsureAuthenticated();
+        if (_auth!.ExpiresAt <= DateTimeOffset.UtcNow.AddMinutes(1)
+            && !string.IsNullOrWhiteSpace(_auth.RefreshToken))
+        {
+            await RefreshSessionAsync(ct);
+        }
+
+        HttpRequestMessage CreateRequest()
+        {
+            var request = requestFactory();
+            Authorize(request);
+            var stepUp = ValidStepUpToken;
+            if (!string.IsNullOrWhiteSpace(stepUp))
+                request.Headers.TryAddWithoutValidation("X-Step-Up-Token", stepUp);
+            return request;
+        }
+
+        var request = CreateRequest();
+        var response = await (client ?? _httpClient)
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+            .ConfigureAwait(false);
+        request.Dispose();
+
+        if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized
+            && !string.IsNullOrWhiteSpace(_auth.RefreshToken))
+        {
+            response.Dispose();
+            try
+            {
+                await RefreshSessionAsync(ct);
+                request = CreateRequest();
+                response = await (client ?? _httpClient)
+                    .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
+                    .ConfigureAwait(false);
+                request.Dispose();
+            }
+            catch
+            {
+                SessionInvalidated?.Invoke("Your session could not be refreshed. Sign in again.");
+                throw;
+            }
+        }
+
+        if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            SessionInvalidated?.Invoke("Your session is no longer valid. Sign in again with your updated credentials.");
+
+        return response;
+    }
+
+    private async Task<HttpResponseMessage> SendAuthorizedAsync(
         HttpMethod method,
         string url,
         CancellationToken ct,
@@ -1282,13 +1333,12 @@ public sealed class SessionClient : IAsyncDisposable
 
     public async Task<byte[]> DownloadInvitationHandoffFileAsync(Guid invitationId, string rawToken, CancellationToken ct = default)
     {
-        EnsureAuthenticated();
-        using var req = new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/invitations/{invitationId}/handoff-file")
-        {
-            Content = JsonContent.Create(new DownloadInvitationPackageRequestDto(rawToken.Trim()), options: JsonOptions)
-        };
-        Authorize(req);
-        using var res = await _httpClient.SendAsync(req, ct);
+        using var res = await SendAuthorizedAsync(
+            () => new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/invitations/{invitationId}/handoff-file")
+            {
+                Content = JsonContent.Create(new DownloadInvitationPackageRequestDto(rawToken.Trim()), options: JsonOptions)
+            },
+            ct);
         if (!res.IsSuccessStatusCode)
         {
             var err = await res.Content.ReadAsStringAsync(ct);
@@ -1351,12 +1401,12 @@ public sealed class SessionClient : IAsyncDisposable
         {
             try
             {
-                using var req = new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/auth/logout")
-                {
-                    Content = JsonContent.Create(new LogoutRequestDto(_auth.RefreshToken), options: JsonOptions)
-                };
-                Authorize(req);
-                await _httpClient.SendAsync(req, ct);
+                using var res = await SendAuthorizedAsync(
+                    () => new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/auth/logout")
+                    {
+                        Content = JsonContent.Create(new LogoutRequestDto(_auth.RefreshToken), options: JsonOptions)
+                    },
+                    ct);
             }
             catch
             {
@@ -1662,10 +1712,9 @@ public sealed class SessionClient : IAsyncDisposable
 
     public async Task RevokeEnrolmentTokenAsync(Guid tokenId, CancellationToken ct = default)
     {
-        EnsureAuthenticated();
-        using var req = new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/devices/enrolment-token/{tokenId}/revoke");
-        Authorize(req);
-        using var res = await _httpClient.SendAsync(req, ct);
+        using var res = await SendAuthorizedAsync(
+            () => new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/devices/enrolment-token/{tokenId}/revoke"),
+            ct);
         if (!res.IsSuccessStatusCode)
         {
             var err = await res.Content.ReadAsStringAsync(ct);
@@ -1678,10 +1727,9 @@ public sealed class SessionClient : IAsyncDisposable
 
     public async Task RevokeEnrolmentPackageAsync(Guid packageId, CancellationToken ct = default)
     {
-        EnsureAuthenticated();
-        using var req = new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/devices/enrolment-packages/{packageId}/revoke");
-        Authorize(req);
-        using var res = await _httpClient.SendAsync(req, ct);
+        using var res = await SendAuthorizedAsync(
+            () => new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/devices/enrolment-packages/{packageId}/revoke"),
+            ct);
         if (!res.IsSuccessStatusCode)
         {
             var err = await res.Content.ReadAsStringAsync(ct);
@@ -1828,19 +1876,22 @@ public sealed class SessionClient : IAsyncDisposable
         CancellationToken ct = default)
     {
         EnsureAuthenticated();
-        using var form = new MultipartFormDataContent();
-        var file = new ByteArrayContent(bytes);
-        file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
-        form.Add(file, "file", System.IO.Path.GetFileName(fileName));
 
-        using var req = new HttpRequestMessage(
-            HttpMethod.Post,
-            $"{_backendBaseUrl}/api/email-notifications/templates/{Uri.EscapeDataString(key)}/assets")
-        {
-            Content = form
-        };
-        req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _auth!.AccessToken);
-        using var res = await _httpClient.SendAsync(req, ct);
+        using var res = await SendAuthorizedAsync(
+            () =>
+            {
+                var form = new MultipartFormDataContent();
+                var file = new ByteArrayContent(bytes);
+                file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
+                form.Add(file, "file", System.IO.Path.GetFileName(fileName));
+                return new HttpRequestMessage(
+                    HttpMethod.Post,
+                    $"{_backendBaseUrl}/api/email-notifications/templates/{Uri.EscapeDataString(key)}/assets")
+                {
+                    Content = form
+                };
+            },
+            ct);
         if (!res.IsSuccessStatusCode)
         {
             var err = await res.Content.ReadAsStringAsync(ct);
@@ -2364,21 +2415,20 @@ public sealed class SessionClient : IAsyncDisposable
         CancelActiveRecovery();
         await StopWebRtcMediaSessionAsync();
 
-        using var req = new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/sessions")
-        {
-            Content = JsonContent.Create(
-                new SessionRequestDto(
-                    device.Id,
-                    _controllerDeviceId == Guid.Empty ? null : _controllerDeviceId,
-                    _controllerDeviceName,
-                    unattended,
-                    LocalTest: localTest,
-                    LocalMachineHardwareId: localMachineHardwareId),
-                options: JsonOptions)
-        };
-        Authorize(req);
-
-        using var res = await _httpClient.SendAsync(req, ct);
+        using var res = await SendAuthorizedAsync(
+            () => new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/sessions")
+            {
+                Content = JsonContent.Create(
+                    new SessionRequestDto(
+                        device.Id,
+                        _controllerDeviceId == Guid.Empty ? null : _controllerDeviceId,
+                        _controllerDeviceName,
+                        unattended,
+                        LocalTest: localTest,
+                        LocalMachineHardwareId: localMachineHardwareId),
+                    options: JsonOptions)
+            },
+            ct);
         if (!res.IsSuccessStatusCode)
         {
             var body = await res.Content.ReadAsStringAsync(ct);
@@ -2425,9 +2475,9 @@ public sealed class SessionClient : IAsyncDisposable
             throw;
         }
 
-        using var turnReq = new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/sessions/{session.Id}/turn-credentials");
-        Authorize(turnReq);
-        using var turnRes = await _httpClient.SendAsync(turnReq, ct);
+        using var turnRes = await SendAuthorizedAsync(
+            () => new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/sessions/{session.Id}/turn-credentials"),
+            ct);
 
         string relayDetail;
         var isAdmin = AppRoles.IsAdministrator(_auth!.Role);
@@ -2511,14 +2561,14 @@ public sealed class SessionClient : IAsyncDisposable
         var nextState = currentState == SessionState.Created ? SessionState.Cancelled : SessionState.Revoked;
         var cleanReason = string.IsNullOrWhiteSpace(reason) ? "Terminated by LEO ACCESS User" : reason.Trim();
 
-        using var req = new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/sessions/{sessionId}/transition")
-        {
-            Content = JsonContent.Create(
-                new TransitionSessionRequestDto(nextState, null, cleanReason),
-                options: JsonOptions)
-        };
-        Authorize(req);
-        using var res = await _httpClient.SendAsync(req, ct);
+        using var res = await SendAuthorizedAsync(
+            () => new HttpRequestMessage(HttpMethod.Post, $"{_backendBaseUrl}/api/sessions/{sessionId}/transition")
+            {
+                Content = JsonContent.Create(
+                    new TransitionSessionRequestDto(nextState, null, cleanReason),
+                    options: JsonOptions)
+            },
+            ct);
         if (!res.IsSuccessStatusCode)
         {
             var body = await res.Content.ReadAsStringAsync(ct);
@@ -2673,6 +2723,9 @@ public sealed class SessionClient : IAsyncDisposable
         if (!isReleaseAll && !_lastControlActive)
             return;
 
+        EnsureAuthenticated();
+        await EnsureControlHubConnectedAsync(ct).ConfigureAwait(false);
+
         var gateAcquired = false;
         if (isReleaseAll)
         {
@@ -2687,8 +2740,6 @@ public sealed class SessionClient : IAsyncDisposable
         try
         {
             var orderedInput = input with { SequenceNumber = AllocateNextInputSequence() };
-            EnsureAuthenticated();
-            await EnsureControlHubConnectedAsync(ct);
             // Pointer motion is sent fire-and-forget: the Host coalesces to its own event
             // queue and never needs a Controller round-trip. Clicks, keys and releases still
             // use InvokeAsync so permission/sequence rejections surface to the Controller.
@@ -3114,15 +3165,39 @@ public sealed class SessionClient : IAsyncDisposable
 
             Volatile.Write(ref _activeWebRtcSession, session);
             Volatile.Write(ref _activeRecordingAudioSink, audioSink);
+            Interlocked.Exchange(ref _webRtcSessionStarting, 1);
             EnsureWebRtcSignalWorkerStarted();
-
-            // Start under the same lock that StopWebRtcMediaSessionAsync uses. Otherwise a
-            // concurrent stop can dispose the session between registration and offer start.
-            await session.StartAndSendOfferAsync(ct).ConfigureAwait(false);
         }
         finally
         {
             _webRtcSessionLock.Release();
+        }
+
+        try
+        {
+            // Register under the lock, but do not hold the lock across the offer/network
+            // path. Incoming answers and ICE candidates must not wait behind StartAndSendOffer.
+            await session.StartAndSendOfferAsync(ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            await _webRtcSessionLock.WaitAsync(CancellationToken.None);
+            try
+            {
+                if (ReferenceEquals(Volatile.Read(ref _activeWebRtcSession), session))
+                    Volatile.Write(ref _activeWebRtcSession, null);
+            }
+            finally
+            {
+                _webRtcSessionLock.Release();
+            }
+
+            try { await session.DisposeAsync(); } catch { }
+            throw;
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _webRtcSessionStarting, 0);
         }
     }
 
@@ -3314,24 +3389,26 @@ public sealed class SessionClient : IAsyncDisposable
 
             // The backend state machine requires Authorised -> RelayConnecting -> Connected.
             // Send the intermediate state first; a conflict means it has already advanced.
-            using (var relayReq = CreateTransitionRequest(
-                       sessionId,
-                       new TransitionSessionRequestDto(
-                           SessionState.RelayConnecting,
-                           null,
-                           "WebRTC negotiation started")))
-            using (await _httpClient.SendAsync(relayReq).ConfigureAwait(false))
+            using (await SendAuthorizedAsync(
+                       () => CreateTransitionRequest(
+                           sessionId,
+                           new TransitionSessionRequestDto(
+                               SessionState.RelayConnecting,
+                               null,
+                               "WebRTC negotiation started")),
+                       CancellationToken.None).ConfigureAwait(false))
             {
                 // Best-effort: the Connected transition below reports the authoritative result.
             }
 
-            using var req = CreateTransitionRequest(
-                sessionId,
-                new TransitionSessionRequestDto(
-                    SessionState.Connected,
-                    pair,
-                    "WebRTC media verified by Controller"));
-            using var res = await _httpClient.SendAsync(req).ConfigureAwait(false);
+            using var res = await SendAuthorizedAsync(
+                () => CreateTransitionRequest(
+                    sessionId,
+                    new TransitionSessionRequestDto(
+                        SessionState.Connected,
+                        pair,
+                        "WebRTC media verified by Controller")),
+                CancellationToken.None).ConfigureAwait(false);
             var body = res.IsSuccessStatusCode
                 ? string.Empty
                 : await res.Content.ReadAsStringAsync().ConfigureAwait(false);
@@ -3391,7 +3468,19 @@ public sealed class SessionClient : IAsyncDisposable
         }
 
         if (sessionToDispose is not null)
+        {
+            // A start may be in progress outside the lock. Let its offer path finish or
+            // fail before disposing the peer, so StartAndSendOffer cannot use a disposed
+            // session.
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+            while (Volatile.Read(ref _webRtcSessionStarting) != 0
+                   && DateTimeOffset.UtcNow < deadline)
+            {
+                await Task.Delay(20).ConfigureAwait(false);
+            }
+
             await sessionToDispose.DisposeAsync();
+        }
 
         ResetConnectedReporting();
     }
@@ -3500,11 +3589,27 @@ public sealed class SessionClient : IAsyncDisposable
         if (_hubConnection is not null && _hubConnection.State == HubConnectionState.Connected)
             return;
 
+        if (_hubConnection is { State: HubConnectionState.Reconnecting or HubConnectionState.Connecting })
+        {
+            if (await WaitForHubToSettleAsync(ct).ConfigureAwait(false))
+                return;
+            if (_hubConnection is { State: HubConnectionState.Reconnecting or HubConnectionState.Connecting })
+                return;
+        }
+
         await _controlHubConnectLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             if (_hubConnection is not null && _hubConnection.State == HubConnectionState.Connected)
                 return;
+
+            if (_hubConnection is { State: HubConnectionState.Reconnecting or HubConnectionState.Connecting })
+            {
+                if (await WaitForHubToSettleAsync(ct).ConfigureAwait(false))
+                    return;
+                if (_hubConnection is { State: HubConnectionState.Reconnecting or HubConnectionState.Connecting })
+                    return;
+            }
 
             await EnsureControlHubConnectedCoreAsync(ct).ConfigureAwait(false);
         }
@@ -3514,8 +3619,23 @@ public sealed class SessionClient : IAsyncDisposable
         }
     }
 
+    private async Task<bool> WaitForHubToSettleAsync(CancellationToken ct)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+        while (_hubConnection is { State: HubConnectionState.Reconnecting or HubConnectionState.Connecting }
+               && DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(150, ct).ConfigureAwait(false);
+        }
+
+        return _hubConnection?.State == HubConnectionState.Connected;
+    }
+
     private async Task EnsureControlHubConnectedCoreAsync(CancellationToken ct)
     {
+        if (_hubConnection is { State: HubConnectionState.Reconnecting or HubConnectionState.Connecting })
+            return;
+
         if (_hubConnection is not null)
             await _hubConnection.DisposeAsync();
 
@@ -4097,6 +4217,12 @@ public sealed class SessionClient : IAsyncDisposable
         bool allowRefreshRetry = true)
     {
         EnsureAuthenticated();
+        if (_auth!.ExpiresAt <= DateTimeOffset.UtcNow.AddMinutes(1)
+            && !string.IsNullOrWhiteSpace(_auth.RefreshToken))
+        {
+            await RefreshSessionAsync(ct);
+        }
+
         using var req = new HttpRequestMessage(method, $"{_backendBaseUrl}{relativePath}");
         if (payload is not null)
         {

@@ -404,7 +404,8 @@ public sealed class RemoteShortcutMonitor : IDisposable
         var ctrl = _physCtrlLeft || _physCtrlRight || IsDown(ControlShortcutParser.VkControl);
         var shift = _physShiftLeft || _physShiftRight || IsDown(ControlShortcutParser.VkShift);
 
-        if (vk == 0x44 && alt && !ctrl && !shift)
+        if (vk == 0x44 && alt && !ctrl && !shift
+            && (IsForegroundLeoAccess() || _exclusiveModeActive))
         {
             ThreadPool.QueueUserWorkItem(_ =>
             {

@@ -512,6 +512,7 @@ public partial class CameraWindow : Window
     {
         _ = Dispatcher.BeginInvoke(async () =>
         {
+            await _lifecycleLock.WaitAsync();
             try
             {
                 if (_livePeer is not null && _livePeer.SessionId == answer.SessionId)
@@ -521,6 +522,10 @@ public partial class CameraWindow : Window
             {
                 StatusText.Text = $"Camera answer failed: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
             }
+            finally
+            {
+                _lifecycleLock.Release();
+            }
         });
     }
 
@@ -528,6 +533,7 @@ public partial class CameraWindow : Window
     {
         _ = Dispatcher.BeginInvoke(async () =>
         {
+            await _lifecycleLock.WaitAsync();
             try
             {
                 if (_livePeer is not null && _livePeer.SessionId == candidate.SessionId)
@@ -536,6 +542,10 @@ public partial class CameraWindow : Window
             catch
             {
                 // ICE best-effort.
+            }
+            finally
+            {
+                _lifecycleLock.Release();
             }
         });
     }

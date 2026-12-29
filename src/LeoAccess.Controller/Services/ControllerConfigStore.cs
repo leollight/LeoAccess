@@ -288,7 +288,7 @@ public sealed class ControllerConfigStore
             var protectedBytes = OperatingSystem.IsWindows()
                 ? ProtectedData.Protect(plainBytes, RememberMeEntropy, DataProtectionScope.CurrentUser)
                 : plainBytes;
-            File.WriteAllBytes(ResolveRememberedSessionPath(), protectedBytes);
+            WriteProtectedFileAtomic(ResolveRememberedSessionPath(), protectedBytes);
         }
         finally
         {
@@ -304,7 +304,7 @@ public sealed class ControllerConfigStore
             var protectedBytes = OperatingSystem.IsWindows()
                 ? ProtectedData.Protect(plainBytes, RememberedCredentialEntropy, DataProtectionScope.CurrentUser)
                 : plainBytes;
-            File.WriteAllBytes(ResolveRememberedCredentialsPath(), protectedBytes);
+            WriteProtectedFileAtomic(ResolveRememberedCredentialsPath(), protectedBytes);
         }
         finally
         {
@@ -476,6 +476,23 @@ public sealed class ControllerConfigStore
         config.ControllerPublicKeyBase64 = publicKeyBase64;
         config.ControllerKeyFingerprint = fingerprint;
         return true;
+    }
+
+    private static void WriteProtectedFileAtomic(string path, byte[] bytes)
+    {
+        var tempPath = path + ".tmp";
+        lock (ConfigSaveGate)
+        {
+            try
+            {
+                File.WriteAllBytes(tempPath, bytes);
+                File.Move(tempPath, path, overwrite: true);
+            }
+            finally
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            }
+        }
     }
 
     public void Save(ControllerConfiguration config)

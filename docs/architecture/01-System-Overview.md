@@ -63,24 +63,22 @@ flowchart LR
             WORKER["Host Worker<br/>LeoAccessHostService"]
             SECURE["Secure Desktop Helper<br/>LeoAccessSecureDesktop"]
         end
-        INST -->|registers service / task| WORKER
-        INST -->|registers helper service| SECURE
-        INST -->|installs and starts| AGENT
+        INST -.->|registers service / task| WORKER
+        INST -.->|registers helper service| SECURE
+        INST -.->|installs and starts| AGENT
         WORKER -.->|launches / supervises| AGENT
-        AGENT -.->|authenticated named-pipe IPC| WORKER
-        WORKER -.->|IPC grants / revocations| AGENT
-        AGENT -.->|secure-desktop pipe| SECURE
-        SECURE -.->|unlock / input result| AGENT
+        AGENT <-.->|authenticated named-pipe IPC / grants| WORKER
+        AGENT <-.->|secure-desktop pipe| SECURE
     end
 
     User --> MW
-    SC -->|HTTPS API| NGX
-    SC ==>|SignalR / WSS| NGX
-    AGENT -->|HTTPS API| NGX
-    AGENT ==>|SignalR / WSS| NGX
-    WCM -.->|WebRTC direct media| MEDIA
-    WCM -.->|TURN-relayed media| TURN
-    MEDIA -.->|TURN-relayed media| TURN
+    SC <-->|HTTPS API| NGX
+    SC <==>|SignalR / WSS| NGX
+    AGENT <-->|HTTPS API| NGX
+    AGENT <==>|SignalR / WSS| NGX
+    WCM <-.->|WebRTC direct media| MEDIA
+    WCM <-.->|TURN-relayed media| TURN
+    MEDIA <-.->|TURN-relayed media| TURN
 
     classDef ctrl fill:#E8F0FE,stroke:#1769FF,color:#0B1F4D
     classDef vps fill:#E6F4EA,stroke:#137333,color:#0B3D1E
@@ -100,14 +98,14 @@ flowchart LR
 
 | Style | Path | Meaning |
 | --- | --- | --- |
-| Solid line | Controller/Host → Nginx → Backend | HTTPS API request; JWT/device authentication; request/response JSON |
-| Thick line | Controller/Host ↔ Nginx ↔ Signalling Hub | SignalR over WSS (`/hubs/signalling`); SDP, ICE, input, status and control events |
-| Dashed line, direct | Controller ↔ Host | WebRTC media direct between peers; SRTP/VP8 video and Opus audio |
-| Dashed line, via Coturn | Controller ↔ Coturn ↔ Host | TURN-relayed WebRTC media when direct connectivity is unavailable |
-| Dashed line, local | Agent ↔ Host Worker / Secure Desktop Helper | Authenticated local named-pipe IPC; no network hop |
-| Line to database | Backend → PostgreSQL | EF Core / Npgsql persistence |
-| Line to persistent data | Backend → App_Data | Disk-backed package, release-feed, signing and history storage |
-| Setup arrows | Host Installer → services/Agent | Windows service registration, scheduled-task creation and binary installation |
+| Solid line | Controller/Host to Nginx/Backend; in-process calls | HTTPS API request, JWT/device authentication, and local component calls as labelled |
+| Thick line | Controller/Host to Nginx and Signalling Hub | Full-duplex SignalR over WSS (`/hubs/signalling`); SDP, ICE, input, status and control events |
+| Dashed line, direct | Controller and Host | Bidirectional WebRTC media direct between peers; SRTP/VP8 video and Opus audio |
+| Dashed line, via Coturn | Controller and Coturn and Host | Bidirectional TURN-relayed WebRTC media when direct connectivity is unavailable |
+| Dashed line, local | Agent and Host Worker / Secure Desktop Helper | Authenticated local named-pipe IPC; no network hop |
+| Line to database | Backend to PostgreSQL | EF Core / Npgsql persistence |
+| Line to persistent data | Backend to App_Data | Disk-backed package, release-feed, signing and history storage |
+| Dashed setup arrows | Host Installer to services/Agent | Windows service registration, scheduled-task creation and binary installation |
 
 `Host Worker` is the legacy machine service supervisor. In the current production
 configuration it has `EnableBackendLoop = false` and `EnableWebRtcHostPipeline = false`;

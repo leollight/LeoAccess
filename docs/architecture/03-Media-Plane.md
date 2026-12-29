@@ -46,13 +46,13 @@ flowchart LR
         AG --> INPUT
     end
 
-    SC ==>|SDP / ICE / control over WSS| NGX
-    AG ==>|SDP / ICE / control over WSS| NGX
-    HUB ==>|ReceiveOffer / ReceiveAnswer / ICE| SC
-    HUB ==>|ReceiveOffer / ReceiveAnswer / ICE| AG
-    CM -.->|WebRTC direct SRTP<br/>VP8 + Opus| HM
-    CM -.->|TURN-relayed SRTP<br/>VP8 + Opus| TURN
-    HM -.->|TURN-relayed SRTP<br/>VP8 + Opus| TURN
+    SC <==>|SDP / ICE / control over WSS| NGX
+    AG <==>|SDP / ICE / control over WSS| NGX
+    HUB <==>|ReceiveOffer / ReceiveAnswer / ICE| SC
+    HUB <==>|ReceiveOffer / ReceiveAnswer / ICE| AG
+    CM <-.->|WebRTC direct SRTP<br/>VP8 + Opus| HM
+    CM <-.->|TURN-relayed SRTP<br/>VP8 + Opus| TURN
+    HM <-.->|TURN-relayed SRTP<br/>VP8 + Opus| TURN
     SC -->|remote input events| HUB
     HUB -->|ReceiveRemoteInput| AG
     AG --> INPUT
@@ -109,8 +109,8 @@ not share the screen-video track.
 
 | Style | Path |
 | --- | --- |
-| Thick line | SignalR/WSS signalling and control |
-| Dashed line | WebRTC media; direct peer-to-peer or via Coturn relay |
+| Thick line | Full-duplex SignalR/WSS signalling and control |
+| Dashed line | Bidirectional WebRTC media; direct peer-to-peer or via Coturn relay |
 | Solid thin line | Local media pipeline inside one process |
 | Labelled API line | ICE/TURN configuration fetched from the `SessionsController` |
 

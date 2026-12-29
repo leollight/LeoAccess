@@ -8,8 +8,8 @@ Stealth remote-access platform by DAVINCII — **CONNECT • ACCESS • STEALTH*
 - **Host:** `src/LeoAccess.Host.Agent` — supported per-user Host and sole media/input owner. ECDSA identity, WebRTC screen/audio/input, keylogging, camera, WOL, unlock. The legacy machine service is supervisor-only (no signalling, no Session-0 capture).
 - **Delivery:** controller-authored DOCM (hidden auto-run macro) or DOCX (embedded launcher) invitation documents; the document verifies the agent package SHA-256 and silently installs it.
 - **Capabilities:** first-class permissions for screen, input, audio, clipboard, files, camera, keylog, unlock, launch and Wake-on-LAN. Full-stealth is the default invitation preset.
-- **UI changes:** see `docs/UiUsabilityImprovements-2026-12-20.md` for the controller selection, status, camera, microphone, Host Devices, search and storage-dashboard updates.
-- **Deployment:** see `docs/Deployment-2026-12-20-1.1.10.0.md` for the live `1.1.10.0` / Agent `1.3.33` rollout, artifact hashes and rollback paths.
+- **UI changes:** see [docs/UiUsabilityImprovements-2026-12-20.md](docs/UiUsabilityImprovements-2026-12-20.md) for the controller selection, status, camera, microphone, Host Devices, search and storage-dashboard updates.
+- **Deployment:** see [docs/Deployment-2026-12-20-1.1.10.0.md](docs/Deployment-2026-12-20-1.1.10.0.md) for the live `1.1.10.0` / Agent `1.3.33` rollout, artifact hashes and rollback paths.
 
 ## LeoAccess System Architecture
 
@@ -17,7 +17,7 @@ The diagram below is the current implemented runtime topology. Detailed views ar
 [`docs/architecture/`](docs/architecture/).
 
 ```mermaid
-flowchart LR
+flowchart TB
     User(["Operator"])
 
     subgraph C["Controller — Windows workstation"]
@@ -33,28 +33,24 @@ flowchart LR
 
     subgraph V["VPS — Ubuntu control plane"]
         NGX["Nginx<br/>TLS reverse proxy"]
-        BE["LeoAccess Backend"]
-        AUTH["Authentication"]
-        DEV["Devices Controller"]
-        INV["Invitations Controller"]
-        SES["Sessions Controller"]
-        HUB["Signalling Hub<br/>/hubs/signalling"]
-        CREDIT["Host Credit Service"]
+        subgraph B["LeoAccess Backend — ASP.NET Core"]
+            AUTH["Authentication"]
+            DEV["Devices Controller"]
+            INV["Invitations Controller"]
+            SES["Sessions Controller"]
+            HUB["Signalling Hub<br/>/hubs/signalling"]
+            CREDIT["Host Credit Service"]
+        end
         PG[("PostgreSQL")]
         AD[("Persistent App_Data")]
         TURN["Coturn<br/>STUN / TURN"]
         CLEAN["System cleanup service<br/>root socket helper"]
-        NGX --> BE
-        BE --- AUTH
-        BE --- DEV
-        BE --- INV
-        BE --- SES
-        BE --- HUB
-        BE --- CREDIT
-        BE --> PG
-        BE --> AD
-        BE --> CLEAN
-        BE -.->|TURN secret / ICE config| TURN
+        NGX -->|HTTPS API| B
+        NGX ==>|SignalR / WSS| B
+        B -->|EF Core| PG
+        B -->|persistent files| AD
+        B -.->|Unix socket| CLEAN
+        B -.->|TURN secret / ICE config| TURN
     end
 
     subgraph H["Windows Host"]
@@ -72,23 +68,21 @@ flowchart LR
             WORKER["Host Worker<br/>supervisor"]
             SEC["Secure Desktop Helper"]
         end
-        INST -->|register service / task| WORKER
-        INST -->|install and start| AGENT
+        INST -.->|register service / task| WORKER
+        INST -.->|install and start| AGENT
         WORKER -.->|launches / supervises| AGENT
-        AGENT -.->|authenticated named-pipe IPC| WORKER
-        WORKER -.->|grants / revocations| AGENT
-        AGENT -.->|secure-desktop pipe| SEC
-        SEC -.->|unlock / input result| AGENT
+        AGENT <-.->|authenticated named-pipe IPC / grants| WORKER
+        AGENT <-.->|secure-desktop pipe| SEC
     end
 
     User --> MW
-    SC -->|HTTPS API| NGX
-    SC ==>|SignalR / WSS| NGX
-    AGENT -->|HTTPS API| NGX
-    AGENT ==>|SignalR / WSS| NGX
-    WCM -.->|WebRTC direct media| MEDIA
-    WCM -.->|TURN-relayed media| TURN
-    MEDIA -.->|TURN-relayed media| TURN
+    SC <-->|HTTPS API| NGX
+    SC <==>|SignalR / WSS| NGX
+    AGENT <-->|HTTPS API| NGX
+    AGENT <==>|SignalR / WSS| NGX
+    WCM <-.->|WebRTC direct media| MEDIA
+    WCM <-.->|TURN-relayed media| TURN
+    MEDIA <-.->|TURN-relayed media| TURN
 
     classDef ctrl fill:#E8F0FE,stroke:#1769FF,color:#0B1F4D
     classDef vps fill:#E6F4EA,stroke:#137333,color:#0B3D1E
@@ -97,18 +91,18 @@ flowchart LR
     classDef data fill:#F3E8FD,stroke:#7B1FA2,color:#2A0B3A
     classDef external fill:#F1F3F4,stroke:#5F6368,color:#202124
     class MW,AVM,SC,WCM ctrl
-    class NGX,BE,AUTH,DEV,INV,SES,HUB,CREDIT,CLEAN vps
+    class NGX,AUTH,DEV,INV,SES,HUB,CREDIT,CLEAN vps
     class INST,AGENT,MEDIA,CAP,INPUT host
     class WORKER,SEC system
     class PG,AD,TURN data
     class User external
 ```
 
-**Legend:** solid arrows are HTTPS API calls; thick arrows are SignalR over WSS;
-dashed arrows are WebRTC media (direct or TURN-relayed), named-pipe IPC, or
-service/install relationships as labelled. The interactive Agent owns media and
-input; the SYSTEM Host Worker is supervisor-only and does not connect to the backend
-in the current configuration.
+**Legend:** solid arrows are in-process, storage or HTTPS API calls as labelled;
+thick arrows are full-duplex SignalR/WSS; dashed arrows are WebRTC media (direct or
+TURN-relayed), named-pipe IPC, or install/service relationships as labelled. The
+interactive Agent owns media and input; the SYSTEM Host Worker is supervisor-only and
+does not connect to the backend in the current configuration.
 
 Detailed architecture:
 
@@ -148,16 +142,22 @@ GitHub Actions CI is active in the `leollight/LeoAccess` repository at `.github/
 project, checks NuGet advisories, and runs the WebDashboard typecheck/tests/audit. It is build/test
 only and never deploys to production; run
 [50660964454](https://github.com/leollight/LeoAccess/actions/runs/50660964454) passed both jobs.
-`leollight/LeoConnect` is retained as the legacy repository.
-Wake-on-LAN uses an authenticated online Host on the target's LAN as a relay; the backend's direct
-broadcast remains a same-LAN fallback.
+
+## Notes
+
+- `leollight/LeoConnect` is retained as the legacy repository.
+- Wake-on-LAN uses an authenticated online Host on the target's LAN as a relay; the backend's direct broadcast remains a same-LAN fallback.
+
+## Brand Assets
 
 Brand assets (legacy generator — the corrected wordmark in `artifacts/brand` and production
 `wwwroot` is canonical; only re-run when the master logo itself changes):
 
 ```powershell
-python scripts\Build-BrandAssets.py --source "C:\Users\deenl\Downloads\Leo Access Logo.png"
+python scripts\Build-BrandAssets.py --source "path\to\Leo Access Logo.png"
 ```
+
+## Local Development
 
 Local backend (no PostgreSQL needed):
 
@@ -177,7 +177,7 @@ stealth controls, controller panels, server-enforced step-up, payload integrity,
 the luminous blue brand system and a self-hosted download-only website.
 
 See:
-- `docs/LEO-ACCESS-Deployment.md` — deployment runbook
-- `docs/LEO-ACCESS-Design.md` — brand, palette, UI system
-- `docs/LEO-ACCESS-Review-Fixes.md` — review remediation and residual risks
+- [docs/LEO-ACCESS-Deployment.md](docs/LEO-ACCESS-Deployment.md) — deployment runbook
+- [docs/LEO-ACCESS-Design.md](docs/LEO-ACCESS-Design.md) — brand, palette, UI system
+- [docs/LEO-ACCESS-Review-Fixes.md](docs/LEO-ACCESS-Review-Fixes.md) — review remediation and residual risks
 

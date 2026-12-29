@@ -283,6 +283,7 @@ public sealed class SignallingConnectionTracker
         DateTimeOffset nowUtc)
     {
         if (deviceId == Guid.Empty) return;
+        PruneDevicePresence(nowUtc);
         _devicePresence.AddOrUpdate(
             deviceId,
             _ => new HostPresenceSnapshot(
@@ -306,6 +307,7 @@ public sealed class SignallingConnectionTracker
     public void RecordDeviceHubConnected(Guid deviceId, DateTimeOffset nowUtc)
     {
         if (deviceId == Guid.Empty) return;
+        PruneDevicePresence(nowUtc);
         _devicePresence.AddOrUpdate(
             deviceId,
             _ => new HostPresenceSnapshot(nowUtc, DeviceStatus.Online, null, "Awake", false, "Host connected via signalling."),
@@ -321,6 +323,7 @@ public sealed class SignallingConnectionTracker
     public void RecordDeviceHubDisconnected(Guid deviceId, DateTimeOffset nowUtc)
     {
         if (deviceId == Guid.Empty) return;
+        PruneDevicePresence(nowUtc);
         _devicePresence.AddOrUpdate(
             deviceId,
             _ => new HostPresenceSnapshot(nowUtc, DeviceStatus.Unreachable, nowUtc, null, false, "Host signalling connection dropped."),
@@ -344,6 +347,18 @@ public sealed class SignallingConnectionTracker
 
     public HostPresenceSnapshot? GetDevicePresence(Guid deviceId) =>
         _devicePresence.TryGetValue(deviceId, out var snap) ? snap : null;
+
+    private void PruneDevicePresence(DateTimeOffset now)
+    {
+        if (_devicePresence.Count <= 256)
+            return;
+
+        foreach (var pair in _devicePresence)
+        {
+            if (now - pair.Value.LastHeartbeatUtc >= TimeSpan.FromHours(24))
+                _devicePresence.TryRemove(pair.Key, out _);
+        }
+    }
 
     public bool HasActiveDeviceConnection(Guid deviceId) =>
         _deviceConnections.TryGetValue(deviceId, out var conns) && !conns.IsEmpty;
@@ -411,6 +426,17 @@ public sealed class SignallingConnectionTracker
         var now = DateTimeOffset.UtcNow;
         if (_auditThrottle.TryGetValue(key, out var last) && now - last < cooldown)
             return false;
+
+        // The key space is caller-controlled (host, session and audit labels). Prune
+        // old throttle windows so long-running processes do not grow without bound.
+        if (_auditThrottle.Count > 512)
+        {
+            foreach (var pair in _auditThrottle)
+            {
+                if (now - pair.Value >= TimeSpan.FromHours(1))
+                    _auditThrottle.TryRemove(pair.Key, out _);
+            }
+        }
 
         _auditThrottle[key] = now;
         return true;

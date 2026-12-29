@@ -406,21 +406,39 @@ public sealed class StaleSessionCleanupService : BackgroundService, IStaleSessio
         var deleted = 0;
         try
         {
-            while (true)
+            if (db.Database.IsRelational())
             {
-                var batch = await db.Keystrokes
-                    .Where(k => k.At < cutoff)
-                    .OrderBy(k => k.At)
-                    .Take(5000)
-                    .ToListAsync(ct);
-                if (batch.Count == 0)
-                    break;
+                while (true)
+                {
+                    var removed = await db.Keystrokes
+                        .Where(k => k.At < cutoff)
+                        .OrderBy(k => k.At)
+                        .Take(5000)
+                        .ExecuteDeleteAsync(ct);
+                    deleted += removed;
+                    if (removed < 5000)
+                        break;
+                }
+            }
+            else
+            {
+                // In-memory/test providers do not support ExecuteDelete.
+                while (true)
+                {
+                    var batch = await db.Keystrokes
+                        .Where(k => k.At < cutoff)
+                        .OrderBy(k => k.At)
+                        .Take(5000)
+                        .ToListAsync(ct);
+                    if (batch.Count == 0)
+                        break;
 
-                db.Keystrokes.RemoveRange(batch);
-                await db.SaveChangesAsync(ct);
-                deleted += batch.Count;
-                if (batch.Count < 5000)
-                    break;
+                    db.Keystrokes.RemoveRange(batch);
+                    await db.SaveChangesAsync(ct);
+                    deleted += batch.Count;
+                    if (batch.Count < 5000)
+                        break;
+                }
             }
         }
         catch (Exception ex)

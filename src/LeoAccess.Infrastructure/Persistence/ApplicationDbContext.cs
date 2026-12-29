@@ -1006,6 +1006,7 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.Text).IsRequired();
             e.Property(x => x.WindowTitle);
             e.HasIndex(x => new { x.DeviceId, x.At });
+            e.HasIndex(x => x.At);
             e.HasOne(x => x.Device)
                 .WithMany()
                 .HasForeignKey(x => x.DeviceId)

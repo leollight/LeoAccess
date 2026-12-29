@@ -1,5 +1,4 @@
-﻿using System.IO.Compression;
-using System.Net;
+﻿using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -250,21 +249,27 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = manifestError });
         }
 
-        await using var zipMs = new MemoryStream();
-        using (var archive = new ZipArchive(zipMs, ZipArchiveMode.Create, leaveOpen: true))
+        var readmePath = Path.Combine(Path.GetTempPath(), $"leoaccess-controller-readme-{Guid.NewGuid():N}.txt");
+        await System.IO.File.WriteAllTextAsync(
+            readmePath,
+            BuildControllerReadme(manifest?.Version ?? "1.0.0-stage2g1.5"),
+            Encoding.UTF8,
+            cancellationToken);
+
+        string? tempZip = null;
+        try
         {
-            var readmeEntry = archive.CreateEntry("README.txt", CompressionLevel.Optimal);
-            await using (var writer = new StreamWriter(readmeEntry.Open(), Encoding.UTF8))
+            var entries = new List<PackageFileEntry>
             {
-                await writer.WriteAsync(BuildControllerReadme(manifest?.Version ?? "1.0.0-stage2g1.5"));
-            }
+                new(readmePath, "README.txt")
+            };
 
             if (Directory.Exists(controllerDir))
             {
                 // Clean end-user layout: one obvious installer, a short README, and a Supporting Files folder.
                 var installerPath = Path.Combine(controllerDir, "LeoAccess.Controller.Installer.exe");
                 if (System.IO.File.Exists(installerPath))
-                    await AddEntryAsync(archive, installerPath, "Install LEO ACCESS.exe", cancellationToken);
+                    entries.Add(new PackageFileEntry(installerPath, "Install LEO ACCESS.exe"));
 
                 var payloadDir = Path.Combine(controllerDir, "Payload");
                 if (Directory.Exists(payloadDir))
@@ -280,7 +285,7 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
                         }
 
                         var relPath = Path.GetRelativePath(payloadDir, file).Replace('\\', '/');
-                        await AddEntryAsync(archive, file, $"Supporting Files/Payload/{relPath}", cancellationToken);
+                        entries.Add(new PackageFileEntry(file, $"Supporting Files/Payload/{relPath}"));
                     }
                 }
 
@@ -288,9 +293,15 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
                 {
                     var metadataPath = Path.Combine(controllerDir, metadataName);
                     if (System.IO.File.Exists(metadataPath))
-                        await AddEntryAsync(archive, metadataPath, $"Supporting Files/{metadataName}", cancellationToken);
+                        entries.Add(new PackageFileEntry(metadataPath, $"Supporting Files/{metadataName}"));
                 }
             }
+
+            tempZip = StreamingZipBuilder.CreateTempZip(entries, cancellationToken);
+        }
+        finally
+        {
+            try { System.IO.File.Delete(readmePath); } catch { }
         }
 
         // Audit package download without secrets or client IP disclosure.
@@ -302,9 +313,20 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
             Summary = $"Downloaded standalone Windows LEO ACCESS setup package{(manifest is not null ? $" (v{manifest.Version})" : string.Empty)}.",
             OccurredAt = DateTimeOffset.UtcNow
         });
-        await _db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch
+        {
+            StreamingZipBuilder.TryDelete(tempZip!);
+            throw;
+        }
 
-        return File(zipMs.ToArray(), "application/zip", "LeoAccess-Controller-Setup.zip");
+        return File(
+            StreamingZipBuilder.OpenForResponse(tempZip!),
+            "application/zip",
+            "LeoAccess-Controller-Setup.zip");
     }
 
     private string ResolveControllerPackageDirectory()
@@ -432,18 +454,6 @@ ul {{ margin: 6px 0 0; padding-left: 20px; line-height: 1.65; color: #334155; }}
         response.Headers["Referrer-Policy"] = "no-referrer";
         response.Headers["X-Content-Type-Options"] = "nosniff";
         response.Headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'";
-    }
-
-    private static async Task AddEntryAsync(
-        ZipArchive archive,
-        string sourcePath,
-        string entryName,
-        CancellationToken cancellationToken)
-    {
-        var entry = archive.CreateEntry(entryName, CompressionLevel.Optimal);
-        await using var output = entry.Open();
-        await using var input = System.IO.File.OpenRead(sourcePath);
-        await input.CopyToAsync(output, cancellationToken);
     }
 
     private static string BuildControllerReadme(string version) =>

@@ -1615,6 +1615,8 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("DeviceId", "At");
 
+                    b.HasIndex("At");
+
                     b.ToTable("keystrokes", (string)null);
                 });
 

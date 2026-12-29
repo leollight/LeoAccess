@@ -16,7 +16,8 @@ release gate was run read-only.
 | `e2323db` | Stage 3 — bound caches, stream packages and index retention |
 | `88d9b63` | Stage 4 — remove unused legacy updater and cover production script |
 | `b14be13` | Stage 5 — stage VPS deploys and preserve Certbot HTTPS |
-| this commit | Stage 6 — verification report |
+| `0ac25fb` | Stage 6 — verification report |
+| this commit | Stage 3 follow-up — stream universal/provider invitation ZIPs |
 
 ## Build and static checks
 

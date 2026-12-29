@@ -1462,7 +1462,8 @@ public sealed class InvitationsController : ControllerBase
 
         var format = (requestedFormat ?? "exe").Trim().ToLowerInvariant();
         var provider = NormalizeMeetingProvider(requestedProvider) ?? ProviderForLinkKind(entity.LinkKind);
-        byte[] payloadBytes;
+        byte[] payloadBytes = [];
+        string? tempZipPath = null;
         string contentType;
         string downloadFileName;
         HostPackageManifestDto? manifest = null;
@@ -1612,7 +1613,8 @@ public sealed class InvitationsController : ControllerBase
             if (provider is null)
             {
                 // Document/universal ZIP keeps the established handoff + installer bundle.
-                payloadBytes = await BuildUniversalInvitationZipBytesAsync(installerDir, handoff, cancellationToken);
+                tempZipPath = await BuildUniversalInvitationZipFileAsync(installerDir, handoff, cancellationToken);
+                RegisterTempFileCleanup(Response, tempZipPath);
                 contentType = "application/zip";
                 downloadFileName = ResolveProviderDownloadFileName(null, "zip");
             }
@@ -1661,24 +1663,29 @@ public sealed class InvitationsController : ControllerBase
                 }
 
                 var innerName = ResolveProviderDownloadFileName(provider, "exe");
-                using var zipMs = new MemoryStream();
-                using (var archive = new ZipArchive(zipMs, ZipArchiveMode.Create, leaveOpen: true))
-                {
-                    var entry = archive.CreateEntry(innerName, CompressionLevel.NoCompression);
-                    await using var entryStream = entry.Open();
-                    await entryStream.WriteAsync(setupBytes, cancellationToken);
-                }
-
-                payloadBytes = zipMs.ToArray();
+                tempZipPath = await BuildSingleFileZipAsync(innerName, setupBytes, cancellationToken);
+                RegisterTempFileCleanup(Response, tempZipPath);
                 contentType = "application/zip";
                 downloadFileName = ResolveProviderDownloadFileName(provider, "zip");
             }
         }
 
-        var artifactSha256 = Convert.ToHexString(SHA256.HashData(payloadBytes)).ToLowerInvariant();
+        long payloadLength;
+        string artifactSha256;
+        if (tempZipPath is not null)
+        {
+            payloadLength = new FileInfo(tempZipPath).Length;
+            artifactSha256 = await ComputeFileSha256Async(tempZipPath, cancellationToken);
+        }
+        else
+        {
+            payloadLength = payloadBytes.Length;
+            artifactSha256 = Convert.ToHexString(SHA256.HashData(payloadBytes)).ToLowerInvariant();
+        }
+
         Response.Headers["X-Artifact-Sha256"] = artifactSha256;
         Response.Headers["Accept-Ranges"] = "none";
-        Response.ContentLength = payloadBytes.Length;
+        Response.ContentLength = payloadLength;
 
         if (entity.LifecycleState is InvitationLifecycleState.Created or InvitationLifecycleState.Delivered or InvitationLifecycleState.Opened)
             entity.LifecycleState = InvitationLifecycleState.Downloaded;
@@ -1691,7 +1698,7 @@ public sealed class InvitationsController : ControllerBase
             Id = Guid.NewGuid(),
             EventType = "InvitationDownloaded",
             ActorEmail = entity.OwnerEmail ?? entity.IssuedByEmail,
-            Summary = $"Downloaded universal Host package '{downloadFileName}' ({payloadBytes.Length} bytes, sha256={artifactSha256[..12]}...) for invitation {entity.TokenPreview} (attempt #{entity.DownloadCount}{(manifest is not null ? $", v{manifest.Version}" : string.Empty)}).",
+            Summary = $"Downloaded universal Host package '{downloadFileName}' ({payloadLength} bytes, sha256={artifactSha256[..12]}...) for invitation {entity.TokenPreview} (attempt #{entity.DownloadCount}{(manifest is not null ? $", v{manifest.Version}" : string.Empty)}).",
             OccurredAt = now
         };
         _db.AuditEvents.Add(dlAudit);
@@ -1700,7 +1707,9 @@ public sealed class InvitationsController : ControllerBase
         await _notifier.NotifyInvitationUpdatedAsync(EntityMappers.ToInvitationSummaryDto(entity, null, now), cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(dlAudit), cancellationToken);
 
-        return File(payloadBytes, contentType, downloadFileName);
+        return tempZipPath is not null
+            ? File(StreamingZipBuilder.OpenForResponse(tempZipPath), contentType, downloadFileName)
+            : File(payloadBytes, contentType, downloadFileName);
     }
 
     [HttpPost("api/invitations/decline")]
@@ -1809,7 +1818,8 @@ public sealed class InvitationsController : ControllerBase
             now,
             handoffExpires);
 
-        var zipBytes = await BuildUniversalInvitationZipBytesAsync(installerDir, handoff, cancellationToken);
+        var zipPath = await BuildUniversalInvitationZipFileAsync(installerDir, handoff, cancellationToken);
+        RegisterTempFileCleanup(Response, zipPath);
 
         if (entity.LifecycleState == InvitationLifecycleState.Created)
         {
@@ -1835,7 +1845,7 @@ public sealed class InvitationsController : ControllerBase
         await _notifier.NotifyInvitationUpdatedAsync(EntityMappers.ToInvitationSummaryDto(entity, null, now), cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(dlAudit), cancellationToken);
 
-        return File(zipBytes, "application/zip", "LeoAccessHost-Setup.zip");
+        return File(StreamingZipBuilder.OpenForResponse(zipPath), "application/zip", "LeoAccessHost-Setup.zip");
     }
 
     [HttpPost("api/invitations/{id:guid}/handoff-file")]
@@ -2502,55 +2512,108 @@ public sealed class InvitationsController : ControllerBase
         return (process.ExitCode, await stdoutTask, await stderrTask);
     }
 
-    private async Task<byte[]> BuildUniversalInvitationZipBytesAsync(
+    private async Task<string> BuildUniversalInvitationZipFileAsync(
         string installerDir,
         HostInvitationHandoffFileDto handoff,
         CancellationToken ct)
     {
-        await using var zipMs = new MemoryStream();
-        using (var archive = new ZipArchive(zipMs, ZipArchiveMode.Create, leaveOpen: true))
+        var tempPath = Path.Combine(
+            Path.GetTempPath(),
+            $"leoaccess-invitation-{Guid.NewGuid():N}.zip");
+
+        try
         {
-            var addedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            var handoffEntry = archive.CreateEntry("host-invitation.rdinvite", CompressionLevel.Optimal);
-            addedPaths.Add("host-invitation.rdinvite");
-            await using (var s = handoffEntry.Open())
+            await using var file = new FileStream(
+                tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                bufferSize: 1 << 16, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            using (var archive = new ZipArchive(file, ZipArchiveMode.Create, leaveOpen: true))
             {
-                await JsonSerializer.SerializeAsync(s, handoff, WebJsonOptions, ct);
-            }
+                var addedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            if (Directory.Exists(installerDir))
-            {
-                foreach (var file in Directory.EnumerateFiles(installerDir, "*", SearchOption.AllDirectories))
+                var handoffEntry = archive.CreateEntry("host-invitation.rdinvite", CompressionLevel.Optimal);
+                addedPaths.Add("host-invitation.rdinvite");
+                await using (var s = handoffEntry.Open())
                 {
-                    var fileName = Path.GetFileName(file);
-                    if (fileName.EndsWith(".key", StringComparison.OrdinalIgnoreCase)
-                        || fileName.EndsWith(".pfx", StringComparison.OrdinalIgnoreCase)
-                        || fileName.EndsWith("-Setup.exe", StringComparison.OrdinalIgnoreCase))
+                    await JsonSerializer.SerializeAsync(s, handoff, WebJsonOptions, ct);
+                }
+
+                if (Directory.Exists(installerDir))
+                {
+                    foreach (var entryFile in Directory.EnumerateFiles(installerDir, "*", SearchOption.AllDirectories))
                     {
-                        continue;
+                        var fileName = Path.GetFileName(entryFile);
+                        if (fileName.EndsWith(".key", StringComparison.OrdinalIgnoreCase)
+                            || fileName.EndsWith(".pfx", StringComparison.OrdinalIgnoreCase)
+                            || fileName.EndsWith("-Setup.exe", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        var relPath = Path.GetRelativePath(installerDir, entryFile).Replace('\\', '/');
+                        if (!addedPaths.Add(relPath))
+                            continue;
+
+                        var entry = archive.CreateEntry(relPath, CompressionLevel.Optimal);
+                        await using var es = entry.Open();
+                        await using var fs = System.IO.File.OpenRead(entryFile);
+                        await fs.CopyToAsync(es, ct);
                     }
+                }
 
-                    var relPath = Path.GetRelativePath(installerDir, file).Replace('\\', '/');
-                    if (!addedPaths.Add(relPath))
-                        continue;
-
-                    var entry = archive.CreateEntry(relPath, CompressionLevel.Optimal);
-                    await using var es = entry.Open();
-                    await using var fs = System.IO.File.OpenRead(file);
-                    await fs.CopyToAsync(es, ct);
+                if (addedPaths.Add("README-START-HERE.txt"))
+                {
+                    var readmeEntry = archive.CreateEntry("README-START-HERE.txt", CompressionLevel.Optimal);
+                    await using var writer = new StreamWriter(readmeEntry.Open(), Encoding.UTF8);
+                    await writer.WriteAsync(BuildPlainSetupReadme(handoff, ResolveDefaultInstallerExeName(installerDir)));
                 }
             }
 
-            if (addedPaths.Add("README-START-HERE.txt"))
-            {
-                var readmeEntry = archive.CreateEntry("README-START-HERE.txt", CompressionLevel.Optimal);
-                await using var writer = new StreamWriter(readmeEntry.Open(), Encoding.UTF8);
-                await writer.WriteAsync(BuildPlainSetupReadme(handoff, ResolveDefaultInstallerExeName(installerDir)));
-            }
+            return tempPath;
         }
+        catch
+        {
+            StreamingZipBuilder.TryDelete(tempPath);
+            throw;
+        }
+    }
 
-        return zipMs.ToArray();
+    private static async Task<string> BuildSingleFileZipAsync(
+        string entryName,
+        byte[] content,
+        CancellationToken cancellationToken)
+    {
+        var tempPath = Path.Combine(
+            Path.GetTempPath(),
+            $"leoaccess-invitation-{Guid.NewGuid():N}.zip");
+
+        try
+        {
+            await using var file = new FileStream(
+                tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                bufferSize: 1 << 16, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            using (var archive = new ZipArchive(file, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                var entry = archive.CreateEntry(entryName, CompressionLevel.NoCompression);
+                await using var entryStream = entry.Open();
+                await entryStream.WriteAsync(content, cancellationToken);
+            }
+
+            return tempPath;
+        }
+        catch
+        {
+            StreamingZipBuilder.TryDelete(tempPath);
+            throw;
+        }
+    }
+
+    private static void RegisterTempFileCleanup(HttpResponse response, string path)
+    {
+        response.OnCompleted(() =>
+        {
+            StreamingZipBuilder.TryDelete(path);
+            return Task.CompletedTask;
+        });
     }
 
     private static string NormalizeInviterDisplayName(string? displayName)

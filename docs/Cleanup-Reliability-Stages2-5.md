@@ -31,8 +31,9 @@ build, test and release-gate evidence.
 - Device-presence and audit-throttle caches are pruned; keystroke cleanup uses
   `ExecuteDeleteAsync` on relational providers and an `At` index backs the cutoff
   query.
-- Controller package downloads build into a temporary ZIP and stream it, rather than
-  buffering the whole package in memory.
+- Controller package downloads and universal/provider invitation ZIPs are built on
+  temporary files and streamed, rather than buffering the whole package in memory;
+  the invitation artifact hash is computed from the finished file.
 - The VP8 encoder reuses an exact-sized I420 scratch buffer when adaptive resolution
   leaves the main scratch larger than the frame.
 

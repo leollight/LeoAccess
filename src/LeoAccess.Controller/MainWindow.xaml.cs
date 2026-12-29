@@ -201,6 +201,11 @@ public partial class MainWindow : Window
     private string? _lastSuccessfulServerTestUrl;
     private bool _updateCheckInProgress;
     private bool _updateApplyInProgress;
+    private readonly AsyncOperationGuard _connectGuard = new();
+    private readonly AsyncOperationGuard _hostActionGuard = new();
+    private readonly AsyncOperationGuard _invitationMutationGuard = new();
+    private readonly AsyncOperationGuard _invitationCreateGuard = new();
+    private readonly AsyncOperationGuard _storageCleanupGuard = new();
     private DispatcherTimer? _updateStatusClearTimer;
     private DispatcherTimer? _updatePollTimer;
     private string? _availableBannerVersion;
@@ -6405,6 +6410,10 @@ public partial class MainWindow : Window
 
     private async void OverviewConnectButton_Click(object sender, RoutedEventArgs e)
     {
+        using var lease = _connectGuard.TryEnter();
+        if (lease is null)
+            return;
+
         if (OverviewOnlineDevicesList.SelectedItem is not DeviceDto selected)
         {
             SetActivityStatus("Select an online device in Overview first.");
@@ -6821,6 +6830,10 @@ public partial class MainWindow : Window
 
     private async void DeleteHostPanelButton_Click(object sender, RoutedEventArgs e)
     {
+        using var lease = _hostActionGuard.TryEnter();
+        if (lease is null)
+            return;
+
         if (DevicesList.SelectedItem is not DeviceDto device)
         {
             SetActivityStatus("Select a computer first.");
@@ -7030,6 +7043,10 @@ public partial class MainWindow : Window
 
     private async void RemoteScreenConnectButton_Click(object sender, RoutedEventArgs e)
     {
+        using var lease = _connectGuard.TryEnter();
+        if (lease is null)
+            return;
+
         if (_activeSessionId is not null)
         {
             await DisconnectActiveSessionAsync();
@@ -7755,6 +7772,10 @@ public partial class MainWindow : Window
 
     private async void CreateMeetingLinkButton_Click(object sender, RoutedEventArgs e)
     {
+        using var lease = _invitationCreateGuard.TryEnter();
+        if (lease is null)
+            return;
+
         var kind = SelectedMeetingKind();
         if (string.IsNullOrWhiteSpace(InviteMeetingLinkNameBox.Text))
             SetDefaultMeetingLinkName(kind);
@@ -7850,6 +7871,10 @@ public partial class MainWindow : Window
 
     private async void GenerateInvitationButton_Click(object sender, RoutedEventArgs e)
     {
+        using var lease = _invitationCreateGuard.TryEnter();
+        if (lease is null)
+            return;
+
         if (!int.TryParse(InviteExpiryDaysBox.Text, out var expiryDays))
             expiryDays = 7;
         expiryDays = Math.Clamp(expiryDays, 1, 365);
@@ -8773,10 +8798,22 @@ public partial class MainWindow : Window
     }
 
     private async void OverviewConnectInviteButton_Click(object sender, RoutedEventArgs e)
-        => await ConnectInvitationAsync(OverviewInvitationsList.SelectedItem as InvitationViewItem);
+    {
+        using var lease = _connectGuard.TryEnter();
+        if (lease is null)
+            return;
+
+        await ConnectInvitationAsync(OverviewInvitationsList.SelectedItem as InvitationViewItem);
+    }
 
     private async void SentConnectInviteButton_Click(object sender, RoutedEventArgs e)
-        => await ConnectInvitationAsync(InvitationsList.SelectedItem as InvitationViewItem);
+    {
+        using var lease = _connectGuard.TryEnter();
+        if (lease is null)
+            return;
+
+        await ConnectInvitationAsync(InvitationsList.SelectedItem as InvitationViewItem);
+    }
 
     private async Task ConnectInvitationAsync(InvitationViewItem? invitation)
     {
@@ -8992,6 +9029,10 @@ public partial class MainWindow : Window
 
     private async void RevokeInvitationLinkButton_Click(object sender, RoutedEventArgs e)
     {
+        using var lease = _invitationMutationGuard.TryEnter();
+        if (lease is null)
+            return;
+
         var selected = InvitationLinksGrid.SelectedItems.OfType<InvitationViewItem>().ToList();
         if (selected.Count == 0)
         {
@@ -9044,6 +9085,10 @@ public partial class MainWindow : Window
 
     private async void DeleteInvitationLinkButton_Click(object sender, RoutedEventArgs e)
     {
+        using var lease = _invitationMutationGuard.TryEnter();
+        if (lease is null)
+            return;
+
         var selected = InvitationLinksGrid.SelectedItems.OfType<InvitationViewItem>().ToList();
         if (selected.Count == 0)
         {
@@ -9343,6 +9388,10 @@ public partial class MainWindow : Window
 
     private async void DeleteUserButton_Click(object sender, RoutedEventArgs e)
     {
+        using var lease = _hostActionGuard.TryEnter();
+        if (lease is null)
+            return;
+
         if (UsersList.SelectedItem is not UserDto u)
             return;
 
@@ -10924,6 +10973,10 @@ public partial class MainWindow : Window
 
     private async void StorageDashboardCleanupButton_Click(object sender, RoutedEventArgs e)
     {
+        using var lease = _storageCleanupGuard.TryEnter();
+        if (lease is null)
+            return;
+
         if (!_adminVm.IsAdmin || !_sessionClient.SignedInIsPrimaryAdministrator)
             return;
 
@@ -10944,6 +10997,10 @@ public partial class MainWindow : Window
 
     private async void ClearServerStorageButton_Click(object sender, RoutedEventArgs e)
     {
+        using var lease = _storageCleanupGuard.TryEnter();
+        if (lease is null)
+            return;
+
         if (!_adminVm.IsAdmin || !_sessionClient.SignedInIsPrimaryAdministrator)
             return;
 

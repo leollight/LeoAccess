@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
 using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Credits;
@@ -12,7 +13,10 @@ namespace LeoAccess.Backend.Services;
 
 public sealed class HostCreditService
 {
-    private static readonly SemaphoreSlim WalletLock = new(1, 1);
+    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> WalletLocks = new();
+
+    private static SemaphoreSlim GetWalletLock(Guid userId) =>
+        WalletLocks.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
 
     private readonly ApplicationDbContext _db;
     private readonly EmailTemplateService _emailTemplates;
@@ -166,7 +170,8 @@ public sealed class HostCreditService
         AuditEventEntity audit;
         var now = DateTimeOffset.UtcNow;
 
-        await WalletLock.WaitAsync(ct);
+        var walletLock = GetWalletLock(targetUserId);
+        await walletLock.WaitAsync(ct);
         try
         {
             targetUser = await _db.Users.FirstOrDefaultAsync(u => u.Id == targetUserId, ct);
@@ -228,7 +233,7 @@ public sealed class HostCreditService
         }
         finally
         {
-            WalletLock.Release();
+            walletLock.Release();
         }
 
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), ct);
@@ -256,7 +261,17 @@ public sealed class HostCreditService
         string adminEmail,
         CancellationToken ct = default)
     {
-        await WalletLock.WaitAsync(ct);
+        var targetUserId = await _db.HostCreditTransactions
+            .AsNoTracking()
+            .Where(t => t.Id == originalTransactionId
+                && t.TransactionType == HostCreditTransactionType.AdminIssuance)
+            .Select(t => (Guid?)t.UserId)
+            .FirstOrDefaultAsync(ct);
+        if (!targetUserId.HasValue)
+            return (StatusCodes.Status404NotFound, "Funding transaction was not found.", null);
+
+        var walletLock = GetWalletLock(targetUserId.Value);
+        await walletLock.WaitAsync(ct);
         try
         {
             var original = await _db.HostCreditTransactions
@@ -310,7 +325,7 @@ public sealed class HostCreditService
         }
         finally
         {
-            WalletLock.Release();
+            walletLock.Release();
         }
     }
 
@@ -374,7 +389,8 @@ public sealed class HostCreditService
     {
         var reservationKey = $"session-reserve:{sessionId}";
         var price = ConnectionAccessPolicy.Cost(accessLevel);
-        await WalletLock.WaitAsync(ct);
+        var walletLock = GetWalletLock(userId);
+        await walletLock.WaitAsync(ct);
         try
         {
             var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
@@ -429,7 +445,7 @@ public sealed class HostCreditService
         }
         finally
         {
-            WalletLock.Release();
+            walletLock.Release();
         }
     }
 
@@ -441,8 +457,17 @@ public sealed class HostCreditService
     {
         var reservationKey = $"session-reserve:{sessionId}";
         var releaseKey = $"session-release:{sessionId}";
+        var reservationUserId = await _db.HostCreditTransactions
+            .AsNoTracking()
+            .Where(t => t.IdempotencyKey == reservationKey)
+            .Select(t => (Guid?)t.UserId)
+            .FirstOrDefaultAsync(ct);
+        if (!reservationUserId.HasValue)
+            return false;
+
         var refunded = false;
-        await WalletLock.WaitAsync(ct);
+        var walletLock = GetWalletLock(reservationUserId.Value);
+        await walletLock.WaitAsync(ct);
         try
         {
             if (await _db.HostCreditTransactions.AnyAsync(t => t.IdempotencyKey == releaseKey, ct))
@@ -479,7 +504,7 @@ public sealed class HostCreditService
         }
         finally
         {
-            WalletLock.Release();
+            walletLock.Release();
         }
         return refunded;
     }
@@ -491,7 +516,8 @@ public sealed class HostCreditService
     /// </summary>
     public async Task<bool> ChargeConnectedSessionAsync(SessionEntity session, CancellationToken ct = default)
     {
-        await WalletLock.WaitAsync(ct);
+        var walletLock = GetWalletLock(session.ControllerUserId);
+        await walletLock.WaitAsync(ct);
         try
         {
             var controller = await _db.Users.FirstOrDefaultAsync(u => u.Id == session.ControllerUserId, ct);
@@ -592,7 +618,7 @@ public sealed class HostCreditService
         }
         finally
         {
-            WalletLock.Release();
+            walletLock.Release();
         }
     }
 
@@ -648,7 +674,8 @@ public sealed class HostCreditService
         var idempotencyKey = $"session-connect:{session.Id}";
 
         AuditEventEntity? audit = null;
-        await WalletLock.WaitAsync(ct);
+        var walletLock = GetWalletLock(session.ControllerUserId);
+        await walletLock.WaitAsync(ct);
         try
         {
             if (await _db.HostCreditTransactions.AnyAsync(
@@ -711,7 +738,7 @@ public sealed class HostCreditService
         }
         finally
         {
-            WalletLock.Release();
+            walletLock.Release();
         }
 
         if (audit is not null)

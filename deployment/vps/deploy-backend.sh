@@ -73,6 +73,26 @@ env_value() {
   strip_matching_quotes "$raw"
 }
 
+# Export the same KEY=VALUE pairs a shell `source` would have provided, but
+# without evaluating the file. Invalid names or non-assignment lines are ignored.
+export_env_values() {
+  local line name value
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%$'\r'}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    [[ -z "${line}" || "${line:0:1}" == "#" ]] && continue
+    if [[ "${line}" == export[[:space:]]* ]]; then
+      line="${line#export}"
+      line="${line#"${line%%[![:space:]]*}"}"
+    fi
+    if [[ "${line}" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
+      name="${BASH_REMATCH[1]}"
+      value="$(strip_matching_quotes "${BASH_REMATCH[2]}")"
+      export "${name}=${value}"
+    fi
+  done < "${ENV_FILE}"
+}
+
 restore_previous_tree() {
   systemctl stop "${SERVICE_NAME}" 2>/dev/null || true
   if [[ -d "${BACKUP_DIR}" ]]; then
@@ -149,8 +169,10 @@ if ! grep -q '^Relay__PublicBaseUrl=' "${ENV_FILE}"; then
   echo "Relay__PublicBaseUrl=https://${BACKEND_DOMAIN}" >> "${ENV_FILE}"
 fi
 
-# Parse only the values the deploy needs. Never source the environment file: passwords
-# may contain $, ;, spaces or other shell metacharacters.
+# Parse only the values the deploy needs, and export harmless KEY=VALUE pairs for
+# dotnet-ef configuration. Never source the environment file: passwords may contain
+# $, ;, spaces or other shell metacharacters.
+export_env_values
 REMOTEDESKTOP_DB="$(env_value REMOTEDESKTOP_DB)"
 if [[ -z "${REMOTEDESKTOP_DB}" ]]; then
   echo "ERROR: REMOTEDESKTOP_DB is missing from ${ENV_FILE}." >&2

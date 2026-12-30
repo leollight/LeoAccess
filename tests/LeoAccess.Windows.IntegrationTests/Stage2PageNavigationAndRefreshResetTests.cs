@@ -172,6 +172,10 @@ public sealed class Stage2PageNavigationAndRefreshResetTests
                     "Host details did not reappear after refresh.");
                 Assert.Equal(Visibility.Visible, win.HostDetailsScroll.Visibility);
                 Assert.True(win.DevicesList.Items.Count > 0);
+                await MultiEndpointTestHelpers.WaitUntilAsync(
+                    () => win.ApplicationUpdateBanner.Visibility == Visibility.Visible,
+                    TimeSpan.FromSeconds(10),
+                    "Application update banner did not reappear after refresh.");
                 Assert.Equal(Visibility.Visible, win.ApplicationUpdateBanner.Visibility);
                 Assert.Equal(initialNotifCount, win.AdminViewModel.Notifications.Count);
 

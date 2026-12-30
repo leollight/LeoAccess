@@ -61,6 +61,7 @@ public sealed class AgentRuntime
     private long _cameraGeneration;
     private CancellationTokenSource? _cameraStartCts;
     private SessionPreviewPublisher? _preview;
+    private Action<bool>? _previewHealthHandler;
     private OfferDto? _pendingCameraOffer;
     private Keylogger? _keylogger;
     private SecureKeylogImporter? _secureKeylog;
@@ -720,6 +721,7 @@ public sealed class AgentRuntime
         }
         if (_media is not null)
         {
+            DetachPreviewHealthHandler();
             try { await _media.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(4)); } catch { }
             _media = null;
         }
@@ -749,9 +751,11 @@ public sealed class AgentRuntime
                         catch (Exception retryEx)
                         {
                             _log.Warn($"Forced Agent re-authentication failed: {retryEx.Message}");
-                            return null;
                         }
                     }
+
+                    // Returning the cached token keeps a transient auth outage from
+                    // making SignalR start without any bearer token at all.
                     return _accessToken;
                 };
             })
@@ -805,6 +809,29 @@ public sealed class AgentRuntime
                 catch (Exception ex)
                 {
                     _log.Warn($"Failed to rejoin signalling session channel {activeSessionId}: {ex.Message}");
+
+                    // The session ended while the Host was offline. Clear the stale
+                    // session state instead of remaining logically InSession forever.
+                    if (_activeSessionId == activeSessionId)
+                    {
+                        _activeSessionId = null;
+                        _activeSessionPermissions = DevicePermission.None;
+                        StopClipboardSync();
+                        DetachPreviewHealthHandler();
+
+                        var preview = _preview;
+                        _preview = null;
+                        if (preview is not null)
+                        {
+                            try { await preview.StopAsync().WaitAsync(TimeSpan.FromSeconds(3)); } catch { }
+                            try { await preview.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(1)); } catch { }
+                        }
+
+                        if (_media is not null)
+                        {
+                            try { await _media.RevokeAsync(activeSessionId); } catch { }
+                        }
+                    }
                 }
             }
 
@@ -1165,11 +1192,7 @@ public sealed class AgentRuntime
         });
 
         _preview = new SessionPreviewPublisher(_log, dto => hub.InvokeAsync("ForwardCapturedFrame", dto));
-        if (_media is not null)
-        {
-            _media.WebRtcHealthyChanged += healthy => _preview?.SetPaused(healthy);
-            _preview.SetPaused(_media.WebRtcHealthy);
-        }
+        AttachPreviewHealthHandler(_preview);
 
         await hub.StartAsync(ct);
         _hub = hub;
@@ -1269,11 +1292,27 @@ public sealed class AgentRuntime
 
     private async Task MonitorHubAsync(CancellationToken ct)
     {
+        var reconnectingSince = DateTimeOffset.MinValue;
         while (!ct.IsCancellationRequested)
         {
             await Task.Delay(TimeSpan.FromSeconds(5), ct);
             if (_hub is null || _hub.State == HubConnectionState.Disconnected)
                 return;
+
+            if (_hub.State == HubConnectionState.Reconnecting)
+            {
+                if (reconnectingSince == DateTimeOffset.MinValue)
+                    reconnectingSince = DateTimeOffset.UtcNow;
+                else if (DateTimeOffset.UtcNow - reconnectingSince > TimeSpan.FromSeconds(60))
+                {
+                    _log.Warn("Hub stayed in Reconnecting for more than 60 seconds; rebuilding the connection.");
+                    return;
+                }
+            }
+            else if (_hub.State == HubConnectionState.Connected)
+            {
+                reconnectingSince = DateTimeOffset.MinValue;
+            }
 
             if (_tokenExpiresAt <= DateTimeOffset.UtcNow.AddMinutes(2))
             {
@@ -1299,6 +1338,27 @@ public sealed class AgentRuntime
 
     // ------------------------------------------------------------------ commands
 
+    private void AttachPreviewHealthHandler(SessionPreviewPublisher preview)
+    {
+        DetachPreviewHealthHandler();
+        if (_media is null)
+            return;
+
+        _previewHealthHandler = healthy => preview.SetPaused(healthy);
+        _media.WebRtcHealthyChanged += _previewHealthHandler;
+        preview.SetPaused(_media.WebRtcHealthy);
+    }
+
+    private void DetachPreviewHealthHandler()
+    {
+        if (_media is not null && _previewHealthHandler is not null)
+        {
+            try { _media.WebRtcHealthyChanged -= _previewHealthHandler; } catch { }
+        }
+
+        _previewHealthHandler = null;
+    }
+
     private async Task StartPreviewForSessionAsync(
         HubConnection hub,
         Guid sessionId,
@@ -1306,6 +1366,7 @@ public sealed class AgentRuntime
     {
         var previous = _preview;
         _preview = null;
+        DetachPreviewHealthHandler();
 
         if (previous is not null)
         {
@@ -1335,11 +1396,7 @@ public sealed class AgentRuntime
             _log,
             dto => hub.InvokeAsync("ForwardCapturedFrame", dto));
         _preview = preview;
-        if (_media is not null)
-        {
-            preview.SetPaused(_media.WebRtcHealthy);
-            _media.WebRtcHealthyChanged += healthy => preview.SetPaused(healthy);
-        }
+        AttachPreviewHealthHandler(preview);
         preview.Start(sessionId);
         _log.Info($"Fresh preview publisher started for session {sessionId}.");
     }
@@ -1370,7 +1427,10 @@ public sealed class AgentRuntime
                 startInfo.Arguments = request.Arguments;
 
             var process = Process.Start(startInfo);
-            _log.Info($"Launched '{executable}' (PID={process?.Id}) args='{request.Arguments}'.");
+            using (process)
+            {
+                _log.Info($"Launched '{executable}' (PID={process?.Id}) args='{request.Arguments}'.");
+            }
         }
         catch (Exception ex)
         {
@@ -1605,8 +1665,14 @@ public sealed class AgentRuntime
             {
                 try
                 {
-                    if (_shutdownEvent.WaitOne(TimeSpan.FromHours(12)))
-                        Shutdown();
+                    while (!_cts.IsCancellationRequested)
+                    {
+                        if (_shutdownEvent.WaitOne(TimeSpan.FromMinutes(1)))
+                        {
+                            Shutdown();
+                            return;
+                        }
+                    }
                 }
                 catch
                 {

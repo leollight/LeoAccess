@@ -43,9 +43,11 @@ public sealed class AgentMediaBridge : IAsyncDisposable
 
     private WebRtcHostMediaSession? _session;
     private PrivacyScreenController? _privacyScreen;
+    private readonly List<IceCandidateDto> _pendingIceCandidates = new();
     private CancellationTokenSource? _controlWatchdogCts;
     private CancellationTokenSource? _cursorHeartbeatCts;
     private Guid _sessionId;
+    private long _sessionEpoch;
     private DevicePermission _permissions;
     private HostPhysicalPointerSample? _lastPointer;
     private volatile bool _controlActive;
@@ -125,9 +127,19 @@ public sealed class AgentMediaBridge : IAsyncDisposable
 
     public async Task HandleOfferAsync(OfferDto offer)
     {
+        // Fetch ICE before taking the media lock. RevokeAsync/DisposeAsync must not
+        // wait for the HTTP request; the answer/ICE handlers still serialize on the lock.
+        var offerEpoch = Volatile.Read(ref _sessionEpoch);
+        var iceConfig = await FetchIceConfigAsync(offer.SessionId);
+
         await _lock.WaitAsync();
         try
         {
+            if (offerEpoch != Volatile.Read(ref _sessionEpoch))
+            {
+                _log.Info($"WebRTC offer for session {offer.SessionId} ignored: it raced a session teardown.");
+                return;
+            }
             if (_sessionId == Guid.Empty)
                 _sessionId = offer.SessionId;
 
@@ -153,7 +165,6 @@ public sealed class AgentMediaBridge : IAsyncDisposable
 
             if (_session is null)
             {
-                var iceConfig = await FetchIceConfigAsync(offer.SessionId);
                 var relayOnly = string.Equals(iceConfig.IceTransportPolicy, "relay", StringComparison.OrdinalIgnoreCase);
                 var captureManager = new CaptureManager(CaptureManager.CreateDefaultWindowsProviders());
 
@@ -294,6 +305,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
             }
 
             await _session.ApplyRemoteOfferAndCreateAnswerAsync(offer.Sdp);
+            await FlushPendingIceCandidatesLockedAsync(offer.SessionId);
             _log.Info($"Answered WebRTC offer for session {offer.SessionId}.");
         }
         catch (ObjectDisposedException)
@@ -316,14 +328,19 @@ public sealed class AgentMediaBridge : IAsyncDisposable
 
     public async Task AddIceCandidateAsync(IceCandidateDto candidate)
     {
-        // The offer handler holds this lock while it fetches the ICE configuration over HTTP and applies
-        // the remote SDP. Taking the lock here makes controllers' trickled candidates wait for that work
-        // instead of being dropped while _session is still null (which stalled ICE at "checking" forever).
+        // The offer handler now fetches ICE before taking this lock, so trickled
+        // candidates only wait for local SDP/session work.
         await _lock.WaitAsync();
         try
         {
             var session = _session;
-            if (session is null || candidate.SessionId != _sessionId)
+            if (session is null)
+            {
+                if (_pendingIceCandidates.Count < 128)
+                    _pendingIceCandidates.Add(candidate);
+                return;
+            }
+            if (candidate.SessionId != _sessionId)
                 return;
             try
             {
@@ -476,7 +493,18 @@ public sealed class AgentMediaBridge : IAsyncDisposable
 
         try
         {
-            _privacyScreen?.DisableAsync().Wait(TimeSpan.FromSeconds(2));
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    if (_privacyScreen is not null)
+                        await _privacyScreen.DisableAsync();
+                }
+                catch
+                {
+                    // Best-effort restore; never block the SignalR callback.
+                }
+            });
         }
         catch
         {
@@ -501,10 +529,34 @@ public sealed class AgentMediaBridge : IAsyncDisposable
         }
     }
 
+    private async Task FlushPendingIceCandidatesLockedAsync(Guid sessionId)
+    {
+        if (_session is null || _pendingIceCandidates.Count == 0)
+            return;
+
+        var pending = _pendingIceCandidates
+            .Where(candidate => candidate.SessionId == sessionId)
+            .ToList();
+        _pendingIceCandidates.RemoveAll(candidate => candidate.SessionId == sessionId);
+
+        foreach (var candidate in pending)
+        {
+            try
+            {
+                await _session.AddRemoteIceCandidateAsync(candidate);
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Failed adding buffered ICE candidate: {ex.Message}");
+            }
+        }
+    }
+
     private async Task TeardownLockedAsync()
     {
         try
         {
+            _pendingIceCandidates.Clear();
             StopControlWatchdog();
             StopCursorHeartbeat();
             _inputAuthority.SetExclusive(false);
@@ -538,6 +590,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
             _controlActive = false;
             _privacyRequested = false;
             _controlMode = ControlMode.Shared;
+            Interlocked.Increment(ref _sessionEpoch);
         }
     }
 

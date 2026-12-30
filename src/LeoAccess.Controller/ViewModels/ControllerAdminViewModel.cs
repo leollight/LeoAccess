@@ -247,6 +247,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private readonly IConfirmationService _confirm;
     private readonly IStepUpAuthPrompt _stepUpPrompt;
     private readonly Action<Action> _dispatchUi;
+    private readonly SemaphoreSlim _stepUpLock = new(1, 1);
     private readonly object _collectionSync = new();
     private readonly HashSet<Guid> _pendingCycleRefreshes = new();
 
@@ -2322,15 +2323,62 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         });
     }
 
-    public Task<bool> EnsureStepUpVerifiedAsync(string actionTitle, string actionDetail, CancellationToken ct = default)
+    public async Task<bool> EnsureStepUpVerifiedAsync(string actionTitle, string actionDetail, CancellationToken ct = default)
     {
-        // LEO ACCESS uses the authenticated session as the authorization for ordinary operations.
-        // The backend still validates the JWT, the user's global permission ceiling, the per-Host
-        // grant and the Host Agent permissions. Do not repeatedly ask for the account password.
-        _ = actionTitle;
-        _ = actionDetail;
-        _ = ct;
-        return Task.FromResult(_sessionClient.IsSignedIn);
+        if (!_sessionClient.IsSignedIn)
+            return false;
+
+        if (!await _sessionClient.IsStepUpRequiredAsync(ct))
+            return true;
+
+        if (_sessionClient.StepUpValidUntilUtc is DateTimeOffset until
+            && until > DateTimeOffset.UtcNow
+            && !string.IsNullOrWhiteSpace(_sessionClient.StepUpToken))
+        {
+            return true;
+        }
+
+        await _stepUpLock.WaitAsync(ct);
+        try
+        {
+            if (_sessionClient.StepUpValidUntilUtc is DateTimeOffset recheckUntil
+                && recheckUntil > DateTimeOffset.UtcNow
+                && !string.IsNullOrWhiteSpace(_sessionClient.StepUpToken))
+            {
+                return true;
+            }
+
+            var prompt = await _stepUpPrompt.PromptAsync(
+                actionTitle,
+                actionDetail,
+                _sessionClient.SignedInMfaEnabled);
+            if (!prompt.Confirmed || string.IsNullOrWhiteSpace(prompt.Password))
+                return false;
+
+            var result = await _sessionClient.ReauthenticateStepUpAsync(
+                prompt.Password,
+                prompt.MfaCode,
+                prompt.RecoveryCode,
+                ct);
+            if (result.Verified)
+                return true;
+
+            SetError("Re-authentication was not accepted. Please try again.");
+            return false;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (Exception ex)
+        {
+            SetError($"Re-authentication failed: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}");
+            return false;
+        }
+        finally
+        {
+            _stepUpLock.Release();
+        }
     }
 
     private void ApplyOverviewData(

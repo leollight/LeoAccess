@@ -142,8 +142,12 @@ public sealed class ActivityMonitor : IDisposable
         try
         {
             var sessionId = Process.GetCurrentProcess().SessionId;
-            if (Process.GetProcessesByName("LogonUI").Any(p => p.SessionId == sessionId)
-                || Process.GetProcessesByName("LockApp").Any(p => p.SessionId == sessionId))
+            if (AnyProcessInSession("LogonUI", sessionId))
+            {
+                LockScreenCaptureState.IsLocked = true;
+                return true;
+            }
+            if (AnyProcessInSession("LockApp", sessionId))
             {
                 LockScreenCaptureState.IsLocked = true;
                 return true;
@@ -165,7 +169,8 @@ public sealed class ActivityMonitor : IDisposable
                 GetWindowThreadProcessId(foreground, out var processId);
                 if (processId != 0)
                 {
-                    var name = Process.GetProcessById((int)processId).ProcessName;
+                    using var process = Process.GetProcessById((int)processId);
+                    var name = process.ProcessName;
                     if (name.Equals("LockApp", StringComparison.OrdinalIgnoreCase)
                         || name.Equals("LogonUI", StringComparison.OrdinalIgnoreCase))
                     {
@@ -178,6 +183,28 @@ public sealed class ActivityMonitor : IDisposable
         catch
         {
             // Process lookup is diagnostic only; fall through to the desktop result.
+        }
+
+        return false;
+    }
+
+    private static bool AnyProcessInSession(string processName, int sessionId)
+    {
+        foreach (var process in Process.GetProcessesByName(processName))
+        {
+            try
+            {
+                if (process.SessionId == sessionId)
+                    return true;
+            }
+            catch
+            {
+                // The process may exit during enumeration.
+            }
+            finally
+            {
+                process.Dispose();
+            }
         }
 
         return false;

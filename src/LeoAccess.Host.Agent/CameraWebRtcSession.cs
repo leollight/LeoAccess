@@ -732,6 +732,18 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         {
             // best effort
         }
+
+        _remoteAudioChannel?.Writer.TryComplete();
+        try
+        {
+            if (_remoteAudioTask is not null)
+                await _remoteAudioTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        }
+        catch
+        {
+            // best effort
+        }
+
         await DisposePreviewCaptureAsync();
         try
         {
@@ -751,6 +763,11 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         {
             // best effort
         }
+        if (_remoteAudioSink is not null)
+        {
+            try { await _remoteAudioSink.DisposeAsync().ConfigureAwait(false); } catch { }
+        }
+        _remoteAudioCodec?.Dispose();
         _audioCodec?.Dispose();
         _encoder.Dispose();
         _cts.Dispose();

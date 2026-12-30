@@ -184,7 +184,8 @@ public sealed class LockScreenPrintCaptureProvider : IScreenCapture
             GetWindowThreadProcessId(hwnd, out var pid);
             if (pid == 0)
                 return false;
-            var name = Process.GetProcessById((int)pid).ProcessName;
+            using var process = Process.GetProcessById((int)pid);
+            var name = process.ProcessName;
             return name.Equals("LockApp", StringComparison.OrdinalIgnoreCase)
                 || name.Equals("LogonUI", StringComparison.OrdinalIgnoreCase)
                 || name.Equals("consent", StringComparison.OrdinalIgnoreCase);

@@ -1050,7 +1050,11 @@ public sealed class UsersController : ControllerBase
                 session.Id,
                 "Account deleted before connection",
                 cancellationToken);
+            await _notifier.NotifySessionRevokedAsync(session.Id, reason, cancellationToken);
+            await _notifier.NotifySessionUpdatedAsync(EntityMappers.ToDto(session), cancellationToken);
         }
+        foreach (var host in ownedHosts)
+            await _notifier.NotifyDeviceUpdatedAsync(EntityMappers.ToDto(host), cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);
 
         return Ok(new DeleteUserAccountResponseDto(true, originalId, originalEmail));

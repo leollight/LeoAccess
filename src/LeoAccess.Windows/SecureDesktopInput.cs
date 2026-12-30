@@ -243,7 +243,7 @@ public static class SecureDesktopInput
             // A disconnected console session (tsdiscon) leaves no LogonUI and no
             // input desktop. Reconnect it to the console before looking for the
             // credential provider.
-            if (Process.GetProcessesByName("LogonUI").Length == 0)
+            if (!AnyProcessNamed("LogonUI"))
             {
                 try
                 {
@@ -276,6 +276,10 @@ public static class SecureDesktopInput
                 {
                     diagnostics.AppendLine($"reset-logonui-pid-{process.Id}-error: {ex.Message}");
                 }
+                finally
+                {
+                    process.Dispose();
+                }
             }
 
             if (killed > 0)
@@ -287,14 +291,18 @@ public static class SecureDesktopInput
             var currentSession = Process.GetCurrentProcess().SessionId;
             foreach (var process in Process.GetProcessesByName("LeoAccess.Host.Agent"))
             {
-                if (process.Id == Environment.ProcessId || process.SessionId != currentSession)
-                    continue;
                 try
                 {
+                    if (process.Id == Environment.ProcessId || process.SessionId != currentSession)
+                        continue;
                     process.Kill();
                     diagnostics.AppendLine($"killed-stale-helper pid={process.Id}");
                 }
                 catch { }
+                finally
+                {
+                    process.Dispose();
+                }
             }
         }
         catch (Exception ex)
@@ -708,6 +716,23 @@ public static class SecureDesktopInput
         {
             // Diagnostics must never break the unlock path.
         }
+    }
+
+    private static bool AnyProcessNamed(string processName)
+    {
+        foreach (var process in Process.GetProcessesByName(processName))
+        {
+            try
+            {
+                return true;
+            }
+            finally
+            {
+                process.Dispose();
+            }
+        }
+
+        return false;
     }
 
     [StructLayout(LayoutKind.Sequential)]

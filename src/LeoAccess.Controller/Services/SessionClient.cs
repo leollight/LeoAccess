@@ -118,6 +118,7 @@ public sealed class SessionClient : IAsyncDisposable
     private ControllerTrustStatus _currentControllerTrustStatus = ControllerTrustStatus.PendingApproval;
     private DateTimeOffset? _stepUpValidUntilUtc;
     private string? _stepUpToken;
+    private bool? _stepUpEnforced;
     private Guid? _activeSessionId;
     private Guid? _activeHostDeviceId;
     private string? _activeHostDisplayName;
@@ -1174,6 +1175,8 @@ public sealed class SessionClient : IAsyncDisposable
 
     private async Task InvokeDeviceCommandAsync(string method, object payload, CancellationToken ct)
     {
+        await EnsureControlHubConnectedAsync(ct).ConfigureAwait(false);
+
         if (_hubConnection is null || _hubConnection.State != HubConnectionState.Connected)
         {
             throw new InvalidOperationException(
@@ -1394,6 +1397,7 @@ public sealed class SessionClient : IAsyncDisposable
         _currentControllerTrustStatus = ControllerTrustStatus.PendingApproval;
         _stepUpValidUntilUtc = null;
         _stepUpToken = null;
+        _stepUpEnforced = null;
         _lastFrameNumber = 0;
         _recoveryDeadlineUtc = null;
         _recoveryCancelledByUser = false;
@@ -2309,6 +2313,29 @@ public sealed class SessionClient : IAsyncDisposable
             SessionEnded?.Invoke("Current User workstation revoked by administrator.");
         }
         return dto;
+    }
+
+    public async Task<bool> IsStepUpRequiredAsync(CancellationToken ct = default)
+    {
+        if (_stepUpEnforced is bool cached)
+            return cached;
+
+        try
+        {
+            using var res = await _httpClient.GetAsync($"{_backendBaseUrl}/api/health", ct);
+            if (!res.IsSuccessStatusCode)
+                return false;
+
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+            var required = doc.RootElement.TryGetProperty("stepUpEnforced", out var value)
+                && value.ValueKind == JsonValueKind.True;
+            _stepUpEnforced = required;
+            return required;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public async Task<ReauthenticateResponseDto> ReauthenticateStepUpAsync(
@@ -3561,7 +3588,8 @@ public sealed class SessionClient : IAsyncDisposable
             if (await WaitForHubToSettleAsync(ct).ConfigureAwait(false))
                 return;
             if (_hubConnection is { State: HubConnectionState.Reconnecting or HubConnectionState.Connecting })
-                return;
+                throw new InvalidOperationException(
+                    "The control connection to the Leo Access server is still reconnecting. Try again in a moment.");
         }
 
         await _controlHubConnectLock.WaitAsync(ct).ConfigureAwait(false);
@@ -3575,7 +3603,8 @@ public sealed class SessionClient : IAsyncDisposable
                 if (await WaitForHubToSettleAsync(ct).ConfigureAwait(false))
                     return;
                 if (_hubConnection is { State: HubConnectionState.Reconnecting or HubConnectionState.Connecting })
-                    return;
+                    throw new InvalidOperationException(
+                        "The control connection to the Leo Access server is still reconnecting. Try again in a moment.");
             }
 
             await EnsureControlHubConnectedCoreAsync(ct).ConfigureAwait(false);
@@ -4328,6 +4357,7 @@ public sealed class SessionClient : IAsyncDisposable
 
         NetworkChange.NetworkAddressChanged -= _networkAddressChangedHandler;
         CancelActiveRecovery();
+        StopClipboardSync();
         await StopWebRtcMediaSessionAsync();
 
         Channel<Func<Task>>? queue;

@@ -3,12 +3,12 @@
     <Product>Leo Access</Product>
     <Company>DAVINCII</Company>
     <Authors>DAVINCII</Authors>
-    <Copyright>Copyright © DAVINCII</Copyright>
-    <VersionPrefix>1.1.16.27</VersionPrefix>
+    <Copyright>Copyright Â© DAVINCII</Copyright>
+    <VersionPrefix>1.1.16.28</VersionPrefix>
     <VersionSuffix></VersionSuffix>
-    <AssemblyVersion>1.1.16.27</AssemblyVersion>
-    <FileVersion>1.1.16.27</FileVersion>
-    <InformationalVersion>1.1.16.27</InformationalVersion>
+    <AssemblyVersion>1.1.16.28</AssemblyVersion>
+    <FileVersion>1.1.16.28</FileVersion>
+    <InformationalVersion>1.1.16.28</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 </Project>

@@ -13,20 +13,95 @@ namespace LeoAccess.Backend.Services;
 
 public sealed class HostCreditService
 {
-    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> WalletLocks = new();
-
-    private static SemaphoreSlim GetWalletLock(Guid userId)
+    private sealed class WalletLockEntry
     {
-        if (WalletLocks.Count > 1024)
+        public SemaphoreSlim Semaphore { get; } = new(1, 1);
+        public int ReferenceCount;
+    }
+
+    private sealed class WalletLockLease : IDisposable
+    {
+        private readonly Guid _userId;
+        private WalletLockEntry? _entry;
+        private int _disposed;
+
+        public WalletLockLease(Guid userId, WalletLockEntry entry)
         {
-            foreach (var pair in WalletLocks)
-            {
-                if (pair.Value.CurrentCount == 1)
-                    WalletLocks.TryRemove(pair);
-            }
+            _userId = userId;
+            _entry = entry;
         }
 
-        return WalletLocks.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                return;
+
+            var entry = _entry;
+            _entry = null;
+            if (entry is null)
+                return;
+
+            try { entry.Semaphore.Release(); } catch (ObjectDisposedException) { }
+            ReleaseWalletLockEntry(_userId, entry);
+        }
+    }
+
+    private static readonly ConcurrentDictionary<Guid, WalletLockEntry> WalletLocks = new();
+    private static readonly object WalletLocksGate = new();
+
+    private static async Task<WalletLockLease> AcquireWalletLockAsync(Guid userId, CancellationToken ct)
+    {
+        WalletLockEntry entry;
+        lock (WalletLocksGate)
+        {
+            PruneWalletLocksLocked();
+            entry = WalletLocks.GetOrAdd(userId, _ => new WalletLockEntry());
+            entry.ReferenceCount++;
+        }
+
+        try
+        {
+            await entry.Semaphore.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            ReleaseWalletLockEntry(userId, entry);
+            throw;
+        }
+
+        return new WalletLockLease(userId, entry);
+    }
+
+    private static void ReleaseWalletLockEntry(Guid userId, WalletLockEntry entry)
+    {
+        lock (WalletLocksGate)
+        {
+            if (entry.ReferenceCount > 0)
+                entry.ReferenceCount--;
+
+            if (entry.ReferenceCount == 0
+                && WalletLocks.TryGetValue(userId, out var current)
+                && ReferenceEquals(current, entry))
+            {
+                WalletLocks.TryRemove(new KeyValuePair<Guid, WalletLockEntry>(userId, entry));
+            }
+        }
+    }
+
+    private static void PruneWalletLocksLocked()
+    {
+        if (WalletLocks.Count <= 1024)
+            return;
+
+        foreach (var pair in WalletLocks)
+        {
+            if (pair.Value.ReferenceCount != 0)
+                continue;
+
+            WalletLocks.TryRemove(pair);
+            if (WalletLocks.Count <= 1024)
+                break;
+        }
     }
 
     private readonly ApplicationDbContext _db;
@@ -181,9 +256,7 @@ public sealed class HostCreditService
         AuditEventEntity audit;
         var now = DateTimeOffset.UtcNow;
 
-        var walletLock = GetWalletLock(targetUserId);
-        await walletLock.WaitAsync(ct);
-        try
+        using (var walletLock = await AcquireWalletLockAsync(targetUserId, ct))
         {
             targetUser = await _db.Users.FirstOrDefaultAsync(u => u.Id == targetUserId, ct);
             if (targetUser is null)
@@ -242,10 +315,6 @@ public sealed class HostCreditService
             _db.AuditEvents.Add(audit);
             await _db.SaveChangesAsync(ct);
         }
-        finally
-        {
-            walletLock.Release();
-        }
 
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), ct);
 
@@ -281,9 +350,7 @@ public sealed class HostCreditService
         if (!targetUserId.HasValue)
             return (StatusCodes.Status404NotFound, "Funding transaction was not found.", null);
 
-        var walletLock = GetWalletLock(targetUserId.Value);
-        await walletLock.WaitAsync(ct);
-        try
+        using (var walletLock = await AcquireWalletLockAsync(targetUserId.Value, ct))
         {
             var original = await _db.HostCreditTransactions
                 .FirstOrDefaultAsync(t => t.Id == originalTransactionId
@@ -333,10 +400,6 @@ public sealed class HostCreditService
             });
             await _db.SaveChangesAsync(ct);
             return (StatusCodes.Status200OK, null, ToDto(reversal));
-        }
-        finally
-        {
-            walletLock.Release();
         }
     }
 
@@ -400,9 +463,7 @@ public sealed class HostCreditService
     {
         var reservationKey = $"session-reserve:{sessionId}";
         var price = ConnectionAccessPolicy.Cost(accessLevel);
-        var walletLock = GetWalletLock(userId);
-        await walletLock.WaitAsync(ct);
-        try
+        using (var walletLock = await AcquireWalletLockAsync(userId, ct))
         {
             var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
             if (user is null)
@@ -454,10 +515,6 @@ public sealed class HostCreditService
             await _db.SaveChangesAsync(ct);
             return (true, user.HostCreditBalance);
         }
-        finally
-        {
-            walletLock.Release();
-        }
     }
 
     /// <summary>
@@ -477,9 +534,7 @@ public sealed class HostCreditService
             return false;
 
         var refunded = false;
-        var walletLock = GetWalletLock(reservationUserId.Value);
-        await walletLock.WaitAsync(ct);
-        try
+        using (var walletLock = await AcquireWalletLockAsync(reservationUserId.Value, ct))
         {
             if (await _db.HostCreditTransactions.AnyAsync(t => t.IdempotencyKey == releaseKey, ct))
                 return false;
@@ -513,10 +568,6 @@ public sealed class HostCreditService
             await _db.SaveChangesAsync(ct);
             refunded = true;
         }
-        finally
-        {
-            walletLock.Release();
-        }
         return refunded;
     }
 
@@ -527,9 +578,7 @@ public sealed class HostCreditService
     /// </summary>
     public async Task<bool> ChargeConnectedSessionAsync(SessionEntity session, CancellationToken ct = default)
     {
-        var walletLock = GetWalletLock(session.ControllerUserId);
-        await walletLock.WaitAsync(ct);
-        try
+        using (var walletLock = await AcquireWalletLockAsync(session.ControllerUserId, ct))
         {
             var controller = await _db.Users.FirstOrDefaultAsync(u => u.Id == session.ControllerUserId, ct);
             if (controller is null)
@@ -627,10 +676,6 @@ public sealed class HostCreditService
             await _db.SaveChangesAsync(ct);
             return true;
         }
-        finally
-        {
-            walletLock.Release();
-        }
     }
 
     private static string BuildConsumptionReason(SessionEntity session, int charged) =>
@@ -685,9 +730,7 @@ public sealed class HostCreditService
         var idempotencyKey = $"session-connect:{session.Id}";
 
         AuditEventEntity? audit = null;
-        var walletLock = GetWalletLock(session.ControllerUserId);
-        await walletLock.WaitAsync(ct);
-        try
+        using (var walletLock = await AcquireWalletLockAsync(session.ControllerUserId, ct))
         {
             if (await _db.HostCreditTransactions.AnyAsync(
                     t => t.IdempotencyKey == idempotencyKey
@@ -746,10 +789,6 @@ public sealed class HostCreditService
             _db.HostCreditTransactions.Add(tx);
             _db.AuditEvents.Add(audit);
             await _db.SaveChangesAsync(ct);
-        }
-        finally
-        {
-            walletLock.Release();
         }
 
         if (audit is not null)

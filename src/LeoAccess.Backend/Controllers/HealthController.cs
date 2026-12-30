@@ -85,6 +85,7 @@ public sealed class HealthController : ControllerBase
                 emailDeliveryConfigured = _emailSender.IsConfigured,
                 emailDeliveryMode = _emailSender.DeliveryMode,
                 twoFactorEnforcedOnLogin = _securityOptions.EnforceTwoFactorOnLogin,
+                stepUpEnforced = _configuration.GetValue("Security:RequireStepUpForSensitiveOperations", true),
                 warnings = validation.Warnings,
                 errors = validation.Errors
             });

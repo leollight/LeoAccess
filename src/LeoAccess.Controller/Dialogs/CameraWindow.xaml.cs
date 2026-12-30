@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -53,9 +53,13 @@ public partial class CameraWindow : Window
     private WebRtcControllerMediaSession? _livePeer;
     private RecordingAudioPlaybackSink? _audioSink;
     private long _liveFrameCount;
+    private long _lastLiveUiFrameTicks;
+    private readonly SemaphoreSlim _recordEncodeGate = new(1, 1);
     private DateTime? _cameraFirstFrameAt;
     private bool _usingLiveTrack;
     private bool _isClosing;
+    private bool _closeCleanupStarted;
+    private bool _closeApproved;
     private string? _hostTerminalError;
     private byte[]? _lastJpeg;
     private WriteableBitmap? _liveBitmap;
@@ -135,8 +139,19 @@ public partial class CameraWindow : Window
             _activityTimer.Start();
             await ReconnectCameraAsync();
         };
-        Closing += async (_, _) =>
+        Closing += async (_, e) =>
         {
+            if (_closeApproved)
+                return;
+
+            // Keep the window and its controls alive until the recording/audio
+            // teardown finishes. WPF otherwise destroys the visual tree while the
+            // async handler is still mutating it.
+            e.Cancel = true;
+            if (_closeCleanupStarted)
+                return;
+            _closeCleanupStarted = true;
+
             _isClosing = true;
             try { _connectCts?.Cancel(); } catch { }
             _liveTimer.Stop();
@@ -168,6 +183,8 @@ public partial class CameraWindow : Window
                 _connectCts?.Dispose();
                 _connectCts = null;
                 _closeCleanupTcs.TrySetResult();
+                _closeApproved = true;
+                _ = Dispatcher.BeginInvoke(() => Close());
             }
         };
     }
@@ -254,8 +271,10 @@ public partial class CameraWindow : Window
             return false;
         }
 
+        WebRtcControllerMediaSession? livePeer = null;
+        var lockHeld = false;
         await _lifecycleLock.WaitAsync();
-        CancellationTokenSource connectCts;
+        lockHeld = true;
         try
         {
             if (_isClosing)
@@ -266,8 +285,7 @@ public partial class CameraWindow : Window
             try { _connectCts?.Cancel(); } catch { }
             _connectCts?.Dispose();
             _connectCts = new CancellationTokenSource();
-            connectCts = _connectCts;
-            var ct = connectCts.Token;
+            var ct = _connectCts.Token;
 
             _hostTerminalError = null;
             _cameraFirstFrameAt = null;
@@ -281,7 +299,7 @@ public partial class CameraWindow : Window
                 : IceTransportPolicy.All;
             // Audio is owned by the main session so it keeps working with the camera closed.
             _audioSink = _sessionClient.ActiveRecordingAudioSink;
-            _livePeer = new WebRtcControllerMediaSession(
+            livePeer = new WebRtcControllerMediaSession(
                 sessionId,
                 ice,
                 policy,
@@ -292,20 +310,34 @@ public partial class CameraWindow : Window
                 onDecodedFrame: HandleLiveCameraFrame,
                 audioPlaybackSink: null,
                 enableAudioReceive: false);
+            _livePeer = livePeer;
 
             await _sessionClient.StartCameraStreamAsync(sessionId, ct);
-            await _livePeer.StartAndSendOfferAsync(ct);
+            await livePeer.StartAndSendOfferAsync(ct);
 
             var framesBefore = Volatile.Read(ref _liveFrameCount);
+
+            // The answer and trickled ICE arrive on the UI dispatcher and need this
+            // lock. Do not hold it across the connection wait, otherwise the answer
+            // cannot be applied until the 30-second timeout expires.
+            _lifecycleLock.Release();
+            lockHeld = false;
+
             // TURN relay ICE regularly needs 15-20 seconds on mobile/CGNAT networks. The old
             // 10-second budget aborted the camera peer just before it connected and fell back
             // to snapshots.
-            for (var i = 0; i < 120 && Volatile.Read(ref _liveFrameCount) == framesBefore && !ct.IsCancellationRequested && !_isClosing; i++)
+            for (var i = 0; i < 120; i++)
             {
-                if (_hostTerminalError is not null)
+                if (ct.IsCancellationRequested
+                    || _isClosing
+                    || !ReferenceEquals(_livePeer, livePeer)
+                    || Volatile.Read(ref _liveFrameCount) > framesBefore
+                    || _hostTerminalError is not null)
+                {
                     break;
+                }
 
-                var state = _livePeer.GetDiagnosticsSnapshot().ConnectionState;
+                var state = livePeer.GetDiagnosticsSnapshot().ConnectionState;
                 if (state.Equals("Failed", StringComparison.OrdinalIgnoreCase)
                     || state.Equals("Closed", StringComparison.OrdinalIgnoreCase))
                 {
@@ -328,7 +360,10 @@ public partial class CameraWindow : Window
                 }
             }
 
-            if (_isClosing)
+            await _lifecycleLock.WaitAsync();
+            lockHeld = true;
+
+            if (_isClosing || !ReferenceEquals(_livePeer, livePeer))
                 return false;
 
             if (Volatile.Read(ref _liveFrameCount) > framesBefore)
@@ -348,33 +383,57 @@ public partial class CameraWindow : Window
         }
         catch (OperationCanceledException)
         {
+            if (!lockHeld)
+            {
+                await _lifecycleLock.WaitAsync();
+                lockHeld = true;
+            }
+
             if (!_isClosing && _hostTerminalError is not null)
             {
                 StatusText.Text = _hostTerminalError;
                 CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
                 CameraActivityText.Text = "Camera: unavailable";
             }
-            await StopLiveCameraTrackLockedAsync();
+            if (livePeer is null || ReferenceEquals(_livePeer, livePeer))
+                await StopLiveCameraTrackLockedAsync();
             return false;
         }
         catch (Exception ex)
         {
+            if (!lockHeld)
+            {
+                await _lifecycleLock.WaitAsync();
+                lockHeld = true;
+            }
+
             var friendly = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
             StatusText.Text = $"Live camera unavailable: {friendly}";
             CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
             CameraActivityText.Text = "Camera: error";
-            await StopLiveCameraTrackLockedAsync();
+            if (livePeer is null || ReferenceEquals(_livePeer, livePeer))
+                await StopLiveCameraTrackLockedAsync();
             return false;
         }
         finally
         {
-            _lifecycleLock.Release();
+            if (lockHeld)
+                _lifecycleLock.Release();
         }
     }
 
     private void HandleLiveCameraFrame(DecodedBgr24Frame frame)
     {
         Interlocked.Increment(ref _liveFrameCount);
+
+        // Video arrives at 25-30 fps. Coalesce UI updates to roughly 30 Hz instead
+        // of queueing one dispatcher operation per frame.
+        var nowTicks = Environment.TickCount64;
+        var lastTicks = Interlocked.Read(ref _lastLiveUiFrameTicks);
+        if (lastTicks != 0 && nowTicks - lastTicks < 33)
+            return;
+        Interlocked.Exchange(ref _lastLiveUiFrameTicks, nowTicks);
+
         Dispatcher.BeginInvoke(() =>
         {
             if (_livePeer is null || frame.SessionId != _livePeer.SessionId)
@@ -407,11 +466,48 @@ public partial class CameraWindow : Window
             _usingLiveTrack = true;
             _liveTimer.Stop();
             if (_recording
-                && DateTimeOffset.Now - _lastRecordedFrameAt >= TimeSpan.FromMilliseconds(200))
+                && DateTimeOffset.Now - _lastRecordedFrameAt >= TimeSpan.FromMilliseconds(200)
+                && _recordEncodeGate.Wait(0))
             {
-                _lastJpeg = EncodeJpeg(bitmap);
-                AppendRecordingFrame(_lastJpeg);
-            }
+                var width = frame.Width;
+                var height = frame.Height;
+                var stride = frame.Stride;
+                var pixels = frame.Bgr24Pixels;
+                _ = Task.Run(() =>
+                {
+                    byte[]? jpeg = null;
+                    try
+                    {
+                        jpeg = EncodeJpegFromBgr24(width, height, stride, pixels);
+                    }
+                    catch
+                    {
+                        // Keep the live preview running if one recording frame fails.
+                    }
+
+                    try
+                    {
+                        _ = Dispatcher.BeginInvoke(() =>
+                        {
+                            try
+                            {
+                                if (jpeg is { Length: > 0 } && _recording)
+                                {
+                                    _lastJpeg = jpeg;
+                                    AppendRecordingFrame(jpeg);
+                                }
+                            }
+                            finally
+                            {
+                                _recordEncodeGate.Release();
+                            }
+                        });
+                    }
+                    catch
+                    {
+                        _recordEncodeGate.Release();
+                    }
+                });            }
             if (!_recording && !_finalizingRecording
                 && DateTimeOffset.UtcNow > _statusHoldUntil
                 && (_lastLiveStatusAt == DateTime.MinValue || DateTime.UtcNow - _lastLiveStatusAt > TimeSpan.FromMilliseconds(600)))
@@ -566,6 +662,8 @@ public partial class CameraWindow : Window
 
     private async Task StopLiveCameraTrackLockedAsync()
     {
+        try { _connectCts?.Cancel(); } catch { }
+
         if (_recording)
             await StopRecordingIfNeededAsync();
 
@@ -590,6 +688,20 @@ public partial class CameraWindow : Window
         using var stream = new MemoryStream();
         encoder.Save(stream);
         return stream.ToArray();
+    }
+
+    private static byte[] EncodeJpegFromBgr24(int width, int height, int stride, byte[] pixels)
+    {
+        var bitmap = BitmapSource.Create(
+            width,
+            height,
+            96,
+            96,
+            PixelFormats.Bgr24,
+            null,
+            pixels,
+            stride);
+        return EncodeJpeg(bitmap);
     }
 
     private async Task PollLiveFrameAsync()
@@ -1254,26 +1366,6 @@ public partial class CameraWindow : Window
     }
 
     private void MaximizeToggleButton_Click(object sender, RoutedEventArgs e) => ToggleFullScreenMaximize();
-
-    private void ExpandButton_Click(object sender, RoutedEventArgs e)
-    {
-        WindowState = WindowState.Maximized;
-        WindowStyle = WindowStyle.None;
-    }
-
-    private void ReduceButton_Click(object sender, RoutedEventArgs e)
-    {
-        WindowState = WindowState.Normal;
-        WindowStyle = WindowStyle.None;
-        Width = 1080;
-        Height = 760;
-        if (_mainWindow is not null)
-        {
-            _mainWindow.WindowState = WindowState.Normal;
-            _mainWindow.Activate();
-        }
-        Activate();
-    }
 
     private void ShowImage(byte[] bytes)
     {

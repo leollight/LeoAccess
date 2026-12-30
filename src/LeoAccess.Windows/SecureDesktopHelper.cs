@@ -133,11 +133,61 @@ public static class SecureDesktopHelper
                 return false;
             }
 
+            var imagePath = process.MainModule?.FileName;
+            if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath))
+            {
+                detail = "client executable path unavailable";
+                return false;
+            }
+
+            var expectedFileName = process.ProcessName + ".exe";
+            if (!Path.GetFileName(imagePath).Equals(expectedFileName, StringComparison.OrdinalIgnoreCase))
+            {
+                detail = $"client executable name mismatch: {imagePath}";
+                return false;
+            }
+
+            var allowedRoots = new[]
+            {
+                AppContext.BaseDirectory,
+                Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                    "LeoAccess"),
+                Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Programs",
+                    "LeoAccess")
+            };
+            if (!allowedRoots.Any(root => IsUnderDirectory(imagePath, root)))
+            {
+                detail = $"client executable is outside the LeoAccess install roots: {imagePath}";
+                return false;
+            }
+
             return true;
         }
         catch (Exception ex)
         {
             detail = ex.Message;
+            return false;
+        }
+    }
+
+    private static bool IsUnderDirectory(string filePath, string directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory))
+            return false;
+
+        try
+        {
+            var fullFile = Path.GetFullPath(filePath);
+            var fullDirectory = Path.GetFullPath(directory)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+            return fullFile.StartsWith(fullDirectory, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
             return false;
         }
     }

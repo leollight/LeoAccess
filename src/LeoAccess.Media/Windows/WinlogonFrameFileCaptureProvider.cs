@@ -131,8 +131,9 @@ public sealed class WinlogonFrameFileCaptureProvider : IScreenCapture
             }
             catch
             {
-                try { CloseHandle(processInfo.hProcess); } catch { }
+                // Fall through to the common close below.
             }
+            try { CloseHandle(processInfo.hProcess); } catch { }
         }
         else
         {

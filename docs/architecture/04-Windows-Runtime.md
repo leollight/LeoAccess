@@ -126,20 +126,28 @@ The Agent runs in the logged-in user's desktop session:
 ### Secure Desktop Helper
 
 `LeoAccessSecureDesktop` runs as `LocalSystem` and serves the
-`LeoAccess.SecureDesktop` pipe. It handles `UNLOCK`, `INPUT` and `KEYLOG` requests,
-can launch Winlogon child processes (`--winlogon-type`, `--winlogon-keylog`,
-`--lock-capture`), and supports the user-session input pump on the secure desktop.
-The Agent uses `SecureDesktopPipeClient` with bounded timeouts, cancellation and
-concurrent stdout/stderr draining when a relay process is required.
+`LeoAccess.SecureDesktop` pipe. It handles `UNLOCK`, `INPUT`, `KEYLOG`,
+`REGISTER-CLIENT` and `PRUNE-CLIENT` requests, can launch Winlogon child processes
+(`--winlogon-type`, `--winlogon-keylog`, `--lock-capture`), and supports the
+user-session input pump on the secure desktop. `secure-desktop-clients.json` is
+SYSTEM-owned; registration is accepted only over the authenticated pipe from the
+currently trusted Agent, only for that Agent's exact image path, and only with a
+valid SHA-256 and no reparse points. The Agent uses `SecureDesktopPipeClient` with
+bounded timeouts, cancellation and concurrent stdout/stderr draining when a relay
+process is required.
 
 ## Update path
 
 `HostUpdatePackageService` validates staged `host-agent-manifest.json` and the ZIP
 hash/byte count. The Agent checks `/api/updates/host/latest`, downloads and verifies
-the package, then `HostUpdateLauncher` runs a file-level updater that replaces only
-the Agent executable and icon, preserving `agent-config.json`, `HostSecrets`, the
+the package, then `HostUpdateLauncher` replaces only the Agent executable, icon and a
+staged `Helper.next` directory, preserving `agent-config.json`, `HostSecrets`, the
 Controller sibling directory and user files. The updater relaunches with a validated
-HTTPS `--server` value and pauses the watchdog during the swap.
+HTTPS `--server` value and pauses the watchdog during the swap. The elevated
+`--install-secure-desktop-helper` one-shot stops `LeoAccessSecureDesktop`, swaps the
+helper directory, re-registers the Agent hash and restarts the service. A 1.3.99 to
+1.3.100 bootstrap uses the same elevated one-shot because the old helper predates
+`REGISTER-CLIENT`; later updates register over the authenticated pipe.
 
 ## Related diagrams
 

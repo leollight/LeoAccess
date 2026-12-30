@@ -66,7 +66,8 @@ restore is needed.
   deployment guard.
 - Verified `clean-os-caches` and `delete-app-backup` over
   `/run/leoaccess-system-clean.sock`. Removing the obsolete
-  `packages-1.1.16.27-*` tree reclaimed `2,122,054,749` bytes.
+  `packages-1.1.16.27-*` and `packages-1.1.16.29-*` trees reclaimed
+  `4,244,268,329` bytes; the newest package backup was verified as preserved.
 
 ## Host secure-desktop trust
 

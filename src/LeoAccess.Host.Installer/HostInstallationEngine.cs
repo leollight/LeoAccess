@@ -1599,8 +1599,6 @@ public sealed class HostInstallationEngine : IHostInstallerActions
                 await _executor.StopServiceIfRunningAsync(ServiceName, log, ct);
                 await _executor.StopServiceIfRunningAsync(SecureDesktopServiceName, log, ct);
                 _executor.TerminateRunningProcesses("LeoAccess.Host.Agent", log);
-                _executor.TerminateRunningProcesses("LeoAccess.Host.Agent", log);
-                _executor.TerminateRunningProcesses("LeoAccess.Host.Service", log);
                 _executor.TerminateRunningProcesses("LeoAccess.Host.Service", log);
 
                 var backupRoot = _executor.GetUpgradeBackupRootDirectory(isElevated);
@@ -1719,6 +1717,11 @@ public sealed class HostInstallationEngine : IHostInstallerActions
             await _executor.EnsureFirewallRulesAsync(installDir, log, ct);
             await _executor.StartAndVerifyServiceAsync(ServiceName, log, ct);
             await EnsureSecureDesktopHelperServiceAsync(installedServiceExe, log, ct);
+            if (isElevated
+                && SecureDesktopClientTrust.TryWriteManifest(installedAgentExe))
+            {
+                log.Info("Registered the installed Agent SHA-256 with the secure-desktop pipe allow-list.");
+            }
 
             if (serviceAccount == DefaultServiceAccount && _executor.IsRunningAsLocalSystem())
             {
@@ -1798,8 +1801,6 @@ public sealed class HostInstallationEngine : IHostInstallerActions
             await _executor.StopServiceIfRunningAsync(ServiceName, log, ct);
                 await _executor.StopServiceIfRunningAsync(SecureDesktopServiceName, log, ct);
             _executor.TerminateRunningProcesses("LeoAccess.Host.Agent", log);
-            _executor.TerminateRunningProcesses("LeoAccess.Host.Agent", log);
-            _executor.TerminateRunningProcesses("LeoAccess.Host.Service", log);
             _executor.TerminateRunningProcesses("LeoAccess.Host.Service", log);
 
             var installDir = ResolveInstalledDirectory(installDirectoryOverride);
@@ -2450,8 +2451,6 @@ public sealed class HostInstallationEngine : IHostInstallerActions
 
             await _executor.StopServiceIfRunningAsync(ServiceName, log, CancellationToken.None);
             _executor.TerminateRunningProcesses("LeoAccess.Host.Agent", log);
-            _executor.TerminateRunningProcesses("LeoAccess.Host.Agent", log);
-            _executor.TerminateRunningProcesses("LeoAccess.Host.Service", log);
             _executor.TerminateRunningProcesses("LeoAccess.Host.Service", log);
 
             if (Directory.Exists(installDir))

@@ -17,6 +17,7 @@ namespace LeoAccess.Windows;
 public static class SecureDesktopHelper
 {
     public const string PipeName = "LeoAccess.SecureDesktop";
+    private static readonly SemaphoreSlim PipeClientSlots = new(4, 4);
     private const int WtsUserName = 5;
     private const int TokenSessionId = 12;
     private const uint TokenAssignPrimary = 0x0001;
@@ -83,7 +84,18 @@ public static class SecureDesktopHelper
 
                 var clientPipe = pipe;
                 pipe = null;
-                _ = Task.Run(() => HandlePipeClientAsync(clientPipe, cancellationToken), CancellationToken.None);
+                await PipeClientSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await HandlePipeClientAsync(clientPipe, cancellationToken).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        PipeClientSlots.Release();
+                    }
+                }, CancellationToken.None);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -166,6 +178,12 @@ public static class SecureDesktopHelper
                 return false;
             }
 
+            if (!SecureDesktopClientTrust.IsTrusted(imagePath, out var trustDetail))
+            {
+                detail = trustDetail;
+                return false;
+            }
+
             return true;
         }
         catch (Exception ex)
@@ -189,26 +207,41 @@ public static class SecureDesktopHelper
 
     private static string? GetConsoleUserLocalAppData()
     {
+        IntPtr token = IntPtr.Zero;
         try
         {
             var session = WTSGetActiveConsoleSessionId();
             if (session is 0 or 0xFFFFFFFF)
                 return null;
 
-            var userName = QuerySessionString(session, WtsUserName);
-            if (string.IsNullOrWhiteSpace(userName))
+            if (!WTSQueryUserToken(session, out token) || token == IntPtr.Zero)
                 return null;
 
-            var windowsRoot = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-            var driveRoot = Path.GetPathRoot(windowsRoot);
-            if (string.IsNullOrWhiteSpace(driveRoot))
-                return null;
+            var size = 1024u;
+            var profile = new StringBuilder((int)size);
+            if (!GetUserProfileDirectory(token, profile, ref size))
+            {
+                if (size <= profile.Capacity)
+                    return null;
 
-            return Path.Combine(driveRoot, "Users", userName.Trim(), "AppData", "Local");
+                profile = new StringBuilder((int)size);
+                if (!GetUserProfileDirectory(token, profile, ref size))
+                    return null;
+            }
+
+            var path = profile.ToString();
+            return string.IsNullOrWhiteSpace(path)
+                ? null
+                : Path.Combine(path, "AppData", "Local");
         }
         catch
         {
             return null;
+        }
+        finally
+        {
+            if (token != IntPtr.Zero)
+                CloseHandle(token);
         }
     }
 
@@ -232,7 +265,14 @@ public static class SecureDesktopHelper
     {
         try
         {
-            var current = Path.GetDirectoryName(Path.GetFullPath(filePath));
+            var fullPath = Path.GetFullPath(filePath);
+            if (File.Exists(fullPath)
+                && (File.GetAttributes(fullPath) & FileAttributes.ReparsePoint) != 0)
+            {
+                return true;
+            }
+
+            var current = Path.GetDirectoryName(fullPath);
             while (!string.IsNullOrWhiteSpace(current))
             {
                 if (Directory.Exists(current)
@@ -376,7 +416,9 @@ public static class SecureDesktopHelper
         {
             using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
             using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
-            var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            requestCts.CancelAfter(TimeSpan.FromSeconds(10));
+            var line = await reader.ReadLineAsync(requestCts.Token).ConfigureAwait(false);
             var response = await HandleCommandAsync(line, cancellationToken).ConfigureAwait(false);
             await writer.WriteLineAsync(response).ConfigureAwait(false);
         }
@@ -538,22 +580,41 @@ public static class SecureDesktopHelper
         if (string.IsNullOrWhiteSpace(exe))
             return "ERR service executable path unavailable";
 
-        var passwordRoot = GetConsoleUserLocalAppData() is { } unlockLocalAppData
-            ? Path.Combine(unlockLocalAppData, "Temp", "LeoAccess")
-            : Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                "LeoAccess");
-        Directory.CreateDirectory(passwordRoot);
-        var resultPath = Path.Combine(passwordRoot, $"leo-secure-unlock-{Guid.NewGuid():N}.txt");
-        var passwordFile = Path.Combine(passwordRoot, $"leo-unlock-payload-{Guid.NewGuid():N}.txt");
-        File.WriteAllText(passwordFile, Convert.ToBase64String(Encoding.UTF8.GetBytes(password)));
-        var command = $"\"{exe}\" --winlogon-type-file \"{passwordFile}\" \"{resultPath}\"";
+        var resultRoot = GetConsoleUserLocalAppData() is { } unlockLocalAppData
+            ? Path.Combine(unlockLocalAppData, "Temp")
+            : Path.GetTempPath();
+        Directory.CreateDirectory(resultRoot);
+        var resultPath = Path.Combine(resultRoot, $"leo-secure-unlock-{Guid.NewGuid():N}.txt");
+        if (HasReparsePointInPath(resultPath))
+            return "ERR unsafe unlock result path";
+
+        var unlockPipeName = "LeoAccess.SecureUnlock." + Guid.NewGuid().ToString("N");
+        using var passwordPipe = CreateSecureUnlockPipe(unlockPipeName);
+        var command = $"\"{exe}\" --winlogon-type-pipe \"{unlockPipeName}\" \"{resultPath}\"";
         if (!TryCreateProcessOnDesktop(exe, command, unlockSession, unlockDesktop, out var detail))
-        {
-            try { File.Delete(passwordFile); } catch { }
             return "ERR " + detail;
-        }
         Console.Error.WriteLine("Secure unlock dispatched to desktop " + unlockDesktop + ".");
+
+        try
+        {
+            using var unlockCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            unlockCts.CancelAfter(TimeSpan.FromSeconds(5));
+            await passwordPipe.WaitForConnectionAsync(unlockCts.Token).ConfigureAwait(false);
+            using var passwordWriter = new StreamWriter(passwordPipe, new UTF8Encoding(false), leaveOpen: false)
+            {
+                AutoFlush = true
+            };
+            await passwordWriter.WriteLineAsync(Convert.ToBase64String(Encoding.UTF8.GetBytes(password)))
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return "ERR password pipe timed out";
+        }
+        catch (Exception ex)
+        {
+            return "ERR password pipe failed: " + ex.Message;
+        }
 
         // The child wakes the lock screen and may try both Default (LockApp) and
         // Winlogon (LogonUI); allow enough time for both attempts before giving up.
@@ -579,7 +640,6 @@ public static class SecureDesktopHelper
         }
 
         try { File.Delete(resultPath); } catch { }
-        try { File.Delete(passwordFile); } catch { }
         return "ERR winlogon helper timed out";
     }
 
@@ -728,6 +788,75 @@ public static class SecureDesktopHelper
         }
     }
 
+    public static int RunWinlogonTypeFromPipe(string pipeName, string resultPath)
+    {
+        try
+        {
+            using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.In, PipeOptions.Asynchronous);
+            pipe.Connect(5000);
+            using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: false);
+            var payload = reader.ReadLine() ?? string.Empty;
+            return RunWinlogonType(payload, resultPath);
+        }
+        catch (Exception ex)
+        {
+            try { File.WriteAllText(resultPath, "fail:" + ex.Message); } catch { }
+            return 1;
+        }
+    }
+
+    private static NamedPipeServerStream CreateSecureUnlockPipe(string pipeName)
+    {
+        var security = new PipeSecurity();
+        security.AddAccessRule(new PipeAccessRule(
+            new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+            PipeAccessRights.FullControl,
+            AccessControlType.Allow));
+        security.AddAccessRule(new PipeAccessRule(
+            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+            PipeAccessRights.FullControl,
+            AccessControlType.Allow));
+
+        var userSid = GetConsoleUserSid();
+        security.AddAccessRule(new PipeAccessRule(
+            userSid ?? new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+            PipeAccessRights.ReadData,
+            AccessControlType.Allow));
+
+        return NamedPipeServerStreamAcl.Create(
+            pipeName,
+            PipeDirection.Out,
+            1,
+            PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous,
+            4096,
+            4096,
+            security);
+    }
+
+    private static SecurityIdentifier? GetConsoleUserSid()
+    {
+        IntPtr token = IntPtr.Zero;
+        try
+        {
+            var session = WTSGetActiveConsoleSessionId();
+            if (session is 0 or 0xFFFFFFFF || !WTSQueryUserToken(session, out token) || token == IntPtr.Zero)
+                return null;
+
+            using var identity = new WindowsIdentity(token);
+            return identity.User;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (token != IntPtr.Zero)
+                CloseHandle(token);
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct STARTUPINFO
     {
@@ -784,6 +913,9 @@ public static class SecureDesktopHelper
 
     [DllImport("wtsapi32.dll", SetLastError = true)]
     private static extern bool WTSQueryUserToken(uint sessionId, out IntPtr token);
+
+    [DllImport("userenv.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool GetUserProfileDirectory(IntPtr token, StringBuilder? profileDirectory, ref uint size);
 
     [DllImport("wtsapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern bool WTSQuerySessionInformation(

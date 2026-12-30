@@ -140,10 +140,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                 _log.Info($"WebRTC offer for session {offer.SessionId} ignored: it raced a session teardown.");
                 return;
             }
-            if (_sessionId == Guid.Empty)
-                _sessionId = offer.SessionId;
-
-            if (_sessionId != offer.SessionId)
+            if (_sessionId != Guid.Empty && _sessionId != offer.SessionId)
                 return;
 
             // Never stream the desktop without ViewScreen permission. This closes the
@@ -153,6 +150,9 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                 _log.Info($"WebRTC offer for session {offer.SessionId} ignored: ViewScreen permission is not granted.");
                 return;
             }
+
+            if (_sessionId == Guid.Empty)
+                _sessionId = offer.SessionId;
 
             var offerFingerprint = WebRtcSdpFingerprint.ExtractSha256(offer.Sdp);
             if (_session is not null
@@ -529,6 +529,64 @@ public sealed class AgentMediaBridge : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Stops desktop capture/encoding for a Controller-side disconnect without revoking the
+    /// session grant. A Controller that rejoins within the grace window can send a fresh
+    /// offer and recreate the peer using the retained permissions.
+    /// </summary>
+    public async Task SuspendAsync(Guid sessionId)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            if (sessionId != _sessionId)
+                return;
+
+            _pendingIceCandidates.Clear();
+            _inputAuthority.SetExclusive(false);
+            _controlActive = false;
+            _controlMode = ControlMode.Shared;
+            _privacyRequested = false;
+            _webRtcHealthy = false;
+
+            try
+            {
+                await _policyLock.WaitAsync();
+                try
+                {
+                    if (_privacyScreen is not null)
+                        await _privacyScreen.DisableAsync();
+                }
+                finally
+                {
+                    _policyLock.Release();
+                }
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Privacy-screen suspend failed: {ex.Message}");
+            }
+
+            if (_session is not null)
+            {
+                await _session.DisposeAsync();
+                _session = null;
+            }
+
+            // Invalidate work captured for the previous peer while keeping _sessionId and
+            // _permissions alive for the Controller's rejoin offer.
+            Interlocked.Increment(ref _sessionEpoch);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Media suspend error: {ex.Message}");
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
     private async Task FlushPendingIceCandidatesLockedAsync(Guid sessionId)
     {
         if (_session is null || _pendingIceCandidates.Count == 0)
@@ -854,12 +912,14 @@ public sealed class AgentMediaBridge : IAsyncDisposable
 
     public async Task<IceServerConfigDto> FetchIceConfigAsync(Guid sessionId)
     {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken.None);
+        cts.CancelAfter(TimeSpan.FromSeconds(6));
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/sessions/{sessionId}/ice-config");
         var token = _accessToken();
         if (!string.IsNullOrWhiteSpace(token))
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
-        using var response = await _http.SendAsync(request);
+        using var response = await _http.SendAsync(request, cts.Token);
         if (!response.IsSuccessStatusCode)
         {
             var body = await response.Content.ReadAsStringAsync();

@@ -9,6 +9,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading.Channels;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
@@ -81,6 +82,22 @@ public sealed class AgentRuntime
     private LeoAccess.Windows.WindowsSystemTrayIcon? _trayIcon;
     private System.Windows.Threading.Dispatcher? _trayDispatcher;
     private LeoAccess.Windows.ClipboardSyncService? _clipboardSync;
+    private readonly Channel<Func<Task>> _desktopMediaQueue = Channel.CreateBounded<Func<Task>>(
+        new BoundedChannelOptions(64)
+        {
+            SingleReader = true,
+            SingleWriter = false,
+            FullMode = BoundedChannelFullMode.DropOldest
+        });
+    private readonly Channel<Func<Task>> _cameraMediaQueue = Channel.CreateBounded<Func<Task>>(
+        new BoundedChannelOptions(32)
+        {
+            SingleReader = true,
+            SingleWriter = false,
+            FullMode = BoundedChannelFullMode.DropOldest
+        });
+    private int _mediaQueuesStarted;
+    private long _sessionGrantEpoch;
 
     public AgentRuntime(AgentOptions options, AgentLogger log)
     {
@@ -895,16 +912,38 @@ public sealed class AgentRuntime
 
         hub.On<SessionGrantPayload>("SessionAuthorised", grant => ApplySessionGrantAsync(hub, grant));
 
-        hub.On<SessionTerminationDto>("CameraRevoked", async termination =>
+        hub.On<SessionTerminationDto>("CameraRevoked", termination =>
         {
-            await DisposeCameraSessionAsync(termination.SessionId, "Camera & Audio revoked");
-            _log.Info($"Camera & Audio revoked for session {termination.SessionId}: {termination.Reason}");
+            RunDetached(async () =>
+            {
+                await DisposeCameraSessionAsync(termination.SessionId, "Camera & Audio revoked")
+                    .WaitAsync(TimeSpan.FromSeconds(5));
+                _log.Info($"Camera & Audio revoked for session {termination.SessionId}: {termination.Reason}");
+            }, "camera revocation");
+            return Task.CompletedTask;
         });
 
-        hub.On<OfferDto>("ReceiveOffer", async offer =>
+        hub.On<OfferDto>("ReceiveOffer", offer =>
         {
-            if (_media is not null)
-                await _media.HandleOfferAsync(offer);
+            var epoch = Volatile.Read(ref _sessionGrantEpoch);
+            EnqueueDesktopMedia(async () =>
+            {
+                if (epoch != Volatile.Read(ref _sessionGrantEpoch)
+                    || _activeSessionId != offer.SessionId)
+                {
+                    return;
+                }
+
+                if (_preview is null || _preview.SessionId != offer.SessionId)
+                {
+                    await StartPreviewForSessionAsync(hub, offer.SessionId, _activeSessionPermissions)
+                        .WaitAsync(TimeSpan.FromSeconds(10));
+                }
+
+                if (_media is not null)
+                    await _media.HandleOfferAsync(offer);
+            }, "desktop offer");
+            return Task.CompletedTask;
         });
 
         hub.On<RemoteControlStateDto>("ReceiveRemoteControlState", async state =>
@@ -915,61 +954,103 @@ public sealed class AgentRuntime
 
         hub.On<Guid>("ControllerDisconnected", sessionId =>
         {
-            if (_media is not null && (_media.ActiveSessionId is null || _media.ActiveSessionId == sessionId))
-            {
-                _log.Warn($"Controller disconnected for session {sessionId}; restoring Host input and display immediately.");
-                _media.OnSignallingDisconnected();
-            }
+            if (_activeSessionId != sessionId)
+                return Task.CompletedTask;
 
-            // A controller disconnect ends the active session for this Host. Clear it here as
-            // well as on SessionRevoked: otherwise a staged Host update (and capture resources)
-            // stayed deferred forever when the Controller closed while the Host was locked.
-            if (_activeSessionId == sessionId)
+            // This is a Controller-side disconnect, not a Host hub reconnect. Keep the
+            // grant/permissions so a Controller that rejoins within the grace window can
+            // send a fresh offer, but stop all local capture and camera resources now.
+            Interlocked.Increment(ref _sessionGrantEpoch);
+            _log.Warn($"Controller disconnected for session {sessionId}; stopping capture/camera and keeping the grant for rejoin.");
+            _media?.OnSignallingDisconnected();
+
+            var media = _media;
+            var preview = _preview;
+            _preview = null;
+            DetachPreviewHealthHandler();
+
+            RunDetached(async () =>
             {
-                StopClipboardSync();
-                _activeSessionId = null;
-                _activeSessionPermissions = DevicePermission.None;
-                var preview = _preview;
-                _ = Task.Run(async () =>
+                try
                 {
-                    try
+                    if (media is not null)
+                        await media.SuspendAsync(sessionId).WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch (Exception ex)
+                {
+                    _log.Warn($"Desktop media suspend after Controller disconnect failed: {ex.Message}");
+                }
+
+                try
+                {
+                    await DisposeCameraSessionAsync(sessionId, "Controller disconnected")
+                        .WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch (Exception ex)
+                {
+                    _log.Warn($"Camera suspend after Controller disconnect failed: {ex.Message}");
+                }
+
+                try
+                {
+                    if (preview is not null && preview.SessionId == sessionId)
                     {
-                        if (preview is not null && preview.SessionId == sessionId)
-                            await preview.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+                        await preview.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+                        await preview.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(1));
                     }
-                    catch
-                    {
-                    }
-                });
-                TryApplyStagedHostUpdateIfIdle("Controller disconnected");
-            }
+                }
+                catch { }
+            }, "Controller disconnect media suspend");
+
             return Task.CompletedTask;
         });
 
-        hub.On<CameraStreamCommandDto>("StartCameraStream", async command =>
+        hub.On<CameraStreamCommandDto>("StartCameraStream", command =>
         {
-            await HandleStartCameraStreamAsync(hub, command);
+            EnqueueCameraMedia(() => HandleStartCameraStreamAsync(hub, command), "camera start");
+            return Task.CompletedTask;
         });
 
-        hub.On<OfferDto>("CameraOffer", async offer =>
+        hub.On<OfferDto>("CameraOffer", offer =>
         {
-            await HandleCameraOfferAsync(hub, offer);
+            var generation = Volatile.Read(ref _cameraGeneration);
+            EnqueueCameraMedia(async () =>
+            {
+                if (generation > Volatile.Read(ref _cameraGeneration))
+                    return;
+                await HandleCameraOfferAsync(hub, offer);
+            }, "camera offer");
+            return Task.CompletedTask;
         });
 
-        hub.On<IceCandidateDto>("CameraIceCandidate", async candidate =>
+        hub.On<IceCandidateDto>("CameraIceCandidate", candidate =>
         {
-            await HandleCameraIceCandidateAsync(candidate);
+            EnqueueCameraMedia(() => HandleCameraIceCandidateAsync(candidate), "camera ICE");
+            return Task.CompletedTask;
         });
 
-        hub.On<CameraStreamCommandDto>("StopCameraStream", async command =>
+        hub.On<CameraStreamCommandDto>("StopCameraStream", command =>
         {
-            await DisposeCameraSessionAsync(command.SessionId, "Controller stopped camera stream");
+            EnqueueCameraMedia(
+                () => DisposeCameraSessionAsync(command.SessionId, "Controller stopped camera stream"),
+                "camera stop");
+            return Task.CompletedTask;
         });
 
-        hub.On<IceCandidateDto>("ReceiveIceCandidate", async candidate =>
+        hub.On<IceCandidateDto>("ReceiveIceCandidate", candidate =>
         {
-            if (_media is not null)
-                await _media.AddIceCandidateAsync(candidate);
+            var epoch = Volatile.Read(ref _sessionGrantEpoch);
+            EnqueueDesktopMedia(async () =>
+            {
+                if (epoch != Volatile.Read(ref _sessionGrantEpoch)
+                    || candidate.SessionId != _activeSessionId)
+                {
+                    return;
+                }
+                if (_media is not null)
+                    await _media.AddIceCandidateAsync(candidate);
+            }, "desktop ICE");
+            return Task.CompletedTask;
         });
 
         hub.On<RemoteInputEventDto>("ReceiveRemoteInput", input =>
@@ -996,27 +1077,35 @@ public sealed class AgentRuntime
             return Task.CompletedTask;
         });
 
-        hub.On<CameraSnapshotRequestDto>("TakeCameraSnapshot", async request =>
+        hub.On<CameraSnapshotRequestDto>("TakeCameraSnapshot", request =>
         {
-            _log.Info($"Camera snapshot requested for device {request.DeviceId}.");
-            if (_camera is null)
-                return;
+            RunDetached(async () =>
+            {
+                _log.Info($"Camera snapshot requested for device {request.DeviceId}.");
+                if (_camera is null)
+                    return;
 
-            var liveSession = _cameraSession;
-            var jpeg = liveSession is not null
-                ? await liveSession.TryCapturePhotoJpegAsync()
-                : null;
-            if (jpeg is not null)
-                await _camera.UploadJpegAsync(jpeg);
-            else
-                await _camera.CaptureAndUploadAsync();
+                var liveSession = _cameraSession;
+                var jpeg = liveSession is not null
+                    ? await liveSession.TryCapturePhotoJpegAsync()
+                    : null;
+                if (jpeg is not null)
+                    await _camera.UploadJpegAsync(jpeg);
+                else
+                    await _camera.CaptureAndUploadAsync();
+            }, "camera snapshot");
+            return Task.CompletedTask;
         });
 
-        hub.On<RecordCameraClipRequestDto>("RecordCameraClip", async request =>
+        hub.On<RecordCameraClipRequestDto>("RecordCameraClip", request =>
         {
-            _log.Info($"Camera clip requested ({request.Seconds}s) for device {request.DeviceId}.");
-            if (_recorder is not null)
-                await _recorder.RecordAndUploadAsync(request.Seconds);
+            RunDetached(async () =>
+            {
+                _log.Info($"Camera clip requested ({request.Seconds}s) for device {request.DeviceId}.");
+                if (_recorder is not null)
+                    await _recorder.RecordAndUploadAsync(request.Seconds);
+            }, "camera clip");
+            return Task.CompletedTask;
         });
 
         hub.On<SetUnlockCredentialRequestDto>("SetUnlockCredential", request =>
@@ -1025,29 +1114,33 @@ public sealed class AgentRuntime
             return Task.CompletedTask;
         });
 
-        hub.On<UnlockHostRequestDto>("UnlockHost", async request =>
+        hub.On<UnlockHostRequestDto>("UnlockHost", request =>
         {
-            _log.Info($"Remote unlock requested for device {request.DeviceId}.");
-            var commandId = request.CommandId ?? Guid.NewGuid();
-            var result = _unlock is null
-                ? (false, "Unlock manager is unavailable.")
-                : await _unlock.UnlockAsync();
-            try
+            RunDetached(async () =>
             {
-                await hub.InvokeAsync(
-                    "ReportDeviceCommandResult",
-                    new DeviceCommandResultDto(
-                        request.DeviceId,
-                        commandId,
-                        "UnlockHost",
-                        result.Item1,
-                        result.Item2,
-                        DateTimeOffset.UtcNow));
-            }
-            catch (Exception ex)
-            {
-                _log.Warn($"Failed to report unlock result: {ex.Message}");
-            }
+                _log.Info($"Remote unlock requested for device {request.DeviceId}.");
+                var commandId = request.CommandId ?? Guid.NewGuid();
+                var result = _unlock is null
+                    ? (false, "Unlock manager is unavailable.")
+                    : await _unlock.UnlockAsync();
+                try
+                {
+                    await hub.InvokeAsync(
+                        "ReportDeviceCommandResult",
+                        new DeviceCommandResultDto(
+                            request.DeviceId,
+                            commandId,
+                            "UnlockHost",
+                            result.Item1,
+                            result.Item2,
+                            DateTimeOffset.UtcNow));
+                }
+                catch (Exception ex)
+                {
+                    _log.Warn($"Failed to report unlock result: {ex.Message}");
+                }
+            }, "remote unlock");
+            return Task.CompletedTask;
         });
 
         hub.On<SessionTerminationDto>("SessionRevoked", async termination =>
@@ -1060,6 +1153,7 @@ public sealed class AgentRuntime
             var preview = _preview;
             if (_activeSessionId == termination.SessionId)
             {
+                Interlocked.Increment(ref _sessionGrantEpoch);
                 StopClipboardSync();
                 _activeSessionId = null;
                 _activeSessionPermissions = DevicePermission.None;
@@ -1213,6 +1307,7 @@ public sealed class AgentRuntime
         _preview = new SessionPreviewPublisher(_log, dto => hub.InvokeAsync("ForwardCapturedFrame", dto));
         AttachPreviewHealthHandler(_preview);
 
+        EnsureMediaPumpsStarted();
         await hub.StartAsync(ct);
         _hub = hub;
         _log.Info("Connected to the control-plane hub.");
@@ -1245,8 +1340,75 @@ public sealed class AgentRuntime
         _ = Task.Run(() => CheckAndApplyHostUpdateAsync("Initial hub connect", _cts.Token));
     }
 
+    private void EnsureMediaPumpsStarted()
+    {
+        if (Interlocked.Exchange(ref _mediaQueuesStarted, 1) != 0)
+            return;
+
+        _ = Task.Run(() => PumpMediaQueueAsync(_desktopMediaQueue.Reader, "desktop media", _cts.Token));
+        _ = Task.Run(() => PumpMediaQueueAsync(_cameraMediaQueue.Reader, "camera media", _cts.Token));
+    }
+
+    private static async Task PumpMediaQueueAsync(
+        ChannelReader<Func<Task>> reader,
+        string queueName,
+        CancellationToken ct)
+    {
+        try
+        {
+            await foreach (var work in reader.ReadAllAsync(ct).ConfigureAwait(false))
+            {
+                try
+                {
+                    await work().ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"{queueName} command failed: {ex.Message}");
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+    }
+
+    private void EnqueueDesktopMedia(Func<Task> work, string name)
+    {
+        EnsureMediaPumpsStarted();
+        if (!_desktopMediaQueue.Writer.TryWrite(work))
+            _log.Warn($"Dropped stale {name} command because the desktop media queue is full.");
+    }
+
+    private void EnqueueCameraMedia(Func<Task> work, string name)
+    {
+        EnsureMediaPumpsStarted();
+        if (!_cameraMediaQueue.Writer.TryWrite(work))
+            _log.Warn($"Dropped stale {name} command because the camera media queue is full.");
+    }
+
+    private void RunDetached(Func<Task> work, string name)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await work().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"{name} failed: {ex.Message}");
+            }
+        });
+    }
+
     private async Task ApplySessionGrantAsync(HubConnection hub, SessionGrantPayload grant)
     {
+        Interlocked.Increment(ref _sessionGrantEpoch);
         var previousSessionId = _activeSessionId;
         _activeSessionId = grant.SessionId;
         _activeSessionPermissions = DevicePermissionGroups.Normalize(grant.GrantedPermissions);
@@ -1966,6 +2128,12 @@ public sealed class AgentRuntime
         if (command is null || command.SessionId == Guid.Empty)
             return;
 
+        if (command.SessionId != _activeSessionId)
+        {
+            _log.Info($"Camera start for stale session {command.SessionId} ignored.");
+            return;
+        }
+
         if (_camera is null || _media is null)
         {
             await ReportCameraStatusSafeAsync(hub, command.SessionId, "Unavailable", "Host camera subsystem is not initialized.");
@@ -2082,6 +2250,9 @@ public sealed class AgentRuntime
         if (offer is null || offer.SessionId == Guid.Empty)
             return;
 
+        if (offer.SessionId != _activeSessionId)
+            return;
+
         await _cameraLock.WaitAsync();
         try
         {
@@ -2107,7 +2278,8 @@ public sealed class AgentRuntime
 
     private async Task HandleCameraIceCandidateAsync(IceCandidateDto candidate)
     {
-        if (candidate is null || candidate.SessionId == Guid.Empty)
+        if (candidate is null || candidate.SessionId == Guid.Empty
+            || (_activeSessionId is not null && candidate.SessionId != _activeSessionId))
             return;
 
         await _cameraLock.WaitAsync();

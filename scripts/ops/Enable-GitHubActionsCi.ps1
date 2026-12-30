@@ -4,11 +4,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
-$source = Join-Path $repoRoot "ci\github-actions-ci.yml"
-$destination = Join-Path $repoRoot ".github\workflows\ci.yml"
+$workflow = Join-Path $repoRoot ".github\workflows\ci.yml"
 
-if (-not (Test-Path $source)) {
-    throw "CI definition not found: $source"
+if (-not (Test-Path $workflow)) {
+    throw "CI definition not found: $workflow"
 }
 
 $status = (& gh auth status 2>&1 | Out-String)
@@ -19,9 +18,6 @@ if ($status -notmatch "workflow") {
         throw "gh auth refresh did not grant the workflow scope."
     }
 }
-
-New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
-Copy-Item -LiteralPath $source -Destination $destination -Force
 
 Push-Location $repoRoot
 try {

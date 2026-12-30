@@ -740,32 +740,14 @@ public sealed class SessionsController : ControllerBase
 
         if (request.NextState == SessionState.Connected)
         {
-            await _userNotifications.CreateAsync(
-                session.ControllerUserId,
-                NotificationEventTypes.HostConnected,
-                "Host connected",
-                $"{session.HostDevice.DisplayName} connected successfully at {now:yyyy-MM-dd HH:mm} UTC.",
-                $"host-connected:{session.Id:N}",
-                "connections",
-                cancellationToken);
-        }
-
-        // Prompt 3: Deduct 1 Host credit ONLY after a qualifying connection is genuinely established (Connected),
-        // idempotently per session. Failed/rejected/cancelled attempts never deduct credits.
-        if (request.NextState == SessionState.Connected)
-        {
-            // Fault isolation: the Connected transition above is already committed. A credit-ledger failure
-            // (DB blip, constraint) must never turn an established session into a 500; consumption is
-            // idempotent (session-connect:{id}), so a later retry is safe.
+            // Fault isolation: the Connected transition above is already committed. A credit-ledger
+            // failure must never turn an established session into a 500; consumption is idempotent
+            // (session-connect:{id}), so a later retry is safe. An explicit InsufficientCredits
+            // outcome is different: it must end the session immediately.
+            var outcome = SessionChargeOutcome.ExemptOrAlreadyCharged;
             try
             {
-                var consumed = await _creditService.ChargeConnectedSessionAsync(session, cancellationToken);
-                if (!consumed)
-                {
-                    _logger.LogInformation(
-                        "Host credit consumption was a no-op for session {SessionId} (already consumed, non-Controller owner, or zero delta).",
-                        session.Id);
-                }
+                outcome = await _creditService.ChargeConnectedSessionAsync(session, cancellationToken);
             }
             catch (Exception ex)
             {
@@ -775,6 +757,74 @@ public sealed class SessionsController : ControllerBase
                     session.Id,
                     session.Id);
             }
+
+            if (outcome == SessionChargeOutcome.InsufficientCredits)
+            {
+                var previous = session.State;
+                session.State = SessionState.Revoked;
+                session.EndedAt = now;
+                session.EndReason = "Insufficient Leon credits to establish the connection.";
+                session.HostDevice.Status = DeviceStatus.Online;
+                session.HostDevice.LastDisconnectedAt = now;
+                session.HostDevice.LastSeenAt = now;
+
+                _db.SessionEvents.Add(new SessionEventEntity
+                {
+                    Id = Guid.NewGuid(),
+                    SessionId = session.Id,
+                    PreviousState = previous,
+                    NewState = SessionState.Revoked,
+                    ActorIdentity = actor,
+                    Note = session.EndReason,
+                    OccurredAt = now
+                });
+                _db.AuditEvents.Add(new AuditEventEntity
+                {
+                    Id = Guid.NewGuid(),
+                    EventType = "SessionInsufficientCredits",
+                    ActorEmail = actor,
+                    TargetDeviceId = session.HostDeviceId,
+                    SessionId = session.Id,
+                    Summary = $"Session {session.Id} revoked at connect time: insufficient Leon credits.",
+                    OccurredAt = now
+                });
+                await _db.SaveChangesAsync(cancellationToken);
+
+                try
+                {
+                    await _creditService.ReleaseLeonReservationAsync(
+                        session.Id,
+                        "Reservation released because the Controller had insufficient credits.",
+                        cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Could not release the Leon reservation for insufficient-credit session {SessionId}.", session.Id);
+                }
+
+                Hubs.SignallingHub.InvalidateSessionVerifications(sessionId: session.Id);
+                await _notifier.NotifySessionRevokedAsync(
+                    session.Id,
+                    session.EndReason,
+                    cancellationToken);
+                return StatusCode(
+                    StatusCodes.Status402PaymentRequired,
+                    new
+                    {
+                        error = session.EndReason,
+                        code = "InsufficientCredits",
+                        session = EntityMappers.ToDto(session, verification.EffectivePermissions)
+                    });
+            }
+
+            await _userNotifications.CreateAsync(
+                session.ControllerUserId,
+                NotificationEventTypes.HostConnected,
+                "Host connected",
+                $"{session.HostDevice.DisplayName} connected successfully at {now:yyyy-MM-dd HH:mm} UTC.",
+                $"host-connected:{session.Id:N}",
+                "connections",
+                cancellationToken);
         }
         else if (request.NextState is SessionState.Cancelled or SessionState.Rejected
                  or SessionState.TimedOut or SessionState.Failed or SessionState.Revoked)

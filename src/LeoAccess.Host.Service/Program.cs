@@ -34,6 +34,11 @@ if (args.Length > 0 && string.Equals(args[0], "--secure-desktop-helper", StringC
     return await LeoAccess.Windows.SecureDesktopHelper.RunPipeServerAsync(helperCts.Token);
 }
 
+if (args.Length >= 3 && string.Equals(args[0], "--winlogon-type-pipe", StringComparison.OrdinalIgnoreCase))
+{
+    return LeoAccess.Windows.SecureDesktopHelper.RunWinlogonTypeFromPipe(args[1], args[2]);
+}
+
 if (args.Length >= 3 && string.Equals(args[0], "--winlogon-type-file", StringComparison.OrdinalIgnoreCase))
 {
     try

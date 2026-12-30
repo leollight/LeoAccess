@@ -1524,6 +1524,7 @@ public sealed class DevicesController : ControllerBase
 
         if (rotatedKey && !string.IsNullOrWhiteSpace(req.ProposedKeyFingerprint))
         {
+            JwtRevocationCache.Invalidate();
             var fingerprintsToKeep = activeKeyFingerprints
                 ?? new List<string> { req.ProposedKeyFingerprint };
             await _notifier.DisconnectObsoleteDeviceConnectionsAsync(

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Principal;
 using System.IO;
 using LeoAccess.Contracts.Devices;
+using LeoAccess.Windows;
 using Microsoft.Win32;
 
 namespace LeoAccess.Host.Agent;
@@ -100,7 +101,7 @@ public static class AgentInstaller
             EnsureTrayIconPreference(log);
             RegisterWatchdogTask(agentExe, log);
             RegisterElevatedInteractiveTask(agentExe, log);
-            TryInstallSecureDesktopService(ResolveSecureDesktopHelperExecutable(targetDir) ?? agentExe, log);
+            TryInstallSecureDesktopService(ResolveSecureDesktopHelperExecutable(targetDir) ?? agentExe, agentExe, log);
             RegisterUninstallEntry(agentExe, targetDir);
             TryProvisionFirewallRules(agentExe, log);
 
@@ -387,7 +388,7 @@ public static class AgentInstaller
             EnsureTrayIconPreference(log);
             RegisterWatchdogTask(newExe, log);
             RegisterElevatedInteractiveTask(newExe, log);
-            TryInstallSecureDesktopService(ResolveSecureDesktopHelperExecutable(targetDir) ?? newExe, log);
+            TryInstallSecureDesktopService(ResolveSecureDesktopHelperExecutable(targetDir) ?? newExe, newExe, log);
             RegisterUninstallEntry(newExe, targetDir);
             WarmUpBundle(newExe, log);
             StartAgent(newExe);
@@ -511,20 +512,21 @@ public static class AgentInstaller
     /// one-shot highest-privilege scheduled task (the same mechanism as the firewall rules) so
     /// remote unlock works without asking the user to run a separate elevated installer.
     /// </summary>
-    private static void TryInstallSecureDesktopService(string agentExe, AgentLogger log)
+    private static void TryInstallSecureDesktopService(string helperExe, string clientExe, AgentLogger log)
     {
         try
         {
-            var binPath = "\"" + agentExe + "\" --secure-desktop-helper --service";
+            var binPath = "\"" + helperExe + "\" --secure-desktop-helper --service";
             using var identity = WindowsIdentity.GetCurrent();
             var principal = new WindowsPrincipal(identity);
             if (principal.IsInRole(WindowsBuiltInRole.Administrator))
             {
                 InstallSecureDesktopServiceDirect(binPath, log);
+                SecureDesktopClientTrust.TryWriteManifest(clientExe);
                 return;
             }
 
-            InstallSecureDesktopServiceElevated(binPath, log);
+            InstallSecureDesktopServiceElevated(binPath, clientExe, log);
         }
         catch (Exception ex)
         {
@@ -915,7 +917,7 @@ public static class AgentInstaller
             : $"Secure desktop helper service updated (create={create}, start={start}).");
     }
 
-    private static void InstallSecureDesktopServiceElevated(string binPath, AgentLogger log)
+    private static void InstallSecureDesktopServiceElevated(string binPath, string clientExe, AgentLogger log)
     {
         string? vbsPath = null;
         const string taskName = "LeoAccessSecureDesktopInstall";
@@ -933,6 +935,7 @@ public static class AgentInstaller
                 $"sh.Run \"sc.exe description {SecureDesktopServiceName} {Q("SYSTEM helper used to unlock the Windows secure desktop (Winlogon) for remote unlock.")}\", 0, True",
                 $"sh.Run \"sc.exe failure {SecureDesktopServiceName} reset= 86400 actions= restart/5000\", 0, True",
                 $"sh.Run \"sc.exe start {SecureDesktopServiceName}\", 0, True",
+                "sh.Run " + Q(Q(clientExe) + " --register-secure-desktop-client " + Q(clientExe)) + ", 0, True",
                 "Dim fso, marker",
                 "Set fso = CreateObject(\"Scripting.FileSystemObject\")",
                 "If Not fso.FolderExists(" + Q(Path.GetDirectoryName(SecureDesktopVersionMarker)!) + ") Then fso.CreateFolder(" + Q(Path.GetDirectoryName(SecureDesktopVersionMarker)!) + ")",

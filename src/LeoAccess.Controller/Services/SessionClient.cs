@@ -2635,7 +2635,7 @@ public sealed class SessionClient : IAsyncDisposable
     {
         EnsureAuthenticated();
         await EnsureControlHubConnectedAsync(ct);
-        await _hubConnection!.InvokeAsync("StartCameraStream", sessionId, ct);
+        await _hubConnection!.InvokeAsync("StartCameraStreamWithStepUp", sessionId, ValidStepUpToken, ct);
     }
 
     public async Task StopCameraStreamAsync(Guid sessionId, CancellationToken ct = default)

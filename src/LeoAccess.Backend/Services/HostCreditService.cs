@@ -11,6 +11,13 @@ using LeoAccess.Security;
 
 namespace LeoAccess.Backend.Services;
 
+public enum SessionChargeOutcome
+{
+    Charged = 0,
+    ExemptOrAlreadyCharged = 1,
+    InsufficientCredits = 2
+}
+
 public sealed class HostCreditService
 {
     private sealed class WalletLockEntry
@@ -586,15 +593,15 @@ public sealed class HostCreditService
     /// pending reservation; later reconnections within the same session add a fresh debit with a
     /// new reference. Re-checks the latest balance and lowers the access tier when necessary.
     /// </summary>
-    public async Task<bool> ChargeConnectedSessionAsync(SessionEntity session, CancellationToken ct = default)
+    public async Task<SessionChargeOutcome> ChargeConnectedSessionAsync(SessionEntity session, CancellationToken ct = default)
     {
         using (var walletLock = await AcquireWalletLockAsync(session.ControllerUserId, ct))
         {
             var controller = await _db.Users.FirstOrDefaultAsync(u => u.Id == session.ControllerUserId, ct);
             if (controller is null)
-                return false;
+                return SessionChargeOutcome.ExemptOrAlreadyCharged;
             if (session.IsLocalTest || AppRoles.IsAdministrator(controller.Role))
-                return true;
+                return SessionChargeOutcome.ExemptOrAlreadyCharged;
 
             // Re-check the latest balance at connect time. Other live reservations still hold
             // capacity, so the tier is capped to what this session can actually cover.
@@ -634,7 +641,7 @@ public sealed class HostCreditService
                     ?? reservation?.Reference
                     ?? CreditReferencePolicy.Create(session.Id);
                 if (price <= 0 || spendable < price)
-                    return false;
+                    return SessionChargeOutcome.InsufficientCredits;
                 var charged = price;
                 controller.HostCreditBalance -= charged;
 
@@ -661,17 +668,17 @@ public sealed class HostCreditService
                 session.LeonReference = reference;
                 _db.AuditEvents.Add(BuildConsumptionAudit(session, controller, charged));
                 await _db.SaveChangesAsync(ct);
-                return true;
+                return SessionChargeOutcome.Charged;
             }
 
             // Reconnection: every successful re-establishment is charged immediately with its
             // own debit reference. The ordinal keeps the operation idempotent.
             if (price <= 0 || spendable < price)
-                return false;
+                return SessionChargeOutcome.InsufficientCredits;
             var nextNumber = connectionNumber + 1;
             var reconnectKey = $"session-connect:{session.Id}:{nextNumber}";
             if (await _db.HostCreditTransactions.AnyAsync(t => t.IdempotencyKey == reconnectKey, ct))
-                return false;
+                return SessionChargeOutcome.ExemptOrAlreadyCharged;
 
             var reconnectCharge = price;
             controller.HostCreditBalance -= reconnectCharge;
@@ -686,7 +693,7 @@ public sealed class HostCreditService
             session.LeonReference = reconnectReference;
             _db.AuditEvents.Add(BuildConsumptionAudit(session, controller, reconnectCharge));
             await _db.SaveChangesAsync(ct);
-            return true;
+            return SessionChargeOutcome.Charged;
         }
     }
 

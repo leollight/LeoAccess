@@ -587,6 +587,18 @@ public sealed class SignallingHub : Hub
     /// <summary>Starts the dedicated camera WebRTC peer on the Host for this session.</summary>
     public async Task StartCameraStream(Guid sessionId)
     {
+        await StartCameraStreamCoreAsync(sessionId);
+    }
+
+    /// <summary>Step-up-protected variant used by current Controllers.</summary>
+    public async Task StartCameraStreamWithStepUp(Guid sessionId, string? stepUpToken)
+    {
+        await EnsureStepUpAsync(stepUpToken);
+        await StartCameraStreamCoreAsync(sessionId);
+    }
+
+    private async Task StartCameraStreamCoreAsync(Guid sessionId)
+    {
         var verification = await EnsureActiveMembershipAsync(sessionId);
         var session = await _db.Sessions.AsNoTracking()
             .FirstOrDefaultAsync(s => s.Id == sessionId, Context.ConnectionAborted);

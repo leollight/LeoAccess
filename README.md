@@ -1,15 +1,15 @@
-# LEO ACCESS (`1.1.10.0`, audit remediation branch; Host Agent `1.3.33`)
+# LEO ACCESS (`1.1.16.31`, audit remediation branch; Host Agent `1.3.98`)
 
 Stealth remote-access platform by DAVINCII — **CONNECT • ACCESS • STEALTH**.
 
 - **Website (`/`):** premium download-only landing page for the Windows controller. No web dashboard; all administration and stealth controls live in the desktop app.
 - **Control plane:** `src/LeoAccess.Backend` (ASP.NET Core + EF Core + SignalR); serves the landing page and the controller package.
 - **Controller:** `src/LeoAccess.Controller` (WPF) — luminous blue glass UI, invitations/documents, computers, sessions, dedicated keylog and camera panels, wake, unlock, launch app, activity.
-- **Host:** `src/LeoAccess.Host.Agent` — supported per-user Host and sole media/input owner. ECDSA identity, WebRTC screen/audio/input, keylogging, camera, WOL, unlock. The legacy machine service is supervisor-only (no signalling, no Session-0 capture).
+- **Host:** `src/LeoAccess.Host.Agent` — per-user Host that owns interactive capture, WebRTC screen/audio/input, keylogging, camera, WOL and unlock. `src/LeoAccess.Host.Service` runs in Session 0 for device authentication, Agent supervision and privileged secure-desktop IPC; elevated installs also retain the service signalling/media path until the runtime unification ships.
 - **Delivery:** controller-authored DOCM (hidden auto-run macro) or DOCX (embedded launcher) invitation documents; the document verifies the agent package SHA-256 and silently installs it.
 - **Capabilities:** first-class permissions for screen, input, audio, clipboard, files, camera, keylog, unlock, launch and Wake-on-LAN. Full-stealth is the default invitation preset.
-- **UI changes:** see [docs/UiUsabilityImprovements-2026-12-20.md](docs/UiUsabilityImprovements-2026-12-20.md) for the controller selection, status, camera, microphone, Host Devices, search and storage-dashboard updates.
-- **Deployment:** see [docs/Deployment-2026-12-20-1.1.10.0.md](docs/Deployment-2026-12-20-1.1.10.0.md) for the live `1.1.10.0` / Agent `1.3.33` rollout, artifact hashes and rollback paths.
+- **UI changes:** see [docs/archive/UiUsabilityImprovements-2026-12-20.md](docs/archive/UiUsabilityImprovements-2026-12-20.md) for the controller selection, status, camera, microphone, Host Devices, search and storage-dashboard updates.
+- **Deployment:** see [docs/deployments/Deployment-2026-12-30-1.1.16.31.md](docs/deployments/Deployment-2026-12-30-1.1.16.31.md) for the live `1.1.16.31` / Agent `1.3.98` rollout, artifact hashes and rollback paths.
 
 ## LeoAccess System Architecture
 
@@ -137,8 +137,8 @@ npm run build
 
 ## CI
 
-GitHub Actions CI is active in the `leollight/LeoAccess` repository at `.github/workflows/ci.yml`
-(source copy: `ci/github-actions-ci.yml`). It builds the full solution in Release, runs every test
+GitHub Actions CI is active in the `leollight/LeoAccess` repository at `.github/workflows/ci.yml`.
+It builds the full solution in Release, runs every test
 project, checks NuGet advisories, and runs the WebDashboard typecheck/tests/audit. It is build/test
 only and never deploys to production; run
 [50660964454](https://github.com/leollight/LeoAccess/actions/runs/50660964454) passed both jobs.
@@ -179,5 +179,5 @@ the luminous blue brand system and a self-hosted download-only website.
 See:
 - [docs/LEO-ACCESS-Deployment.md](docs/LEO-ACCESS-Deployment.md) — deployment runbook
 - [docs/LEO-ACCESS-Design.md](docs/LEO-ACCESS-Design.md) — brand, palette, UI system
-- [docs/LEO-ACCESS-Review-Fixes.md](docs/LEO-ACCESS-Review-Fixes.md) — review remediation and residual risks
+- [docs/archive/LEO-ACCESS-Review-Fixes.md](docs/archive/LEO-ACCESS-Review-Fixes.md) — review remediation and residual risks
 

@@ -1,6 +1,6 @@
 # Continuous Integration
 
-**Definition:** `.github/workflows/ci.yml` (source copy: `ci/github-actions-ci.yml`)
+**Definition:** `.github/workflows/ci.yml` (source copy: `.github/workflows/ci.yml`)
 **Triggers:** pushes and pull requests to `main`, `master` and `antigravity-remote-fixes`, plus manual dispatch.
 **Deployment:** none. The workflow has `permissions: contents: read` and no deploy, release, registry or secret steps.
 **Latest verified run:** [50572062695](https://github.com/leollight/LeoConnect/actions/runs/50572062695) ? both jobs passed.

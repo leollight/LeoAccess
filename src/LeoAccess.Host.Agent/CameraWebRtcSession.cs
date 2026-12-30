@@ -499,13 +499,13 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
     /// </summary>
     public async Task<byte[]?> TryCapturePhotoJpegAsync()
     {
-        var capture = _previewCapture;
-        if (capture is null)
-            return null;
-
         await CameraCapture.CameraLock.WaitAsync();
         try
         {
+            var capture = _previewCapture;
+            if (capture is null)
+                return null;
+
             using var stream = new InMemoryRandomAccessStream();
             await capture.CapturePhotoToStreamAsync(ImageEncodingProperties.CreateJpeg(), stream);
             stream.Seek(0);
@@ -724,9 +724,9 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         try
         {
             if (_captureTask is not null)
-                await _captureTask.ConfigureAwait(false);
+                await _captureTask.WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
             if (_audioTask is not null)
-                await _audioTask.ConfigureAwait(false);
+                await _audioTask.WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
         }
         catch
         {
@@ -756,6 +756,8 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
         }
         try
         {
+            _peerConnection.onicecandidate -= OnLocalIceCandidate;
+            _peerConnection.OnRtpPacketReceived -= OnRemoteAudioPacket;
             _peerConnection.close();
             _peerConnection.Dispose();
         }

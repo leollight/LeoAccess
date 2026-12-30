@@ -76,25 +76,25 @@ No database migration was introduced by this release.
 
 ## Published files
 
-- Controller update ZIP: `84,620,578` bytes,
-  SHA-256 `eab55710c43abcbc9877c352acdc885489eed3c0e10484d325a4acf06b8d8f72`
-- Controller setup ZIP: `152,017,488` bytes,
-  SHA-256 `3d827a84f2361191fe2696a855d02dcdb5924f9f2269107b2f9867ed1d1070b4`
+- Controller update ZIP: `84,620,589` bytes,
+  SHA-256 `97c3af181616191283f2db9a506b7d6ac91eeb1656b8fa10f34699c02410c953`
+- Controller setup ZIP: `152,017,435` bytes,
+  SHA-256 `698aa9e98d6aa49b1c7866dcb00017110339e13fd59e463b373dae1c4def257b`
 - Host Agent ZIP: `150,622,043` bytes,
   SHA-256 `b766fbf0851a25324bbfab873aa3cdfe7cd08dfc4567befc756d8bbfdd65e735`
 - Host setup EXE: `152,604,174` bytes,
   SHA-256 `b838fe64ec262d881a02d672759bec38043a5078a3339cac930a5650f312cae5`
 - Backend release tarball: `30,579,773` bytes,
   SHA-256 `ad60779c66dc375187e891f8a82b2261e37171ab62a5ca6f97bd2ae20a208d38`
-- Package release tarball: `1,555,222,091` bytes,
-  SHA-256 `0e763f0d86f97d8d0137767a79ed6b245fea8fd4eb7aa09aa982a2e419ebee9e`
+- Package release tarball: `1,555,221,621` bytes,
+  SHA-256 `854e655982e2bc2a36d8993b30089267c4a39a3a3b1428cee2bc257ce2fa6d8a`
 
 ## Backups and rollback
 
 - Previous backend binaries:
-  `/opt/leoaccess/app-pre-1.1.16.34-20261230T153139Z`
+  `/opt/leoaccess/app-pre-1.1.16.34-20261230T155028Z`
 - Previous package directories:
-  `/opt/leoaccess/backups/packages-1.1.16.34-20261230T153139Z`
+  `/opt/leoaccess/backups/packages-1.1.16.34-20261230T155028Z`
 - Pre-migration database backup from `1.1.16.32` remains:
   `/var/backups/leoaccess/leoaccess_prod-pre-1.1.16.32.dump`
 
@@ -103,13 +103,13 @@ Binary rollback:
 ```bash
 sudo systemctl stop leoaccess-backend
 sudo find /opt/leoaccess/app -mindepth 1 -maxdepth 1 ! -name App_Data -exec rm -rf {} +
-sudo tar -C /opt/leoaccess/app-pre-1.1.16.34-20261230T153139Z -cf - . | sudo tar -C /opt/leoaccess/app -xf -
+sudo tar -C /opt/leoaccess/app-pre-1.1.16.34-20261230T155028Z -cf - . | sudo tar -C /opt/leoaccess/app -xf -
 sudo rm -rf /opt/leoaccess/app/App_Data/ControllerPackage
 sudo rm -rf /opt/leoaccess/app/App_Data/HostInstaller
 sudo rm -rf /opt/leoaccess/app/App_Data/Releases
-sudo cp -a /opt/leoaccess/backups/packages-1.1.16.34-20261230T153139Z/ControllerPackage /opt/leoaccess/app/App_Data/ControllerPackage
-sudo cp -a /opt/leoaccess/backups/packages-1.1.16.34-20261230T153139Z/HostInstaller /opt/leoaccess/app/App_Data/HostInstaller
-sudo cp -a /opt/leoaccess/backups/packages-1.1.16.34-20261230T153139Z/Releases /opt/leoaccess/app/App_Data/Releases
+sudo cp -a /opt/leoaccess/backups/packages-1.1.16.34-20261230T155028Z/ControllerPackage /opt/leoaccess/app/App_Data/ControllerPackage
+sudo cp -a /opt/leoaccess/backups/packages-1.1.16.34-20261230T155028Z/HostInstaller /opt/leoaccess/app/App_Data/HostInstaller
+sudo cp -a /opt/leoaccess/backups/packages-1.1.16.34-20261230T155028Z/Releases /opt/leoaccess/app/App_Data/Releases
 sudo chown -R leoaccess:leoaccess /opt/leoaccess/app
 sudo systemctl reset-failed leoaccess-backend
 sudo systemctl start leoaccess-backend

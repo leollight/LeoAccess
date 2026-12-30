@@ -297,7 +297,7 @@
                                     <TextBlock x:Name="ApplicationUpdateBannerDetailText" FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" Margin="8,0,0,0" Text="Version and download size are loading."/>
                                 </StackPanel>
                                 <Button Grid.Column="1" x:Name="BannerUpdateNowButton" Content="Update" Style="{StaticResource PrimaryButtonStyle}" Padding="14,4" Margin="8,0,6,0" Click="BannerUpdateNowButton_Click"/>
-                                <Button Grid.Column="2" x:Name="BannerUpdateLaterButton" Content="&#x2715;" Width="26" Height="26" Padding="0" Style="{StaticResource SecondaryButtonStyle}" ToolTip="Dismiss update" Click="BannerUpdateLaterButton_Click"/>
+                                <Button Grid.Column="2" x:Name="BannerUpdateLaterButton" Content="&#x2715;" Width="26" Height="26" Padding="0" Style="{StaticResource SecondaryButtonStyle}" VerticalAlignment="Top" ToolTip="Dismiss update" Click="BannerUpdateLaterButton_Click"/>
                             </Grid>
                         </Border>
 

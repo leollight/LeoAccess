@@ -42,6 +42,8 @@ namespace LeoAccess.Controller;
 
 public partial class MainWindow
 {
+    private ReleaseUpdateService.StagedUpdateResult? _stagedUpdate;
+
     private void StartPeriodicUpdateChecks()
     {
         if (_updatePollTimer is null)
@@ -103,11 +105,9 @@ public partial class MainWindow
         _availableBannerVersion = manifest.Version;
         SetUpdateBadgeVisibility(true);
         var size = manifest.ExpectedBytes > 0
-            ? $" · {FormatStorageBytes(manifest.ExpectedBytes)}"
+            ? $" \u00B7 {FormatStorageBytes(manifest.ExpectedBytes)}"
             : string.Empty;
-        ApplicationUpdateBannerDetailText.Text = string.IsNullOrWhiteSpace(manifest.ReleaseNotes)
-            ? $"Version {manifest.Version}{size} · ready to download."
-            : $"Version {manifest.Version}{size} · {manifest.ReleaseNotes.Trim()}";
+        ApplicationUpdateBannerDetailText.Text = $"Version {manifest.Version}{size}";
         ApplicationUpdateBanner.Visibility = Visibility.Visible;
     }
 
@@ -120,12 +120,9 @@ public partial class MainWindow
 
     private void SetUpdateBadgeVisibility(bool visible)
     {
-        if (HeaderUpdateBadgeButton is not null)
-            HeaderUpdateBadgeButton.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        // The permanent header update button was removed; the banner is the single
+        // update entry point. Kept as a no-op for existing call sites.
     }
-
-    private void HeaderUpdateBadgeButton_Click(object sender, RoutedEventArgs e) =>
-        NavigateToSoftwareUpdates();
 
     private void SetApplyUpdateAvailability(bool available)
     {
@@ -333,6 +330,14 @@ public partial class MainWindow
         if (_updateApplyInProgress || _updateCheckInProgress || _pendingUpdateManifest is null)
             return;
 
+        if (_stagedUpdate is { Success: true } stagedReady
+            && !string.IsNullOrWhiteSpace(stagedReady.PayloadDirectory))
+        {
+            if (RestartUpdateDialog.Show(this, _pendingUpdateManifest.Version))
+                ApplyStagedUpdateAndShutdown(stagedReady, _pendingUpdateManifest.Version);
+            return;
+        }
+
         _updateApplyInProgress = true;
         CheckUpdatesButton.IsEnabled = false;
         SetApplyUpdateAvailability(false);
@@ -347,7 +352,7 @@ public partial class MainWindow
             var service = new ReleaseUpdateService(http, allowInsecureLoopbackForTesting: allowLoopback);
             var progress = new Progress<UpdateProgressInfo>(p =>
             {
-                UpdateProgressBar.Value = p.PercentComplete >= 100 ? 100 : p.PercentComplete > 0 ? 50 : 0;
+                UpdateProgressBar.Value = Math.Clamp(p.PercentComplete, 0, 100);
                 UpdateStatusText.Text = p.PlainEnglishMessage;
             });
 
@@ -366,19 +371,11 @@ public partial class MainWindow
                 return;
             }
 
+            _stagedUpdate = staged;
             UpdateProgressBar.Value = 100;
-            UpdateStatusText.Text = $"Installing v{_pendingUpdateManifest.Version} and restarting Leo Access...";
-            UpdateLauncher.Launch(
-                staged.PayloadDirectory,
-                staged.StagingRoot,
-                targetDir,
-                "LeoAccess.Controller.exe",
-                Environment.ProcessId,
-                _pendingUpdateManifest.Version);
-
-            SetActivityStatus($"Installing v{_pendingUpdateManifest.Version}. Leo Access will restart automatically.");
-            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-            Application.Current.Shutdown();
+            UpdateStatusText.Text = $"Update {_pendingUpdateManifest.Version} downloaded. Restart to apply.";
+            if (RestartUpdateDialog.Show(this, _pendingUpdateManifest.Version))
+                ApplyStagedUpdateAndShutdown(staged, _pendingUpdateManifest.Version);
         }
         catch (Exception ex)
         {
@@ -395,6 +392,21 @@ public partial class MainWindow
             SetApplyUpdateAvailability(_pendingUpdateManifest is not null);
             ApplyUpdateButton.Style = (Style)FindResource("SecondaryButtonStyle");
         }
+    }
+
+    private void ApplyStagedUpdateAndShutdown(ReleaseUpdateService.StagedUpdateResult staged, string version)
+    {
+        var targetDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        UpdateStatusText.Text = $"Installing v{version} and restarting Leo Access...";
+        UpdateLauncher.Launch(
+            staged.PayloadDirectory!,
+            staged.StagingRoot!,
+            targetDir,
+            "LeoAccess.Controller.exe",
+            Environment.ProcessId,
+            version);
+        SetActivityStatus($"Installing v{version}. Leo Access will restart now.");
+        Application.Current.Shutdown();
     }
 
     private Task EnsureEmailDesignerAsync()

@@ -265,7 +265,7 @@
                                    VerticalAlignment="Center"
                                    Margin="0,0,12,0"
                                    RenderOptions.BitmapScalingMode="HighQuality"/>
-                            <StackPanel VerticalAlignment="Bottom" Margin="0,0,0,2">
+                            <StackPanel VerticalAlignment="Bottom" Margin="-32,0,0,2">
                                 <Border x:Name="HeaderRoleCapsuleBorder" Background="#1D4ED8" CornerRadius="11" Padding="9,3" Margin="2,0,0,4" HorizontalAlignment="Left">
                                     <TextBlock x:Name="HeaderRoleCapsuleText" Text="REGULAR" Foreground="White" FontSize="9.5" FontWeight="Bold"/>
                                 </Border>
@@ -286,24 +286,24 @@
                         </Border>
 
                         <Border x:Name="ApplicationUpdateBanner" Grid.Column="1" Visibility="Collapsed" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="0,0,0,1" Padding="16,9">
-                            <DockPanel>
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                    <Button x:Name="BannerUpdateNowButton" Content="Update" Style="{StaticResource PrimaryButtonStyle}" Padding="14,4" Margin="0,0,8,0" Click="BannerUpdateNowButton_Click"/>
-                                    <Button x:Name="BannerUpdateLaterButton" Content="Close" Style="{StaticResource SecondaryButtonStyle}" Padding="14,4" Click="BannerUpdateLaterButton_Click"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock FontWeight="Bold" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" Text="New update available?"/>
+                                    <TextBlock x:Name="ApplicationUpdateBannerDetailText" FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" Margin="8,0,0,0" Text="Version and download size are loading."/>
                                 </StackPanel>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock FontWeight="Bold" FontSize="12.5" Foreground="{DynamicResource TextPrimaryBrush}" Text="New Leo Access update available"/>
-                                    <TextBlock x:Name="ApplicationUpdateBannerDetailText" FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" Margin="10,0,0,0" Text="Version and download size are loading."/>
-                                </StackPanel>
-                            </DockPanel>
+                                <Button Grid.Column="1" x:Name="BannerUpdateNowButton" Content="Update" Style="{StaticResource PrimaryButtonStyle}" Padding="14,4" Margin="8,0,6,0" Click="BannerUpdateNowButton_Click"/>
+                                <Button Grid.Column="2" x:Name="BannerUpdateLaterButton" Content="&#x2715;" Width="26" Height="26" Padding="0" Style="{StaticResource SecondaryButtonStyle}" ToolTip="Dismiss update" Click="BannerUpdateLaterButton_Click"/>
+                            </Grid>
                         </Border>
 
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                             <Ellipse x:Name="ActiveSessionIndicator" Width="10" Height="10" Fill="#DC2626" Visibility="Collapsed"
                                      ToolTip="A remote session is active" Margin="0,0,10,0" VerticalAlignment="Center"/>
-                            <Button x:Name="HeaderUpdateBadgeButton" Style="{StaticResource PrimaryButtonStyle}" Height="34" Padding="12,4" Margin="0,0,8,0" Visibility="Collapsed" ToolTip="A new Leo Access version is available" Click="HeaderUpdateBadgeButton_Click">
-                                <TextBlock Text="Update" FontSize="11" FontWeight="Bold"/>
-                            </Button>
                             <Button x:Name="NotificationBellButton" Style="{StaticResource SecondaryButtonStyle}" Width="42" Height="34" Padding="0" Margin="0,0,8,0" ToolTip="Notifications" Click="NotificationBellButton_Click">
                                 <Grid>
                                     <TextBlock Text="&#x1F514;" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -1836,7 +1836,17 @@
                                     <Button x:Name="CheckUpdatesButton" Content="Check for Updates" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="CheckUpdatesButton_Click"/>
                                     <Button x:Name="ApplyUpdateButton" Content="Update Now" Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Visibility="Collapsed" Click="ApplyUpdateButton_Click"/>
                                 </StackPanel>
-                                <ProgressBar x:Name="UpdateProgressBar" Height="4" Minimum="0" Maximum="100" Value="0" Margin="0,0,0,6"/>
+                                <ProgressBar x:Name="UpdateProgressBar" Height="12" Width="220" HorizontalAlignment="Left" Minimum="0" Maximum="100" Value="0" Margin="0,0,0,8" BorderThickness="0">
+                                    <ProgressBar.Template>
+                                        <ControlTemplate TargetType="ProgressBar">
+                                            <Border Background="{DynamicResource SubtleSurfaceBrush}" CornerRadius="6" ClipToBounds="True">
+                                                <Grid x:Name="PART_Track">
+                                                    <Border x:Name="PART_Indicator" HorizontalAlignment="Left" Background="{DynamicResource AccentBrush}" CornerRadius="6"/>
+                                                </Grid>
+                                            </Border>
+                                        </ControlTemplate>
+                                    </ProgressBar.Template>
+                                </ProgressBar>
                                 <TextBlock x:Name="UpdateStatusText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"
                                            Text=""/>
                                 <TextBlock x:Name="UpdateReleaseNotesText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,6,0,0" MaxHeight="110"/>
@@ -1869,33 +1879,37 @@
                         <StackPanel x:Name="ServerSettingsSection" Visibility="Collapsed">
                             <DockPanel Margin="0,0,0,10">
                                 <Button x:Name="ServerSettingsBackButton" DockPanel.Dock="Right" Content="Back to Settings" Style="{StaticResource SecondaryButtonStyle}" Click="ServerSettingsBackButton_Click"/>
-                                <TextBlock Text="Server connection, storage, and signed migration settings. Visible to the Primary Administrator only." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                <TextBlock Text="Server connection, storage, and signed migration settings." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" VerticalAlignment="Center"/>
                             </DockPanel>
                         <!-- Server storage dashboard: capacity, per-category usage, and rolling history. -->
                         <Border x:Name="StorageDashboardCard" Style="{StaticResource SectionCardStyle}" Margin="0,0,0,12">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,8">
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
-                                        <Button x:Name="StorageDashboardCleanupButton" Content="Clean Temporary Files" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="StorageDashboardCleanupButton_Click"/>
                                         <Button x:Name="ClearServerStorageButton" Content="Clear Storage" Style="{StaticResource DangerButtonStyle}" Click="ClearServerStorageButton_Click"/>
                                     </StackPanel>
                                     <StackPanel>
                                         <TextBlock Text="Server Storage" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,4"/>
-                                        <TextBlock Text="Capacity, database, application, backup, temporary, and operating-system storage. Primary Administrator only. Clear Storage removes stale temp files, obsolete packages, and previous backups while preserving the live app and database." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
+                                        <TextBlock Text="Capacity, database, application, backups, previous versions, and operating-system storage. Clear Storage removes only verified inactive package/version and rollback files while preserving the live app, database, configuration, and current release packages." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </DockPanel>
 
                                 <TextBlock x:Name="StorageDashboardStatusText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Text="Sign in to load server storage."/>
-                                <CheckBox x:Name="StorageIncludeSystemCachesCheck" Content="Also clean OS caches (journald, apt, package caches, disabled snap revisions)" FontSize="11.5" Margin="0,6,0,2"/>
-                                <TextBlock Text="OS cache cleanup is available on Linux servers through the installed privileged cleanup helper. It never removes the live app, database, configuration or current release packages." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                <Border x:Name="StorageSystemCacheCleanupPanel" Visibility="Collapsed" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,2,0,8">
+                                    <StackPanel>
+                                        <TextBlock Text="Cleanup options" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <CheckBox x:Name="StorageIncludeSystemCachesCheck" Content="Clean Linux OS caches (journald, apt/package caches, disabled snap revisions)" FontSize="11.5" Margin="0,5,0,3"/>
+                                        <TextBlock x:Name="StorageSystemCacheScopeText" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Border>
 
                                 <StackPanel x:Name="StorageDashboardContent" Visibility="Collapsed">
                                     <Grid Margin="0,2,0,10">
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="170"/>
+                                            <ColumnDefinition Width="0.75*"/>
+                                            <ColumnDefinition Width="0.75*"/>
+                                            <ColumnDefinition Width="0.75*"/>
+                                            <ColumnDefinition Width="2.25*"/>
                                         </Grid.ColumnDefinitions>
                                         <Border Grid.Column="0" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,6,0">
                                             <StackPanel>
@@ -1915,14 +1929,14 @@
                                                 <TextBlock x:Name="StorageTotalValueText" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Text="—"/>
                                             </StackPanel>
                                         </Border>
-                                        <StackPanel Grid.Column="3" Width="170" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <StackPanel Grid.Column="3" MinWidth="210" HorizontalAlignment="Right" VerticalAlignment="Center">
                                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,2">
                                                 <Border Width="9" Height="9" Background="#DC2626" CornerRadius="2" VerticalAlignment="Center"/>
                                                 <TextBlock Text="Used Storage" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="5,0,12,0" VerticalAlignment="Center"/>
                                                 <Border Width="9" Height="9" Background="#16A34A" CornerRadius="2" VerticalAlignment="Center"/>
                                                 <TextBlock Text="Free Storage" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="5,0,0,0" VerticalAlignment="Center"/>
                                             </StackPanel>
-                                            <Viewbox Width="150" Height="126" Stretch="Uniform" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <Viewbox Width="220" Height="184" Stretch="Uniform" HorizontalAlignment="Right" VerticalAlignment="Center">
                                                 <Canvas x:Name="StoragePieCanvas" Width="150" Height="126"/>
                                             </Viewbox>
                                         </StackPanel>

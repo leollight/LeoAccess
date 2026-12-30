@@ -938,6 +938,10 @@ public sealed class InvitationsController : ControllerBase
             return NotFound(new { error = "Invitation was not found." });
         if (!isAdmin && entity.IssuedByUserId != callerUserId && entity.OwnerUserId != callerUserId)
             return NotFound(new { error = "Invitation was not found." });
+        if (entity.RevokedAt is not null || entity.LifecycleState == InvitationLifecycleState.Revoked)
+            return Conflict(new { error = "Invitation has been revoked." });
+        if (entity.ExpiresAt <= DateTimeOffset.UtcNow)
+            return Conflict(new { error = "Expired invitations cannot be renamed." });
 
         var name = request.LinkName?.Trim();
         if (string.IsNullOrWhiteSpace(name))
@@ -1000,6 +1004,8 @@ public sealed class InvitationsController : ControllerBase
             return NotFound(new { error = "Invitation was not found." });
         if (entity.RevokedAt is not null || entity.LifecycleState == InvitationLifecycleState.Revoked)
             return Conflict(new { error = "Invitation has been revoked." });
+        if (entity.ExpiresAt <= DateTimeOffset.UtcNow)
+            return Conflict(new { error = "Expired invitations cannot be edited or renamed." });
 
         var now = DateTimeOffset.UtcNow;
         if (request.ExpiresAt is DateTimeOffset expiresAt)
@@ -2231,7 +2237,9 @@ public sealed class InvitationsController : ControllerBase
             usedHostKeys.Add(cycle.HostKey);
             result.Add(new InvitationHostCycleDto(
                 cycle.DeviceId ?? device?.Id,
-                cycle.HostName,
+                string.IsNullOrWhiteSpace(cycle.HostName)
+                    ? device?.DisplayName ?? "Unknown computer"
+                    : cycle.HostName,
                 cycle.InstallationStartedAt,
                 state,
                 status,

@@ -42,11 +42,13 @@ public sealed class StorageDashboardTests
             Assert.True(dashboard.UsedBytes > 0);
             Assert.True(dashboard.AvailableBytes >= 0);
             Assert.InRange(dashboard.UsedPercent, 0, 100);
-            Assert.Equal(5, dashboard.Categories.Count);
+            Assert.Equal(6, dashboard.Categories.Count);
             Assert.Contains(dashboard.Categories, category =>
                 category.Key == "backup" && category.SizeBytes >= 4096);
             Assert.Contains(dashboard.Categories, category =>
                 category.Key == "temporary" && category.SizeBytes >= 2048);
+            Assert.Contains(dashboard.Categories, category =>
+                category.Key == "previous" && category.SizeBytes >= 0);
             Assert.Contains(dashboard.Categories, category =>
                 category.Key == "system" && category.SizeBytes >= 0);
             Assert.NotEmpty(dashboard.History);

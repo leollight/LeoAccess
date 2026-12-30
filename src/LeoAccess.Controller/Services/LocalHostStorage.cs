@@ -37,6 +37,32 @@ public static class LocalHostStorage
         return (gallery, keylogs);
     }
 
+    public static int DeleteHostFolders(string? accountCode, Guid hostId, string hostName)
+    {
+        var root = HostsRoot(accountCode);
+        if (!Directory.Exists(root))
+            return 0;
+
+        var suffix = hostId == Guid.Empty ? "legacy" : hostId.ToString("N")[..8];
+        var deleted = 0;
+        foreach (var folder in Directory.EnumerateDirectories(root, $"*_{suffix}", SearchOption.TopDirectoryOnly).ToList())
+        {
+            try
+            {
+                var full = Path.GetFullPath(folder);
+                if (!full.StartsWith(Path.GetFullPath(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                Directory.Delete(full, recursive: true);
+                deleted++;
+            }
+            catch
+            {
+                // A locked file is retried on the next delete; the server record is already gone.
+            }
+        }
+        return deleted;
+    }
+
     public static string EnsureRoot()
     {
         Directory.CreateDirectory(Root);

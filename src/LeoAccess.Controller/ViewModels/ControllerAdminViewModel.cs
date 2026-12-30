@@ -2877,6 +2877,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             .ThenByDescending(i => i.Id)
             .ToList();
         var responded = allInvitations.Where(i => i.HasResponded).ToList();
+        var connectionRows = responded.SelectMany(ExpandHostRows).ToList();
 
         // FilteredInvitations remains the complete administration view (used by lifecycle
         // diagnostics and compatibility); SentInvitations is the responded-only UI list.
@@ -2885,11 +2886,11 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             FilteredInvitations.Add(item);
 
         SentInvitations.Clear();
-        foreach (var item in responded)
+        foreach (var item in connectionRows)
             SentInvitations.Add(item);
 
         OverviewRecentInvitations.Clear();
-        foreach (var item in allInvitations.Take(10))
+        foreach (var item in connectionRows.Take(10))
             OverviewRecentInvitations.Add(item);
 
         var now = DateTimeOffset.UtcNow;
@@ -2909,6 +2910,32 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             InvitationLinks.Add(item);
 
         OnPropertyChanged(nameof(InvitationsEmptyMessage));
+    }
+
+    private static IEnumerable<InvitationViewItem> ExpandHostRows(InvitationViewItem invitation)
+    {
+        if (invitation.HostCycles is not { Count: > 0 })
+        {
+            yield return invitation;
+            yield break;
+        }
+
+        foreach (var cycle in invitation.HostCycles)
+        {
+            var hostName = string.IsNullOrWhiteSpace(cycle.HostName)
+                ? invitation.EnrolledDeviceName ?? invitation.TargetDeviceName
+                : cycle.HostName;
+            var status = string.IsNullOrWhiteSpace(cycle.StatusText)
+                ? "Installation started"
+                : cycle.StatusText;
+            yield return invitation with
+            {
+                EnrolledDeviceName = hostName,
+                Status = status,
+                HostStatusText = status,
+                InstallationActivityAt = invitation.InstallationActivityAt
+            };
+        }
     }
 
     private static bool IsRejectedInvitation(InvitationViewItem item) =>

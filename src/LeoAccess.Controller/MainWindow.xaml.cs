@@ -4483,7 +4483,10 @@ public partial class MainWindow : Window
         GoBackOr(AdminNavSection.Settings);
     }
 
-    private void RefreshGallery(string? preferredGalleryPath = null, int? preferredGalleryIndex = null)
+    private void RefreshGallery(string? preferredGalleryPath = null, int? preferredGalleryIndex = null) =>
+        _ = RefreshGalleryAsync(preferredGalleryPath, preferredGalleryIndex);
+
+    private async Task RefreshGalleryAsync(string? preferredGalleryPath = null, int? preferredGalleryIndex = null)
     {
         if (GalleryItemsList is null || _refreshingGallery)
             return;
@@ -4494,7 +4497,10 @@ public partial class MainWindow : Window
         {
         // The service is already partitioned by the signed-in AccountCode. The optional Host
         // filter makes the per-Host Gallery button open only that Host's captures.
-        var allItems = _galleryService.List(_galleryHostFilterId, _galleryHostFilter);
+        var allItems = await _galleryService.ListAsync(
+            _galleryHostFilterId,
+            _galleryHostFilter,
+            cancellationToken: CancellationToken.None);
 
         var search = GallerySearchBox?.Text?.Trim();
         var items = allItems
@@ -4542,6 +4548,10 @@ public partial class MainWindow : Window
             : _galleryHostFilter is null
                 ? $"{items.Count} saved item(s) in {_galleryService.Root}.{protectionNote}"
                 : $"{items.Count} saved item(s) for {_galleryHostFilter} in {_galleryService.Root}.{protectionNote}";
+        }
+        catch (Exception ex)
+        {
+            GalleryStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
         }
         finally
         {
@@ -6246,13 +6256,19 @@ public partial class MainWindow : Window
         }
         if (!_confirmationService.Confirm(
                 "Delete Host",
-                $"Delete {device.DisplayName}?\n\nThis permanently removes the host and its associated records from LEO ACCESS. This action cannot be undone.",
+                $"Delete {device.DisplayName}?\n\nThis permanently removes the host, its associated server records, camera media, keystrokes, invitations, and all local Gallery/Keylog files for this Host. This action cannot be undone.",
                 isDestructive: true))
             return;
         try
         {
             await _adminVm.DeleteDeviceAsync(device.Id);
-            SetActivityStatus($"Host '{device.DisplayName}' permanently deleted.");
+            var deletedFolders = LocalHostStorage.DeleteHostFolders(
+                _galleryService.AccountCode,
+                device.Id,
+                device.DisplayName);
+            SetActivityStatus(
+                $"Host '{device.DisplayName}' permanently deleted" +
+                (deletedFolders > 0 ? $" and {deletedFolders} local file folder(s) purged." : "."));
         }
         catch (Exception ex)
         {
@@ -7639,13 +7655,15 @@ public partial class MainWindow : Window
 
     private void UpdateAllInvitationSelectionIndicators()
     {
-        var linkSelectionCount = InvitationLinksGrid?.SelectedItems.Count ?? 0;
+        var linkSelection = InvitationLinksGrid?.SelectedItems.OfType<InvitationViewItem>().ToList()
+            ?? new List<InvitationViewItem>();
+        var linkSelectionCount = linkSelection.Count;
         if (RenameInvitationLinkButton is not null)
         {
             RenameInvitationLinkButton.Visibility = linkSelectionCount > 0
                 ? Visibility.Visible
                 : Visibility.Collapsed;
-            RenameInvitationLinkButton.IsEnabled = linkSelectionCount == 1;
+            RenameInvitationLinkButton.IsEnabled = linkSelectionCount == 1 && !linkSelection[0].IsExpired;
         }
 
         UpdateSingleGridSelectionIndicator(
@@ -10368,6 +10386,7 @@ public partial class MainWindow : Window
     }
 
     private bool _storageDashboardLoading;
+    private ServerStorageDashboardDto? _lastStorageDashboard;
 
     private sealed record StorageCategoryRow(
         string Label,
@@ -10383,28 +10402,14 @@ public partial class MainWindow : Window
         string CapturedDisplay,
         string UsedDisplay);
 
-    private async void StorageDashboardCleanupButton_Click(object sender, RoutedEventArgs e)
+    private string BuildStorageCleanupSummary()
     {
-        using var lease = _storageCleanupGuard.TryEnter();
-        if (lease is null)
-            return;
+        if (_lastStorageDashboard is null)
+            return "Previous versions and old backups will be cleaned.";
 
-        if (!_adminVm.IsAdmin || !_sessionClient.SignedInIsPrimaryAdministrator)
-            return;
-
-        StorageDashboardCleanupButton.IsEnabled = false;
-        try
-        {
-            var removed = await _sessionClient.CleanServerStorageTemporaryFilesAsync();
-            SetActivityStatus(removed > 0
-                ? $"Cleaned {FormatStorageBytes(removed)} of temporary files."
-                : "No temporary files older than one hour were found.");
-            await RefreshStorageDashboardAsync(forceRefresh: true);
-        }
-        finally
-        {
-            StorageDashboardCleanupButton.IsEnabled = true;
-        }
+        string Size(string key) => FormatStorageBytes(
+            _lastStorageDashboard.Categories.FirstOrDefault(c => c.Key == key)?.SizeBytes ?? 0);
+        return $"Previous versions: {Size("previous")} ? Backups: {Size("backup")}";
     }
 
     private async void ClearServerStorageButton_Click(object sender, RoutedEventArgs e)
@@ -10418,11 +10423,12 @@ public partial class MainWindow : Window
 
         if (!_confirmationService.Confirm(
                 "Clear Server Storage",
-                "Remove stale temporary files, obsolete package/agent archives, old deployment folders and previous backups?\n\n" +
+                "Delete only verified inactive previous versions, obsolete agent archives, and old backups?\n\n" +
+                BuildStorageCleanupSummary() + "\n\n" +
                 (StorageIncludeSystemCachesCheck.IsChecked == true
-                    ? "OS caches (journald, apt, package caches and disabled snap revisions) will also be cleaned.\n\n"
+                    ? "Linux OS caches (journald, apt/package caches and disabled snap revisions) will also be cleaned.\n\n"
                     : string.Empty) +
-                "The live application, live database, current release packages, the newest database backup and agent archives used by active invitations are preserved.",
+                "The live application, live database, configuration, current release packages, newest database backup, and agent archives used by active invitations are preserved.",
                 isDestructive: true))
         {
             return;
@@ -10523,8 +10529,16 @@ public partial class MainWindow : Window
 
     private void ApplyStorageDashboard(ServerStorageDashboardDto dashboard)
     {
+        _lastStorageDashboard = dashboard;
         var usedPercent = Math.Clamp(dashboard.UsedPercent, 0.0, 100.0);
         StorageDashboardContent.Visibility = Visibility.Visible;
+        StorageSystemCacheCleanupPanel.Visibility = dashboard.SystemCacheCleanupAvailable
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        if (!dashboard.SystemCacheCleanupAvailable)
+            StorageIncludeSystemCachesCheck.IsChecked = false;
+        StorageSystemCacheScopeText.Text = dashboard.SystemCacheCleanupDescription
+            ?? "Linux OS cache cleanup is unavailable on this server.";
         StorageDashboardStatusText.Visibility = Visibility.Collapsed;
 
         StorageUsedValueText.Text = FormatStorageBytes(dashboard.UsedBytes);
@@ -10542,7 +10556,7 @@ public partial class MainWindow : Window
         {
             _ when usedPercent >= criticalUsed => ($"Critical: {usedPercent:F1}% used; {FormatStorageBytes(dashboard.AvailableBytes)} free. Free space is required now.", "DangerBrush"),
             _ when usedPercent >= highUsed => ($"High: {usedPercent:F1}% used; {FormatStorageBytes(dashboard.AvailableBytes)} free. Plan cleanup before deploying.", "WarningTextBrush"),
-            _ when usedPercent >= warningUsed => ($"Warning: {usedPercent:F1}% used; {FormatStorageBytes(dashboard.AvailableBytes)} free. Review backups and temporary files.", "WarningTextBrush"),
+            _ when usedPercent >= warningUsed => ($"Warning: {usedPercent:F1}% used; {FormatStorageBytes(dashboard.AvailableBytes)} free. Review previous versions and backups.", "WarningTextBrush"),
             _ => ($"Healthy: {usedPercent:F1}% used; {FormatStorageBytes(dashboard.AvailableBytes)} free.", "SuccessBrush")
         };
         StorageAlertText.Text = alertText;
@@ -10553,6 +10567,7 @@ public partial class MainWindow : Window
         RenderStoragePie(usedPercent);
 
         StorageCategoriesList.ItemsSource = dashboard.Categories
+            .Where(c => c.Key != "temporary")
             .Select(c => new StorageCategoryRow(
                 c.Label,
                 c.SizeBytes,
@@ -10564,7 +10579,7 @@ public partial class MainWindow : Window
                     "database" => "AccentBrush",
                     "application" => "PrimaryBrush",
                     "backup" => "SuccessBrush",
-                    "temporary" => "WarningTextBrush",
+                    "previous" => "WarningTextBrush",
                     "system" => "MutedTextBrush",
                     _ => "PrimaryBrush"
                 })))
@@ -10691,7 +10706,7 @@ public partial class MainWindow : Window
         HeaderStorageWarningText.Text =
             dashboard.Status == "critical"
                 ? $"Server storage CRITICAL: {used:F1}% used, {FormatStorageBytes(dashboard.AvailableBytes)} free. Clear storage now."
-                : $"Server storage warning: {used:F1}% used, {FormatStorageBytes(dashboard.AvailableBytes)} free. Review backups and temporary files.";
+                : $"Server storage warning: {used:F1}% used, {FormatStorageBytes(dashboard.AvailableBytes)} free. Review previous versions and backups.";
         HeaderStorageWarningText.Foreground = (Brush)FindResource(
             dashboard.Status == "critical" ? "DangerBrush" : "WarningTextBrush");
     }

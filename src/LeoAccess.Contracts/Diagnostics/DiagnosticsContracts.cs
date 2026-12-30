@@ -108,7 +108,9 @@ public sealed record ServerStorageDashboardDto(
     IReadOnlyList<ServerStorageCategoryDto> Categories,
     IReadOnlyList<ServerStorageHistoryPointDto> History,
     int WarningUsedPercent = 50,
-    int CriticalUsedPercent = 90);
+    int CriticalUsedPercent = 90,
+    bool SystemCacheCleanupAvailable = false,
+    string? SystemCacheCleanupDescription = null);
 
 public sealed record ServerStorageCleanupRequestDto(
     bool IncludeTemporaryFiles = true,

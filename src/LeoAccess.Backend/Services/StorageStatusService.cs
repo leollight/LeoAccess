@@ -157,7 +157,13 @@ public sealed class StorageStatusService
             Categories: categories,
             History: history,
             WarningUsedPercent: status.WarningUsedPercent,
-            CriticalUsedPercent: status.CriticalUsedPercent);
+            CriticalUsedPercent: status.CriticalUsedPercent,
+            SystemCacheCleanupAvailable: IsSystemCacheCleanupAvailable(),
+            SystemCacheCleanupDescription: OperatingSystem.IsWindows()
+                ? "Linux-only: journald logs, apt/package caches, and disabled snap revisions."
+                : IsSystemCacheCleanupAvailable()
+                    ? "Linux helper available: journald logs, apt/package caches, and disabled snap revisions. Live app, database, config, and current packages are preserved."
+                    : "The privileged Linux cleanup helper is not installed on this server.");
     }
 
     public Task<long> CleanTemporaryFilesAsync(CancellationToken cancellationToken = default)
@@ -724,24 +730,27 @@ public sealed class StorageStatusService
         var contentRoot = SafeGetFullPath(_environment.ContentRootPath);
         var backupDirs = ResolveDistinctDirectories(GetBackupCandidatePaths(contentRoot));
         var tempDirs = ResolveDistinctDirectories(GetTemporaryCandidatePaths(contentRoot));
+        var previousDirs = ResolveDistinctDirectories(GetPreviousVersionDirectories(contentRoot));
         var appDirs = ResolveDistinctDirectories(GetApplicationCandidatePaths(contentRoot));
 
         var databaseBytes = await MeasureDatabaseBytesAsync(contentRoot, cancellationToken);
         var backupBytes = MeasureDirectoriesBytes(backupDirs, excludedRoots: null, maxEntries: MaxDirectoryEntriesPerScan);
         var tempBytes = MeasureTemporaryBytes(tempDirs, excludedRoots: backupDirs);
+        var previousBytes = MeasureDirectoriesBytes(previousDirs, excludedRoots: null, maxEntries: MaxDirectoryEntriesPerScan);
 
         var excludedFromApp = new HashSet<string>(
-            backupDirs.Concat(tempDirs),
+            backupDirs.Concat(tempDirs).Concat(previousDirs),
             OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var appBytes = MeasureDirectoriesBytes(appDirs, excludedFromApp, maxEntries: MaxDirectoryEntriesPerScan);
-        var categorizedBytes = databaseBytes + appBytes + backupBytes + tempBytes;
+        var categorizedBytes = databaseBytes + appBytes + backupBytes + tempBytes + previousBytes;
         var otherBytes = Math.Max(0L, usedBytes - categorizedBytes);
 
         return new[]
         {
             BuildCategory("database", "Database storage", databaseBytes, totalBytes, usedBytes, "PostgreSQL tables, indexes, audit logs, and metadata"),
             BuildCategory("application", "Application storage", appBytes, totalBytes, usedBytes, "Backend binaries, staged installers, update packages, and app data"),
-            BuildCategory("backup", "Backup storage", backupBytes, totalBytes, usedBytes, "Deployment backups, rollback snapshots, and archived packages"),
+            BuildCategory("backup", "Backup storage", backupBytes, totalBytes, usedBytes, "Deployment backups and database snapshots"),
+            BuildCategory("previous", "Previous versions", previousBytes, totalBytes, usedBytes, "Superseded builds, old installers, and archived release packages"),
             BuildCategory("temporary", "Temporary files", tempBytes, totalBytes, usedBytes, "Transient uploads, conversion scratch files, and app temp cache"),
             BuildCategory("system", "Operating system and other", otherBytes, totalBytes, usedBytes, "OS, logs, databases outside the app volume, and other non-application data")
         };
@@ -853,6 +862,38 @@ public sealed class StorageStatusService
                     yield return SafeGetFullPath(unixCandidate);
             }
         }
+    }
+
+    private IEnumerable<string> GetPreviousVersionDirectories(string contentRoot)
+    {
+        var appData = Path.Combine(contentRoot, "App_Data");
+        if (Directory.Exists(appData))
+        {
+            foreach (var pattern in new[] { "*.bak-*", "HostInstaller.bak-*", "ControllerPackage.bak-*", "Releases.bak-*" })
+            {
+                foreach (var dir in Directory.EnumerateDirectories(appData, pattern, SearchOption.TopDirectoryOnly))
+                    yield return SafeGetFullPath(dir);
+            }
+        }
+
+        var parent = Directory.GetParent(contentRoot)?.FullName;
+        if (!string.IsNullOrWhiteSpace(parent) && Directory.Exists(parent))
+        {
+            foreach (var pattern in new[] { "app-pre-*", "app-bak-*", "app-*-bak-*" })
+            {
+                foreach (var dir in Directory.EnumerateDirectories(parent, pattern, SearchOption.TopDirectoryOnly))
+                    yield return SafeGetFullPath(dir);
+            }
+        }
+    }
+
+    private bool IsSystemCacheCleanupAvailable()
+    {
+        if (OperatingSystem.IsWindows())
+            return false;
+        var socketPath = _configuration.GetValue(
+            "Storage:SystemCleanSocket", "/run/leoaccess-system-clean.sock")!;
+        return Path.Exists(socketPath);
     }
 
     private IEnumerable<string> GetBackupCandidatePaths(string contentRoot)

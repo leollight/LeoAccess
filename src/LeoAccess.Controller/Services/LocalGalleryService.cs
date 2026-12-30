@@ -1,6 +1,8 @@
 using System.IO;
 using System.Text.Json;
 using System.Windows.Media.Imaging;
+using Windows.Storage;
+using Windows.Storage.FileProperties;
 
 namespace LeoAccess.Controller.Services;
 
@@ -20,7 +22,7 @@ public sealed class GalleryItem
     public DateTimeOffset CapturedAt { get; init; }
     public double? DurationSeconds { get; init; }
     public bool HasAudio { get; init; }
-    public BitmapSource? Thumbnail { get; init; }
+    public BitmapSource? Thumbnail { get; set; }
     public string DisplayDate => Services.DisplayTime.FormatDate(CapturedAt);
     public string DisplayTime => Services.DisplayTime.Format(CapturedAt, "HH:mm:ss");
     public string DurationDisplay => DurationSeconds is double s
@@ -227,6 +229,72 @@ public sealed class LocalGalleryService
         // Thumbnail decryption takes the file-protection lock. Build items outside the
         // gallery lock so a concurrent encrypted save cannot deadlock the two locks.
         return snapshot.Select(ToItem).ToList();
+    }
+
+    /// <summary>Lists items and fills video thumbnails from the Windows video shell provider.</summary>
+    public async Task<IReadOnlyList<GalleryItem>> ListAsync(
+        Guid? hostId,
+        string? hostName = null,
+        string? search = null,
+        CancellationToken cancellationToken = default)
+    {
+        var items = List(hostId, hostName, search);
+        foreach (var item in items.Where(i => i.MediaType == "Video" && i.Thumbnail is null))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            item.Thumbnail = await TryCreateVideoThumbnailAsync(item, cancellationToken).ConfigureAwait(false);
+        }
+        return items;
+    }
+
+    private async Task<BitmapSource?> TryCreateVideoThumbnailAsync(
+        GalleryItem item,
+        CancellationToken cancellationToken)
+    {
+        string? temporaryPath = null;
+        try
+        {
+            var path = item.FilePath;
+            if (item.IsProtected && _fileProtection is not null)
+            {
+                var bytes = _fileProtection.ReadAllBytes(
+                    item.HostId,
+                    item.HostName,
+                    item.FilePath,
+                    auditAccess: false);
+                temporaryPath = Path.Combine(Path.GetTempPath(), $"leo-video-thumb-{Guid.NewGuid():N}.mp4");
+                await File.WriteAllBytesAsync(temporaryPath, bytes, cancellationToken).ConfigureAwait(false);
+                path = temporaryPath;
+            }
+
+            var file = await StorageFile.GetFileFromPathAsync(path);
+            using var thumbnail = await file.GetThumbnailAsync(
+                ThumbnailMode.VideosView,
+                160,
+                ThumbnailOptions.UseCurrentScale).AsTask(cancellationToken).ConfigureAwait(false);
+            if (thumbnail is null || thumbnail.Size == 0)
+                return null;
+
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.StreamSource = thumbnail.AsStreamForRead();
+            image.DecodePixelWidth = 160;
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (temporaryPath is not null)
+            {
+                try { File.Delete(temporaryPath); } catch { }
+            }
+        }
     }
 
     /// <summary>

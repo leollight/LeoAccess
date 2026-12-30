@@ -135,7 +135,7 @@ public partial class App : Application
         var updateHealthFile = ReadArgValue(e.Args, "--update-health-file");
         var updateHealthVersion = ReadArgValue(e.Args, "--update-health-version");
         if (!string.IsNullOrWhiteSpace(updateHealthFile))
-            _ = WriteUpdateHealthMarkerAsync(updateHealthFile, updateHealthVersion);
+            _ = WriteUpdateHealthMarkerAsync(updateHealthFile, updateHealthVersion, mainWindow);
 
         _deepLinkService = new DeepLinkService();
         _deepLinkService.Start(target => mainWindow.Dispatcher.BeginInvoke(
@@ -161,13 +161,32 @@ public partial class App : Application
         return null;
     }
 
-    private static async Task WriteUpdateHealthMarkerAsync(string path, string? expectedVersion)
+    private static async Task WriteUpdateHealthMarkerAsync(
+        string path,
+        string? expectedVersion,
+        Window mainWindow)
     {
         try
         {
-            // Give the WPF window a chance to render before the updater treats the build
-            // as healthy. A crash/exit before this marker leaves the backup in place.
-            await Task.Delay(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+            // A partial/broken payload can start the process but never create a
+            // visible main window. Only report healthy after the window is actually
+            // loaded and visible, otherwise the updater must roll back the swap.
+            var deadline = DateTime.UtcNow.AddSeconds(20);
+            var visible = false;
+            while (DateTime.UtcNow < deadline)
+            {
+                visible = await mainWindow.Dispatcher.InvokeAsync(
+                    () => mainWindow.IsLoaded && mainWindow.IsVisible);
+                if (visible)
+                    break;
+                await Task.Delay(TimeSpan.FromMilliseconds(200)).ConfigureAwait(false);
+            }
+
+            if (!visible)
+                return;
+
+            // Give the first layout/render pass a moment to complete.
+            await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
             var version = string.IsNullOrWhiteSpace(expectedVersion)
                 ? "ready"
                 : expectedVersion.Trim();

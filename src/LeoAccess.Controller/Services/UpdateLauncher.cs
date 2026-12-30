@@ -137,6 +137,40 @@ public static class UpdateLauncher
                     Copy-Item -LiteralPath $sourceIcon -Destination (Join-Path $targetAssets $iconName) -Force
                 }
             }
+
+            # A partial copy previously left an install without runtimeconfig/deps and
+            # with only the runtime DLLs. Verify every payload file before starting it.
+            $payloadFiles = @(Get-ChildItem -LiteralPath $Payload -Recurse -File -ErrorAction Stop)
+            $missing = @()
+            foreach ($payloadFile in $payloadFiles) {
+                $relative = $payloadFile.FullName.Substring($Payload.Length).TrimStart('\', '/')
+                $copiedFile = Join-Path $Target $relative
+                if (-not (Test-Path -LiteralPath $copiedFile)) {
+                    $missing += $relative
+                    continue
+                }
+                if ((Get-Item -LiteralPath $copiedFile).Length -ne $payloadFile.Length) {
+                    $missing += $relative
+                }
+            }
+            if ($missing.Count -gt 0) {
+                $sample = ($missing | Select-Object -First 5) -join ', '
+                throw "Update copy incomplete: $($missing.Count) file(s) missing or truncated ($sample)."
+            }
+            $requiredFiles = @($ExecutableName)
+            if ($ExecutableName -eq 'LeoAccess.Controller.exe') {
+                $requiredFiles += @(
+                    'LeoAccess.Controller.dll',
+                    'LeoAccess.Controller.runtimeconfig.json',
+                    'LeoAccess.Controller.deps.json',
+                    'version-manifest.json')
+            }
+            foreach ($required in $requiredFiles) {
+                if (-not (Test-Path -LiteralPath (Join-Path $Target $required))) {
+                    throw "Updated application is missing required file: $required"
+                }
+            }
+
             $exe = Join-Path $Target $ExecutableName
             if (-not (Test-Path -LiteralPath $exe)) { throw "Updated executable is missing: $exe" }
 

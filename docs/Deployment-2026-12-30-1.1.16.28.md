@@ -39,17 +39,17 @@ Production `https://connect.leoaccess.online` is serving:
 - `SessionClient.DisposeAsync` now stops clipboard polling.
 - Camera `Closing` is now a deterministic cancel-close-cleanup-close sequence.
 - Camera UI updates are coalesced to roughly 30 Hz, and recording JPEG encoding runs off the UI thread.
-- Secure-desktop pipe clients are validated against known executable names, install roots and
+- The Controller updater now verifies every payload file and only writes its health marker after the main window is loaded and visible.\n- Secure-desktop pipe clients are validated against known executable names, install roots and
   the console session, including the hidden Agent path and Program Files installs.
 - Keylogger account extraction no longer walks past the focused window into another application;
   this fixed the cross-window account-text failure in the keylogger integration test.
 
 ## Published files
 
-- Controller update ZIP: `84,606,575` bytes,
-  SHA-256 `a3012a865f0a86d2594b23ac64a20585358440b50d748d57191cc1456167b831`
-- Controller setup ZIP: `151,998,145` bytes,
-  SHA-256 `5101fd0b5bc52efe9c601d3165852dd732556a92a515a5ecf26d685f7b5c25e1`
+- Controller update ZIP: `84,608,118` bytes,
+  SHA-256 `b15477721d556f5d80d741f8bf5a60b26fb3b868536d69dfa78f609b9babed64`
+- Controller setup ZIP: `152,000,115` bytes,
+  SHA-256 `b20140cb5978dd5d92f54ebf9f120574bd7e0c64ad5161638e5610888ad087d3`
 - Host Agent ZIP: `150,605,201` bytes,
   SHA-256 `51b01fbe054f97dd1b8b8183bb39f77f37067c8df49500c2f27ec1b5ad35818f`
 - Host setup EXE: `152,590,436` bytes,

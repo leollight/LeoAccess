@@ -50,7 +50,10 @@ The entire control plane and relay architecture is portable across local develop
    The `leoaccess-backend` unit runs with `NoNewPrivileges=true`,
    `RestrictSUIDSGID=true`, and writes only to `/var/lib/leoaccess` and the app tree.
    Privileged OS-cache cleanup runs through the root-owned
-   `leoaccess-system-clean.socket` service, not through backend `sudo`.
+   `leoaccess-system-clean.socket` service, not through backend `sudo`. The same
+   helper safely removes root-owned `app-pre-*`, `app-bak-*`, and older
+   `/opt/leoaccess/backups/packages-*` trees using a hardcoded allow-list; the
+   newest package backup is always preserved.
 5. Build `web/LeoAccess.WebDashboard`:
    ```bash
    cd web/LeoAccess.WebDashboard

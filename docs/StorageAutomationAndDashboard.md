@@ -50,7 +50,9 @@ Older servers that do not expose the dashboard endpoint fall back to the existin
   signing material;
 - backup: `Backups`, `App_Data/Backups`, `App_Data/HostInstaller/agent-archives`,
   configured `Storage:BackupDirectories`, and on Linux `/var/backups/leoaccess`,
-  `/opt/leoaccess-backups`, `/opt/backups/leoaccess`;
+  `/opt/leoaccess-backups`, `/opt/backups/leoaccess`, and `/opt/leoaccess/backups`;
+- previous versions: `app-pre-*`, `app-bak-*`, and `packages-*` trees beside the
+  live app or under `/opt/leoaccess/backups`;
 - temporary: `App_Data/Temp`, the OS temp directory and configured
   `Storage:TempDirectories`;
 - database: PostgreSQL `pg_database_size(current_database())` where available, plus
@@ -69,6 +71,15 @@ The socket is owned by `root:leoaccess` mode `0660` and is implemented by
 `leoaccess-system-clean@.service`. The backend no longer needs `sudo` or setuid
 privileges; the helper service is the only component that touches journald, apt,
 root build caches, `/var/www/html` and disabled snap revisions.
+
+The same helper also deletes root-owned rollback trees requested by the Storage
+dashboard. The request is `delete-app-backup <base64-path>`; the helper re-validates
+a hardcoded allow-list (`/opt/leoaccess/app-pre-*`, `/opt/leoaccess/app-bak-*`, and
+`/opt/leoaccess/backups/packages-*`), refuses symlinks, enforces the 30-minute
+deployment guard, always keeps the newest package backup, and reports the actual
+`removedBytes`, `removedFiles`, and `removedDirs`. The backend counts only bytes
+whose files were actually deleted and surfaces permission failures instead of
+claiming success.
 
 ### History
 

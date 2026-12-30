@@ -166,6 +166,10 @@ public sealed class Stage2PageNavigationAndRefreshResetTests
                 Assert.NotNull(win.DevicesList.SelectedItem);
                 Assert.Equal("STAGE2", win.DeviceSearchBox.Text);
                 Assert.Contains("STAGE2-PC", win.SelectedDeviceDetailsText.Text);
+                await MultiEndpointTestHelpers.WaitUntilAsync(
+                    () => win.HostDetailsScroll.Visibility == Visibility.Visible,
+                    TimeSpan.FromSeconds(5),
+                    "Host details did not reappear after refresh.");
                 Assert.Equal(Visibility.Visible, win.HostDetailsScroll.Visibility);
                 Assert.True(win.DevicesList.Items.Count > 0);
                 Assert.Equal(Visibility.Visible, win.ApplicationUpdateBanner.Visibility);

@@ -65,3 +65,7 @@
 - Updated `/usr/local/sbin/leoaccess-system-clean` deployed (hash
   `fee259d1…060fcb`); socket answered and the allow-listed delete path removed the
   stale `app-pre-1.1.16.35` tree (6.36 GB), taking disk usage from 86% to 72%.
+- Live Host rollout: `DESKTOP-619J3PN` was offline at deploy time
+  (`AppVersion 1.3.101`, last online `2026-12-30 21:25Z`); real Host
+  update/secure-desktop unlock verification is pending its next online connection
+  with a `1.1.16.37` Controller.

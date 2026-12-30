@@ -331,6 +331,10 @@ public partial class MainWindow
             return;
 
         if (_stagedUpdate is { Success: true } stagedReady
+            && string.Equals(
+                stagedReady.Manifest?.Version,
+                _pendingUpdateManifest.Version,
+                StringComparison.OrdinalIgnoreCase)
             && !string.IsNullOrWhiteSpace(stagedReady.PayloadDirectory))
         {
             if (RestartUpdateDialog.Show(this, _pendingUpdateManifest.Version))

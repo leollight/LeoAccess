@@ -30,7 +30,7 @@
 
 ## 2. Disk consumers
 
-Full path-level audit, redundancy evidence, categorisation and the exact proposed deletion list: `docs/DiskUsageAudit-2026-12-20.md`.
+Full path-level audit, redundancy evidence, categorisation and the exact proposed deletion list: `docs/archive/DiskUsageAudit-2026-12-20.md`.
 
 | Path | Size |
 |---|---:|

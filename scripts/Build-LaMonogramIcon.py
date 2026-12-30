@@ -22,7 +22,7 @@ from pathlib import Path
 from PIL import Image, ImageFilter
 
 REPO = Path(__file__).resolve().parent.parent
-DEFAULT_SOURCE = REPO / "brand-new" / "la-monogram-master.png"
+DEFAULT_SOURCE = REPO / "assets" / "brand" / "la-monogram-master.png"
 DEFAULT_OUT = REPO / "artifacts" / "brand-la"
 CROP_SIZE = 1020
 ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 96, 128, 256, 512)
@@ -169,7 +169,7 @@ def main() -> None:
         return
 
     ico_targets = [
-        REPO / "brand-new" / "leo-access.ico",
+        REPO / "assets" / "brand" / "leo-access.ico",
         REPO / "src" / "LeoAccess.Controller" / "Assets" / "leo-access.ico",
         REPO / "src" / "LeoAccess.Controller.Installer" / "Assets" / "leo-access.ico",
         REPO / "src" / "LeoAccess.Backend" / "Assets" / "leo-access.ico",
@@ -180,7 +180,7 @@ def main() -> None:
     _copy_all(out / "leo-access.ico", ico_targets)
 
     ico_alias_targets = [
-        REPO / "brand-new" / "zaccess.ico",
+        REPO / "assets" / "brand" / "zaccess.ico",
         REPO / "src" / "LeoAccess.Controller" / "Assets" / "zaccess.ico",
         REPO / "src" / "LeoAccess.Host.Agent" / "Assets" / "zaccess.ico",
         REPO / "src" / "LeoAccess.Host.Installer" / "Assets" / "zaccess.ico",
@@ -190,10 +190,10 @@ def main() -> None:
 
     for size in ICON_SIZES:
         data = (out / f"leo-access-icon-{size}.png").read_bytes()
-        (REPO / "brand-new" / f"leo-access-icon-{size}.png").write_bytes(data)
+        (REPO / "assets" / "brand" / f"leo-access-icon-{size}.png").write_bytes(data)
         # Keep the legacy file names in the master-art folder in sync so a
         # future manual rebuild cannot pick up the previous L/lion artwork.
-        (REPO / "brand-new" / f"icon-{size}.png").write_bytes(data)
+        (REPO / "assets" / "brand" / f"icon-{size}.png").write_bytes(data)
 
     _copy_all(
         out / "leo-access-icon-256.png",
@@ -202,9 +202,9 @@ def main() -> None:
         ],
     )
 
-    _copy_all(out / "favicon-32.png", [REPO / "brand-new" / "favicon-32.png"])
-    _copy_all(out / "favicon-64.png", [REPO / "brand-new" / "favicon-64.png"])
-    _copy_all(out / "favicon.svg", [REPO / "brand-new" / "favicon.svg"])
+    _copy_all(out / "favicon-32.png", [REPO / "assets" / "brand" / "favicon-32.png"])
+    _copy_all(out / "favicon-64.png", [REPO / "assets" / "brand" / "favicon-64.png"])
+    _copy_all(out / "favicon.svg", [REPO / "assets" / "brand" / "favicon.svg"])
 
     print("Installed the LA monogram icon into the Controller/installer/Host app assets; website branding is untouched.")
 

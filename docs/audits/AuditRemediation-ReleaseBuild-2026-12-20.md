@@ -43,7 +43,7 @@ File versions verified:
   can be removed in a later packaging cleanup, but they do not affect startup or integrity.
 - The local feeds are validation artifacts only. Production still serves the older
   `latest-safe.json`/`latest.json` pair described in
-  `docs/ProductionStateAndRemediation-2026-12-20.md`.
+  `docs/archive/ProductionStateAndRemediation-2026-12-20.md`.
 - Deployment requires explicit approval; the local build has not been copied to the VPS.
 
 ## Reproduction

@@ -323,7 +323,7 @@ public sealed class WindowsSecurityAndHostIntegrationTests
         var backendIcon = Path.Combine(repoRoot, "src", "LeoAccess.Backend", "Assets", "leo-access.ico");
         var backendBrandIcon = Path.Combine(repoRoot, "src", "LeoAccess.Backend", "wwwroot", "brand", "leo-access.ico");
         var webBrandIcon = Path.Combine(repoRoot, "web", "RemoteDesktop.WebDashboard", "public", "brand", "leo-access.ico");
-        var masterIcon = Path.Combine(repoRoot, "brand-new", "leo-access.ico");
+        var masterIcon = Path.Combine(repoRoot, "assets", "brand", "leo-access.ico");
 
         // Desktop/shell binaries keep the LA monogram. Website brand assets were
         // deliberately restored to the legacy L/lion artwork in 1.1.16.14.

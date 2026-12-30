@@ -24,7 +24,7 @@ function Assert-Hash {
     }
 }
 
-$master = Join-Path $repoRoot "brand-new\la-monogram-master.png"
+$master = Join-Path $repoRoot "assets\brand\la-monogram-master.png"
 $canonicalIco = Join-Path $repoRoot "src\LeoAccess.Controller\Assets\leo-access.ico"
 $iconPng = Join-Path $repoRoot "src\LeoAccess.Controller\Assets\leo-access-icon-256.png"
 $lionEmblem = Join-Path $repoRoot "src\LeoAccess.Controller\Assets\leo-access-emblem.png"
@@ -36,7 +36,7 @@ Assert-Hash $iconPng "ad7ca3bf376137b5857139f2c83b658891b78156ea13c556676b772623
 Assert-Hash $lionEmblem "a46a21701c6ae8f22fd9ce03301a553badf1cb0c09f5c89ff8ede19a8be88858" "Header lion emblem"
 
 $iconCopies = @(
-    "brand-new\leo-access.ico",
+    "assets\brand\leo-access.ico",
     "src\LeoAccess.Controller.Installer\Assets\leo-access.ico",
     "src\LeoAccess.Backend\Assets\leo-access.ico",
     "src\LeoAccess.Host.Agent\Assets\leo-access.ico",

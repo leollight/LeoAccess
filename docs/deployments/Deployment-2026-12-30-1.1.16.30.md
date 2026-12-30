@@ -134,10 +134,25 @@ release.
 
 These are not release blockers and remain tracked:
 
-- `HostWorker` still contains the legacy duplicate SignalR/WebRTC/auth stack.
+- `HostWorker` is **active**, not dormant: it owns Session 0 device auth,
+  SignalR session routing, WebRTC media for the service, and Agent IPC. The
+  audit's "dormant duplicate stack" label is incorrect. It still needs a
+  behavior-preserving partial-class split.
 - `MainWindow.xaml.cs`, `SessionClient.cs`, `ControllerAdminViewModel.cs`,
   `InvitationsController.cs` and `DevicesController.cs` still need God-file
   splits.
-- The WebDashboard still ships unreachable admin pages and their dependencies.
-- Legacy `stage2g15-test` deployment scripts, 110 Zaccess references and the
-  `docs/` / `brand-new/` inventories still need cleanup.
+- The Zaccess strings are intentional stealth branding (Agent executable,
+  hidden cache path, scheduled tasks, firewall rules, Setup UI). They are not
+  dead references and must not be renamed without an installer/upgrade
+  migration.
+
+Completed in this follow-up:
+
+- Deleted the unreachable WebDashboard admin/auth pages, dead API/auth
+  context, dead styles and their three unused npm dependencies.
+- Deleted the legacy `deployment/vps/stage2g15-test/` scripts.
+- Moved `brand-new/` to `assets/brand/` and updated the build, verification
+  and test paths.
+- Moved historical deployment records to `docs/deployments/` and audit
+  records to `docs/audits/`, and updated the cross-links.
+

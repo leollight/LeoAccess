@@ -1,4 +1,4 @@
-﻿# Storage Cleanup and Organisation Report â€” 20 December 2026
+# Storage Cleanup and Organisation Report â€” 20 December 2026
 
 > Historical note: at the time of this report, `leollight/LeoConnect` was the active
 > repository. The active repository is now `leollight/LeoAccess`; `LeoConnect` is retained
@@ -71,7 +71,7 @@ All production services remained active and healthy after cleanup:
 
 ### VPS deletions
 
-The exact path list and reasons are in `docs/DiskCleanupFinalManifest-2026-12-20.md`. Removed:
+The exact path list and reasons are in `docs/archive/DiskCleanupFinalManifest-2026-12-20.md`. Removed:
 
 - Obsolete application trees under `/opt/leoaccess`: 16,221,177,062 bytes.
 - Redundant backup generations: 2,522,340,501 bytes.

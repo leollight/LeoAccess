@@ -56,7 +56,7 @@ No production file was deleted, no service restarted, and no live configuration 
 | ID | Status | Implementation / verification |
 |---|---|---|
 | CRIT-04 | **Source fixed; production not deployed** | Added `ReleaseManifestIntegrityService` (SHA-256/byte validation with cached hashes), validated both update and installer ZIPs on the feed, made `UpdatesController` fall back from an invalid safe manifest to `latest.json`, and made `Build-ReleaseManifest.ps1` publish the ZIPs and both manifests via atomic temp-file renames and a post-publish consistency check. Tests: `AuditRemediationTests` manifest/package validation and cache tests. Local `latest.json`/`latest-safe.json` now match the same packages. Production `latest-safe.json` is still 1.1.9.5 until an approved deployment. |
-| CRIT-05 | **Plan + source scripts; no production change** | Read-only production inspection completed; database name verified as `leoaccess_prod`; disk/backup/Coturn/cert/permission/swap plan in `docs/AuditRemediation-ProductionPlan.md`; dry-run cleanup, permission, swap, encrypted backup and restore-verification scripts under `scripts/ops/`; `/api/health/storage` and `StorageMonitorService` added with configurable warning/critical thresholds. |
+| CRIT-05 | **Plan + source scripts; no production change** | Read-only production inspection completed; database name verified as `leoaccess_prod`; disk/backup/Coturn/cert/permission/swap plan in `docs/audits/AuditRemediation-ProductionPlan.md`; dry-run cleanup, permission, swap, encrypted backup and restore-verification scripts under `scripts/ops/`; `/api/health/storage` and `StorageMonitorService` added with configurable warning/critical thresholds. |
 | CRIT-06 | **Fixed + tested** | Replaced recursive HostInstaller walking with an explicit allowlist (`HostPackageArchive`), streaming ZIP creation to a unique temp file (`StreamingZipBuilder`), `FileOptions.DeleteOnClose` responses, cancellation and exception cleanup. Tests cover exclusions, concurrent packages and cancellation. |
 | HIGH-01 | **Fixed + tested** | Added SDP fingerprint extraction and `RequiresRecreation`; both the Host service and interactive Agent dispose/recreate the media session when the offer fingerprint changes. Tests cover parsing and comparison. |
 | HIGH-02 | **Fixed + tested** | Controller disconnect now writes a `controller:disconnect` session event; cleanup measures the 120-second grace from the latest event, falling back to `ConnectedAt` only for legacy sessions. Test proves a recent disconnect is not closed while an old disconnect is timed out. |
@@ -113,9 +113,9 @@ No production file was deleted, no service restarted, and no live configuration 
 
 ## Release build and production inspection
 
-- Unsigned `1.1.10.0` / Agent `1.3.33` packages were built and locally validated; exact sizes, hashes and ZIP contents are in `docs/AuditRemediation-ReleaseBuild-2026-12-20.md`.
-- The fresh read-only production inspection, current state and approval-gated remediation/rollback plan are in `docs/ProductionStateAndRemediation-2026-12-20.md`.
-- The two-computer acceptance checklist is in `docs/TwoComputerAcceptanceChecklist-2026-12-20.md`.
+- Unsigned `1.1.10.0` / Agent `1.3.33` packages were built and locally validated; exact sizes, hashes and ZIP contents are in `docs/audits/AuditRemediation-ReleaseBuild-2026-12-20.md`.
+- The fresh read-only production inspection, current state and approval-gated remediation/rollback plan are in `docs/archive/ProductionStateAndRemediation-2026-12-20.md`.
+- The two-computer acceptance checklist is in `docs/archive/TwoComputerAcceptanceChecklist-2026-12-20.md`.
 
 ## Remaining risks / production-only steps
 

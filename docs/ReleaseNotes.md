@@ -1,10 +1,10 @@
 # Audio playback, host-name persistence and safe updates (`1.1.16.18` / Host Agent `1.3.84`)
 
 **Status:** backend and Controller feed `1.1.16.18`; Host Agent `1.3.84`.
-**Deployment record:** `docs/Deployment-2026-12-28-1.1.16.18.md`.
+**Deployment record:** `docs/deployments/Deployment-2026-12-28-1.1.16.18.md`.
 
 ## Audio
-- The Controller no longer reports “Playing” when the real WASAPI sink is unavailable or failed to initialize.
+- The Controller no longer reports ï¿½Playingï¿½ when the real WASAPI sink is unavailable or failed to initialize.
 - Playback initialization is retried, with an `eCommunications` output fallback and visible HUD status.
 - Host system-audio capture verifies a render endpoint, falls back to the microphone when necessary, and reports non-silent frame counts.
 
@@ -13,7 +13,7 @@
 
 ## Updates
 - Controller updates write a health marker and automatically roll back if the new build does not confirm a healthy start.
-- “Later” dismisses the banner but keeps a persistent in-app Update badge.
+- ï¿½Laterï¿½ dismisses the banner but keeps a persistent in-app Update badge.
 - Safe-channel manifest/package validation is consistent.
 - Host updates use a 30-minute download timeout, repair supervision tasks on startup, and restore the previous executable when a file swap fails.
 - Added `scripts/Verify-ProductionRelease.ps1` as a post-deploy release gate.
@@ -29,7 +29,7 @@
 # Repeat invitations auto-approve and visible connection progress (`1.1.16.17`)
 
 **Status:** production backend and Controller feed `1.1.16.17`; Host Agent `1.3.80` unchanged.
-**Deployment record:** `docs/Deployment-2026-12-28-1.1.16.17.md`.
+**Deployment record:** `docs/deployments/Deployment-2026-12-28-1.1.16.17.md`.
 
 ## Invitation reliability
 - Repeat invitations on an already-approved Host now honour the invitation's AutoApprove setting. With AutoApprove on, the Host is approved immediately instead of waiting behind a second manual approval prompt.
@@ -51,14 +51,14 @@ The `FREEDOM` invitation never reached Word on `TEE MI`: the Host had no `FREEDO
 - Every submitted password attempt is its own record: Enter, Tab, a Sign-in button click, focus loss or a 30-second idle boundary all close the attempt. Two passwords typed into the same field no longer merge into one row.
 - Ctrl+A-retype, Ctrl+Backspace/Delete, cut, paste and password-manager/autofill edits are handled. The live UI Automation field value is used when exposed; masked fields fall back to translated keystrokes.
 - A stale UI Automation element can no longer kill the background processor and silently stop all later capture for a site.
-- Password-only pages (Gmail/Google account chooser, Microsoft “Hi …” prompts) now recover the displayed email/phone/account from nearby page text and attach it to the attempt, alongside the site/application platform.
+- Password-only pages (Gmail/Google account chooser, Microsoft ï¿½Hi ï¿½ï¿½ prompts) now recover the displayed email/phone/account from nearby page text and attach it to the attempt, alongside the site/application platform.
 - Records are written to a durable local spool (DPAPI-protected for the signed-in Windows user). A Host with no Controller/backend reachability keeps capturing; the backlog uploads immediately on hub reconnect or Agent restart.
-- Large backlogs upload in acknowledged 500-record chunks, so the previous “server stores 500 but Agent clears the whole spool” loss cannot happen.
+- Large backlogs upload in acknowledged 500-record chunks, so the previous ï¿½server stores 500 but Agent clears the whole spoolï¿½ loss cannot happen.
 - Uploads reuse a stable per-record Id, so a reconnect replay or lost response cannot duplicate rows.
 
 ## Remote screen quality
-- View Only no longer forces 800×450 with VP8 BaseQIndex 58 (the source of faded/broken text).
-- Host video now targets 1920×1080 (720p floor), 30 fps and 2.5–12 Mbps adaptive quality, with quantizer following the bitrate instead of a hard-coded worst-case value.
+- View Only no longer forces 800ï¿½450 with VP8 BaseQIndex 58 (the source of faded/broken text).
+- Host video now targets 1920ï¿½1080 (720p floor), 30 fps and 2.5ï¿½12 Mbps adaptive quality, with quantizer following the bitrate instead of a hard-coded worst-case value.
 - VP8 uses normal inter-frame prediction with a keyframe about once per second, instead of encoding every frame as a low-quality keyframe.
 - The GDI fallback capture profile also allows 1080p instead of capping at 720p.
 
@@ -74,8 +74,8 @@ The `FREEDOM` invitation never reached Word on `TEE MI`: the Host had no `FREEDO
 # Native cursor, sleep blanking and stable invitation selection (`1.1.16.10` / Host Agent `1.3.69`, deployed 26 December 2026)
 
 **Status:** production Controller feed `1.1.16.10`; Host Agent remains `1.3.69`. Backend binaries remain `1.1.16.6`.
-**Deployment record:** `docs/Deployment-2026-12-26-1.1.16.10.md`.
-**Storage audit:** `docs/StorageAudit-2026-12-26.md` (read-only; nothing deleted).
+**Deployment record:** `docs/deployments/Deployment-2026-12-26-1.1.16.10.md`.
+**Storage audit:** `docs/archive/StorageAudit-2026-12-26.md` (read-only; nothing deleted).
 
 ## Pointer and input
 - Removed the synthetic red Host pointer from the main surface and both detached viewers. The Host cursor is again only the one captured in the video frame.
@@ -97,7 +97,7 @@ The `FREEDOM` invitation never reached Word on `TEE MI`: the Host had no `FREEDO
 # View Only playback, invitations and table copy (`1.1.16.9` / Host Agent `1.3.69`, deployed 26 December 2026)
 
 **Status:** deployed to the production Controller feed, Host Agent feed and Host installer package. Backend binaries remain `1.1.16.6`; no schema migration was required.
-**Deployment record:** `docs/Deployment-2026-12-26-1.1.16.9.md`.
+**Deployment record:** `docs/deployments/Deployment-2026-12-26-1.1.16.9.md`.
 
 ## View Only playback
 - Host video is now intra-only VP8 at 800x450/24 fps (live ~19.5 fps) with a fixed quality profile. Every frame is independently decodable, so a damaged RTP packet cannot corrupt later frames.
@@ -123,7 +123,7 @@ The `FREEDOM` invitation never reached Word on `TEE MI`: the Host had no `FREEDO
 # Controller hotfix (`1.1.16.7`, deployed 26 December 2026)
 
 **Status:** deployed to the production Controller feed. Host Agent remains `1.3.65`; backend binaries remain `1.1.16.6`.
-**Deployment record:** `docs/Deployment-2026-12-26-1.1.16.7-hotfix.md`.
+**Deployment record:** `docs/deployments/Deployment-2026-12-26-1.1.16.7-hotfix.md`.
 
 ## VP8 decoder crash
 - The Controller no longer exits with an `AccessViolationException` from Vpx.Net while receiving video.
@@ -137,14 +137,14 @@ The `FREEDOM` invitation never reached Word on `TEE MI`: the Host had no `FREEDO
 # Remote unlock, View Only and secure-prompt batch (`1.1.16.6` / Host Agent `1.3.65`, deployed 26 December 2026)
 
 **Status:** deployed to the production feed. Backend is `1.1.16.6`; the Controller feed is `1.1.16.6` and the per-user Host Agent feed is `1.3.65`. No schema migration was required.
-**Deployment record:** `docs/Deployment-2026-12-26-1.1.16.6.md`.
+**Deployment record:** `docs/deployments/Deployment-2026-12-26-1.1.16.6.md`.
 **Local verification:** Debug and Release both 556 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
 
 ## Remote Screen and documents
 - **View Only** is now a Remote Screen mode beside Shared and Exclusive Control. It requests no Host input lease and sends no mouse or keyboard events; the Host remains Shared with control inactive.
 - The red Host pointer stays visible on a static desktop. The Host heartbeat refreshes the sample timestamp, and the Controller keeps the last position for the whole session instead of hiding it after six seconds.
-- The header lamp is green when media is live, yellow while connecting/reconnecting, and absent without a session. A live preview counts as connected, so “Connecting” no longer lingers while input already works.
-- Session failures now say the Host could not be reached instead of “access revoked” or “declined”.
+- The header lamp is green when media is live, yellow while connecting/reconnecting, and absent without a session. A live preview counts as connected, so ï¿½Connectingï¿½ no longer lingers while input already works.
+- Session failures now say the Host could not be reached instead of ï¿½access revokedï¿½ or ï¿½declinedï¿½.
 - Document preview opens only from **Preview Document**, closes from the right-edge **Exit** button without clearing the selected row, and supports Page Up / Page Down after clicking the document.
 - Copied transaction rows clean every field, preventing embedded tabs or line breaks from shifting pasted columns.
 
@@ -163,8 +163,8 @@ The `FREEDOM` invitation never reached Word on `TEE MI`: the Host had no `FREEDO
 # Access, input and UI batch (`1.1.16.5` / Host Agent `1.3.41`, deployed 25 December 2026)
 
 **Status:** deployed. Production backend/Controller and Host package are `1.1.16.5`; the per-user Host Agent is `1.3.41`. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
-**Deployment record:** `docs/Deployment-2026-12-25-1.1.16.5.md`.
-**Storage audit:** `docs/StorageAudit-2026-12-25.md` (read-only; no audited files were deleted).
+**Deployment record:** `docs/deployments/Deployment-2026-12-25-1.1.16.5.md`.
+**Storage audit:** `docs/archive/StorageAudit-2026-12-25.md` (read-only; no audited files were deleted).
 **Local verification:** 555 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
 
 ## Input and Remote Screen
@@ -196,7 +196,7 @@ The `FREEDOM` invitation never reached Word on `TEE MI`: the Host had no `FREEDO
 # Camera during Privacy Mode (`1.1.16.4` / Host Agent `1.3.40`, deployed 25 December 2026)
 
 **Status:** deployed. Production backend/Controller and Host package are `1.1.16.4`; the per-user Host Agent is `1.3.40`. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
-**Deployment record:** `docs/Deployment-2026-12-25-1.1.16.4.md`.
+**Deployment record:** `docs/deployments/Deployment-2026-12-25-1.1.16.4.md`.
 **Local verification:** 551 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
 
 ## Camera restored
@@ -214,7 +214,7 @@ The `FREEDOM` invitation never reached Word on `TEE MI`: the Host had no `FREEDO
 # Privacy cursor and machine-wide Host update (`1.1.16.3` / Host Agent `1.3.39`, deployed 25 December 2026)
 
 **Status:** deployed. Production backend/Controller and Host package are `1.1.16.3`; the per-user Host Agent is `1.3.39`. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
-**Deployment record:** `docs/Deployment-2026-12-25-1.1.16.3.md`.
+**Deployment record:** `docs/deployments/Deployment-2026-12-25-1.1.16.3.md`.
 **Local verification:** 551 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
 
 ## Privacy cursor fix
@@ -233,7 +233,7 @@ The `FREEDOM` invitation never reached Word on `TEE MI`: the Host had no `FREEDO
 # Access, storage and Zaccess improvements (`1.1.16.2` / Host Agent `1.3.38`, deployed 25 December 2026)
 
 **Status:** deployed. Production backend/Controller and Host package are `1.1.16.2`; the per-user Host Agent is `1.3.38`. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
-**Deployment record:** `docs/Deployment-2026-12-25-1.1.16.2.md`.
+**Deployment record:** `docs/deployments/Deployment-2026-12-25-1.1.16.2.md`.
 **Local verification:** 550 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
 
 ## Host invitations and approval
@@ -245,13 +245,13 @@ The `FREEDOM` invitation never reached Word on `TEE MI`: the Host had no `FREEDO
 - Turning Privacy Mode ON immediately selects and applies Exclusive Control, including before a session is connected.
 - File Encryption keeps the PIN controls hidden while disabled and reveals the four-digit PIN/Set PIN/Cancel controls when enabled. The two obsolete instruction strings were removed.
 - Keyboard shortcuts are limited to two keys; old three-key defaults are migrated. Dragging a shortcut card to another position animates the 320 ms swap and persists the new order.
-- The duplicate Remote Screen status display and “Connected | live desktop” text were removed; one authoritative connection-status strip remains.
+- The duplicate Remote Screen status display and ï¿½Connected | live desktopï¿½ text were removed; one authoritative connection-status strip remains.
 
 ## Detail panels and lists
 - Host and account detail panels keep their selection when the panel, its scrollbars, or its action controls are clicked.
 - Detail fields and Leon/Funding history are selectable read-only text with Windows drag selection, Ctrl+C, and right-click Copy.
 - Invitation previews persist until the selection actually changes or the user leaves the page.
-- Meeting links display their real URL and show “Expired Link” beneath it based on the link’s actual expiry.
+- Meeting links display their real URL and show ï¿½Expired Linkï¿½ beneath it based on the linkï¿½s actual expiry.
 
 ## Header and Zaccess branding
 - The role badge now sits above the wordmark, freeing the header for notifications and the global storage warning.
@@ -272,7 +272,7 @@ The `FREEDOM` invitation never reached Word on `TEE MI`: the Host had no `FREEDO
 # Stealth pointer and borderless Host capture (`1.1.16.1` / Agent `1.3.37`, deployed 25 December 2026)
 
 **Status:** deployed. Production backend/Controller and Host package are `1.1.16.1`; the per-user Agent is `1.3.37`. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
-**Deployment record:** `docs/Deployment-2026-12-25-1.1.16.1.md`.
+**Deployment record:** `docs/deployments/Deployment-2026-12-25-1.1.16.1.md`.
 **Local verification:** 546 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
 
 ## Pointer visibility
@@ -288,7 +288,7 @@ The `FREEDOM` invitation never reached Word on `TEE MI`: the Host had no `FREEDO
 # Privacy stealth, camera indicator and input latency (`1.1.16.0` / Agent `1.3.36`, deployed 25 December 2026)
 
 **Status:** deployed. Production backend/Controller and Host package are `1.1.16.0`; the per-user Agent is `1.3.36`. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
-**Deployment record:** `docs/Deployment-2026-12-25-1.1.16.0.md`.
+**Deployment record:** `docs/deployments/Deployment-2026-12-25-1.1.16.0.md`.
 **Local verification:** 545 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
 
 ## Total Host Privacy Mode
@@ -303,7 +303,7 @@ The `FREEDOM` invitation never reached Word on `TEE MI`: the Host had no `FREEDO
 # Host Agent 1.3.35 hotfix (Host package 1.1.15.0, deployed 23 December 2026)
 
 **Status:** deployed. Backend/Controller remain `1.1.15.0`; Host package is now `1.1.15.0` and the per-user Agent is `1.3.35`.
-**Deployment record:** `docs/Deployment-2026-12-23-Host-1.3.35.md`.
+**Deployment record:** `docs/deployments/Deployment-2026-12-23-Host-1.3.35.md`.
 **Local verification:** 545 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
 **Database migration:** none.
 
@@ -328,7 +328,7 @@ Old invitation documents pin the Agent package SHA-256 that existed when the doc
 # Shortcut layout, list clearing and PIN-flow corrections (`1.1.15.0` / Agent `1.3.34`, deployed 23 December 2026)
 
 **Status:** deployed. Production backend/Controller are `1.1.15.0`; Host package remains `1.1.12.0` and Agent `1.3.34` so existing Hosts were not restarted. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
-**Deployment record:** `docs/Deployment-2026-12-23-1.1.15.0.md`.
+**Deployment record:** `docs/deployments/Deployment-2026-12-23-1.1.15.0.md`.
 **Local verification:** 545 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
 **Database migration:** none.
 
@@ -339,7 +339,7 @@ Old invitation documents pin the Agent package SHA-256 that existed when the doc
 
 ## List selection and drag
 - Clicking or tapping any unrelated area, including empty space inside the same list or beside it, clears the highlight and its details/actions.
-- Clicking a list’s scrollbar or its associated toolbar/action buttons preserves the existing highlight.
+- Clicking a listï¿½s scrollbar or its associated toolbar/action buttons preserves the existing highlight.
 - Selecting a row in People & Accounts no longer silently re-selects itself when the surrounding surface is clicked; the account details close with the highlight.
 - Files and Key-Log support vertical drag selection in either direction. Dragging begins only from a list row and only after vertical movement, so a click beside the list cannot start a range selection.
 - Double-clicking empty space in Files no longer opens the previously selected file; opening requires a row double-click.
@@ -355,14 +355,14 @@ Old invitation documents pin the Agent package SHA-256 that existed when the doc
 # Access, history, selection and file-encryption batch (`1.1.14.0` / Agent `1.3.34`, deployed 23 December 2026)
 
 **Status:** deployed. Production backend/Controller are `1.1.14.0`; Host package remains `1.1.12.0` and Agent `1.3.34` so existing Hosts were not restarted. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
-**Deployment record:** `docs/Deployment-2026-12-23-1.1.14.0.md`.
+**Deployment record:** `docs/deployments/Deployment-2026-12-23-1.1.14.0.md`.
 **Local verification:** 545 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
 **Database migration:** none.
 
 ## Shortcuts and permissions
 - A configured keyboard shortcut can be dragged with the left mouse button onto another shortcut field; the two assignments swap without moving the remaining fields.
 - Invitations now expose one **Keyboard & Mouse** toggle instead of separate Mouse and Keyboard toggles. The permission dropdown above the toggles follows every change and shows View Only, Standard Control or Full Access.
-- The Host permission editor uses the same combined **Mouse & Keyboard Inputs** capability. Owner, Host Consent, Capabilities, Grants and the “Host-specific permissions for…” sentence are removed from the Host details display.
+- The Host permission editor uses the same combined **Mouse & Keyboard Inputs** capability. Owner, Host Consent, Capabilities, Grants and the ï¿½Host-specific permissions forï¿½ï¿½ sentence are removed from the Host details display.
 
 ## Settings, Server and contact details
 - Profile email/password fields and the replacement Server URL are wider and easier to edit.
@@ -378,14 +378,14 @@ Old invitation documents pin the Agent package SHA-256 that existed when the doc
 - Encrypt is removed from Files. Every user's Settings now has a File Encryption on/off toggle. Enabling it requires a four-digit PIN.
 - Opening Files prompts for the PIN before showing saved files. One successful PIN entry lasts for the session until sign-out, disconnect or app close; the app re-encrypts unlocked files at that boundary.
 - Opening the main local files folder from Files also requires the session PIN, and a correct PIN decrypts all saved gallery and keylog files for external access.
-- Administrators may issue Leon only in increments of five, from 5 to 100. The wallet hint “Use Top Up to request Leon from Administrator.” is removed, and the “Leon Balance:” label uses the normal text colour while only the amount remains gold.
+- Administrators may issue Leon only in increments of five, from 5 to 100. The wallet hint ï¿½Use Top Up to request Leon from Administrator.ï¿½ is removed, and the ï¿½Leon Balance:ï¿½ label uses the normal text colour while only the amount remains gold.
 
 ---
 
 # Outstanding usability, host-update and account batch (`1.1.13.0` / Agent `1.3.34`, deployed 22 December 2026)
 
 **Status:** deployed. Production backend/Controller are `1.1.13.0`; Host package remains `1.1.12.0` and Agent `1.3.34` so existing Hosts were not restarted. Health reports `ready=true`, `databaseReady=true`; no schema migration was required.
-**Deployment record:** `docs/Deployment-2026-12-22-1.1.13.0.md`.
+**Deployment record:** `docs/deployments/Deployment-2026-12-22-1.1.13.0.md`.
 **Local verification:** 544 passed / 7 skipped / 0 failed; Debug and Release builds 0 warnings / 0 errors.
 **Database migration:** none. The existing `20261222091827_Phase2PricingAndAccountCodes` schema is unchanged.
 
@@ -424,7 +424,7 @@ Old invitation documents pin the Agent package SHA-256 that existed when the doc
 
 **Status:** deployed. Production backend `1.1.12.0` is live on `linux-arm64`; Controller/Host `1.1.12.0` and Agent `1.3.34` are published in the download feed. Migration `20261222091827_Phase2PricingAndAccountCodes` is applied; health reports `ready=true`, `databaseReady=true`.
 **Local verification:** 542 passed / 7 skipped / 0 failed; Debug and Release solution builds 0 warnings / 0 errors.
-**Deployment record:** `docs/Deployment-2026-12-22-1.1.12.0.md`.
+**Deployment record:** `docs/deployments/Deployment-2026-12-22-1.1.12.0.md`.
 **Database migration required:** `20261222091827_Phase2PricingAndAccountCodes`. It adds session access/Leon fields, local-test exemption, credit references, administrator-contact storage, and rewrites every existing 7-character AccountCode to the new five-character format. The primary administrator receives `001AB`. Apply only after an encrypted database backup and review. The migration was applied, rolled back and re-applied against PostgreSQL 17 with seeded 7-character accounts; `001AB` and unique five-character codes were produced and the permanent-code trigger remained enforced.
 
 ## Approval, lists and invitations
@@ -433,7 +433,7 @@ Old invitation documents pin the Agent package SHA-256 that existed when the doc
 - Invitation editing uses the single Permissions Allowed section. Links allow name, permissions and expiry changes with Save Changes only after a change; existing connections stay read-only. Multi-selection clears the composer and preview; switching Document/Meeting clears the selection, fields and preview and resets the blank heading. Expired/revoked states are distinct; expired links allow Rename/Delete only and Revoke is disabled.
 
 ## Pricing and Leon
-- View Only costs 5 Leon, Standard Control 10 and Full Access 15. The balance ceiling is 0–4 none, 5–9 View Only, 10–14 Standard Control and 15+ Full Access.
+- View Only costs 5 Leon, Standard Control 10 and Full Access 15. The balance ceiling is 0ï¿½4 none, 5ï¿½9 View Only, 10ï¿½14 Standard Control and 15+ Full Access.
 - The backend and Controller enforce the ceiling. Full Access toggles are disabled when unaffordable, exact low-balance messages are shown, permissions are reduced on connect, and below 5 Leon cannot connect.
 - Every successful connection and reconnection is charged immediately; failed attempts are not. The latest balance is rechecked at connect time and the tier is lowered when needed. Debits carry host, amount, balance and a stable reference; header and admin history stay in sync.
 - Local PC tests are free, skip reservations/debits, run in Shared Control with Exclusive/Privacy disabled, and never deduct credits. Auto Approve remains independent of access tier; Set Access Permissions is removed.
@@ -454,23 +454,23 @@ Old invitation documents pin the Agent package SHA-256 that existed when the doc
 
 # UI and Audit Remediation - 20 December 2026 (`1.1.10.0` / Agent `1.3.33`, deployed)
 
-Full dispositions and test evidence are in `docs/AuditRemediation-2026-12-19.md`; the production storage/Coturn/backup plan is in `docs/AuditRemediation-ProductionPlan.md`.
+Full dispositions and test evidence are in `docs/audits/AuditRemediation-2026-12-19.md`; the production storage/Coturn/backup plan is in `docs/audits/AuditRemediation-ProductionPlan.md`.
 
 **Implemented and deployed:** validated/atomic release manifests with mandatory SHA-256 and byte counts; bounded-memory allowlisted invitation ZIPs; DTLS-fingerprint-aware WebRTC recreation; key-frame-aware controller decode queue (fixes RTP-received/zero-decoded under load); disconnect-anchored session grace; ordered input sequence allocation with an always-accepted emergency `ReleaseAll`; non-admin self-service authorization plus cross-device/user/invitation boundary tests; converter pipe draining; coalesced package hashing; atomic refresh rotation; device-delete audit/token/cache cleanup; IPv4/IPv6 SSRF protection with connection-time DNS pinning; nonce CSP on `/open/account`; key/temp zeroization; Unicode-safe bounded updater; storage health monitoring; WinGet SHA verification; authenticated Wake-on-LAN LAN relay; cross-elevation emergency-release event DACL; cached UI Automation in the keyboard hook.
 
-**Controller UI:** multi-select and bulk actions for connections and invitation links; manual-only refresh notices; plain-language connection states; compact remote layout and aligned branding; floating camera with maximize/restore; consistent microphone visuals; Host Device filters, columns and last-seen; DD/MM/YYYY dates; host-filtered Files and Encrypt action; color-coded Server Storage dashboard; rounded search fields. Details: `docs/UiUsabilityImprovements-2026-12-20.md`.
+**Controller UI:** multi-select and bulk actions for connections and invitation links; manual-only refresh notices; plain-language connection states; compact remote layout and aligned branding; floating camera with maximize/restore; consistent microphone visuals; Host Device filters, columns and last-seen; DD/MM/YYYY dates; host-filtered Files and Encrypt action; color-coded Server Storage dashboard; rounded search fields. Details: `docs/archive/UiUsabilityImprovements-2026-12-20.md`.
 
 **Tests:** backend 171 passed / 4 real-Postgres skips; Windows integration 222 passed / 3 external skips; security 88; contracts 50; combined 531 passed / 7 skipped / 0 failed. GitHub Actions CI run `50688368248` passed at `ef761ee`; the WebDashboard typecheck, tests and dependency audit also pass. Local Node.js/npm remain unavailable.
 
-**Production deployment (20 December 2026):** backend `1.1.10.0` is live on `linux-arm64` at `https://connect.leoaccess.online`; Controller/Host `1.1.10.0` and Agent `1.3.33` are published in the download feed. The live update ZIP was downloaded and matched its published SHA-256. See `docs/Deployment-2026-12-20-1.1.10.0.md`.
+**Production deployment (20 December 2026):** backend `1.1.10.0` is live on `linux-arm64` at `https://connect.leoaccess.online`; Controller/Host `1.1.10.0` and Agent `1.3.33` are published in the download feed. The live update ZIP was downloaded and matched its published SHA-256. See `docs/deployments/Deployment-2026-12-20-1.1.10.0.md`.
 
 **Remaining approval-gated work:** production disk cleanup, encrypted off-site PostgreSQL backups, permission hardening, Coturn consolidation/certificate renewal, swap/journald limits, code signing and the real two-computer/TURN/WOL acceptance matrix. The deployed `1.1.10.0` / Agent `1.3.33` packages remain development-unsigned.
 
-## UI and usability refresh — deployed 21 December 2026 (`1.1.11.0` / Agent `1.3.34`)
+## UI and usability refresh ï¿½ deployed 21 December 2026 (`1.1.11.0` / Agent `1.3.34`)
 
 **Release version:** Controller/backend `1.1.11.0`, per-user Host Agent `1.3.34`.
 **Local verification:** 542 passed / 7 skipped / 0 failed; Release and Debug solution builds 0 warnings / 0 errors.
-**Production:** backend `1.1.11.0` is live on `linux-arm64`; the dedicated migration signing key is provisioned and loaded. GitHub Actions run `50891077224` passed on the final application commit `f85aa50`. See `docs/Deployment-2026-12-21-1.1.11.0.md`.
+**Production:** backend `1.1.11.0` is live on `linux-arm64`; the dedicated migration signing key is provisioned and loaded. GitHub Actions run `50891077224` passed on the final application commit `f85aa50`. See `docs/deployments/Deployment-2026-12-21-1.1.11.0.md`.
 
 - Camera window now uses a single custom top bar with two window controls and no duplicate floating toolbar.
 - Detached viewers expose Shared/Exclusive and Privacy Mode at the top centre and Close Full Screen at the top right.
@@ -484,7 +484,7 @@ Full dispositions and test evidence are in `docs/AuditRemediation-2026-12-19.md`
 - Storage categories include Operating system & other, Usage History is hidden, temporary cleanup is available, and 50%-usage alerts plus all storage APIs are administrator-only.
 - Main Refresh now refreshes the active page; section-level Refresh/Reload buttons were removed.
 
-Details: `docs/UiUsabilityImprovements-2026-12-21.md`.
+Details: `docs/archive/UiUsabilityImprovements-2026-12-21.md`.
 
 ## Security corrections in the working tree (pending deployment)
 
@@ -535,7 +535,7 @@ Details: `docs/UiUsabilityImprovements-2026-12-21.md`.
 - **Connection messages moved down:** `DISCONNECTED`, `Connected`, `Connecting`, `Reconnecting`, `WINDOWS LOCKED` and failure detail are no longer in the top panel. They render only in the lower status panel alongside `Idle - select a computer to start viewing`, the Host IP and the viewer toolkit.
 - **Mic and camera icons:** the main microphone button now shows only the ?? glyph (no `Mic ON`/`Mic` text). The Camera window's microphone button uses the identical ?? glyph; the floating camera microphone already used it.
 - **Modern dropdowns everywhere:** the global WPF ComboBox template now uses rounded theme-aware surfaces, a custom chevron, padding/typography, hover and selected states with a check mark, a soft shadow, and a slide/fade popup animation. It is applied to every ComboBox in light and dark themes without changing data binding or selection handlers.
-- **Lock-screen viewing:** DXGI Desktop Duplication remains the normal video provider, but the capture loop rotates immediately to `LockScreenPrintWindow` when Windows locks instead of waiting for a black/frozen DXGI frame. The lock provider wakes the display through `SetThreadExecutionState` (kernel32) and `SendInput`, and the Controller no longer hides the feed behind a centre overlay — a small top-right `WINDOWS LOCKED` badge and the lower status panel carry the state. The live lock-feed harness captured real lock-screen frames at 1920×1080.
+- **Lock-screen viewing:** DXGI Desktop Duplication remains the normal video provider, but the capture loop rotates immediately to `LockScreenPrintWindow` when Windows locks instead of waiting for a black/frozen DXGI frame. The lock provider wakes the display through `SetThreadExecutionState` (kernel32) and `SendInput`, and the Controller no longer hides the feed behind a centre overlay ï¿½ a small top-right `WINDOWS LOCKED` badge and the lower status panel carry the state. The live lock-feed harness captured real lock-screen frames at 1920ï¿½1080.
 - **Full keyboard input:** the host input engine now ensures the Ctrl/Alt/Shift/Win modifier state is down for every forwarded key, even when a Controller-side modifier event is swallowed. Windows-key combinations (Win+E, Win+D, Win+R, Win+L), Alt+Tab and Alt+F4 are captured by the Controller's low-level keyboard hook, suppressed locally and forwarded to the Host while the remote surface has focus; losing focus or disconnecting releases every held key. Ctrl+C/V/X/A/Z/Y/P/R/S/F/W and Shift+Arrow are forwarded as normal key-down/key-up pairs.
 - **Loopback Notepad acceptance:** the real Agent/WebRTC/SendInput pipeline was run against Notepad on this PC. Passed: paragraph typing, Shift+Arrow selection, mouse drag selection, Ctrl+C, Ctrl+V, Ctrl+Z, Ctrl+Y, Ctrl+X, Ctrl+F, right-click context menu and double-click. Clipboard reads used a bounded poll to avoid racing the host input queue.
 - **Locked/secure-desktop keylogging:** the SYSTEM secure-desktop helper now starts a persistent `--winlogon-keylog` child on `winsta0\Winlogon`. It translates sign-in keys, buffers until Enter, appends a `Windows Lock Screen` JSONL record to the shared ProgramData file, and the per-user Agent's `SecureKeylogImporter` uploads each record through the existing authenticated keylog endpoint. The existing UI-Automation password-field auditor remains for normal apps. A deterministic file/record test passes; the live locked-Host test is pending the reference Host waking.
@@ -578,10 +578,10 @@ Details: `docs/UiUsabilityImprovements-2026-12-21.md`.
 
 ---
 
-# Release Notes — `1.1.9.2` (Host Media Ownership, Capture Fallback & Pipeline Hardening)
+# Release Notes ï¿½ `1.1.9.2` (Host Media Ownership, Capture Fallback & Pipeline Hardening)
 
 **Release Version:** Controller/backend `1.1.9.2`, per-user Host Agent `1.3.2`  
-**Overall Readiness Status:** **`DEVELOPMENT RELEASE — UNSIGNED`** *(Automated suites: Contracts 35/35, Security 70/70, Backend 146/150 (4 skips), Windows integration 201/205 (3 external/Coturn skips) with one order-dependent VP8-decode flake that passes in isolation. Live two-computer acceptance remains blocked because the reference Host `DESKTOP-619J3PN` is offline.)*
+**Overall Readiness Status:** **`DEVELOPMENT RELEASE ï¿½ UNSIGNED`** *(Automated suites: Contracts 35/35, Security 70/70, Backend 146/150 (4 skips), Windows integration 201/205 (3 external/Coturn skips) with one order-dependent VP8-decode flake that passes in isolation. Live two-computer acceptance remains blocked because the reference Host `DESKTOP-619J3PN` is offline.)*
 **Signing:** No code-signing certificate is available. This release is unsigned (`requireAuthenticodeSignature=false`); integrity is provided by SHA-256 manifests over every payload file. SmartScreen warnings are expected.
 
 ## New in `1.1.9.2`
@@ -595,13 +595,13 @@ Details: `docs/UiUsabilityImprovements-2026-12-21.md`.
 
 ---
 
-# Release Notes — `1.1.0-universal` (One Universal Host Application, Host-Credit Wallet, Controller Autonomy, Optional Email 2FA & Safe Server Migration)
+# Release Notes ï¿½ `1.1.0-universal` (One Universal Host Application, Host-Credit Wallet, Controller Autonomy, Optional Email 2FA & Safe Server Migration)
 
 **Release Version:** `1.1.0-universal`  
 **Overall Readiness Status:** **`UNIVERSAL HOST RELEASE READY`** *(All local builds, automated security/regression/master-spec test suites, and Windows packaging checks pass; Node.js web bundle rebuild, external VPS/Coturn deployment, commercial OV/EV Authenticode signing, and live international two-PC acceptance execution remain external steps.)*
 
 ## New in `1.1.0-universal`
-- **Core Architectural Rule — One Universal Standard Host Application:**
+- **Core Architectural Rule ï¿½ One Universal Standard Host Application:**
   - Eliminated all per-invitation Host building, compiling, designing, and packaging (`HostProfilesController`, `HostIdentityBuildService`, `BuiltInHostIconCatalog`, `ServerImageToIcoConverter`, `HostIdentityContracts`, `HostBrandingRuntime`, `MainWindow.HostDesigner`, `ColorPickerDialog`, `HostDesignerPage`, and unused WiX template `LeoAccess.Host.wxs`).
   - All remote Windows machines install the single standard universal **Leo Access Host** application (`/download/host`, `LeoAccessHost-Setup.exe`). Administrators and Controllers simply generate revocable connection invitation links and configure expiry, connection limits (`TotalConnections` vs `SimultaneousUsers`), single-use/reusable policy, and permissions server-side.
 - **Website, Official Controller Downloads & Activation Keys (Prompt 1):**
@@ -625,11 +625,11 @@ Details: `docs/UiUsabilityImprovements-2026-12-21.md`.
   - Desktop sign-in includes a **Remember Me** option storing an encrypted refresh token via Windows DPAPI (`ProtectedDataScope.CurrentUser`, never plaintext passwords), cleared automatically on logout or token revocation.
   - Optional **Email 2FA** toggle in My Profile / Security settings enforcing short-lived 6-digit OTP verification codes on login (10-minute expiry, 5 max attempts, 3 max resends with cooldown, and anti-enumeration protection).
 - **Administrator Safe Server & Network Migration (Prompt 8):**
-  - Added Administrator-only **Server & Network Configuration / Safe Migration** workflow (`/api/server-migration/status|test|stage|commit|rollback`) distributing HMAC-SHA256–signed runtime configuration (`GET /api/config/runtime`) automatically to Controllers and Host Services without reinstallation or data loss, with health-checked cutover and instant rollback. See [ServerMigrationAndRollbackGuide.md](ServerMigrationAndRollbackGuide.md).
+  - Added Administrator-only **Server & Network Configuration / Safe Migration** workflow (`/api/server-migration/status|test|stage|commit|rollback`) distributing HMAC-SHA256ï¿½signed runtime configuration (`GET /api/config/runtime`) automatically to Controllers and Host Services without reinstallation or data loss, with health-checked cutover and instant rollback. See [ServerMigrationAndRollbackGuide.md](ServerMigrationAndRollbackGuide.md).
 
 ---
 
-# Release Notes — `1.0.0-stage2g1.5` (Final Platform Alignment & International Two-PC Pilot Readiness)
+# Release Notes ï¿½ `1.0.0-stage2g1.5` (Final Platform Alignment & International Two-PC Pilot Readiness)
 
 **Release Version:** `1.0.0-stage2g1.5`  
 **Overall Readiness Status:** **`INTERNATIONAL PILOT READY`** *(All local builds, automated security/regression suites, and packaging checks pass; external VPS/Coturn deployment, commercial OV/EV Authenticode signing, and real two-country two-PC acceptance execution remain pending external execution.)*
@@ -656,7 +656,7 @@ Details: `docs/UiUsabilityImprovements-2026-12-21.md`.
 
 ---
 
-# Release Notes — `1.0.0-stage2g1.4` (Two-Link Distribution, Platform Identity, Network Visibility & Production Signing)
+# Release Notes ï¿½ `1.0.0-stage2g1.4` (Two-Link Distribution, Platform Identity, Network Visibility & Production Signing)
 
 **Release Version:** `1.0.0-stage2g1.4`  
 **Overall Readiness Status:** **`DEVELOPMENT & PILOT READY (PRODUCTION CODE SIGNING & TWO-PC / REAL-HOST OS VERIFICATION PENDING EXTERNAL REQUIREMENTS)`**
@@ -668,7 +668,7 @@ Details: `docs/UiUsabilityImprovements-2026-12-21.md`.
   - Public general Controller download landing page (`GET /download/controller`), integrity manifest (`GET /api/downloads/controller/manifest`), and package download (`POST /api/downloads/controller/package`) containing zero Host tokens, `.rdinvite` handoffs, or secrets.
   - Hardened single-use Host invitation link (`/invite/{token}`) remains strictly separate, expiring, revocable, quota-bounded for `Operator`, and blocked for `Viewer`.
 - **Controller Activation Keys & Strict Role Boundaries ([ActivationKeysController.cs](../src/LeoAccess.Backend/Controllers/ActivationKeysController.cs) & [AuthController.cs](../src/LeoAccess.Backend/Controllers/AuthController.cs)):**
-  - Administrator-issued `ACT_...` activation keys stored as SHA-256 hashes at rest (`MaxUses` atomic enforcement, expiry, revocation, audit redaction, URL query-parameter rejection) for provisioning `Operator` or `Viewer` accounts ONLY — Administrator activation via key is blocked (`403`).
+  - Administrator-issued `ACT_...` activation keys stored as SHA-256 hashes at rest (`MaxUses` atomic enforcement, expiry, revocation, audit redaction, URL query-parameter rejection) for provisioning `Operator` or `Viewer` accounts ONLY ï¿½ Administrator activation via key is blocked (`403`).
   - Backend-enforced `MaxHostQuota`, Operator isolation, `AutoApprove=false` boundary for `Operator`, Host `suspend`/`unsuspend`, and visible Administrator identity on the Host Agent active-session banner.
 - **Role-Restricted Network Visibility & Audited IP Diagnostics ([NetworkDiagnosticsController.cs](../src/LeoAccess.Backend/Controllers/NetworkDiagnosticsController.cs) & [NetworkObservationService.cs](../src/LeoAccess.Backend/Services/NetworkObservationService.cs)):**
   - Controllers see only their own workstation and authorised Host's current public/private IP and Direct vs TURN connection mode (zero IP history, zero other Controllers' IPs).

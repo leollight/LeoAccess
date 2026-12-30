@@ -23,7 +23,7 @@ Production is live on `https://connect.leoaccess.online`:
 - Only the first Profile summary panel and the first People & Accounts info panel use selectable read-only text; other static panels remain normal text. Administrator Contact places email and WhatsApp side by side, centres/fits the fields, and reports "No changes to save." instead of making an unchanged API call.
 - Updates preserve Host identity, configuration and approval. `TEE MI` updated from Agent `1.3.40` to `1.3.41` and remains approved.
 - Every Controller, Host Agent, Host Installer, Host Service and Zaccess tray icon now uses the new L artwork at multiple resolutions. Update launchers explicitly refresh packaged icon files so future updates cannot retain an old icon beside the new executable.
-- The read-only storage audit is in `docs/StorageAudit-2026-12-25.md`.
+- The read-only storage audit is in `docs/archive/StorageAudit-2026-12-25.md`.
 
 ## Published files
 

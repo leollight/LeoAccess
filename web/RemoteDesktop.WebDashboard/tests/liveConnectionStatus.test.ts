@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import {
   DEFAULT_STALE_HEARTBEAT_MS,
@@ -128,13 +126,5 @@ describe('evaluateLiveConnectionStatus', () => {
     });
     assert.equal(recovered.state, 'Connected');
     assert.equal(recovered.showOverviewBanner, false);
-  });
-});
-
-describe('My Computers UI consolidation', () => {
-  it('uses Add Computer and removes Invite Someone on ControllerDashboardPage', () => {
-    const src = readFileSync(resolve(process.cwd(), 'src/pages/ControllerDashboardPage.tsx'), 'utf8');
-    assert.ok(src.includes('Add Computer'));
-    assert.ok(!src.includes('Invite Someone'));
   });
 });

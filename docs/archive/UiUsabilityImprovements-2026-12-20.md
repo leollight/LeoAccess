@@ -1,4 +1,4 @@
-﻿# Leo Access UI and Usability Improvements
+# Leo Access UI and Usability Improvements
 
 Date: 20 December 2026
 Branch: `antigravity-remote-fixes`
@@ -90,7 +90,7 @@ The Windows-lock overlay uses `Locked` rather than the old uppercase banner.
   creation/selection, and storage dashboard service behavior.
 - Deployed to production on 20 December 2026 as Controller/backend `1.1.10.0`
   with Agent `1.3.33`; the public update ZIP matched its published SHA-256.
-  Deployment details are in `docs/Deployment-2026-12-20-1.1.10.0.md`.
+  Deployment details are in `docs/deployments/Deployment-2026-12-20-1.1.10.0.md`.
 
 ## Notes
 

@@ -62,7 +62,7 @@ Requirements: Ubuntu 22.04+ / Windows Server, .NET 10 ASP.NET runtime, PostgreSQ
 ## 3.1 Controller app, taskbar and title-bar icon
 
 The Controller shell icon is the LA monogram. Regenerate it from the checked-in master
-`brand-new/la-monogram-master.png` only:
+`assets/brand/la-monogram-master.png` only:
 
 ```powershell
 python scripts\Build-LaMonogramIcon.py --install

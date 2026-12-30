@@ -18,10 +18,50 @@ public partial class App : Application
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
-    protected override async void OnStartup(StartupEventArgs e)
+    protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        _ = StartAsync(e).ContinueWith(
+            task =>
+            {
+                var ex = task.Exception?.GetBaseException();
+                if (ex is null)
+                    return;
+                DiagnosticLogBuffer.RecordError("App.Startup", ex.Message, ex);
+                try
+                {
+                    Dispatcher.Invoke(() => Shutdown(1));
+                }
+                catch
+                {
+                    // The dispatcher may already be shutting down.
+                }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted,
+            TaskScheduler.Default);
+    }
 
+    internal static bool IsFatalDispatcherException(Exception exception)
+    {
+        exception = exception is AggregateException aggregate
+            ? aggregate.GetBaseException()
+            : exception;
+
+        return exception is OutOfMemoryException
+            or AccessViolationException
+            or BadImageFormatException
+            or TypeInitializationException
+            or SEHException
+            or StackOverflowException
+            || (exception is InvalidOperationException invalidOperation
+                && invalidOperation.Message.Contains(
+                    "visual tree",
+                    StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async Task StartAsync(StartupEventArgs e)
+    {
         // Decode VP8 in a disposable child process. Vpx.Net can raise an uncatchable
         // AccessViolationException on some frames; isolating it keeps the Controller alive.
         if (e.Args.Any(arg => string.Equals(arg, "--vp8-decoder-host", StringComparison.OrdinalIgnoreCase)))
@@ -35,8 +75,22 @@ public partial class App : Application
         {
             DiagnosticLogBuffer.RecordError("WPF.Dispatcher", args.Exception.Message, args.Exception);
 
-            // UI event handlers are largely async void. A transient failure must not
-            // terminate the Controller; route it to the central non-fatal reporter.
+            if (IsFatalDispatcherException(args.Exception))
+            {
+                // Let WPF shut the Controller down for a clean restart instead of
+                // continuing with a corrupted visual tree, exhausted memory, or an
+                // invalid runtime state.
+                DiagnosticLogBuffer.RecordError(
+                    "WPF.DispatcherFatal",
+                    "Fatal UI exception; allowing the Controller to shut down.",
+                    args.Exception);
+                args.Handled = false;
+                return;
+            }
+
+            // Known recoverable UI failures (network, IO, permissions, transient COM,
+            // validation) must not terminate the Controller. Async-void handlers are
+            // covered here even before they are migrated to RunUiActionAsync.
             args.Handled = true;
             if (Current.MainWindow is MainWindow window)
                 window.ReportUiException(args.Exception, "Dispatcher");

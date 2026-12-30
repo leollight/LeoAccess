@@ -66,6 +66,16 @@ public static class HostUpdateLauncher
         script.AppendLine($"copy /y \"{Escape(payloadExe)}\" \"{Escape(targetExe)}\" >nul 2>&1");
         script.AppendLine("if errorlevel 1 goto rollback");
         script.AppendLine($"if not exist \"{Escape(targetExe)}\" goto rollback");
+        // Stage the framework-dependent secure-desktop helper beside the Agent.
+        // The elevated helper installer replaces the live Helper folder only
+        // after stopping the SYSTEM service, so locked DLLs never block the swap.
+        var payloadHelper = Path.Combine(payload, "Helper");
+        if (Directory.Exists(payloadHelper))
+        {
+            var targetHelperNext = Path.Combine(target, "Helper.next");
+            script.AppendLine($"if exist \"{Escape(targetHelperNext)}\" rmdir /s /q \"{Escape(targetHelperNext)}\" >nul 2>&1");
+            script.AppendLine($"xcopy /e /i /y /q \"{Escape(payloadHelper)}\" \"{Escape(targetHelperNext)}\" >nul 2>&1");
+        }
         if (File.Exists(payloadIcon))
         {
             script.AppendLine($"if not exist \"{Escape(targetAssets)}\" mkdir \"{Escape(targetAssets)}\" >nul 2>&1");
@@ -83,6 +93,7 @@ public static class HostUpdateLauncher
         script.AppendLine("del \"%~f0\" >nul 2>&1");
         script.AppendLine("exit /b 0");
         script.AppendLine(":rollback");
+        script.AppendLine($"if exist \"{Escape(Path.Combine(target, "Helper.next"))}\" rmdir /s /q \"{Escape(Path.Combine(target, "Helper.next"))}\" >nul 2>&1");
         script.AppendLine($"if exist \"{Escape(backupExe)}\" move /y \"{Escape(backupExe)}\" \"{Escape(targetExe)}\" >nul 2>&1");
         script.AppendLine($"if exist \"{Escape(targetExe)}\" start \"\" \"{Escape(targetExe)}\"{relaunchArgs}");
         script.AppendLine("schtasks /Change /TN \"Zaccess Agent Watchdog\" /ENABLE >nul 2>&1");

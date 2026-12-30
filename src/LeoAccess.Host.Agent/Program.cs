@@ -79,6 +79,11 @@ internal static class Program
             return SecureDesktopPipeClient.RunRelay(args[1]);
         }
 
+        if (args.Length >= 1 && string.Equals(args[0], "--install-secure-desktop-helper", StringComparison.OrdinalIgnoreCase))
+        {
+            return AgentInstaller.InstallSecureDesktopHelperNext();
+        }
+
         if (args.Length >= 1 && string.Equals(args[0], "--secure-desktop-helper", StringComparison.OrdinalIgnoreCase))
         {
             if (args.Any(argument => string.Equals(argument, "--service", StringComparison.OrdinalIgnoreCase)))
@@ -94,9 +99,37 @@ internal static class Program
             return SecureDesktopHelper.RunPipeServerAsync(helperCts.Token).GetAwaiter().GetResult();
         }
 
-        if (args.Length >= 2 && string.Equals(args[0], "--register-secure-desktop-client", StringComparison.OrdinalIgnoreCase))
+        if (args.Length >= 1 && string.Equals(args[0], "--register-secure-desktop-client", StringComparison.OrdinalIgnoreCase))
         {
-            return SecureDesktopClientTrust.TryWriteManifest(args[1]) ? 0 : 1;
+            // Registers only the process image that is already running. The optional
+            // argument is the expected SHA-256 (or a legacy path, which is validated
+            // against the current image) so an elevated refresh task cannot register
+            // an arbitrary file under the user-writable install root.
+            var expectedHash = args.Length >= 2 && SecureDesktopClientTrust.IsValidSha256(args[1])
+                ? args[1]
+                : null;
+            var expectedPath = args.Length >= 2 && expectedHash is null ? args[1] : null;
+            var image = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(image) || !File.Exists(image))
+                return 1;
+            if (!string.IsNullOrWhiteSpace(expectedPath)
+                && !string.Equals(
+                    Path.GetFullPath(expectedPath),
+                    Path.GetFullPath(image),
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return 1;
+            }
+            if (!string.IsNullOrWhiteSpace(expectedHash)
+                && !string.Equals(
+                    SecureDesktopClientTrust.ComputeSha256(image),
+                    expectedHash,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return 1;
+            }
+
+            return SecureDesktopClientTrust.TryWriteManifest(image) ? 0 : 1;
         }
 
         if (args.Length >= 3 && string.Equals(args[0], "--winlogon-type-pipe", StringComparison.OrdinalIgnoreCase))
@@ -167,6 +200,12 @@ internal static class Program
 
         var options = AgentOptions.Parse(args);
         var log = new AgentLogger();
+
+        // A crashed Privacy Screen session can leave blank system cursors behind.
+        // Restore them before any UI/agent work and again if this process exits
+        // while an overlay is active.
+        PrivacyScreenController.RecoverAbandonedCursorState(log);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => PrivacyScreenController.RecoverAbandonedCursorState(log);
 
         if (!options.Install
             && !options.Uninstall

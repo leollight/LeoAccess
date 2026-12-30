@@ -192,8 +192,10 @@ public partial class MainWindow
 
 
 
-    private async void CancelHelpDiagnosticsButton_Click(object sender, RoutedEventArgs e)
+    private void CancelHelpDiagnosticsButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => CancelHelpDiagnosticsButton_ClickCoreAsync(sender, e), "CancelHelpDiagnosticsButton_Click");
 
+    private async Task CancelHelpDiagnosticsButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
 
         var runId = _activeDiagnosticsRunId;
@@ -309,7 +311,10 @@ public partial class MainWindow
             CopyTextWithFeedback(CopyHelpDiagnosticsButton, report);
     }
 
-    private async void ExportHelpDiagnosticsButton_Click(object sender, RoutedEventArgs e)
+    private void ExportHelpDiagnosticsButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => ExportHelpDiagnosticsButton_ClickCoreAsync(sender, e), "ExportHelpDiagnosticsButton_Click");
+
+    private async Task ExportHelpDiagnosticsButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         try
         {

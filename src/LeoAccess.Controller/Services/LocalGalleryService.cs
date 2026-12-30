@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.Text.Json;
 using System.Windows.Media.Imaging;
@@ -48,6 +49,13 @@ public sealed class LocalGalleryService
     private bool _isAdministrator;
     private LocalFileProtection? _fileProtection;
 
+    private const string VideoThumbnailSuffix = ".thumb.jpg";
+    private const int MaxVideoThumbnailCacheEntries = 200;
+    private static readonly ConcurrentDictionary<string, CachedVideoThumbnail> VideoThumbnails =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private sealed record CachedVideoThumbnail(BitmapSource Image, long LastWriteTicks);
+
     public LocalGalleryService(
         string? accountCode = null,
         bool isAdministrator = false,
@@ -72,6 +80,7 @@ public sealed class LocalGalleryService
         }
         LoadIndex();
         SetAccount(accountCode, isAdministrator);
+        SweepOrphanedVideoThumbnailTemps(Path.GetTempPath(), TimeSpan.FromHours(1));
     }
 
     /// <summary>
@@ -231,7 +240,11 @@ public sealed class LocalGalleryService
         return snapshot.Select(ToItem).ToList();
     }
 
-    /// <summary>Lists items and fills video thumbnails from the Windows video shell provider.</summary>
+    /// <summary>
+    /// Lists items and fills video thumbnails from a small encrypted sidecar
+    /// generated once on first view. Repeated Files refreshes only read the
+    /// sidecar (or the frozen in-memory bitmap), never the full video.
+    /// </summary>
     public async Task<IReadOnlyList<GalleryItem>> ListAsync(
         Guid? hostId,
         string? hostName = null,
@@ -239,12 +252,64 @@ public sealed class LocalGalleryService
         CancellationToken cancellationToken = default)
     {
         var items = List(hostId, hostName, search);
-        foreach (var item in items.Where(i => i.MediaType == "Video" && i.Thumbnail is null))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            item.Thumbnail = await TryCreateVideoThumbnailAsync(item, cancellationToken).ConfigureAwait(false);
-        }
+        var pending = items
+            .Where(i => i.MediaType == "Video" && i.Thumbnail is null)
+            .ToList();
+        await Parallel.ForEachAsync(
+            pending,
+            new ParallelOptions
+            {
+                MaxDegreeOfParallelism = 2,
+                CancellationToken = cancellationToken
+            },
+            async (item, token) =>
+            {
+                item.Thumbnail = await TryCreateVideoThumbnailAsync(item, token).ConfigureAwait(false);
+            }).ConfigureAwait(false);
         return items;
+    }
+
+    internal static string VideoThumbnailPath(string videoPath, bool isProtected) =>
+        videoPath + VideoThumbnailSuffix
+        + (isProtected ? LocalFileProtection.ProtectedExtension : string.Empty);
+
+    internal static int CachedVideoThumbnailCount => VideoThumbnails.Count;
+
+    internal static void ClearVideoThumbnailCache() => VideoThumbnails.Clear();
+
+    /// <summary>
+    /// Removes decrypted first-view MP4 temp files left behind by a crashed or
+    /// cancelled thumbnail generation. The sidecar itself lives beside the video.
+    /// </summary>
+    internal static int SweepOrphanedVideoThumbnailTemps(string directory, TimeSpan olderThan)
+    {
+        var removed = 0;
+        try
+        {
+            if (!Directory.Exists(directory))
+                return 0;
+            var cutoff = DateTime.UtcNow - olderThan;
+            foreach (var file in Directory.EnumerateFiles(directory, "leo-video-thumb-*.mp4", SearchOption.TopDirectoryOnly))
+            {
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(file) > cutoff)
+                        continue;
+                    File.Delete(file);
+                    removed++;
+                }
+                catch
+                {
+                    // A viewer may still hold the file; the next start retries.
+                }
+            }
+        }
+        catch
+        {
+            // Temp cleanup is best effort.
+        }
+
+        return removed;
     }
 
     private async Task<BitmapSource?> TryCreateVideoThumbnailAsync(
@@ -254,6 +319,27 @@ public sealed class LocalGalleryService
         string? temporaryPath = null;
         try
         {
+            var sidecarPath = VideoThumbnailPath(item.FilePath, item.IsProtected);
+            if (TryGetCachedThumbnail(sidecarPath, out var cached))
+                return cached;
+
+            if (File.Exists(sidecarPath))
+            {
+                var sidecarBytes = item.IsProtected && _fileProtection is not null
+                    ? _fileProtection.ReadAllBytes(
+                        item.HostId,
+                        item.HostName,
+                        sidecarPath,
+                        auditAccess: false)
+                    : await File.ReadAllBytesAsync(sidecarPath, cancellationToken).ConfigureAwait(false);
+                var sidecarImage = DecodeThumbnail(sidecarBytes);
+                if (sidecarImage is not null)
+                {
+                    CacheThumbnail(sidecarPath, sidecarImage);
+                    return sidecarImage;
+                }
+            }
+
             var path = item.FilePath;
             if (item.IsProtected && _fileProtection is not null)
             {
@@ -262,7 +348,9 @@ public sealed class LocalGalleryService
                     item.HostName,
                     item.FilePath,
                     auditAccess: false);
-                temporaryPath = Path.Combine(Path.GetTempPath(), $"leo-video-thumb-{Guid.NewGuid():N}.mp4");
+                temporaryPath = Path.Combine(
+                    Path.GetTempPath(),
+                    $"leo-video-thumb-{Guid.NewGuid():N}.mp4");
                 await File.WriteAllBytesAsync(temporaryPath, bytes, cancellationToken).ConfigureAwait(false);
                 path = temporaryPath;
             }
@@ -275,13 +363,22 @@ public sealed class LocalGalleryService
             if (thumbnail is null || thumbnail.Size == 0)
                 return null;
 
-            var image = new BitmapImage();
-            image.BeginInit();
-            image.CacheOption = BitmapCacheOption.OnLoad;
-            image.StreamSource = thumbnail.AsStreamForRead();
-            image.DecodePixelWidth = 160;
-            image.EndInit();
-            image.Freeze();
+            using var thumbnailStream = thumbnail.AsStreamForRead();
+            using var buffer = new MemoryStream();
+            await thumbnailStream.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
+            var jpegBytes = buffer.ToArray();
+            var image = DecodeThumbnail(jpegBytes);
+            if (image is null)
+                return null;
+
+            // Persist the tiny JPEG once. Protected videos keep an encrypted sidecar
+            // beside the encrypted original, so later refreshes never decrypt the MP4.
+            if (item.IsProtected && _fileProtection is not null)
+                _fileProtection.ProtectBytesToFile(item.HostId, item.HostName, jpegBytes, sidecarPath);
+            else
+                await File.WriteAllBytesAsync(sidecarPath, jpegBytes, cancellationToken).ConfigureAwait(false);
+
+            CacheThumbnail(sidecarPath, image);
             return image;
         }
         catch
@@ -294,6 +391,73 @@ public sealed class LocalGalleryService
             {
                 try { File.Delete(temporaryPath); } catch { }
             }
+        }
+    }
+
+    private static BitmapSource? DecodeThumbnail(byte[] bytes)
+    {
+        if (bytes.Length == 0)
+            return null;
+        try
+        {
+            using var stream = new MemoryStream(bytes, writable: false);
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.StreamSource = stream;
+            image.DecodePixelWidth = 160;
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool TryGetCachedThumbnail(string sidecarPath, out BitmapSource? image)
+    {
+        image = null;
+        if (!VideoThumbnails.TryGetValue(sidecarPath, out var entry))
+            return false;
+        try
+        {
+            var writeTicks = File.Exists(sidecarPath)
+                ? File.GetLastWriteTimeUtc(sidecarPath).Ticks
+                : 0;
+            if (writeTicks != entry.LastWriteTicks)
+            {
+                VideoThumbnails.TryRemove(sidecarPath, out _);
+                return false;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+
+        image = entry.Image;
+        return true;
+    }
+
+    private static void CacheThumbnail(string sidecarPath, BitmapSource image)
+    {
+        long writeTicks = 0;
+        try
+        {
+            if (File.Exists(sidecarPath))
+                writeTicks = File.GetLastWriteTimeUtc(sidecarPath).Ticks;
+        }
+        catch
+        {
+        }
+
+        VideoThumbnails[sidecarPath] = new CachedVideoThumbnail(image, writeTicks);
+        if (VideoThumbnails.Count > MaxVideoThumbnailCacheEntries)
+        {
+            foreach (var key in VideoThumbnails.Keys.Take(VideoThumbnails.Count - MaxVideoThumbnailCacheEntries))
+                VideoThumbnails.TryRemove(key, out _);
         }
     }
 
@@ -344,6 +508,18 @@ public sealed class LocalGalleryService
                 {
                     WriteDeletionLog(fullPath, record?.HostName, "Failed", ex.Message);
                     return new GalleryDeleteResult(false, true, $"The file could not be deleted from storage: {ex.Message}");
+                }
+
+                if (record?.MediaType == "Video")
+                {
+                    foreach (var protectedSidecar in new[] { true, false })
+                    {
+                        var sidecar = VideoThumbnailPath(
+                            fullPath,
+                            protectedSidecar && _fileProtection?.IsProtectedPath(fullPath) == true);
+                        try { File.Delete(sidecar); } catch { }
+                        VideoThumbnails.TryRemove(sidecar, out _);
+                    }
                 }
             }
 

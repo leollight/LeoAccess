@@ -25,6 +25,23 @@ internal static class SecureDesktopPipeClient
     public static string? Send(string commandLine) =>
         SendAsync(commandLine, CancellationToken.None).GetAwaiter().GetResult();
 
+    /// <summary>
+    /// Reserves the next Agent hash for the exact running executable path. The helper
+    /// accepts this only over the authenticated pipe from the already-trusted Agent.
+    /// </summary>
+    public static string? RegisterCurrentClientHash(string installedPath, string sha256) =>
+        SendDirectAsync(
+            "REGISTER-CLIENT "
+            + Convert.ToBase64String(Encoding.UTF8.GetBytes(installedPath))
+            + " "
+            + sha256,
+            CancellationToken.None).GetAwaiter().GetResult();
+
+    /// <summary>Drops stale update hashes after the new Agent has started successfully.</summary>
+    public static string? PruneCurrentClientHashes(string sha256) =>
+        SendDirectAsync("PRUNE-CLIENT " + sha256, CancellationToken.None)
+            .GetAwaiter().GetResult();
+
     public static async Task<string?> SendAsync(string commandLine, CancellationToken cancellationToken = default)
     {
         if (IsExpectedHelperClientName(Process.GetCurrentProcess().ProcessName))

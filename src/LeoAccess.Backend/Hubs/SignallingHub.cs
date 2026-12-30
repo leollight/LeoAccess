@@ -83,6 +83,7 @@ public sealed class SignallingHub : Hub
     private readonly StepUpGrantService _stepUpGrants;
     private readonly ISessionAuthorisationService _sessionAuth;
     private readonly HostUpdatePackageService _hostPackages;
+    private readonly IConfiguration _configuration;
     private readonly ILogger<SignallingHub> _log;
 
     public SignallingHub(
@@ -93,6 +94,7 @@ public sealed class SignallingHub : Hub
         StepUpGrantService stepUpGrants,
         ISessionAuthorisationService sessionAuth,
         HostUpdatePackageService hostPackages,
+        IConfiguration configuration,
         ILogger<SignallingHub> log)
     {
         _authorizer = authorizer;
@@ -102,6 +104,7 @@ public sealed class SignallingHub : Hub
         _stepUpGrants = stepUpGrants;
         _sessionAuth = sessionAuth;
         _hostPackages = hostPackages;
+        _configuration = configuration;
         _log = log;
     }
 
@@ -592,6 +595,15 @@ public sealed class SignallingHub : Hub
     [Obsolete("Use StartCameraStreamWithStepUp after all Controllers are on 1.1.16.31+.")]
     public async Task StartCameraStream(Guid sessionId)
     {
+        if (!_configuration.GetValue("Security:AllowLegacyCameraStart", false))
+        {
+            _log.LogWarning(
+                "Rejected legacy StartCameraStream for session {SessionId}; update the Controller or set Security:AllowLegacyCameraStart=true while 1.1.9.x clients remain.",
+                sessionId);
+            throw new HubException(
+                "LEGACY_CAMERA_DISABLED: Update the Leo Access Controller to 1.1.16.31 or later to start the camera.");
+        }
+
         await StartCameraStreamCoreAsync(sessionId);
     }
 

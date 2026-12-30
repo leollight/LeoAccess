@@ -70,7 +70,7 @@ public static class SecureDesktopHelper
                     security);
 
                 await pipe.WaitForConnectionAsync(cancellationToken).ConfigureAwait(false);
-                if (!IsAuthorizedClient(pipe, out var clientDetail))
+                if (!IsAuthorizedClient(pipe, out var clientImagePath, out var clientDetail))
                 {
                     Console.Error.WriteLine("Rejected secure-desktop pipe client: " + clientDetail);
                     try
@@ -89,7 +89,7 @@ public static class SecureDesktopHelper
                 {
                     try
                     {
-                        await HandlePipeClientAsync(clientPipe, cancellationToken).ConfigureAwait(false);
+                        await HandlePipeClientAsync(clientPipe, clientImagePath, cancellationToken).ConfigureAwait(false);
                     }
                     finally
                     {
@@ -119,8 +119,12 @@ public static class SecureDesktopHelper
         name.Equals("LeoAccess.Host.Agent", StringComparison.OrdinalIgnoreCase)
         || name.Equals("Microsoft Zaccess", StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsAuthorizedClient(NamedPipeServerStream pipe, out string detail)
+    private static bool IsAuthorizedClient(
+        NamedPipeServerStream pipe,
+        out string imagePath,
+        out string detail)
     {
+        imagePath = string.Empty;
         detail = string.Empty;
         try
         {
@@ -144,17 +148,17 @@ public static class SecureDesktopHelper
                 return false;
             }
 
-            var imagePath = process.MainModule?.FileName;
-            if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath))
+            var resolvedPath = process.MainModule?.FileName;
+            if (string.IsNullOrWhiteSpace(resolvedPath) || !File.Exists(resolvedPath))
             {
                 detail = "client executable path unavailable";
                 return false;
             }
 
             var expectedFileName = process.ProcessName + ".exe";
-            if (!Path.GetFileName(imagePath).Equals(expectedFileName, StringComparison.OrdinalIgnoreCase))
+            if (!Path.GetFileName(resolvedPath).Equals(expectedFileName, StringComparison.OrdinalIgnoreCase))
             {
-                detail = $"client executable name mismatch: {imagePath}";
+                detail = $"client executable name mismatch: {resolvedPath}";
                 return false;
             }
 
@@ -172,18 +176,19 @@ public static class SecureDesktopHelper
                     "LeoAccess"),
                 Environment.GetEnvironmentVariable("LEOACCESS_AGENT_ROOT") ?? string.Empty
             }.Concat(GetConsoleUserLocalRoots());
-            if (!allowedRoots.Any(root => IsUnderDirectory(imagePath, root)))
+            if (!allowedRoots.Any(root => IsUnderDirectory(resolvedPath, root)))
             {
-                detail = $"client executable is outside the LeoAccess install roots: {imagePath}";
+                detail = $"client executable is outside the LeoAccess install roots: {resolvedPath}";
                 return false;
             }
 
-            if (!SecureDesktopClientTrust.IsTrusted(imagePath, out var trustDetail))
+            if (!SecureDesktopClientTrust.IsTrusted(resolvedPath, out var trustDetail))
             {
                 detail = trustDetail;
                 return false;
             }
 
+            imagePath = Path.GetFullPath(resolvedPath);
             return true;
         }
         catch (Exception ex)
@@ -314,6 +319,20 @@ public static class SecureDesktopHelper
         }
     }
 
+    private static bool TryDecodeBase64(string value, out string decoded)
+    {
+        decoded = string.Empty;
+        try
+        {
+            decoded = Encoding.UTF8.GetString(Convert.FromBase64String(value));
+            return !string.IsNullOrWhiteSpace(decoded);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static string ResolveInputDesktopName()
     {
         var desktop = OpenInputDesktop(0, false, 0x0001);
@@ -410,7 +429,10 @@ public static class SecureDesktopHelper
         }
     }
 
-    private static async Task HandlePipeClientAsync(NamedPipeServerStream pipe, CancellationToken cancellationToken)
+    private static async Task HandlePipeClientAsync(
+        NamedPipeServerStream pipe,
+        string clientImagePath,
+        CancellationToken cancellationToken)
     {
         try
         {
@@ -419,7 +441,7 @@ public static class SecureDesktopHelper
             using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             requestCts.CancelAfter(TimeSpan.FromSeconds(10));
             var line = await reader.ReadLineAsync(requestCts.Token).ConfigureAwait(false);
-            var response = await HandleCommandAsync(line, cancellationToken).ConfigureAwait(false);
+            var response = await HandleCommandAsync(line, clientImagePath, cancellationToken).ConfigureAwait(false);
             await writer.WriteLineAsync(response).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -435,12 +457,63 @@ public static class SecureDesktopHelper
         }
     }
 
-    private static async Task<string> HandleCommandAsync(string? line, CancellationToken ct)
+    private static async Task<string> HandleCommandAsync(
+        string? line,
+        string clientImagePath,
+        CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(line))
             return "ERR empty command";
 
         var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        // A silent Host update swaps the Agent binary at its installed path. The
+        // currently trusted Agent pre-registers the staged hash here, and the new
+        // Agent prunes old alternates once it is running. The SYSTEM helper never
+        // accepts an arbitrary path: the requested target must be exactly the
+        // authenticated client image, with no reparse point anywhere in the path.
+        if (parts[0].Equals("REGISTER-CLIENT", StringComparison.OrdinalIgnoreCase))
+        {
+            if (parts.Length != 3)
+                return "ERR usage: REGISTER-CLIENT <base64-path> <sha256>";
+            if (!TryDecodeBase64(parts[1], out var registeredPath)
+                || !SecureDesktopClientTrust.IsValidSha256(parts[2]))
+            {
+                return "ERR invalid registration payload";
+            }
+
+            string fullPath;
+            try
+            {
+                fullPath = Path.GetFullPath(registeredPath);
+            }
+            catch
+            {
+                return "ERR invalid registration path";
+            }
+
+            if (!string.Equals(fullPath, clientImagePath, StringComparison.OrdinalIgnoreCase))
+                return "ERR registration path does not match the authenticated Agent";
+            if (SecureDesktopClientTrust.HasReparsePointInPath(fullPath))
+                return "ERR registration path contains a reparse point";
+            if (!SecureDesktopClientTrust.TryRegisterExactPath(fullPath, parts[2], out var registerDetail))
+                return "ERR " + registerDetail;
+
+            Console.Error.WriteLine($"Registered updated Agent hash for {fullPath}.");
+            return "OK";
+        }
+
+        if (parts[0].Equals("PRUNE-CLIENT", StringComparison.OrdinalIgnoreCase))
+        {
+            if (parts.Length != 2 || !SecureDesktopClientTrust.IsValidSha256(parts[1]))
+                return "ERR usage: PRUNE-CLIENT <sha256>";
+            if (!SecureDesktopClientTrust.TryPruneExactPath(clientImagePath, parts[1], out var pruneDetail))
+                return "ERR " + pruneDetail;
+
+            Console.Error.WriteLine($"Pruned stale Agent hashes for {clientImagePath}.");
+            return "OK";
+        }
+
         if (parts[0].Equals("CAPTURE", StringComparison.OrdinalIgnoreCase))
         {
             var captureSession = 0;

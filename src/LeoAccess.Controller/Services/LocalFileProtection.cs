@@ -573,6 +573,43 @@ public sealed class LocalFileProtection : IDisposable
         }
     }
 
+    /// <summary>
+    /// Encrypts an in-memory payload (for example a video thumbnail sidecar)
+    /// with the same account/Host associated data as a normal protected file.
+    /// </summary>
+    public void ProtectBytesToFile(Guid hostId, string hostName, byte[] plaintext, string targetPath)
+    {
+        ArgumentNullException.ThrowIfNull(plaintext);
+        if (string.IsNullOrWhiteSpace(targetPath))
+            throw new ArgumentException("A target path is required.", nameof(targetPath));
+
+        byte[] key;
+        byte[] associatedData;
+        if (IsGlobalEnabled)
+        {
+            key = RequireGlobalKeyForWrite();
+            associatedData = BuildGlobalAssociatedData();
+        }
+        else
+        {
+            key = RequireKey(hostId, hostName);
+            associatedData = BuildAssociatedData(hostId, hostName);
+        }
+
+        var fullTarget = Path.GetFullPath(targetPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullTarget)!);
+        var temp = fullTarget + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllBytes(temp, EncryptBytes(key, plaintext, associatedData));
+            File.Move(temp, fullTarget, overwrite: true);
+        }
+        finally
+        {
+            try { File.Delete(temp); } catch { }
+        }
+    }
+
     public byte[] ReadAllBytes(Guid hostId, string hostName, string path, bool auditAccess = true)
     {
         if (!IsProtectedPath(path))

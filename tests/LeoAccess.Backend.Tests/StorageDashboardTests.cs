@@ -219,6 +219,86 @@ public sealed class StorageDashboardTests
         }
     }
 
+    [Fact]
+    public async Task ClearStorage_DeletesOlderPackageBackups_AndKeepsNewest()
+    {
+        var parent = Path.Combine(Path.GetTempPath(), $"leoaccess-packages-{Guid.NewGuid():N}");
+        var root = Path.Combine(parent, "app");
+        var backups = Path.Combine(parent, "backups");
+        var oldPackage = Path.Combine(backups, "packages-1.1.16.33-20261229T000000Z");
+        var newPackage = Path.Combine(backups, "packages-1.1.16.34-20261230T000000Z");
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(oldPackage);
+        Directory.CreateDirectory(newPackage);
+        try
+        {
+            await File.WriteAllBytesAsync(Path.Combine(oldPackage, "old.tar.gz"), new byte[4096]);
+            await File.WriteAllBytesAsync(Path.Combine(newPackage, "new.tar.gz"), new byte[2048]);
+            Directory.SetLastWriteTimeUtc(oldPackage, DateTime.UtcNow.AddHours(-2));
+            Directory.SetLastWriteTimeUtc(newPackage, DateTime.UtcNow.AddHours(-1));
+
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Storage:BackupDirectories:0"] = backups
+                })
+                .Build();
+            var service = new StorageStatusService(new TestHostEnvironment(root), configuration);
+
+            var result = await service.ClearStorageAsync(
+                includeTemporaryFiles: false,
+                includeOldPackages: false,
+                includePreviousBackups: true);
+
+            Assert.False(Directory.Exists(oldPackage), "Older package backups must be removed.");
+            Assert.True(Directory.Exists(newPackage), "The newest package backup must be preserved.");
+            Assert.True(result.RemovedBytes >= 4096, "Actual freed bytes must be reported.");
+            Assert.Contains(result.Details, detail => detail.Contains("previous backups", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            try { Directory.Delete(parent, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task ClearStorage_ReportsPermissionFailure_InsteadOfCountingUndeletedBytes()
+    {
+        var parent = Path.Combine(Path.GetTempPath(), $"leoaccess-locked-{Guid.NewGuid():N}");
+        var root = Path.Combine(parent, "app");
+        var oldApp = Path.Combine(parent, "app-pre-11160-20261225T000000Z");
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(oldApp);
+        var lockedFile = Path.Combine(oldApp, "locked.bin");
+        try
+        {
+            await File.WriteAllBytesAsync(lockedFile, new byte[8192]);
+            Directory.SetLastWriteTimeUtc(oldApp, DateTime.UtcNow.AddHours(-2));
+
+            var configuration = new ConfigurationBuilder().Build();
+            var service = new StorageStatusService(new TestHostEnvironment(root), configuration);
+
+            using var handle = new FileStream(
+                lockedFile,
+                FileMode.Open,
+                FileAccess.ReadWrite,
+                FileShare.None);
+            var result = await service.ClearStorageAsync(
+                includeTemporaryFiles: false,
+                includeOldPackages: false,
+                includePreviousBackups: true);
+
+            Assert.True(Directory.Exists(oldApp), "A locked tree must remain on disk.");
+            Assert.Contains(result.Details, detail =>
+                detail.Contains("require privileged cleanup", StringComparison.OrdinalIgnoreCase));
+            Assert.True(result.RemovedBytes < 8192, "Undeleted bytes must not be counted as freed.");
+        }
+        finally
+        {
+            try { Directory.Delete(parent, recursive: true); } catch { }
+        }
+    }
+
     private sealed class TestHostEnvironment(string contentRootPath) : IHostEnvironment
     {
         public string EnvironmentName { get; set; } = Environments.Development;

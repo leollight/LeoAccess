@@ -103,7 +103,6 @@ public partial class MainWindow
     private void ShowApplicationUpdateBanner(ReleaseManifestDto manifest)
     {
         _availableBannerVersion = manifest.Version;
-        SetUpdateBadgeVisibility(true);
         var size = manifest.ExpectedBytes > 0
             ? $" \u00B7 {FormatStorageBytes(manifest.ExpectedBytes)}"
             : string.Empty;
@@ -116,12 +115,6 @@ public partial class MainWindow
         _availableBannerVersion = null;
         if (ApplicationUpdateBanner is not null)
             ApplicationUpdateBanner.Visibility = Visibility.Collapsed;
-    }
-
-    private void SetUpdateBadgeVisibility(bool visible)
-    {
-        // The permanent header update button was removed; the banner is the single
-        // update entry point. Kept as a no-op for existing call sites.
     }
 
     private void SetApplyUpdateAvailability(bool available)
@@ -146,13 +139,11 @@ public partial class MainWindow
                 ShowLatestVersionNotice(currentVersion);
             }
             HideApplicationUpdateBanner();
-            SetUpdateBadgeVisibility(false);
             return;
         }
 
         _pendingUpdateManifest = check.Manifest;
         SetApplyUpdateAvailability(true);
-        SetUpdateBadgeVisibility(true);
         UpdateStatusText.Text = $"Update available: v{check.Manifest.Version} (installed: v{currentVersion}). Click Update Now to install.";
         UpdateReleaseNotesText.Text = check.Manifest.ReleaseNotes ?? string.Empty;
         if (!isBackgroundCheck)
@@ -184,7 +175,10 @@ public partial class MainWindow
         }
     }
 
-    private async void BannerUpdateNowButton_Click(object sender, RoutedEventArgs e)
+    private void BannerUpdateNowButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => BannerUpdateNowButton_ClickCoreAsync(sender, e), "BannerUpdateNowButton_Click");
+
+    private async Task BannerUpdateNowButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         NavigateToSoftwareUpdates(checkIfMissing: false);
         await Dispatcher.Yield(DispatcherPriority.Background);
@@ -325,7 +319,10 @@ public partial class MainWindow
         _updateStatusClearTimer.Start();
     }
 
-    private async void ApplyUpdateButton_Click(object sender, RoutedEventArgs e)
+    private void ApplyUpdateButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => ApplyUpdateButton_ClickCoreAsync(sender, e), "ApplyUpdateButton_Click");
+
+    private async Task ApplyUpdateButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (_updateApplyInProgress || _updateCheckInProgress || _pendingUpdateManifest is null)
             return;

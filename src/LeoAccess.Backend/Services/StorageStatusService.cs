@@ -195,6 +195,7 @@ public sealed class StorageStatusService
         var files = 0;
         var directories = 0;
         var details = new List<string>();
+        var incompleteCleanup = 0;
         var (activeAgentHashes, activeHashCheckSucceeded) =
             await TryGetActiveInvitationAgentHashesAsync(cancellationToken);
 
@@ -225,10 +226,13 @@ public sealed class StorageStatusService
                              .Concat(Directory.EnumerateDirectories(root, "*bak*", SearchOption.TopDirectoryOnly))
                              .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal))
                 {
-                    var (b, f, d) = DeleteDirectoryMeasured(dir);
-                    bytes += b;
-                    files += f;
-                    directories += d;
+                    var result = await DeleteDirectoryWithPrivilegedFallbackAsync(dir, cancellationToken)
+                        .ConfigureAwait(false);
+                    bytes += result.Bytes;
+                    files += result.Files;
+                    directories += result.Directories;
+                    if (!result.Complete)
+                        incompleteCleanup++;
                 }
             }
 
@@ -242,10 +246,13 @@ public sealed class StorageStatusService
                     cancellationToken.ThrowIfCancellationRequested();
                     foreach (var dir in Directory.EnumerateDirectories(appDataRoot, prefix + "*", SearchOption.TopDirectoryOnly))
                     {
-                        var (b, f, d) = DeleteDirectoryMeasured(dir);
-                        bytes += b;
-                        files += f;
-                        directories += d;
+                        var result = await DeleteDirectoryWithPrivilegedFallbackAsync(dir, cancellationToken)
+                            .ConfigureAwait(false);
+                        bytes += result.Bytes;
+                        files += result.Files;
+                        directories += result.Directories;
+                        if (!result.Complete)
+                            incompleteCleanup++;
                     }
                 }
             }
@@ -314,10 +321,13 @@ public sealed class StorageStatusService
                     if (DateTime.UtcNow - Directory.GetLastWriteTimeUtc(dir) < TimeSpan.FromMinutes(30))
                         continue; // Deployment may still be finishing.
 
-                    var (b, f, d) = DeleteDirectoryMeasured(dir);
-                    bytes += b;
-                    files += f;
-                    directories += d;
+                    var result = await DeleteDirectoryWithPrivilegedFallbackAsync(dir, cancellationToken)
+                        .ConfigureAwait(false);
+                    bytes += result.Bytes;
+                    files += result.Files;
+                    directories += result.Directories;
+                    if (!result.Complete)
+                        incompleteCleanup++;
                 }
             }
 
@@ -327,14 +337,24 @@ public sealed class StorageStatusService
                          .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var (b, f, d) = ClearHistoricalBackupFiles(backupRoot, contentRoot);
+                var (b, f, d, incomplete) = await ClearHistoricalBackupFilesAsync(
+                    backupRoot,
+                    contentRoot,
+                    cancellationToken).ConfigureAwait(false);
                 bytes += b;
                 files += f;
                 directories += d;
+                incompleteCleanup += incomplete;
             }
 
             if (files > 0 || directories > 0)
                 details.Add($"Removed previous backups and rollback snapshots ({files} file(s), {directories} folder(s)).");
+            if (incompleteCleanup > 0)
+            {
+                details.Add(
+                    $"Some previous-version folders require privileged cleanup ({incompleteCleanup} folder(s) remain). "
+                    + "Install or repair the leoaccess-system-clean helper, then retry.");
+            }
         }
 
         if (includeSystemCaches)
@@ -580,37 +600,97 @@ public sealed class StorageStatusService
         return true;
     }
 
-    private static (long Bytes, int Files, int Directories) DeleteDirectoryMeasured(string directory)
+    private sealed record DirectoryDeleteResult(long Bytes, int Files, int Directories, bool Complete);
+
+    /// <summary>
+    /// Deletes a tree while counting only bytes whose files were actually removed.
+    /// A permission failure leaves the rest of the tree in place and reports
+    /// <see cref="DirectoryDeleteResult.Complete"/> = false so callers can either
+    /// surface it or route the exact allow-listed path to the privileged helper.
+    /// </summary>
+    private static DirectoryDeleteResult DeleteDirectoryMeasuredCore(string directory)
     {
         long bytes = 0;
         var files = 0;
         var directories = 0;
+        var complete = true;
+        var root = TrimTrailingSeparator(SafeGetFullPath(directory));
         try
         {
-            foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+            if (!Directory.Exists(root))
+                return new DirectoryDeleteResult(0, 0, 0, true);
+            if ((File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
+                return new DirectoryDeleteResult(0, 0, 0, false);
+
+            var options = new EnumerationOptions
             {
-                try { bytes += new FileInfo(file).Length; files++; } catch { }
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = false,
+                ReturnSpecialDirectories = false,
+                AttributesToSkip = FileAttributes.ReparsePoint
+            };
+
+            foreach (var file in Directory.EnumerateFiles(root, "*", options))
+            {
+                try
+                {
+                    var length = new FileInfo(file).Length;
+                    File.Delete(file);
+                    bytes += Math.Max(0L, length);
+                    files++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    complete = false;
+                }
             }
-            foreach (var dir in Directory.EnumerateDirectories(directory, "*", SearchOption.AllDirectories))
+
+            var subdirectories = Directory.EnumerateDirectories(root, "*", options)
+                .OrderByDescending(path => path.Length)
+                .ToList();
+            foreach (var subdirectory in subdirectories)
+            {
+                try
+                {
+                    Directory.Delete(subdirectory, recursive: false);
+                    directories++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    complete = false;
+                }
+            }
+
+            try
+            {
+                Directory.Delete(root, recursive: false);
                 directories++;
-            Directory.Delete(directory, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                complete = false;
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Best effort: report only what was actually removed if possible.
+            complete = false;
         }
 
-        return (bytes, files, directories);
+        return new DirectoryDeleteResult(bytes, files, directories, complete);
     }
 
-    private static (long Bytes, int Files, int Directories) ClearHistoricalBackupFiles(string backupRoot, string contentRoot)
+    private async Task<(long Bytes, int Files, int Directories, int Incomplete)> ClearHistoricalBackupFilesAsync(
+        string backupRoot,
+        string contentRoot,
+        CancellationToken cancellationToken)
     {
         long bytes = 0;
         var files = 0;
         var directories = 0;
+        var incomplete = 0;
         var root = TrimTrailingSeparator(SafeGetFullPath(backupRoot));
         if (!SafeToDeleteDirectory(root, contentRoot))
-            return (0, 0, 0);
+            return (0, 0, 0, 0);
 
         // Keep the newest database dump and its checksum; remove older retained dumps.
         var dumps = Directory.EnumerateFiles(root, "*.dump", SearchOption.TopDirectoryOnly)
@@ -685,15 +765,139 @@ public sealed class StorageStatusService
         // Remove .bak-* snapshots and archived deployment folders, but keep the live files.
         foreach (var dir in Directory.EnumerateDirectories(root, "*bak*", SearchOption.TopDirectoryOnly))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!SafeToDeleteDirectory(dir, contentRoot))
                 continue;
-            var (b, f, d) = DeleteDirectoryMeasured(dir);
-            bytes += b;
-            files += f;
-            directories += d;
+            var result = await DeleteDirectoryWithPrivilegedFallbackAsync(dir, cancellationToken)
+                .ConfigureAwait(false);
+            bytes += result.Bytes;
+            files += result.Files;
+            directories += result.Directories;
+            if (!result.Complete)
+                incomplete++;
         }
 
-        return (bytes, files, directories);
+        // Deployment package backups (packages-<version>-<timestamp>) are siblings of
+        // the live packages. Always keep the newest one; delete older inactive trees
+        // only after the 30-minute deployment guard.
+        var packageDirectories = Directory.EnumerateDirectories(root, "packages-*", SearchOption.TopDirectoryOnly)
+            .Select(path => new DirectoryInfo(path))
+            .OrderByDescending(info => info.LastWriteTimeUtc)
+            .ToList();
+        for (var i = 1; i < packageDirectories.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var info = packageDirectories[i];
+            if (DateTime.UtcNow - info.LastWriteTimeUtc < TimeSpan.FromMinutes(30))
+                continue;
+            if (!SafeToDeleteDirectory(info.FullName, contentRoot))
+                continue;
+            var result = await DeleteDirectoryWithPrivilegedFallbackAsync(info.FullName, cancellationToken)
+                .ConfigureAwait(false);
+            bytes += result.Bytes;
+            files += result.Files;
+            directories += result.Directories;
+            if (!result.Complete)
+                incomplete++;
+        }
+
+        return (bytes, files, directories, incomplete);
+    }
+
+    private async Task<DirectoryDeleteResult> DeleteDirectoryWithPrivilegedFallbackAsync(
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        var local = DeleteDirectoryMeasuredCore(directory);
+        if (local.Complete || OperatingSystem.IsWindows() || !IsPrivilegedCleanupPath(directory))
+            return local;
+
+        var privileged = await TryPrivilegedDeleteAsync(directory, cancellationToken).ConfigureAwait(false);
+        if (privileged is null)
+            return local;
+
+        return new DirectoryDeleteResult(
+            local.Bytes + privileged.Value.Bytes,
+            local.Files + privileged.Value.Files,
+            local.Directories + privileged.Value.Directories,
+            privileged.Value.Complete);
+    }
+
+    private static bool IsPrivilegedCleanupPath(string path)
+    {
+        if (OperatingSystem.IsWindows())
+            return false;
+
+        var full = TrimTrailingSeparator(SafeGetFullPath(path));
+        static bool SingleSegment(string candidate, string root, string prefix)
+        {
+            if (!candidate.StartsWith(root + Path.DirectorySeparatorChar + prefix, StringComparison.Ordinal))
+                return false;
+            var remainder = candidate[(root.Length + 1 + prefix.Length)..];
+            return remainder.Length > 0 && !remainder.Contains(Path.DirectorySeparatorChar);
+        }
+
+        return SingleSegment(full, "/opt/leoaccess", "app-pre-")
+            || SingleSegment(full, "/opt/leoaccess", "app-bak-")
+            || SingleSegment(full, "/opt/leoaccess/backups", "packages-");
+    }
+
+    /// <summary>
+    /// Root-owned previous versions can only be removed by the narrowly scoped
+    /// Linux helper. The helper re-validates the hardcoded allow-list, refuses
+    /// symlinks, keeps the newest package backup, and reports actual bytes freed.
+    /// </summary>
+    private async Task<(long Bytes, int Files, int Directories, bool Complete)?> TryPrivilegedDeleteAsync(
+        string directory,
+        CancellationToken cancellationToken)
+    {
+        var socketPath = _configuration.GetValue(
+            "Storage:SystemCleanSocket", "/run/leoaccess-system-clean.sock")!;
+        if (!Path.Exists(socketPath))
+            return null;
+
+        try
+        {
+            using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(180));
+            await socket.ConnectAsync(new UnixDomainSocketEndPoint(socketPath), timeout.Token)
+                .ConfigureAwait(false);
+            await using var stream = new NetworkStream(socket, ownsSocket: false);
+            var request = "delete-app-backup "
+                + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(directory))
+                + "\n";
+            await stream.WriteAsync(System.Text.Encoding.UTF8.GetBytes(request), timeout.Token)
+                .ConfigureAwait(false);
+
+            using var output = new MemoryStream();
+            await stream.CopyToAsync(output, timeout.Token).ConfigureAwait(false);
+            var response = System.Text.Encoding.UTF8.GetString(output.ToArray());
+            if (!response.StartsWith("OK", StringComparison.Ordinal))
+                return null;
+
+            long bytes = 0;
+            var files = 0;
+            var directories = 0;
+            foreach (var line in response.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (line.StartsWith("removedBytes=", StringComparison.Ordinal)
+                    && long.TryParse(line["removedBytes=".Length..], out var parsedBytes))
+                    bytes = Math.Max(0, parsedBytes);
+                else if (line.StartsWith("removedFiles=", StringComparison.Ordinal)
+                    && int.TryParse(line["removedFiles=".Length..], out var parsedFiles))
+                    files = Math.Max(0, parsedFiles);
+                else if (line.StartsWith("removedDirs=", StringComparison.Ordinal)
+                    && int.TryParse(line["removedDirs=".Length..], out var parsedDirs))
+                    directories = Math.Max(0, parsedDirs);
+            }
+
+            return (bytes, files, directories, true);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static string? TryReadCurrentAgentHash(string contentRoot)
@@ -911,7 +1115,13 @@ public sealed class StorageStatusService
 
         if (!OperatingSystem.IsWindows())
         {
-            foreach (var unixBackup in new[] { "/var/backups/leoaccess", "/opt/leoaccess-backups", "/opt/backups/leoaccess" })
+            foreach (var unixBackup in new[]
+                     {
+                         "/var/backups/leoaccess",
+                         "/opt/leoaccess-backups",
+                         "/opt/backups/leoaccess",
+                         "/opt/leoaccess/backups"
+                     })
             {
                 if (Directory.Exists(unixBackup))
                     yield return SafeGetFullPath(unixBackup);

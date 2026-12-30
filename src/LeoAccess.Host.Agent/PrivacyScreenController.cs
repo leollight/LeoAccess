@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Windows.Threading;
@@ -109,6 +110,48 @@ public sealed class PrivacyScreenController : IDisposable
     private int _cursorHideSteps;
     private bool _systemCursorReplaced;
     private System.Threading.Timer? _cursorRefreshTimer;
+
+    /// <summary>
+    /// Written when the blank system cursors are installed and deleted after a clean
+    /// restore. If the Agent crashes while Privacy Screen is active the marker survives,
+    /// and the next Agent start (or ProcessExit) restores the standard cursor set.
+    /// </summary>
+    public static string CursorCrashMarkerPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "LeoAccess",
+        "privacy-cursor.marker");
+
+    public static void RecoverAbandonedCursorState(AgentLogger? log)
+    {
+        try
+        {
+            if (!File.Exists(CursorCrashMarkerPath))
+                return;
+            SystemParametersInfo(SPI_SETCURSORS, 0, IntPtr.Zero, SPIF_SENDCHANGE);
+            File.Delete(CursorCrashMarkerPath);
+            log?.Info("Restored system cursors after an interrupted Privacy Screen session.");
+        }
+        catch (Exception ex)
+        {
+            log?.Warn($"Could not restore the system cursors after an interrupted Privacy Screen session: {ex.Message}");
+        }
+    }
+
+    internal static bool RecoverAbandonedCursorState(string markerPath, Action restore)
+    {
+        try
+        {
+            if (!File.Exists(markerPath))
+                return false;
+            restore();
+            File.Delete(markerPath);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     public PrivacyScreenController(AgentLogger log)
     {
@@ -344,6 +387,7 @@ public sealed class PrivacyScreenController : IDisposable
             {
                 _cursorHidden = true;
                 _systemCursorReplaced = true;
+                TryWriteCursorCrashMarker();
                 HideForegroundCursor();
                 StartCursorRefreshTimer();
                 return;
@@ -457,8 +501,11 @@ public sealed class PrivacyScreenController : IDisposable
         try { _cursorRefreshTimer?.Dispose(); } catch { }
         _cursorRefreshTimer = null;
 
-        if (!_cursorHidden)
-            return;
+        if (!_systemCursorReplaced && !File.Exists(CursorCrashMarkerPath))
+        {
+            if (!_cursorHidden)
+                return;
+        }
 
         try
         {
@@ -472,9 +519,24 @@ public sealed class PrivacyScreenController : IDisposable
         for (var i = 0; i < _cursorHideSteps; i++)
             ShowCursor(true);
 
+        try { File.Delete(CursorCrashMarkerPath); } catch { }
         _cursorHidden = false;
         _cursorHideSteps = 0;
         _systemCursorReplaced = false;
+    }
+
+    private static void TryWriteCursorCrashMarker()
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(CursorCrashMarkerPath)!;
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(CursorCrashMarkerPath, DateTimeOffset.UtcNow.ToString("O"));
+        }
+        catch
+        {
+            // Cursor restoration still succeeds through the normal restore path.
+        }
     }
 
     private static IntPtr CreateBlankCursor()

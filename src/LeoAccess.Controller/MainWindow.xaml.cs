@@ -1654,7 +1654,10 @@ public partial class MainWindow : Window
             && AdminFundingAuditGrid.SelectedItem is AdminFundingAuditDto { IsReversed: false };
     }
 
-    private async void QueryFundingButton_Click(object sender, RoutedEventArgs e)
+    private void QueryFundingButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => QueryFundingButton_ClickCoreAsync(sender, e), "QueryFundingButton_Click");
+
+    private async Task QueryFundingButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (!_adminVm.IsPrimaryAdministrator)
         {
@@ -1737,7 +1740,6 @@ public partial class MainWindow : Window
             _updatePollTimer?.Stop();
             _recordedUpdateNotificationVersions.Clear();
             HideApplicationUpdateBanner();
-            SetUpdateBadgeVisibility(false);
         }
         if (isSignedIn && _pendingDeepLinkTarget is not null)
             Dispatcher.BeginInvoke(ApplyPendingDeepLinkTarget, System.Windows.Threading.DispatcherPriority.Background);
@@ -2207,7 +2209,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void ResendVerificationBannerButton_Click(object sender, RoutedEventArgs e)
+    private void ResendVerificationBannerButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => ResendVerificationBannerButton_ClickCoreAsync(sender, e), "ResendVerificationBannerButton_Click");
+
+    private async Task ResendVerificationBannerButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         var email = _pendingVerificationEmail ?? EmailBox.Text.Trim();
         var serverUrl = BackendUrlBox.Text.Trim();
@@ -2420,7 +2425,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void ResendVerificationButton_Click(object sender, RoutedEventArgs e)
+    private void ResendVerificationButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => ResendVerificationButton_ClickCoreAsync(sender, e), "ResendVerificationButton_Click");
+
+    private async Task ResendVerificationButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrWhiteSpace(_registrationEmail))
             return;
@@ -2554,7 +2562,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void AuthRegSubmitButton_Click(object sender, RoutedEventArgs e)
+    private void AuthRegSubmitButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => AuthRegSubmitButton_ClickCoreAsync(sender, e), "AuthRegSubmitButton_Click");
+
+    private async Task AuthRegSubmitButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         var username = AuthRegUsernameBox.Text.Trim();
         var email = AuthRegEmailBox.Text.Trim();
@@ -2622,7 +2633,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void AuthActivateButton_Click(object sender, RoutedEventArgs e)
+    private void AuthActivateButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => AuthActivateButton_ClickCoreAsync(sender, e), "AuthActivateButton_Click");
+
+    private async Task AuthActivateButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         var email = !string.IsNullOrWhiteSpace(_registrationEmail) ? _registrationEmail : AuthRegEmailBox.Text.Trim();
         var key = AuthRegKeyBox.Text.Trim();
@@ -2705,7 +2719,10 @@ public partial class MainWindow : Window
         SignInButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
     }
 
-    private async void SignInButton_Click(object sender, RoutedEventArgs e)
+    private void SignInButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => SignInButton_ClickCoreAsync(sender, e), "SignInButton_Click");
+
+    private async Task SignInButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         var email = EmailBox.Text.Trim();
         var password = _isPasswordVisible ? VisiblePasswordBox.Text : PasswordBox.Password;
@@ -2838,7 +2855,10 @@ public partial class MainWindow : Window
             SignInButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
     }
 
-    private async void ProfileSaveNameButton_Click(object sender, RoutedEventArgs e)
+    private void ProfileSaveNameButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => ProfileSaveNameButton_ClickCoreAsync(sender, e), "ProfileSaveNameButton_Click");
+
+    private async Task ProfileSaveNameButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         var currentUsername = _sessionClient.SignedInUsername ?? string.Empty;
         var nextUsername = ProfileUsernameBox.Text.Trim();
@@ -2884,7 +2904,10 @@ public partial class MainWindow : Window
         dialog.ShowDialog();
     }
 
-    private async void ProfileRequestEmailChangeButton_Click(object sender, RoutedEventArgs e)
+    private void ProfileRequestEmailChangeButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => ProfileRequestEmailChangeButton_ClickCoreAsync(sender, e), "ProfileRequestEmailChangeButton_Click");
+
+    private async Task ProfileRequestEmailChangeButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         var newEmail = ProfileNewEmailBox.Text.Trim();
         var currentPassword = ProfileEmailPasswordBox.Password;
@@ -2985,7 +3008,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void ProfileChangePasswordButton_Click(object sender, RoutedEventArgs e)
+    private void ProfileChangePasswordButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => ProfileChangePasswordButton_ClickCoreAsync(sender, e), "ProfileChangePasswordButton_Click");
+
+    private async Task ProfileChangePasswordButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         var curr = ProfileCurrentPasswordBox.Password;
         var next = ProfileNewPasswordBox.Password;
@@ -3490,7 +3516,10 @@ public partial class MainWindow : Window
 
 
 
-    private async void HomeHelpButton_Click(object sender, RoutedEventArgs e)
+    private void HomeHelpButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => HomeHelpButton_ClickCoreAsync(sender, e), "HomeHelpButton_Click");
+
+    private async Task HomeHelpButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (!_adminVm.IsAdmin)
         {
@@ -3512,7 +3541,10 @@ public partial class MainWindow : Window
         OverviewRejectPendingButton.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private async void OverviewApprovePendingButton_Click(object sender, RoutedEventArgs e)
+    private void OverviewApprovePendingButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => OverviewApprovePendingButton_ClickCoreAsync(sender, e), "OverviewApprovePendingButton_Click");
+
+    private async Task OverviewApprovePendingButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (OverviewPendingList.SelectedItem is not DeviceDto pending)
             return;
@@ -3530,7 +3562,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OverviewRejectPendingButton_Click(object sender, RoutedEventArgs e)
+    private void OverviewRejectPendingButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => OverviewRejectPendingButton_ClickCoreAsync(sender, e), "OverviewRejectPendingButton_Click");
+
+    private async Task OverviewRejectPendingButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (OverviewPendingList.SelectedItem is not DeviceDto pending)
             return;
@@ -3552,7 +3587,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void ApproveSelectedHostButton_Click(object sender, RoutedEventArgs e)
+    private void ApproveSelectedHostButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => ApproveSelectedHostButton_ClickCoreAsync(sender, e), "ApproveSelectedHostButton_Click");
+
+    private async Task ApproveSelectedHostButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (DevicesList.SelectedItem is not DeviceDto pending)
             return;
@@ -3570,7 +3608,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void RejectSelectedHostButton_Click(object sender, RoutedEventArgs e)
+    private void RejectSelectedHostButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => RejectSelectedHostButton_ClickCoreAsync(sender, e), "RejectSelectedHostButton_Click");
+
+    private async Task RejectSelectedHostButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (DevicesList.SelectedItem is not DeviceDto pending)
             return;
@@ -3675,7 +3716,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void EmailDesignerWebView_WebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    private void EmailDesignerWebView_WebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+        => _ = RunUiActionAsync(() => EmailDesignerWebView_WebMessageReceivedCoreAsync(sender, e), "EmailDesignerWebView_WebMessageReceived");
+
+    private async Task EmailDesignerWebView_WebMessageReceivedCoreAsync(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
         try
         {
@@ -3868,8 +3912,10 @@ public partial class MainWindow : Window
 
 
 
-    private async void EmailDesignerReloadButton_Click(object sender, RoutedEventArgs e)
+    private void EmailDesignerReloadButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => EmailDesignerReloadButton_ClickCoreAsync(sender, e), "EmailDesignerReloadButton_Click");
 
+    private async Task EmailDesignerReloadButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
 
         if (_selectedEmailTemplate is not null)
@@ -3984,8 +4030,10 @@ public partial class MainWindow : Window
 
 
 
-    private async void EmailConfigurationTemplatesTabButton_Click(object sender, RoutedEventArgs e)
+    private void EmailConfigurationTemplatesTabButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => EmailConfigurationTemplatesTabButton_ClickCoreAsync(sender, e), "EmailConfigurationTemplatesTabButton_Click");
 
+    private async Task EmailConfigurationTemplatesTabButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
 
         EmailConfigurationView.Visibility = Visibility.Collapsed;
@@ -4024,8 +4072,10 @@ public partial class MainWindow : Window
 
 
 
-    private async void EmailTemplatesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void EmailTemplatesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        => _ = RunUiActionAsync(() => EmailTemplatesList_SelectionChangedCoreAsync(sender, e), "EmailTemplatesList_SelectionChanged");
 
+    private async Task EmailTemplatesList_SelectionChangedCoreAsync(object sender, SelectionChangedEventArgs e)
     {
 
         if (_loadingEmailTemplate)
@@ -4174,8 +4224,10 @@ public partial class MainWindow : Window
 
 
 
-    private async void PreviewEmailTemplateButton_Click(object sender, RoutedEventArgs e)
+    private void PreviewEmailTemplateButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => PreviewEmailTemplateButton_ClickCoreAsync(sender, e), "PreviewEmailTemplateButton_Click");
 
+    private async Task PreviewEmailTemplateButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
 
         if (_selectedEmailTemplate is null)
@@ -4244,8 +4296,10 @@ public partial class MainWindow : Window
 
 
 
-    private async void SaveEmailTemplateButton_Click(object sender, RoutedEventArgs e)
+    private void SaveEmailTemplateButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => SaveEmailTemplateButton_ClickCoreAsync(sender, e), "SaveEmailTemplateButton_Click");
 
+    private async Task SaveEmailTemplateButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
 
         if (_selectedEmailTemplate is null)
@@ -4318,8 +4372,10 @@ public partial class MainWindow : Window
 
 
 
-    private async void RestoreEmailTemplateButton_Click(object sender, RoutedEventArgs e)
+    private void RestoreEmailTemplateButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => RestoreEmailTemplateButton_ClickCoreAsync(sender, e), "RestoreEmailTemplateButton_Click");
 
+    private async Task RestoreEmailTemplateButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
 
         if (_selectedEmailTemplate is null)
@@ -4386,8 +4442,10 @@ public partial class MainWindow : Window
 
 
 
-    private async void SendEmailTemplateTestButton_Click(object sender, RoutedEventArgs e)
+    private void SendEmailTemplateTestButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => SendEmailTemplateTestButton_ClickCoreAsync(sender, e), "SendEmailTemplateTestButton_Click");
 
+    private async Task SendEmailTemplateTestButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
 
         if (_selectedEmailTemplate is null)
@@ -5204,7 +5262,10 @@ public partial class MainWindow : Window
         LoginActivitySelectionText.Text = "Select one or more key-log records to delete.";
     }
 
-    private async void KeylogsRefreshButton_Click(object sender, RoutedEventArgs e)
+    private void KeylogsRefreshButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => KeylogsRefreshButton_ClickCoreAsync(sender, e), "KeylogsRefreshButton_Click");
+
+    private async Task KeylogsRefreshButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         await LoadKeylogsAsync();
         RefreshFilesHostDropdown();
@@ -5321,7 +5382,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void DeleteLoginEventsButton_Click(object sender, RoutedEventArgs e)
+    private void DeleteLoginEventsButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => DeleteLoginEventsButton_ClickCoreAsync(sender, e), "DeleteLoginEventsButton_Click");
+
+    private async Task DeleteLoginEventsButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (!_sessionClient.IsSignedIn)
         {
@@ -5395,7 +5459,10 @@ public partial class MainWindow : Window
             // The in-app keylog list remains available if Explorer cannot open.
         }
     }
-    private async void SaveServerSettingsButton_Click(object sender, RoutedEventArgs e)
+    private void SaveServerSettingsButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => SaveServerSettingsButton_ClickCoreAsync(sender, e), "SaveServerSettingsButton_Click");
+
+    private async Task SaveServerSettingsButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         var raw = ServerUrlSettingsBox.Text.Trim();
         if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri)
@@ -5447,7 +5514,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void TestServerSettingsButton_Click(object sender, RoutedEventArgs e)
+    private void TestServerSettingsButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => TestServerSettingsButton_ClickCoreAsync(sender, e), "TestServerSettingsButton_Click");
+
+    private async Task TestServerSettingsButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         var raw = ServerUrlSettingsBox.Text.Trim();
         TestServerSettingsButton.IsEnabled = false;
@@ -5503,7 +5573,10 @@ public partial class MainWindow : Window
             new string((contact.WhatsAppNumber ?? string.Empty).Where(char.IsDigit).ToArray());
     }
 
-    private async void SaveAdministratorContactButton_Click(object sender, RoutedEventArgs e)
+    private void SaveAdministratorContactButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => SaveAdministratorContactButton_ClickCoreAsync(sender, e), "SaveAdministratorContactButton_Click");
+
+    private async Task SaveAdministratorContactButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (!_sessionClient.SignedInIsPrimaryAdministrator)
         {
@@ -5623,9 +5696,13 @@ public partial class MainWindow : Window
             isDestructive: true);
     }
 
-    private async void ReloadEmailSmtpSettingsButton_Click(object sender, RoutedEventArgs e) => await LoadEmailConfigurationAsync();
+    private void ReloadEmailSmtpSettingsButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(LoadEmailConfigurationAsync, "ReloadEmailSmtpSettingsButton_Click");
 
-    private async void SaveEmailSmtpSettingsButton_Click(object sender, RoutedEventArgs e)
+    private void SaveEmailSmtpSettingsButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => SaveEmailSmtpSettingsButton_ClickCoreAsync(sender, e), "SaveEmailSmtpSettingsButton_Click");
+
+    private async Task SaveEmailSmtpSettingsButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (!int.TryParse(EmailSmtpPortBox.Text.Trim(), out var port) || port is <= 0 or > 65535)
         {
@@ -5672,7 +5749,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void TestEmailSmtpSettingsButton_Click(object sender, RoutedEventArgs e)
+    private void TestEmailSmtpSettingsButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => TestEmailSmtpSettingsButton_ClickCoreAsync(sender, e), "TestEmailSmtpSettingsButton_Click");
+
+    private async Task TestEmailSmtpSettingsButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         var recipient = EmailSmtpTestRecipientBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(recipient))
@@ -5704,7 +5784,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void SettingsSignOutButton_Click(object sender, RoutedEventArgs e)
+    private void SettingsSignOutButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => SettingsSignOutButton_ClickCoreAsync(sender, e), "SettingsSignOutButton_Click");
+
+    private async Task SettingsSignOutButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         await RequestSignOutWithConfirmationAsync();
     }
@@ -5748,7 +5831,10 @@ public partial class MainWindow : Window
         SetActivityStatus(string.Empty);
     }
 
-    private async void RefreshAllButton_Click(object sender, RoutedEventArgs e)
+    private void RefreshAllButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => RefreshAllButton_ClickCoreAsync(sender, e), "RefreshAllButton_Click");
+
+    private async Task RefreshAllButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         var current = _adminVm.CurrentSection;
         ResetPageTransientState(current, clearSelections: false);
@@ -5823,7 +5909,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OverviewConnectButton_Click(object sender, RoutedEventArgs e)
+    private void OverviewConnectButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => OverviewConnectButton_ClickCoreAsync(sender, e), "OverviewConnectButton_Click");
+
+    private async Task OverviewConnectButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         using var lease = _connectGuard.TryEnter();
         if (lease is null)
@@ -6030,7 +6119,10 @@ public partial class MainWindow : Window
         return names.Count == 0 ? "None" : string.Join(", ", names);
     }
 
-    private async void HostConnectionButton_Click(object sender, RoutedEventArgs e)
+    private void HostConnectionButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => HostConnectionButton_ClickCoreAsync(sender, e), "HostConnectionButton_Click");
+
+    private async Task HostConnectionButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (DevicesList.SelectedItem is not DeviceDto device)
         {
@@ -6215,7 +6307,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void RenameHostPanelButton_Click(object sender, RoutedEventArgs e)
+    private void RenameHostPanelButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => RenameHostPanelButton_ClickCoreAsync(sender, e), "RenameHostPanelButton_Click");
+
+    private async Task RenameHostPanelButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (DevicesList.SelectedItem is not DeviceDto device)
         {
@@ -6243,7 +6338,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void DeleteHostPanelButton_Click(object sender, RoutedEventArgs e)
+    private void DeleteHostPanelButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => DeleteHostPanelButton_ClickCoreAsync(sender, e), "DeleteHostPanelButton_Click");
+
+    private async Task DeleteHostPanelButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         using var lease = _hostActionGuard.TryEnter();
         if (lease is null)
@@ -6288,7 +6386,10 @@ public partial class MainWindow : Window
 
 
 
-    private async void IssueReEnrolButton_Click(object sender, RoutedEventArgs e)
+    private void IssueReEnrolButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => IssueReEnrolButton_ClickCoreAsync(sender, e), "IssueReEnrolButton_Click");
+
+    private async Task IssueReEnrolButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (DevicesList.SelectedItem is not DeviceDto d)
             return;
@@ -6317,7 +6418,10 @@ public partial class MainWindow : Window
     }
 
 
-    private async void UnlockRemoteHostButton_Click(object sender, RoutedEventArgs e)
+    private void UnlockRemoteHostButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => UnlockRemoteHostButton_ClickCoreAsync(sender, e), "UnlockRemoteHostButton_Click");
+
+    private async Task UnlockRemoteHostButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (_activeRemoteHost is not { } host)
             return;
@@ -6417,7 +6521,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void SetUnlockCredentialMenuItem_Click(object sender, RoutedEventArgs e)
+    private void SetUnlockCredentialMenuItem_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => SetUnlockCredentialMenuItem_ClickCoreAsync(sender, e), "SetUnlockCredentialMenuItem_Click");
+
+    private async Task SetUnlockCredentialMenuItem_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (_activeRemoteHost is not { } host)
         {
@@ -6462,7 +6569,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void RemoteScreenConnectButton_Click(object sender, RoutedEventArgs e)
+    private void RemoteScreenConnectButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => RemoteScreenConnectButton_ClickCoreAsync(sender, e), "RemoteScreenConnectButton_Click");
+
+    private async Task RemoteScreenConnectButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         using var lease = _connectGuard.TryEnter();
         if (lease is null)
@@ -7191,7 +7301,10 @@ public partial class MainWindow : Window
         return perms;
     }
 
-    private async void CreateMeetingLinkButton_Click(object sender, RoutedEventArgs e)
+    private void CreateMeetingLinkButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => CreateMeetingLinkButton_ClickCoreAsync(sender, e), "CreateMeetingLinkButton_Click");
+
+    private async Task CreateMeetingLinkButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         using var lease = _invitationCreateGuard.TryEnter();
         if (lease is null)
@@ -7290,7 +7403,10 @@ public partial class MainWindow : Window
             && string.Equals(link.LinkNameDisplay.Trim(), clean, StringComparison.OrdinalIgnoreCase));
     }
 
-    private async void GenerateInvitationButton_Click(object sender, RoutedEventArgs e)
+    private void GenerateInvitationButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => GenerateInvitationButton_ClickCoreAsync(sender, e), "GenerateInvitationButton_Click");
+
+    private async Task GenerateInvitationButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         using var lease = _invitationCreateGuard.TryEnter();
         if (lease is null)
@@ -7443,8 +7559,9 @@ public partial class MainWindow : Window
         InviteBuildProgressPanel.BringIntoView();
     }
 
-    private async void BrowseDocFileButton_Click(object sender, RoutedEventArgs e)
-        => await ChooseInvitationDocumentAsync();
+    private void BrowseDocFileButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(async () => await ChooseInvitationDocumentAsync(), "BrowseDocFileButton_Click");
+
 
     private void ClearInviteDocumentButton_Click(object sender, RoutedEventArgs e)
     {
@@ -7504,7 +7621,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void DownloadInvitationDocumentButton_Click(object sender, RoutedEventArgs e)
+    private void DownloadInvitationDocumentButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => DownloadInvitationDocumentButton_ClickCoreAsync(sender, e), "DownloadInvitationDocumentButton_Click");
+
+    private async Task DownloadInvitationDocumentButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         var invitationId = _selectedInvitationId ?? _adminVm.LatestInvitationId;
         if (invitationId is not Guid id)
@@ -7744,7 +7864,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void SentInvitationsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void SentInvitationsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        => _ = RunUiActionAsync(() => SentInvitationsList_SelectionChangedCoreAsync(sender, e), "SentInvitationsList_SelectionChanged");
+
+    private async Task SentInvitationsList_SelectionChangedCoreAsync(object sender, SelectionChangedEventArgs e)
     {
         UpdateAllInvitationSelectionIndicators();
         if (InvitationsList.SelectedItems.Count == 1 && InvitationsList.SelectedItem is InvitationViewItem inv)
@@ -7808,7 +7931,10 @@ public partial class MainWindow : Window
             : $"{cycles.Count} Host cycles on this reusable invitation";
     }
 
-    private async void InvitationLinksGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void InvitationLinksGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        => _ = RunUiActionAsync(() => InvitationLinksGrid_SelectionChangedCoreAsync(sender, e), "InvitationLinksGrid_SelectionChanged");
+
+    private async Task InvitationLinksGrid_SelectionChangedCoreAsync(object sender, SelectionChangedEventArgs e)
     {
         UpdateAllInvitationSelectionIndicators();
         if (InvitationLinksGrid.SelectedItems.Count == 1 && InvitationLinksGrid.SelectedItem is InvitationViewItem link)
@@ -8162,7 +8288,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void SaveInvitationLinkPermissionsButton_Click(object sender, RoutedEventArgs e)
+    private void SaveInvitationLinkPermissionsButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => SaveInvitationLinkPermissionsButton_ClickCoreAsync(sender, e), "SaveInvitationLinkPermissionsButton_Click");
+
+    private async Task SaveInvitationLinkPermissionsButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (InvitationLinksGrid.SelectedItems.Count != 1
             || InvitationLinksGrid.SelectedItem is not InvitationViewItem link)
@@ -8220,7 +8349,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OverviewConnectInviteButton_Click(object sender, RoutedEventArgs e)
+    private void OverviewConnectInviteButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => OverviewConnectInviteButton_ClickCoreAsync(sender, e), "OverviewConnectInviteButton_Click");
+
+    private async Task OverviewConnectInviteButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         using var lease = _connectGuard.TryEnter();
         if (lease is null)
@@ -8229,7 +8361,10 @@ public partial class MainWindow : Window
         await ConnectInvitationAsync(OverviewInvitationsList.SelectedItem as InvitationViewItem);
     }
 
-    private async void SentConnectInviteButton_Click(object sender, RoutedEventArgs e)
+    private void SentConnectInviteButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => SentConnectInviteButton_ClickCoreAsync(sender, e), "SentConnectInviteButton_Click");
+
+    private async Task SentConnectInviteButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         using var lease = _connectGuard.TryEnter();
         if (lease is null)
@@ -8281,11 +8416,13 @@ public partial class MainWindow : Window
         await StartRemoteSessionAsync(device);
     }
 
-    private async void OverviewRevokeInviteButton_Click(object sender, RoutedEventArgs e)
-        => await RevokeSelectedConnectionsAsync(OverviewInvitationsList.SelectedItems.OfType<InvitationViewItem>().ToList());
+    private void OverviewRevokeInviteButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(async () => await RevokeSelectedConnectionsAsync(OverviewInvitationsList.SelectedItems.OfType<InvitationViewItem>().ToList()), "OverviewRevokeInviteButton_Click");
 
-    private async void SentRevokeInviteButton_Click(object sender, RoutedEventArgs e)
-        => await RevokeSelectedConnectionsAsync(InvitationsList.SelectedItems.OfType<InvitationViewItem>().ToList());
+
+    private void SentRevokeInviteButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(async () => await RevokeSelectedConnectionsAsync(InvitationsList.SelectedItems.OfType<InvitationViewItem>().ToList()), "SentRevokeInviteButton_Click");
+
 
     private async Task RevokeSelectedConnectionsAsync(IReadOnlyList<InvitationViewItem> selected)
     {
@@ -8338,15 +8475,17 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OverviewDeleteInviteButton_Click(object sender, RoutedEventArgs e)
-        => await DeleteSelectedConnectionsAsync(
+    private void OverviewDeleteInviteButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(async () => await DeleteSelectedConnectionsAsync(
             OverviewInvitationsList.SelectedItems.OfType<InvitationViewItem>().ToList(),
-            OverviewInvitationsList);
+            OverviewInvitationsList), "OverviewDeleteInviteButton_Click");
 
-    private async void SentDeleteInviteButton_Click(object sender, RoutedEventArgs e)
-        => await DeleteSelectedConnectionsAsync(
+
+    private void SentDeleteInviteButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(async () => await DeleteSelectedConnectionsAsync(
             InvitationsList.SelectedItems.OfType<InvitationViewItem>().ToList(),
-            InvitationsList);
+            InvitationsList), "SentDeleteInviteButton_Click");
+
 
     private async Task DeleteSelectedConnectionsAsync(IReadOnlyList<InvitationViewItem> selected, DataGrid sourceGrid)
     {
@@ -8410,7 +8549,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void RenameInvitationLinkButton_Click(object sender, RoutedEventArgs e)
+    private void RenameInvitationLinkButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => RenameInvitationLinkButton_ClickCoreAsync(sender, e), "RenameInvitationLinkButton_Click");
+
+    private async Task RenameInvitationLinkButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         var selected = InvitationLinksGrid.SelectedItems.OfType<InvitationViewItem>().ToList();
         if (selected.Count != 1)
@@ -8450,7 +8592,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void RevokeInvitationLinkButton_Click(object sender, RoutedEventArgs e)
+    private void RevokeInvitationLinkButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => RevokeInvitationLinkButton_ClickCoreAsync(sender, e), "RevokeInvitationLinkButton_Click");
+
+    private async Task RevokeInvitationLinkButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         using var lease = _invitationMutationGuard.TryEnter();
         if (lease is null)
@@ -8506,7 +8651,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void DeleteInvitationLinkButton_Click(object sender, RoutedEventArgs e)
+    private void DeleteInvitationLinkButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => DeleteInvitationLinkButton_ClickCoreAsync(sender, e), "DeleteInvitationLinkButton_Click");
+
+    private async Task DeleteInvitationLinkButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         using var lease = _invitationMutationGuard.TryEnter();
         if (lease is null)
@@ -8603,7 +8751,10 @@ public partial class MainWindow : Window
             _adminVm.UserStatusFilter = text;
     }
 
-    private async void UsersList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void UsersList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        => _ = RunUiActionAsync(() => UsersList_SelectionChangedCoreAsync(sender, e), "UsersList_SelectionChanged");
+
+    private async Task UsersList_SelectionChangedCoreAsync(object sender, SelectionChangedEventArgs e)
     {
         if (UsersList.SelectedItem is not UserDto u)
         {
@@ -8692,7 +8843,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void SuspendAccountButton_Click(object sender, RoutedEventArgs e)
+    private void SuspendAccountButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => SuspendAccountButton_ClickCoreAsync(sender, e), "SuspendAccountButton_Click");
+
+    private async Task SuspendAccountButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (UsersList.SelectedItem is not UserDto u)
             return;
@@ -8718,7 +8872,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void RestoreAccountButton_Click(object sender, RoutedEventArgs e)
+    private void RestoreAccountButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => RestoreAccountButton_ClickCoreAsync(sender, e), "RestoreAccountButton_Click");
+
+    private async Task RestoreAccountButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (UsersList.SelectedItem is not UserDto u)
             return;
@@ -8776,7 +8933,10 @@ public partial class MainWindow : Window
             $"Consent Ceiling: {host.ConsentedPermissions}";
     }
 
-    private async void ToggleAdminRoleButton_Click(object sender, RoutedEventArgs e)
+    private void ToggleAdminRoleButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => ToggleAdminRoleButton_ClickCoreAsync(sender, e), "ToggleAdminRoleButton_Click");
+
+    private async Task ToggleAdminRoleButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (UsersList.SelectedItem is not UserDto u || !_adminVm.IsPrimaryAdministrator || u.IsPrimaryAdministrator)
             return;
@@ -8809,7 +8969,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void DeleteUserButton_Click(object sender, RoutedEventArgs e)
+    private void DeleteUserButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => DeleteUserButton_ClickCoreAsync(sender, e), "DeleteUserButton_Click");
+
+    private async Task DeleteUserButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         using var lease = _hostActionGuard.TryEnter();
         if (lease is null)
@@ -8850,7 +9013,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void CreateActivationKeyButton_Click(object sender, RoutedEventArgs e)
+    private void CreateActivationKeyButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => CreateActivationKeyButton_ClickCoreAsync(sender, e), "CreateActivationKeyButton_Click");
+
+    private async Task CreateActivationKeyButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         GenerateActivationKeyButton.IsEnabled = false;
         GenerateActivationKeyButton.Style = (Style)FindResource("PrimaryButtonStyle");
@@ -8951,7 +9117,10 @@ public partial class MainWindow : Window
         ClearInlineFeedback(OverviewActivationKeyStatusText);
     }
 
-    private async void AccountPermissionEditor_SaveRequested(object? sender, PermissionSaveRequestedEventArgs e)
+    private void AccountPermissionEditor_SaveRequested(object? sender, PermissionSaveRequestedEventArgs e)
+        => _ = RunUiActionAsync(() => AccountPermissionEditor_SaveRequestedCoreAsync(sender, e), "AccountPermissionEditor_SaveRequested");
+
+    private async Task AccountPermissionEditor_SaveRequestedCoreAsync(object? sender, PermissionSaveRequestedEventArgs e)
     {
         if (!_adminVm.IsAdmin)
             return;
@@ -8981,7 +9150,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void HostPermissionEditor_SaveRequested(object? sender, PermissionSaveRequestedEventArgs e)
+    private void HostPermissionEditor_SaveRequested(object? sender, PermissionSaveRequestedEventArgs e)
+        => _ = RunUiActionAsync(() => HostPermissionEditor_SaveRequestedCoreAsync(sender, e), "HostPermissionEditor_SaveRequested");
+
+    private async Task HostPermissionEditor_SaveRequestedCoreAsync(object? sender, PermissionSaveRequestedEventArgs e)
     {
         if (!_adminVm.IsAdmin)
             return;
@@ -9538,7 +9710,10 @@ public partial class MainWindow : Window
         PreviewMetaText.Foreground = (Brush)FindResource("TextPrimaryBrush");
     }
 
-    private async void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+        => _ = RunUiActionAsync(() => MainWindow_ClosingCoreAsync(sender, e), "MainWindow_Closing");
+
+    private async Task MainWindow_ClosingCoreAsync(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         if (_sessionSwitchHandler is not null)
         {
@@ -9828,7 +10003,10 @@ public partial class MainWindow : Window
         HudAudioControlText.Text = "Audio (Opus): Disabled (0/0) | Control: Off | Desktop Input: Unchecked";
             }
 
-    private async void IceRestartButton_Click(object sender, RoutedEventArgs e)
+    private void IceRestartButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => IceRestartButton_ClickCoreAsync(sender, e), "IceRestartButton_Click");
+
+    private async Task IceRestartButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (_activeSessionId is not Guid sid)
             return;
@@ -9862,8 +10040,9 @@ public partial class MainWindow : Window
         ToggleHudButton.Content = _hudVisible ? "Diagnostics: On" : "Diagnostics: Off";
     }
 
-    private async void DisconnectSessionButton_Click(object sender, RoutedEventArgs e)
-        => await DisconnectActiveSessionAsync();
+    private void DisconnectSessionButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(async () => await DisconnectActiveSessionAsync(), "DisconnectSessionButton_Click");
+
 
     private bool HasDetachedRemoteViewer() =>
         _remoteFullScreenWindow is { IsVisible: true }
@@ -10106,8 +10285,8 @@ public partial class MainWindow : Window
             : "Mic (OFF - click to send)";
     }
 
-    private async void ToggleMicrophoneButton_Click(object sender, RoutedEventArgs e) =>
-        await ToggleRemoteMicrophoneAsync();
+    private void ToggleMicrophoneButton_Click(object sender, RoutedEventArgs e) =>
+        _ = RunUiActionAsync(ToggleRemoteMicrophoneAsync, "ToggleMicrophoneButton_Click");
 
     private async Task ToggleRemoteMicrophoneAsync()
     {
@@ -10144,8 +10323,8 @@ public partial class MainWindow : Window
             : "Camera";
     }
 
-    private async void ToggleCameraButton_Click(object sender, RoutedEventArgs e) =>
-        await ToggleRemoteCameraAsync();
+    private void ToggleCameraButton_Click(object sender, RoutedEventArgs e) =>
+        _ = RunUiActionAsync(ToggleRemoteCameraAsync, "ToggleCameraButton_Click");
 
     private async Task ToggleRemoteCameraAsync()
     {
@@ -10287,7 +10466,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void SettingsTestComputerConnectButton_Click(object sender, RoutedEventArgs e)
+    private void SettingsTestComputerConnectButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => SettingsTestComputerConnectButton_ClickCoreAsync(sender, e), "SettingsTestComputerConnectButton_Click");
+
+    private async Task SettingsTestComputerConnectButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         SettingsTestComputerConnectButton.IsEnabled = false;
         SettingsTestComputerStatusText.Text = "Preparing the test computer. First use downloads the current Host agent once…";
@@ -10319,7 +10501,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void SettingsTestComputerStopButton_Click(object sender, RoutedEventArgs e)
+    private void SettingsTestComputerStopButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => SettingsTestComputerStopButton_ClickCoreAsync(sender, e), "SettingsTestComputerStopButton_Click");
+
+    private async Task SettingsTestComputerStopButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         SettingsTestComputerStopButton.IsEnabled = false;
         SettingsTestComputerConnectButton.IsEnabled = false;
@@ -10412,7 +10597,10 @@ public partial class MainWindow : Window
         return $"Previous versions: {Size("previous")} ? Backups: {Size("backup")}";
     }
 
-    private async void ClearServerStorageButton_Click(object sender, RoutedEventArgs e)
+    private void ClearServerStorageButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => ClearServerStorageButton_ClickCoreAsync(sender, e), "ClearServerStorageButton_Click");
+
+    private async Task ClearServerStorageButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         using var lease = _storageCleanupGuard.TryEnter();
         if (lease is null)
@@ -10730,8 +10918,8 @@ public partial class MainWindow : Window
             : $"{value:0.0} {units[unit]}";
     }
 
-    private async void ToggleAudioButton_Click(object sender, RoutedEventArgs e) =>
-        await ToggleRemoteAudioAsync();
+    private void ToggleAudioButton_Click(object sender, RoutedEventArgs e) =>
+        _ = RunUiActionAsync(ToggleRemoteAudioAsync, "ToggleAudioButton_Click");
 
     private async Task ToggleRemoteAudioAsync()
     {
@@ -11135,7 +11323,10 @@ public partial class MainWindow : Window
 
 
 
-    private async void PrivacyScreenToggle_Changed(object sender, RoutedEventArgs e)
+    private void PrivacyScreenToggle_Changed(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => PrivacyScreenToggle_ChangedCoreAsync(sender, e), "PrivacyScreenToggle_Changed");
+
+    private async Task PrivacyScreenToggle_ChangedCoreAsync(object sender, RoutedEventArgs e)
     {
         if (_suppressControlModeUi)
             return;
@@ -11851,7 +12042,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void ViewportBorder_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    private void ViewportBorder_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        => _ = RunUiActionAsync(() => ViewportBorder_GotKeyboardFocusCoreAsync(sender, e), "ViewportBorder_GotKeyboardFocus");
+
+    private async Task ViewportBorder_GotKeyboardFocusCoreAsync(object sender, KeyboardFocusChangedEventArgs e)
     {
         if (_activeSessionId is null)
             return;
@@ -12021,7 +12215,10 @@ public partial class MainWindow : Window
             _ => false
         };
 
-    private async void ViewportBorder_MouseDown(object sender, MouseButtonEventArgs e)
+    private void ViewportBorder_MouseDown(object sender, MouseButtonEventArgs e)
+        => _ = RunUiActionAsync(() => ViewportBorder_MouseDownCoreAsync(sender, e), "ViewportBorder_MouseDown");
+
+    private async Task ViewportBorder_MouseDownCoreAsync(object sender, MouseButtonEventArgs e)
     {
         if (_injectedInput.IsInjectedMouse())
             return;
@@ -12109,7 +12306,10 @@ public partial class MainWindow : Window
             SentAtUtc: DateTimeOffset.UtcNow));
     }
 
-    private async void ViewportBorder_MouseUp(object sender, MouseButtonEventArgs e)
+    private void ViewportBorder_MouseUp(object sender, MouseButtonEventArgs e)
+        => _ = RunUiActionAsync(() => ViewportBorder_MouseUpCoreAsync(sender, e), "ViewportBorder_MouseUp");
+
+    private async Task ViewportBorder_MouseUpCoreAsync(object sender, MouseButtonEventArgs e)
     {
         if (_injectedInput.IsInjectedMouse())
             return;
@@ -12137,7 +12337,10 @@ public partial class MainWindow : Window
             SentAtUtc: DateTimeOffset.UtcNow));
     }
 
-    private async void ViewportBorder_MouseWheel(object sender, MouseWheelEventArgs e)
+    private void ViewportBorder_MouseWheel(object sender, MouseWheelEventArgs e)
+        => _ = RunUiActionAsync(() => ViewportBorder_MouseWheelCoreAsync(sender, e), "ViewportBorder_MouseWheel");
+
+    private async Task ViewportBorder_MouseWheelCoreAsync(object sender, MouseWheelEventArgs e)
     {
         if (_injectedInput.IsInjectedMouse())
             return;
@@ -12157,7 +12360,10 @@ public partial class MainWindow : Window
             SentAtUtc: DateTimeOffset.UtcNow));
     }
 
-    private async void ViewportBorder_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    private void ViewportBorder_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        => _ = RunUiActionAsync(() => ViewportBorder_PreviewKeyDownCoreAsync(sender, e), "ViewportBorder_PreviewKeyDown");
+
+    private async Task ViewportBorder_PreviewKeyDownCoreAsync(object sender, System.Windows.Input.KeyEventArgs e)
     {
         if (_injectedInput.IsInjectedKeyboard())
             return;
@@ -12223,7 +12429,10 @@ public partial class MainWindow : Window
             SentAtUtc: DateTimeOffset.UtcNow));
     }
 
-    private async void ViewportBorder_PreviewKeyUp(object sender, System.Windows.Input.KeyEventArgs e)
+    private void ViewportBorder_PreviewKeyUp(object sender, System.Windows.Input.KeyEventArgs e)
+        => _ = RunUiActionAsync(() => ViewportBorder_PreviewKeyUpCoreAsync(sender, e), "ViewportBorder_PreviewKeyUp");
+
+    private async Task ViewportBorder_PreviewKeyUpCoreAsync(object sender, System.Windows.Input.KeyEventArgs e)
     {
         if (_injectedInput.IsInjectedKeyboard())
             return;
@@ -12610,7 +12819,10 @@ public partial class MainWindow : Window
         SetActivityStatus("Email details copied to the clipboard.");
     }
 
-    private async void FundWalletButton_Click(object sender, RoutedEventArgs e)
+    private void FundWalletButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => FundWalletButton_ClickCoreAsync(sender, e), "FundWalletButton_Click");
+
+    private async Task FundWalletButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         var identity = GetMailIdentity();
         var username = string.IsNullOrWhiteSpace(_sessionClient.SignedInUsername)
@@ -12623,7 +12835,10 @@ public partial class MainWindow : Window
         dialog.ShowDialog();
     }
 
-    private async void ContactAdminButton_Click(object sender, RoutedEventArgs e)
+    private void ContactAdminButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => ContactAdminButton_ClickCoreAsync(sender, e), "ContactAdminButton_Click");
+
+    private async Task ContactAdminButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         var identity = GetMailIdentity();
         var contact = await _sessionClient.GetAdministratorContactAsync();
@@ -12639,7 +12854,10 @@ public partial class MainWindow : Window
         OpenSupportMailto(subject, body, adminEmail);
     }
 
-    private async void AuthActivationEmailButton_Click(object sender, RoutedEventArgs e)
+    private void AuthActivationEmailButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => AuthActivationEmailButton_ClickCoreAsync(sender, e), "AuthActivationEmailButton_Click");
+
+    private async Task AuthActivationEmailButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         var contact = await _sessionClient.GetAdministratorContactAsync(_configStore.Load().BackendBaseUrl);
         var email = string.IsNullOrWhiteSpace(contact?.Email)
@@ -12653,7 +12871,10 @@ public partial class MainWindow : Window
         OpenSupportMailto(subject, body, email);
     }
 
-    private async void AuthActivationWhatsAppButton_Click(object sender, RoutedEventArgs e)
+    private void AuthActivationWhatsAppButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => AuthActivationWhatsAppButton_ClickCoreAsync(sender, e), "AuthActivationWhatsAppButton_Click");
+
+    private async Task AuthActivationWhatsAppButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         var contact = await _sessionClient.GetAdministratorContactAsync(_configStore.Load().BackendBaseUrl);
         var digits = new string((contact?.WhatsAppNumber ?? string.Empty).Where(char.IsDigit).ToArray());
@@ -12685,7 +12906,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void ContactAdminWhatsAppButton_Click(object sender, RoutedEventArgs e)
+    private void ContactAdminWhatsAppButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => ContactAdminWhatsAppButton_ClickCoreAsync(sender, e), "ContactAdminWhatsAppButton_Click");
+
+    private async Task ContactAdminWhatsAppButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         var contact = await _sessionClient.GetAdministratorContactAsync();
         var digits = new string((contact?.WhatsAppNumber ?? string.Empty).Where(char.IsDigit).ToArray());
@@ -12729,14 +12953,20 @@ public partial class MainWindow : Window
         CopySupportEmail(subject, body);
     }
 
-    private async void AdminConnectControllerHostButton_Click(object sender, RoutedEventArgs e)
+    private void AdminConnectControllerHostButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => AdminConnectControllerHostButton_ClickCoreAsync(sender, e), "AdminConnectControllerHostButton_Click");
+
+    private async Task AdminConnectControllerHostButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (SelectedUserHostsList.SelectedItem is not DeviceDto host)
             return;
         await StartRemoteSessionAsync(host);
     }
 
-    private async void AdminRevokeControllerHostButton_Click(object sender, RoutedEventArgs e)
+    private void AdminRevokeControllerHostButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => AdminRevokeControllerHostButton_ClickCoreAsync(sender, e), "AdminRevokeControllerHostButton_Click");
+
+    private async Task AdminRevokeControllerHostButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (SelectedUserHostsList.SelectedItem is not DeviceDto host)
             return;
@@ -12756,7 +12986,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void IssueCreditsButton_Click(object sender, RoutedEventArgs e)
+    private void IssueCreditsButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => IssueCreditsButton_ClickCoreAsync(sender, e), "IssueCreditsButton_Click");
+
+    private async Task IssueCreditsButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (UsersList.SelectedItem is not UserDto u)
         {
@@ -12848,7 +13081,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void MigrationTestButton_Click(object sender, RoutedEventArgs e)
+    private void MigrationTestButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => MigrationTestButton_ClickCoreAsync(sender, e), "MigrationTestButton_Click");
+
+    private async Task MigrationTestButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         var url = MigrationTargetUrlBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(url))
@@ -12898,7 +13134,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void MigrationStageButton_Click(object sender, RoutedEventArgs e)
+    private void MigrationStageButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => MigrationStageButton_ClickCoreAsync(sender, e), "MigrationStageButton_Click");
+
+    private async Task MigrationStageButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         var url = MigrationTargetUrlBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(url))
@@ -12909,7 +13148,10 @@ public partial class MainWindow : Window
         await StageServerMigrationAsync(url);
     }
 
-    private async void MigrationCommitButton_Click(object sender, RoutedEventArgs e)
+    private void MigrationCommitButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => MigrationCommitButton_ClickCoreAsync(sender, e), "MigrationCommitButton_Click");
+
+    private async Task MigrationCommitButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         MigrationProgressBar.Visibility = Visibility.Visible;
         MigrationCommitButton.IsEnabled = false;
@@ -12930,7 +13172,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void MigrationRollbackButton_Click(object sender, RoutedEventArgs e)
+    private void MigrationRollbackButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => MigrationRollbackButton_ClickCoreAsync(sender, e), "MigrationRollbackButton_Click");
+
+    private async Task MigrationRollbackButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if (!_confirmationService.Confirm(
             "Rollback Server Migration",
@@ -13091,7 +13336,10 @@ public partial class MainWindow : Window
         NotificationPopup.IsOpen = !NotificationPopup.IsOpen;
     }
 
-    private async void NotificationOpenButton_Click(object sender, RoutedEventArgs e)
+    private void NotificationOpenButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => NotificationOpenButton_ClickCoreAsync(sender, e), "NotificationOpenButton_Click");
+
+    private async Task NotificationOpenButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is UserNotificationDto notification)
             await OpenNotificationDetailAsync(notification);
@@ -13129,7 +13377,10 @@ public partial class MainWindow : Window
         NotificationDetailPopup.IsOpen = true;
     }
 
-    private async void MarkAllNotificationsReadButton_Click(object sender, RoutedEventArgs e)
+    private void MarkAllNotificationsReadButton_Click(object sender, RoutedEventArgs e)
+        => _ = RunUiActionAsync(() => MarkAllNotificationsReadButton_ClickCoreAsync(sender, e), "MarkAllNotificationsReadButton_Click");
+
+    private async Task MarkAllNotificationsReadButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
         try
         {
@@ -13142,7 +13393,10 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void NotificationsList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    private void NotificationsList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+        => _ = RunUiActionAsync(() => NotificationsList_MouseDoubleClickCoreAsync(sender, e), "NotificationsList_MouseDoubleClick");
+
+    private async Task NotificationsList_MouseDoubleClickCoreAsync(object sender, MouseButtonEventArgs e)
     {
         if (FindVisualParent<ListBoxItem>(e.OriginalSource as DependencyObject) is null)
             return;

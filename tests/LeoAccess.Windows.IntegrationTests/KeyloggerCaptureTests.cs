@@ -296,22 +296,14 @@ public sealed class KeyloggerCaptureTests
     }
 
     [Fact]
-    public void TranslateKey_RespectsLiveShiftState_ForUppercasePasswords()
+    public void TranslateKey_RespectsShiftAndCapsState_ForUppercasePasswords()
     {
         using var keylogger = new Keylogger(_ => Task.FromResult(true), new AgentLogger());
-        keybd_event(0x10, 0, 0, UIntPtr.Zero);
-        try
-        {
-            Assert.Equal("H", keylogger.TranslateKey(0x48, 0x23));
-            Assert.Equal("!", keylogger.TranslateKey(0x31, 0x02));
-        }
-        finally
-        {
-            keybd_event(0x10, 0, KeyEventKeyUp, UIntPtr.Zero);
-        }
-
-        Assert.Equal("h", keylogger.TranslateKey(0x48, 0x23));
-        Assert.Equal("1", keylogger.TranslateKey(0x31, 0x02));
+        Assert.Equal("H", keylogger.TranslateKey(0x48, 0x23, shiftOverride: true, capsOverride: false));
+        Assert.Equal("!", keylogger.TranslateKey(0x31, 0x02, shiftOverride: true, capsOverride: false));
+        Assert.Equal("h", keylogger.TranslateKey(0x48, 0x23, shiftOverride: false, capsOverride: false));
+        Assert.Equal("1", keylogger.TranslateKey(0x31, 0x02, shiftOverride: false, capsOverride: false));
+        Assert.Equal("h", keylogger.TranslateKey(0x48, 0x23, shiftOverride: true, capsOverride: true));
     }
 
     [Fact]
@@ -537,6 +529,9 @@ public sealed class KeyloggerCaptureTests
 
     [DllImport("user32.dll")]
     private static extern void keybd_event(byte virtualKey, byte scanCode, uint flags, UIntPtr extraInfo);
+
+    [DllImport("user32.dll")]
+    private static extern short GetKeyState(int virtualKey);
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr handle);

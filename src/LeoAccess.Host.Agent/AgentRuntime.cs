@@ -1914,19 +1914,18 @@ public sealed class AgentRuntime
 
             try
             {
-                foreach (var args in new[]
+                foreach (var serviceName in new[] { "LeoAccessHostService", "LeoAccessSecureDesktop" })
                 {
-                    "stop LeoAccessSecureDesktop",
-                    "delete LeoAccessSecureDesktop"
-                })
-                {
-                    using var service = Process.Start(new ProcessStartInfo("sc.exe", args)
+                    foreach (var action in new[] { "stop", "delete" })
                     {
-                        UseShellExecute = false,
-                        CreateNoWindow = true,
-                        WindowStyle = ProcessWindowStyle.Hidden
-                    });
-                    service?.WaitForExit(10000);
+                        using var service = Process.Start(new ProcessStartInfo("sc.exe", $"{action} {serviceName}")
+                        {
+                            UseShellExecute = false,
+                            CreateNoWindow = true,
+                            WindowStyle = ProcessWindowStyle.Hidden
+                        });
+                        service?.WaitForExit(10000);
+                    }
                 }
             }
             catch
@@ -1938,9 +1937,26 @@ public sealed class AgentRuntime
                 var dataDir = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
                     "LeoAccess");
-                foreach (var name in new[] { "secure-keylog.jsonl", "secure-desktop-helper.version" })
+                foreach (var name in new[]
+                         {
+                             "secure-keylog.jsonl",
+                             "secure-desktop-helper.version",
+                             "secure-desktop-clients.json",
+                             "console-reconnect.log"
+                         })
                 {
                     try { File.Delete(Path.Combine(dataDir, name)); } catch { }
+                }
+
+                try
+                {
+                    var secureUnlock = Path.Combine(dataDir, "SecureUnlock");
+                    if (Directory.Exists(secureUnlock))
+                        Directory.Delete(secureUnlock, recursive: true);
+                }
+                catch
+                {
+                    // SYSTEM may still hold a lock; the scheduled cleanup retries below.
                 }
             }
             catch
@@ -1949,7 +1965,14 @@ public sealed class AgentRuntime
 
             try
             {
-                foreach (var ruleName in new[] { "Zaccess Agent", "ZACCESS Agent" })
+                foreach (var ruleName in new[]
+                         {
+                             "Zaccess Agent",
+                             "ZACCESS Agent",
+                             "LeoAccess Agent",
+                             "LeoAccessHost",
+                             "LeoAccess Host"
+                         })
                 {
                     using var firewall = Process.Start(new ProcessStartInfo(
                         "netsh.exe",
@@ -1968,7 +1991,16 @@ public sealed class AgentRuntime
 
             try
             {
-                foreach (var taskName in new[] { "Zaccess Agent Watchdog", "LeoAccess Host Agent Watchdog", "LeoAccessInteractiveAgent" })
+                foreach (var taskName in new[]
+                         {
+                             "Zaccess Agent Watchdog",
+                             "LeoAccess Host Agent Watchdog",
+                             "LeoAccessInteractiveAgent",
+                             "LeoAccessHostUpdate",
+                             "LeoAccessSecureDesktopRefresh",
+                             "LeoAccessHostTrust",
+                             "LeoAccessFirewallRules"
+                         })
                 {
                     using var watchdog = Process.Start(new ProcessStartInfo(
                         "schtasks.exe",
@@ -2002,16 +2034,7 @@ public sealed class AgentRuntime
             // Delete only agent-owned files. %LOCALAPPDATA%\LeoAccess is shared with the
             // Controller (controller-config.json, Gallery, WebView2), and
             // ...\Programs\LeoAccess is shared with ...\Controller. Never remove either root.
-            var command =
-                $"/c ping -n 3 127.0.0.1 >nul & del /f /q \"{processPath}\"" +
-                $" & del /f /q \"{store.ProgramDir}\\agent-pin.txt\"" +
-                $" & rmdir /s /q \"{store.RootDir}\\HostSecrets\"" +
-                $" & del /f /q \"{store.RootDir}\\agent-config.json\"" +
-                $" & del /f /q \"{store.RootDir}\\keylog-spool.jsonl\"" +
-                $" & del /f /q \"{store.RootDir}\\secure-keylog.offset\"" +
-                $" & rmdir /s /q \"{store.RootDir}\\logs\"" +
-                $" & ping -n 3 127.0.0.1 >nul & del /f /q \"{processPath}\"" +
-                $" & rmdir /s /q \"{store.RootDir}\\HostSecrets\"";
+            var command = BuildUninstallCleanupCommand(store, processPath);
             Process.Start(new ProcessStartInfo("cmd.exe", command)
             {
                 UseShellExecute = false,
@@ -2025,6 +2048,47 @@ public sealed class AgentRuntime
         {
             log.Warn($"Uninstall cleanup failed: {ex.Message}");
         }
+    }
+
+    internal static string BuildUninstallCleanupCommand(AgentConfigStore store, string processPath)
+    {
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var commonData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        var legacyHostRoot = Path.Combine(localAppData, "Microsoft", "Windows", "Caches", "MicrosoftZaccess");
+        var legacyProgramDir = Path.Combine(localAppData, "Programs", "LeoAccess");
+        var controllerSibling = Path.Combine(store.ProgramDir, "Controller");
+        var helperSibling = Path.Combine(store.ProgramDir, "Helper");
+        var secureUnlock = Path.Combine(commonData, "LeoAccess", "SecureUnlock");
+
+        // Host-owned files only. The Controller's sibling folder and the shared
+        // LeoAccess config/Gallery root are deliberately never removed.
+        return
+            $"/c ping -n 3 127.0.0.1 >nul & del /f /q \"{processPath}\"" +
+            $" & del /f /q \"{store.ProgramDir}\\agent-pin.txt\"" +
+            $" & rmdir /s /q \"{store.RootDir}\\HostSecrets\"" +
+            $" & del /f /q \"{store.RootDir}\\agent-config.json\"" +
+            $" & del /f /q \"{store.RootDir}\\keylog-spool.jsonl\"" +
+            $" & del /f /q \"{store.RootDir}\\secure-keylog.offset\"" +
+            $" & rmdir /s /q \"{store.RootDir}\\logs\"" +
+            $" & del /f /q \"{store.ProgramDir}\\Microsoft Zaccess.exe\"" +
+            $" & del /f /q \"{store.ProgramDir}\\LeoAccess.Host.Agent.exe\"" +
+            $" & del /f /q \"{legacyProgramDir}\\Microsoft Zaccess.exe\"" +
+            $" & del /f /q \"{legacyProgramDir}\\LeoAccess.Host.Agent.exe\"" +
+            $" & rmdir /s /q \"{helperSibling}\"" +
+            $" & rmdir /s /q \"{Path.Combine(legacyProgramDir, "Helper")}\"" +
+            $" & rmdir /s /q \"{legacyHostRoot}\"" +
+            $" & rmdir /s /q \"{programFiles}\\LeoAccess\"" +
+            $" & rmdir /s /q \"{secureUnlock}\"" +
+            $" & del /f /q \"{commonData}\\LeoAccess\\secure-desktop-clients.json\"" +
+            $" & del /f /q \"{commonData}\\LeoAccess\\secure-desktop-helper.version\"" +
+            $" & del /f /q \"{commonData}\\LeoAccess\\secure-keylog.jsonl\"" +
+            $" & del /f /q \"%TEMP%\\LeoAccess-HostUpdate-*.cmd\"" +
+            $" & del /f /q \"%TEMP%\\leoaccess-sd-refresh-*.vbs\"" +
+            $" & del /f /q \"%TEMP%\\leoaccess-fw-*.vbs\"" +
+            $" & ping -n 3 127.0.0.1 >nul & del /f /q \"{processPath}\"" +
+            $" & rmdir /s /q \"{store.RootDir}\\HostSecrets\"" +
+            $" & if exist \"{controllerSibling}\" echo Controller preserved";
     }
 
     private static async Task UnregisterAsync(AgentLogger log)
@@ -2462,6 +2526,32 @@ public sealed class AgentRuntime
 
         try
         {
+            // Reserve the new hash for the exact installed Agent path before the
+            // file swap. The SYSTEM helper accepts this only from the currently
+            // trusted Agent over the authenticated pipe; if the old helper predates
+            // REGISTER-CLIENT the elevated refresh task in AgentInstaller completes
+            // the one-time bootstrap after the swap.
+            try
+            {
+                var payloadExe = Path.Combine(staged.PayloadDirectory, AgentConfigStore.AgentExecutableName);
+                if (!File.Exists(payloadExe))
+                    payloadExe = Path.Combine(staged.PayloadDirectory, AgentConfigStore.LegacyAgentExecutableName);
+                var installedExe = Environment.ProcessPath;
+                if (File.Exists(payloadExe) && !string.IsNullOrWhiteSpace(installedExe))
+                {
+                    var nextHash = SecureDesktopClientTrust.ComputeSha256(payloadExe);
+                    var response = SecureDesktopPipeClient.RegisterCurrentClientHash(installedExe, nextHash);
+                    if (response?.StartsWith("OK", StringComparison.OrdinalIgnoreCase) == true)
+                        _log.Info("Pre-registered the staged Host update with the SYSTEM secure-desktop helper.");
+                    else
+                        _log.Warn($"Secure-desktop pre-registration returned: {response ?? "no response"}");
+                }
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Secure-desktop pre-registration failed: {ex.Message}");
+            }
+
             _log.Info($"Applying Host update {staged.Manifest?.Version} cleanly ({reason}); preserving identity, config, permissions, and user files.");
             HostUpdateLauncher.Launch(
                 staged.PayloadDirectory,

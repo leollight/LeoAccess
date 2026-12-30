@@ -144,7 +144,8 @@ builder.Services.AddSingleton<StorageStatusService>();
 builder.Services.AddSingleton<AdministratorContactStore>();
 builder.Services.AddHostedService<StorageMonitorService>();
 builder.Services.AddHostedService<HostUpdateMonitorService>();
-builder.Services.AddHostedService<InvitationPackageHashBackfillService>();
+if (builder.Configuration.GetValue("Storage:BackfillInvitationHashes", false))
+    builder.Services.AddHostedService<InvitationPackageHashBackfillService>();
 
 builder.Services.AddRateLimiter(_ => { });
 builder.Services.AddOptions<RateLimiterOptions>()

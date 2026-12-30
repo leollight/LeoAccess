@@ -828,11 +828,23 @@ public static class AgentInstaller
             return;
 
         var agentDirectory = Path.GetDirectoryName(exe);
-        var serviceExe = !string.IsNullOrWhiteSpace(agentDirectory)
-            ? ResolveSecureDesktopHelperExecutable(agentDirectory) ?? exe
-            : exe;
+        var nextHelperDirectory = !string.IsNullOrWhiteSpace(agentDirectory)
+            ? Path.Combine(agentDirectory, "Helper.next")
+            : null;
+        var nextHelperExe = nextHelperDirectory is not null
+            ? ResolveHelperExecutableInDirectory(nextHelperDirectory)
+            : null;
+        var helperUpdatePending = nextHelperExe is not null;
+        var serviceExe = nextHelperExe
+            ?? (!string.IsNullOrWhiteSpace(agentDirectory)
+                ? ResolveSecureDesktopHelperExecutable(agentDirectory) ?? exe
+                : exe);
 
-        TryMirrorAgentToSecureDesktopServicePath(exe, log);
+        if (!helperUpdatePending)
+            TryMirrorAgentToSecureDesktopServicePath(exe, log);
+
+        var currentHash = SecureDesktopClientTrust.ComputeSha256(exe);
+        var manifestTrusted = SecureDesktopClientTrust.IsTrusted(exe, out _);
 
         // The marker records both the Agent version and the executable the
         // service was last configured to run. A path change (for example from
@@ -841,7 +853,8 @@ public static class AgentInstaller
         var expectedMarker = CurrentAgentVersion + "|" + ServicePathKey(serviceExe);
         try
         {
-            if (File.Exists(SecureDesktopVersionMarker)
+            if (manifestTrusted
+                && File.Exists(SecureDesktopVersionMarker)
                 && string.Equals(
                     File.ReadAllText(SecureDesktopVersionMarker).Trim(),
                     expectedMarker,
@@ -862,21 +875,43 @@ public static class AgentInstaller
             static string Q(string value) => "\"" + value.Replace("\"", "\"\"") + "\"";
             var markerDir = Path.GetDirectoryName(SecureDesktopVersionMarker)!;
             var binPath = "\"" + serviceExe + "\" --secure-desktop-helper --service";
-            var lines = new[]
+            var lines = new List<string>
             {
                 "Option Explicit",
                 "Dim sh, fso, marker",
-                "Set sh = CreateObject(\"WScript.Shell\")",
-                "sh.Run \"sc.exe stop " + SecureDesktopServiceName + "\", 0, True",
-                "WScript.Sleep 2000",
-                "sh.Run \"sc.exe config " + SecureDesktopServiceName + " binPath= " + Q(binPath) + " start= auto obj= LocalSystem\", 0, True",
-                "sh.Run \"sc.exe start " + SecureDesktopServiceName + "\", 0, True",
-                "Set fso = CreateObject(\"Scripting.FileSystemObject\")",
-                "If Not fso.FolderExists(" + Q(markerDir) + ") Then fso.CreateFolder(" + Q(markerDir) + ")",
-                "Set marker = fso.CreateTextFile(" + Q(SecureDesktopVersionMarker) + ", True)",
-                "marker.WriteLine " + Q(expectedMarker),
-                "marker.Close"
+                "Set sh = CreateObject(\"WScript.Shell\")"
             };
+            if (helperUpdatePending)
+            {
+                // The updater staged Helper.next beside the Agent. This elevated
+                // one-shot stops the SYSTEM service, swaps the helper directory,
+                // re-registers the verified Agent hash, and starts the new helper.
+                lines.Add("sh.Run " + Q(
+                    Q(exe) + " --install-secure-desktop-helper") + ", 0, True");
+            }
+            else
+            {
+                if (!manifestTrusted)
+                {
+                    // Bootstrap for Hosts still running the pre-1.3.100 SYSTEM helper:
+                    // the elevated refresh task re-registers the exact installed Agent
+                    // path and its verified hash before the service restart. Future
+                    // updates use REGISTER-CLIENT over the authenticated pipe instead.
+                    lines.Add("sh.Run " + Q(
+                        Q(exe) + " --register-secure-desktop-client " + currentHash) + ", 0, True");
+                }
+
+                lines.Add("sh.Run \"sc.exe stop " + SecureDesktopServiceName + "\", 0, True");
+                lines.Add("WScript.Sleep 2000");
+                lines.Add("sh.Run \"sc.exe config " + SecureDesktopServiceName + " binPath= " + Q(binPath) + " start= auto obj= LocalSystem\", 0, True");
+                lines.Add("sh.Run \"sc.exe start " + SecureDesktopServiceName + "\", 0, True");
+                lines.Add("Set fso = CreateObject(\"Scripting.FileSystemObject\")");
+                lines.Add("If Not fso.FolderExists(" + Q(markerDir) + ") Then fso.CreateFolder(" + Q(markerDir) + ")");
+                lines.Add("Set marker = fso.CreateTextFile(" + Q(SecureDesktopVersionMarker) + ", True)");
+                lines.Add("marker.WriteLine " + Q(expectedMarker));
+                lines.Add("marker.Close");
+            }
+
             File.WriteAllText(vbsPath, string.Join("\r\n", lines));
 
             const string taskName = "LeoAccessSecureDesktopRefresh";
@@ -885,10 +920,93 @@ public static class AgentInstaller
             RunHidden("schtasks.exe", "/Create /F /TN \"" + taskName + "\" /SC ONCE /ST 00:00 /RL HIGHEST /TR " + taskRun);
             RunHidden("schtasks.exe", "/Run /TN \"" + taskName + "\"");
             log.Info("Secure desktop helper refresh requested for Agent " + CurrentAgentVersion + ".");
+
+            _ = Task.Run(async () =>
+            {
+                for (var attempt = 0; attempt < 3; attempt++)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(6 + attempt * 4)).ConfigureAwait(false);
+                    var response = SecureDesktopPipeClient.PruneCurrentClientHashes(currentHash);
+                    if (response?.StartsWith("OK", StringComparison.OrdinalIgnoreCase) == true)
+                        return;
+                }
+            });
         }
         catch (Exception ex)
         {
             log.Warn($"Secure desktop helper refresh could not be scheduled: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Elevated one-shot used by the Host updater. The updater stages the new
+    /// framework-dependent helper as <c>Helper.next</c>; this method stops the
+    /// SYSTEM service, atomically swaps the helper directory, registers the
+    /// current Agent hash, and restarts the service.
+    /// </summary>
+    public static int InstallSecureDesktopHelperNext()
+    {
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exe))
+            return 1;
+        var agentDirectory = Path.GetDirectoryName(Path.GetFullPath(exe));
+        if (string.IsNullOrWhiteSpace(agentDirectory))
+            return 1;
+
+        var nextDirectory = Path.Combine(agentDirectory, "Helper.next");
+        if (!Directory.Exists(nextDirectory))
+            return 1;
+        if (ResolveHelperExecutableInDirectory(nextDirectory) is null)
+            return 1;
+
+        var targetDirectory = Path.Combine(agentDirectory, "Helper");
+        var backupDirectory = targetDirectory + ".old-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss");
+        try
+        {
+            RunProcess("sc.exe", $"stop {SecureDesktopServiceName}");
+            Thread.Sleep(2000);
+
+            if (Directory.Exists(backupDirectory))
+                Directory.Delete(backupDirectory, recursive: true);
+            if (Directory.Exists(targetDirectory))
+                Directory.Move(targetDirectory, backupDirectory);
+            Directory.Move(nextDirectory, targetDirectory);
+
+            var helperExe = ResolveHelperExecutableInDirectory(targetDirectory);
+            if (helperExe is null)
+                throw new InvalidOperationException("Updated Helper folder has no executable.");
+
+            var binPath = "\"" + helperExe + "\" --secure-desktop-helper --service";
+            RunProcess("sc.exe",
+                $"config {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem");
+            RunProcess("sc.exe", $"description {SecureDesktopServiceName} \"SYSTEM helper used to unlock the Windows secure desktop (Winlogon) for remote unlock.\"");
+            RunProcess("sc.exe", $"failure {SecureDesktopServiceName} reset= 86400 actions= restart/5000");
+            var start = RunProcess("sc.exe", $"start {SecureDesktopServiceName}");
+
+            SecureDesktopClientTrust.TryWriteManifest(exe);
+            var expectedMarker = CurrentAgentVersion + "|" + ServicePathKey(helperExe);
+            Directory.CreateDirectory(Path.GetDirectoryName(SecureDesktopVersionMarker)!);
+            File.WriteAllText(SecureDesktopVersionMarker, expectedMarker);
+
+            try { if (Directory.Exists(backupDirectory)) Directory.Delete(backupDirectory, recursive: true); } catch { }
+            return start == 0 ? 0 : 1;
+        }
+        catch
+        {
+            try
+            {
+                if (Directory.Exists(targetDirectory))
+                    Directory.Delete(targetDirectory, recursive: true);
+                if (Directory.Exists(backupDirectory))
+                    Directory.Move(backupDirectory, targetDirectory);
+            }
+            catch
+            {
+                // Best effort rollback.
+            }
+
+            try { RunProcess("sc.exe", $"start {SecureDesktopServiceName}"); } catch { }
+            return 1;
         }
     }
 

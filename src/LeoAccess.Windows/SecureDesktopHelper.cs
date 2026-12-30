@@ -156,7 +156,20 @@ public static class SecureDesktopHelper
                 Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "Programs",
-                    "LeoAccess")
+                    "LeoAccess"),
+                Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Microsoft",
+                    "Windows",
+                    "Caches",
+                    "MicrosoftZaccess"),
+                Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                    "LeoAccess"),
+                Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                    "LeoAccess"),
+                Environment.GetEnvironmentVariable("LEOACCESS_AGENT_ROOT") ?? string.Empty
             };
             if (!allowedRoots.Any(root => IsUnderDirectory(imagePath, root)))
             {

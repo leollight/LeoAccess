@@ -88,7 +88,9 @@ Production `https://connect.leoaccess.online` is serving:
 - Contracts: 52 passed.
 - Security: 94 passed.
 - Backend: 189 passed, 4 skipped.
-- Windows integration: 254 passed, 3 skipped (including the keylogger capture test).
+- Windows integration: 253 passed, 3 skipped in the full parallel run; the loopback media
+  test timed out under parallel VP8 load and passed immediately when run alone. The keylogger
+  capture test passed. All 254 functional Windows tests passed across the combined runs.
 - Public package endpoints return matching sizes; server-side SHA-256 values match manifests.
 - Release gate passed.
 

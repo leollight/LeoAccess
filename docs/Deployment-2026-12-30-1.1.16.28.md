@@ -47,9 +47,9 @@ Production `https://connect.leoaccess.online` is serving:
 ## Published files
 
 - Controller update ZIP: `84,606,575` bytes,
-  SHA-256 `031ee6980a8e1b2822df53899aa24ca0a1d0fe35c38305ef552bc588bbe3b68b`
+  SHA-256 `a3012a865f0a86d2594b23ac64a20585358440b50d748d57191cc1456167b831`
 - Controller setup ZIP: `151,998,145` bytes,
-  SHA-256 `7400b1f0b998cc99799f08042bac9a3091052fdb40f78fbd9aed7f3de81d1adc`
+  SHA-256 `5101fd0b5bc52efe9c601d3165852dd732556a92a515a5ecf26d685f7b5c25e1`
 - Host Agent ZIP: `150,605,201` bytes,
   SHA-256 `51b01fbe054f97dd1b8b8183bb39f77f37067c8df49500c2f27ec1b5ad35818f`
 - Host setup EXE: `152,590,436` bytes,
@@ -71,9 +71,9 @@ Production `https://connect.leoaccess.online` is serving:
 ## Backups and rollback
 
 - Previous backend binaries:
-  `/opt/leoaccess/app-pre-1.1.16.28-20261230T025240Z`
+  `/opt/leoaccess/app-pre-1.1.16.28-20261230T025240Z` (pre-1.1.16.28)
 - Previous package directories:
-  `/opt/leoaccess/backups/packages-1.1.16.28-20261230T025240Z`
+  `/opt/leoaccess/backups/packages-1.1.16.28-20261230T025240Z` (pre-1.1.16.28)
 - Historical Host Agent archives remain under
   `/opt/leoaccess/app/App_Data/HostInstaller/agent-archives`.
 

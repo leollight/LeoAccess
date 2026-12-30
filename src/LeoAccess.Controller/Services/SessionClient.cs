@@ -707,39 +707,6 @@ public sealed class SessionClient : IAsyncDisposable
         return true;
     }
 
-    public async Task<UserDto> ToggleEmailTwoFactorAsync(bool enabled, string currentPassword, CancellationToken ct = default)
-    {
-        var updated = await SendJsonAuthorizedAsync<UserDto>(
-            HttpMethod.Post,
-            "/api/auth/email-2fa/toggle",
-            new ToggleEmailTwoFactorRequestDto(enabled, currentPassword),
-            ct);
-        if (_auth is not null)
-            _auth = _auth with { EmailTwoFactorEnabled = updated.EmailTwoFactorEnabled };
-        return updated;
-    }
-
-    public async Task<AuthActionMessageDto> ResendEmailTwoFactorCodeAsync(
-        string backendBaseUrl,
-        string email,
-        Guid challengeId,
-        CancellationToken ct = default)
-    {
-        var baseUrl = string.IsNullOrWhiteSpace(backendBaseUrl) ? _backendBaseUrl : backendBaseUrl.Trim().TrimEnd('/');
-        using var res = await _httpClient.PostAsJsonAsync(
-            $"{baseUrl}/api/auth/email-2fa/resend",
-            new ResendEmailTwoFactorRequestDto(challengeId, email.Trim()),
-            JsonOptions,
-            ct);
-        if (!res.IsSuccessStatusCode)
-        {
-            var err = await res.Content.ReadAsStringAsync(ct);
-            throw CreateAuthException((int)res.StatusCode, err, "Could not resend verification code");
-        }
-        return await res.Content.ReadFromJsonAsync<AuthActionMessageDto>(JsonOptions, ct)
-            ?? new AuthActionMessageDto(true, "Verification code resent.");
-    }
-
     public Task<UserDto> GetCurrentUserAsync(CancellationToken ct = default) =>
         SendJsonAuthorizedAsync<UserDto>(HttpMethod.Get, "/api/auth/me", payload: null, ct);
 

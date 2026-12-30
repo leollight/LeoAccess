@@ -511,7 +511,7 @@ public sealed class MasterSpecVerificationTests
 
     [Fact]
     [Trait("Category", "MasterSpec")]
-    public async Task EmailTwoFactorToggle_IsRetainedButSignInNoLongerChallenges()
+    public async Task EmailTwoFactorEndpointsAreRetired_AndSignInStillSucceeds()
     {
         await using var factory = new BackendTestFactory(turnConfigured: true, authRateLimitPermitCount: 200);
         var (admin, _) = await SetupAdminAsync(factory, "twofa-admin@example.com", "TwoFaPass#2026!");
@@ -519,9 +519,7 @@ public sealed class MasterSpecVerificationTests
 
         var toggleRes = await admin.PostAsJsonAsync("/api/auth/email-2fa/toggle",
             new ToggleEmailTwoFactorRequestDto(true, "TwoFaPass#2026!"), WebJson);
-        Assert.Equal(HttpStatusCode.OK, toggleRes.StatusCode);
-        var updatedUser = (await toggleRes.Content.ReadFromJsonAsync<UserDto>(WebJson))!;
-        Assert.True(updatedUser.EmailTwoFactorEnabled);
+        Assert.Equal(HttpStatusCode.NotFound, toggleRes.StatusCode);
 
         // The retired Email 2FA flow must not challenge or email on sign-in.
         factory.EmailCapture.Clear();

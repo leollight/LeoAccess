@@ -105,9 +105,6 @@ public sealed class PrivacyScreenController : IDisposable
     private int _disposed;
     private string? _lastError;
     private IntPtr _backgroundBrush;
-    private IntPtr _titleFont;
-    private IntPtr _bodyFont;
-    private IntPtr _brandFont;
     private bool _cursorHidden;
     private int _cursorHideSteps;
     private bool _systemCursorReplaced;
@@ -692,18 +689,8 @@ public sealed class PrivacyScreenController : IDisposable
 
     private void EnsureFontsAndBrush()
     {
-        var dpi = GetDpiForSystem();
         if (_backgroundBrush == IntPtr.Zero)
             _backgroundBrush = CreateSolidBrush(OverlayBackgroundColor);
-        if (_titleFont == IntPtr.Zero)
-            _titleFont = CreateFont(-MulDiv(58, (int)dpi, 96), 0, 0, 0, 600, 0, 0, 0,
-                (uint)CharSet.Unicode, 0, 0, 5, 0, "Segoe UI Semibold");
-        if (_bodyFont == IntPtr.Zero)
-            _bodyFont = CreateFont(-MulDiv(20, (int)dpi, 96), 0, 0, 0, 400, 0, 0, 0,
-                (uint)CharSet.Unicode, 0, 0, 5, 0, "Segoe UI");
-        if (_brandFont == IntPtr.Zero)
-            _brandFont = CreateFont(-MulDiv(15, (int)dpi, 96), 0, 0, 0, 700, 0, 0, 0,
-                (uint)CharSet.Unicode, 0, 0, 5, 0, "Segoe UI");
     }
 
     public void Dispose()
@@ -752,18 +739,12 @@ public sealed class PrivacyScreenController : IDisposable
             }
         }
 
-        foreach (var handle in new[] { _backgroundBrush, _titleFont, _bodyFont, _brandFont })
+        if (_backgroundBrush != IntPtr.Zero)
         {
-            if (handle != IntPtr.Zero)
-            {
-                try { DeleteObject(handle); } catch { }
-            }
+            try { DeleteObject(_backgroundBrush); } catch { }
         }
 
         _backgroundBrush = IntPtr.Zero;
-        _titleFont = IntPtr.Zero;
-        _bodyFont = IntPtr.Zero;
-        _brandFont = IntPtr.Zero;
 
         _ready.Dispose();
     }
@@ -898,45 +879,13 @@ public sealed class PrivacyScreenController : IDisposable
     private static extern int FillRect(IntPtr hdc, ref RECT rect, IntPtr brush);
 
     [DllImport("gdi32.dll")]
-    private static extern int SetBkMode(IntPtr hdc, int mode);
-
-    [DllImport("gdi32.dll")]
-    private static extern uint SetTextColor(IntPtr hdc, uint color);
-
-    [DllImport("gdi32.dll")]
     private static extern IntPtr SelectObject(IntPtr hdc, IntPtr obj);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int DrawText(IntPtr hdc, string text, int length, ref RECT rect, uint format);
 
     [DllImport("gdi32.dll")]
     private static extern IntPtr CreateSolidBrush(uint color);
 
-    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr CreateFont(
-        int height,
-        int width,
-        int escapement,
-        int orientation,
-        int weight,
-        uint italic,
-        uint underline,
-        uint strikeOut,
-        uint charSet,
-        uint outputPrecision,
-        uint clipPrecision,
-        uint quality,
-        uint pitchAndFamily,
-        string faceName);
-
     [DllImport("gdi32.dll")]
     private static extern bool DeleteObject(IntPtr obj);
-
-    [DllImport("user32.dll")]
-    private static extern uint GetDpiForSystem();
-
-    [DllImport("kernel32.dll")]
-    private static extern int MulDiv(int number, int numerator, int denominator);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int width, int height, uint flags);

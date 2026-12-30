@@ -489,7 +489,6 @@ public partial class MainWindow : Window
         _privacyScreenEnabled = false;
         SetControlModeSelection(_controlMode);
         SetPrivacySelection(false);
-        SyncPreConnectionControlPreferencesUi();
         UpdateSessionControlButtons(isConnected: false, DevicePermission.None);
         UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(FriendlyConnectionState.Idle));
         HelpDiagnosticsOutputBox.Text = _adminVm.BuildRedactedDiagnosticsReport(currentVer);
@@ -11674,7 +11673,6 @@ public partial class MainWindow : Window
                 _controlMode = ControlMode.Shared;
                 _preferredControlMode = ControlMode.Shared;
                 SetControlModeSelection(ControlMode.Shared);
-                SyncPreConnectionControlPreferencesUi();
             }
             if (_remoteControlActive)
             {
@@ -12268,7 +12266,6 @@ public partial class MainWindow : Window
     private void SavePreferredControlMode(ControlMode mode)
     {
         _preferredControlMode = mode;
-        SyncPreConnectionControlPreferencesUi();
         try
         {
             var config = _configStore.Load();
@@ -12284,7 +12281,6 @@ public partial class MainWindow : Window
     private void SavePreferredPrivacyScreen(bool enabled)
     {
         _preferredPrivacyScreenEnabled = enabled;
-        SyncPreConnectionControlPreferencesUi();
         try
         {
             var config = _configStore.Load();
@@ -12295,12 +12291,6 @@ public partial class MainWindow : Window
         {
             SetActivityStatus($"Could not save the Privacy Mode preference: {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}");
         }
-    }
-
-    private void SyncPreConnectionControlPreferencesUi()
-    {
-        // Preferred control mode and Privacy Mode are chosen on the Remote Screen
-        // toolbar now, so there are no separate pre-connect controls to synchronise.
     }
 
     private void StartInputHeartbeat()

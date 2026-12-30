@@ -4,7 +4,7 @@
 **Overall Readiness Status:** **`READY FOR CONTROLLED REAL-INSTALLATION PILOT (PREFLIGHT SECURITY CORRECTIONS VERIFIED; REAL ELEVATED OS INSTALL DEFERRED UNTIL STAGE C TARGET RUN)`**
 
 > [!IMPORTANT]
-> **Honesty & Verification Boundary:** No real Windows Service installation, scheduled task creation, registry modification, firewall rule change, reboot, or PostgreSQL change was executed on the developer's everyday workstation during Stage 2G.1.3 / 2G.1.3.1. Automated service/rollback coverage uses isolated fake executors (`IsolatedFakeHostExecutor`, `CancelledUacLauncher`), isolated temp directories, and Windows PowerShell 5.1 security tests (`Test-HostInstallPreflight.ps1`). Runtime inspection was performed via the strictly read-only, fail-closed [Invoke-HostInstallPreflight.ps1](file:///C:/Users/deenl/.gemini/antigravity/scratch/LeoAccess/scripts/Invoke-HostInstallPreflight.ps1). Real OS service installation remains deferred to [Stage2G13_RealInstallAcceptanceProcedure.md](file:///C:/Users/deenl/.gemini/antigravity/scratch/LeoAccess/docs/Stage2G13_RealInstallAcceptanceProcedure.md).
+> **Honesty & Verification Boundary:** No real Windows Service installation, scheduled task creation, registry modification, firewall rule change, reboot, or PostgreSQL change was executed on the developer's everyday workstation during Stage 2G.1.3 / 2G.1.3.1. Automated service/rollback coverage uses isolated fake executors (`IsolatedFakeHostExecutor`, `CancelledUacLauncher`), isolated temp directories, and Windows PowerShell 5.1 security tests (`Test-HostInstallPreflight.ps1`). Runtime inspection was performed via the strictly read-only, fail-closed [Invoke-HostInstallPreflight.ps1](file:///C:/Users/deenl/.gemini/antigravity/scratch/LeoAccess/scripts/Invoke-HostInstallPreflight.ps1). Real OS service installation remains deferred to [Stage2G13_RealInstallAcceptanceProcedure.md](file:///C:/Users/deenl/.gemini/antigravity/scratch/LeoAccess/docs/archive/Stage2G13_RealInstallAcceptanceProcedure.md).
 
 ---
 
@@ -83,6 +83,6 @@ Executed strictly read-only against staged Release `1.0.0-stage2g1.3.1` Host bin
 ---
 
 ## 4. Outstanding Blockers Before Public Rollout
-1. **Real Elevated Target Windows OS Installation (`DEFERRED`):** Executing Stage C–G in [Stage2G13_RealInstallAcceptanceProcedure.md](file:///C:/Users/deenl/.gemini/antigravity/scratch/LeoAccess/docs/Stage2G13_RealInstallAcceptanceProcedure.md) on a clean test Windows 10/11 PC or VM.
+1. **Real Elevated Target Windows OS Installation (`DEFERRED`):** Executing Stage C–G in [Stage2G13_RealInstallAcceptanceProcedure.md](file:///C:/Users/deenl/.gemini/antigravity/scratch/LeoAccess/docs/archive/Stage2G13_RealInstallAcceptanceProcedure.md) on a clean test Windows 10/11 PC or VM.
 2. **Authenticode Code Signing:** Release binaries remain unsigned locally (`requireAuthenticodeSignature: false`); an EV/OV code-signing certificate is required before enforcing `requireAuthenticodeSignature: true` for public users.
 3. **External Infrastructure:** Live two-PC NAT traversal across separate networks with `COTURN_TEST_HOST` and a TLS-terminated production Backend domain (`https://...`).

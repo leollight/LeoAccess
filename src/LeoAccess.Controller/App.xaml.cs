@@ -35,14 +35,11 @@ public partial class App : Application
         {
             DiagnosticLogBuffer.RecordError("WPF.Dispatcher", args.Exception.Message, args.Exception);
 
-            // Only absorb failures that leave the visual tree in a known-usable state.
-            // Swallowing every exception can keep a corrupted UI alive indefinitely.
-            args.Handled = args.Exception is InvalidOperationException
-                or ArgumentException
-                or IOException
-                or UnauthorizedAccessException
-                or TaskCanceledException
-                or System.Runtime.InteropServices.COMException;
+            // UI event handlers are largely async void. A transient failure must not
+            // terminate the Controller; route it to the central non-fatal reporter.
+            args.Handled = true;
+            if (Current.MainWindow is MainWindow window)
+                window.ReportUiException(args.Exception, "Dispatcher");
         };
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
         {

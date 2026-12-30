@@ -176,9 +176,15 @@ internal sealed class IsolatedVp8VideoDecoder : IDisposable
                 _writer.Flush();
 
                 // A hung child must not freeze the Controller's video loop forever.
-                var responseTask = Task.Run(() => ReadResponseUnlocked(outputFormat));
+                var reader = _reader!;
+                var responseTask = Task.Run(() => ReadResponseUnlocked(reader, outputFormat));
                 if (!responseTask.Wait(TimeSpan.FromSeconds(5)))
                 {
+                    _ = responseTask.ContinueWith(
+                        static task => _ = task.Exception,
+                        CancellationToken.None,
+                        TaskContinuationOptions.OnlyOnFaulted,
+                        TaskScheduler.Default);
                     StopUnlocked();
                     throw new TimeoutException("VP8 decoder child did not respond within 5 seconds.");
                 }
@@ -209,24 +215,26 @@ internal sealed class IsolatedVp8VideoDecoder : IDisposable
         }
     }
 
-    private IReadOnlyList<DecodedVideoFrame> ReadResponseUnlocked(VideoPixelFormatsEnum outputFormat)
+    private static IReadOnlyList<DecodedVideoFrame> ReadResponseUnlocked(
+        BinaryReader reader,
+        VideoPixelFormatsEnum outputFormat)
     {
-        if (!_reader!.ReadBoolean())
+        if (!reader.ReadBoolean())
             throw new EndOfStreamException();
 
-        var count = _reader.ReadInt32();
+        var count = reader.ReadInt32();
         if (count is < 0 or > 8)
             throw new InvalidDataException("Invalid decoder frame count.");
 
         var frames = new List<DecodedVideoFrame>(count);
         for (var i = 0; i < count; i++)
         {
-            var width = _reader.ReadInt32();
-            var height = _reader.ReadInt32();
-            var length = _reader.ReadInt32();
+            var width = reader.ReadInt32();
+            var height = reader.ReadInt32();
+            var length = reader.ReadInt32();
             if (width <= 0 || height <= 0 || length <= 0 || length > 64 * 1024 * 1024)
                 throw new InvalidDataException("Invalid decoded frame dimensions.");
-            var pixels = _reader.ReadBytes(length);
+            var pixels = reader.ReadBytes(length);
             if (pixels.Length != length)
                 throw new EndOfStreamException();
             frames.Add(new DecodedVideoFrame(width, height, pixels, outputFormat));

@@ -60,6 +60,28 @@ public static class JwtRevocationCache
     public static void Invalidate() => Interlocked.Increment(ref _version);
 }
 
+/// <summary>
+/// Short-lived epoch for the user-auth validation snapshot. Role, disable, delete,
+/// email and security-stamp changes must increment it so an already-cached token
+/// validation cannot survive the mutation.
+/// </summary>
+public static class UserAuthCache
+{
+    private static long _version;
+
+    public static long Version => Volatile.Read(ref _version);
+
+    public static void Invalidate() => Interlocked.Increment(ref _version);
+}
+
+public sealed record UserAuthSnapshot(
+    bool IsDisabled,
+    bool IsDeleted,
+    bool EmailVerified,
+    DateTimeOffset? ActivatedAt,
+    string SecurityStamp,
+    string Role);
+
 public sealed record SessionParticipantVerification(
     bool IsAuthorised,
     string ParticipantRole,
@@ -1493,7 +1515,7 @@ public sealed class HostUpdateMonitorService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var initial = _packages.TryGetCurrentPackage();
+        var initial = await _packages.TryGetCurrentPackageAsync(stoppingToken);
         if (initial is not null)
             _lastBroadcastKey = $"{initial.Notification.Version}:{initial.Notification.Sha256}";
 
@@ -1502,7 +1524,7 @@ public sealed class HostUpdateMonitorService : BackgroundService
         {
             try
             {
-                var current = _packages.TryGetCurrentPackage();
+                var current = await _packages.TryGetCurrentPackageAsync(stoppingToken);
                 if (current is null)
                     continue;
 

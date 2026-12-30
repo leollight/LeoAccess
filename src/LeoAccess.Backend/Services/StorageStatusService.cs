@@ -414,33 +414,17 @@ public sealed class StorageStatusService
             using var scope = _scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var now = DateTimeOffset.UtcNow;
-            const int batchSize = 4;
-            var offset = 0;
-            while (true)
-            {
-                var documents = await db.EnrolmentTokens.AsNoTracking()
-                    .Where(t => t.RevokedAt == null
-                        && t.ExpiresAt > now
-                        && t.Document != null
-                        && t.Document.DocumentBytes != null
-                        && t.Document.DocumentBytes.Length > 0)
-                    .OrderBy(t => t.Id)
-                    .Skip(offset)
-                    .Take(batchSize)
-                    .Select(t => t.Document!.DocumentBytes!)
-                    .ToListAsync(cancellationToken);
+            var storedHashes = await db.EnrolmentTokens.AsNoTracking()
+                .Where(t => t.RevokedAt == null
+                    && t.ExpiresAt > now
+                    && t.AgentPackageSha256 != null
+                    && t.AgentPackageSha256 != "")
+                .Select(t => t.AgentPackageSha256!)
+                .Distinct()
+                .ToListAsync(cancellationToken);
 
-                foreach (var document in documents)
-                {
-                    var hash = InvitationDocumentService.TryExtractAgentPackageSha256(document);
-                    if (!string.IsNullOrWhiteSpace(hash))
-                        hashes.Add(hash);
-                }
-
-                if (documents.Count < batchSize)
-                    break;
-                offset += batchSize;
-            }
+            foreach (var hash in storedHashes)
+                hashes.Add(hash);
 
             return (hashes, true);
         }

@@ -440,6 +440,7 @@ public sealed class UsersController : ControllerBase
         var oldRole = user.Role;
         user.Role = normalizedRole;
         user.SecurityStamp = Guid.NewGuid().ToString("N");
+        UserAuthCache.Invalidate();
         var activeRefreshTokens = await _db.RefreshTokens
             .Where(t => t.UserId == user.Id && t.RevokedAt == null)
             .ToListAsync(cancellationToken);
@@ -706,6 +707,7 @@ public sealed class UsersController : ControllerBase
             // Administrator, so the old and new Administrators cannot be written in one batch.
             currentAdmin.Role = AppRoles.Controller;
             currentAdmin.SecurityStamp = Guid.NewGuid().ToString("N");
+            UserAuthCache.Invalidate();
 
             var affectedTokens = await _db.RefreshTokens
                 .Where(t => (t.UserId == currentAdmin.Id || t.UserId == target.Id) && t.RevokedAt == null)
@@ -727,6 +729,7 @@ public sealed class UsersController : ControllerBase
 
             target.Role = AppRoles.Administrator;
             target.SecurityStamp = Guid.NewGuid().ToString("N");
+            UserAuthCache.Invalidate();
             promotionAudit = new AuditEventEntity
             {
                 Id = Guid.NewGuid(),
@@ -835,6 +838,7 @@ public sealed class UsersController : ControllerBase
         if (request.IsDisabled)
         {
             user.SecurityStamp = Guid.NewGuid().ToString("N");
+            UserAuthCache.Invalidate();
             var tokens = await _db.RefreshTokens
                 .Where(t => t.UserId == user.Id && t.RevokedAt == null)
                 .ToListAsync(cancellationToken);
@@ -978,6 +982,7 @@ public sealed class UsersController : ControllerBase
         user.IsDisabled = true;
         user.DeletedAt = now;
         user.SecurityStamp = Guid.NewGuid().ToString("N");
+        UserAuthCache.Invalidate();
         // Keep the original email and username on the hidden tombstone so the unique indexes
         // permanently reserve both credentials for this deleted account.
         user.PasswordHash = _passwordHasher.HashPassword(Guid.NewGuid().ToString("N"));

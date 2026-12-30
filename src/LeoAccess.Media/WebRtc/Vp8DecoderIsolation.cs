@@ -175,27 +175,28 @@ internal sealed class IsolatedVp8VideoDecoder : IDisposable
                 _writer.Write(encodedVp8Frame);
                 _writer.Flush();
 
-                if (!_reader!.ReadBoolean())
-                    throw new EndOfStreamException();
-
-                var count = _reader.ReadInt32();
-                if (count is < 0 or > 8)
-                    throw new InvalidDataException("Invalid decoder frame count.");
-
-                var frames = new List<DecodedVideoFrame>(count);
-                for (var i = 0; i < count; i++)
+                // A hung child must not freeze the Controller's video loop forever.
+                var responseTask = Task.Run(() => ReadResponseUnlocked(outputFormat));
+                if (!responseTask.Wait(TimeSpan.FromSeconds(5)))
                 {
-                    var width = _reader.ReadInt32();
-                    var height = _reader.ReadInt32();
-                    var length = _reader.ReadInt32();
-                    if (width <= 0 || height <= 0 || length <= 0 || length > 64 * 1024 * 1024)
-                        throw new InvalidDataException("Invalid decoded frame dimensions.");
-                    var pixels = _reader.ReadBytes(length);
-                    if (pixels.Length != length)
-                        throw new EndOfStreamException();
-                    frames.Add(new DecodedVideoFrame(width, height, pixels, outputFormat));
+                    StopUnlocked();
+                    throw new TimeoutException("VP8 decoder child did not respond within 5 seconds.");
                 }
-                return frames;
+
+                return responseTask.GetAwaiter().GetResult();
+            }
+            catch (AggregateException ex) when (ex.InnerException is not null)
+            {
+                StopUnlocked();
+                throw new InvalidOperationException(
+                    "VP8 decoder child stopped; restarting from the next keyframe.",
+                    ex.InnerException);
+            }
+            catch (TimeoutException ex)
+            {
+                throw new InvalidOperationException(
+                    "VP8 decoder child timed out; restarting from the next keyframe.",
+                    ex);
             }
             catch
             {
@@ -206,6 +207,31 @@ internal sealed class IsolatedVp8VideoDecoder : IDisposable
                     "VP8 decoder child stopped; restarting from the next keyframe.");
             }
         }
+    }
+
+    private IReadOnlyList<DecodedVideoFrame> ReadResponseUnlocked(VideoPixelFormatsEnum outputFormat)
+    {
+        if (!_reader!.ReadBoolean())
+            throw new EndOfStreamException();
+
+        var count = _reader.ReadInt32();
+        if (count is < 0 or > 8)
+            throw new InvalidDataException("Invalid decoder frame count.");
+
+        var frames = new List<DecodedVideoFrame>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var width = _reader.ReadInt32();
+            var height = _reader.ReadInt32();
+            var length = _reader.ReadInt32();
+            if (width <= 0 || height <= 0 || length <= 0 || length > 64 * 1024 * 1024)
+                throw new InvalidDataException("Invalid decoded frame dimensions.");
+            var pixels = _reader.ReadBytes(length);
+            if (pixels.Length != length)
+                throw new EndOfStreamException();
+            frames.Add(new DecodedVideoFrame(width, height, pixels, outputFormat));
+        }
+        return frames;
     }
 
     private bool EnsureStartedUnlocked()

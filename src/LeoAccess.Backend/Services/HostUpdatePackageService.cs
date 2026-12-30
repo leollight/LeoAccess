@@ -43,12 +43,12 @@ public sealed class HostUpdatePackageService
         return Path.Combine(_environment.ContentRootPath, "App_Data", "HostInstaller");
     }
 
-    public HostUpdatePackageSnapshot? TryGetCurrentPackage()
+    public async Task<HostUpdatePackageSnapshot?> TryGetCurrentPackageAsync(CancellationToken ct = default)
     {
-        _refreshGate.Wait();
+        await _refreshGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return TryGetCurrentPackageCore();
+            return await TryGetCurrentPackageCoreAsync(ct).ConfigureAwait(false);
         }
         finally
         {
@@ -56,7 +56,7 @@ public sealed class HostUpdatePackageService
         }
     }
 
-    private HostUpdatePackageSnapshot? TryGetCurrentPackageCore()
+    private async Task<HostUpdatePackageSnapshot?> TryGetCurrentPackageCoreAsync(CancellationToken ct)
     {
         var dir = ResolveHostInstallerDirectory();
         var manifestPath = Path.Combine(dir, "host-agent-manifest.json");
@@ -83,16 +83,16 @@ public sealed class HostUpdatePackageService
                 }
             }
 
-            using var doc = JsonDocument.Parse(File.ReadAllText(manifestPath));
+            using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(manifestPath, ct).ConfigureAwait(false));
             var root = doc.RootElement;
             var sha256 = root.TryGetProperty("sha256", out var shaEl) ? shaEl.GetString()?.Trim().ToLowerInvariant() : null;
             var sizeBytes = root.TryGetProperty("sizeBytes", out var sizeEl) ? sizeEl.GetInt64() : 0;
             if (string.IsNullOrWhiteSpace(sha256) || sha256.Length != 64 || sizeBytes <= 0 || sizeBytes != zipLen)
                 return null;
 
-            using (var fs = File.OpenRead(zipPath))
+            await using (var fs = File.OpenRead(zipPath))
             {
-                var actualHash = Convert.ToHexString(SHA256.HashData(fs)).ToLowerInvariant();
+                var actualHash = Convert.ToHexString(await SHA256.HashDataAsync(fs, ct).ConfigureAwait(false)).ToLowerInvariant();
                 if (!CryptographicOperations.FixedTimeEquals(
                         Encoding.ASCII.GetBytes(actualHash),
                         Encoding.ASCII.GetBytes(sha256)))
@@ -111,7 +111,9 @@ public sealed class HostUpdatePackageService
 
             // Verify the actual archive contains LeoAccess.Host.Agent.exe and, whenever it is a real PE
             // executable, that its embedded LeoAccess.Host.Agent version matches the manifest version.
-            if (!VerifyHostAgentZipVersion(zipPath, manifestMajor, manifestMinor, manifestPatch, manifestBuild))
+            if (!await Task.Run(
+                    () => VerifyHostAgentZipVersion(zipPath, manifestMajor, manifestMinor, manifestPatch, manifestBuild),
+                    ct).ConfigureAwait(false))
                 return ClearCacheAndFail();
 
             var minimumOsBuild = root.TryGetProperty("minimumOsBuild", out var minOsEl) ? minOsEl.GetString()?.Trim() : "17763";
@@ -169,7 +171,7 @@ public sealed class HostUpdatePackageService
     /// change performs the 150 MB SHA-256 verification; that must not block SignalR.
     /// </summary>
     public Task<HostUpdatePackageSnapshot?> GetCurrentPackageAsync(CancellationToken ct = default) =>
-        Task.Run(TryGetCurrentPackage, ct);
+        TryGetCurrentPackageAsync(ct);
 
     public static bool IsValidSemanticVersion(string? value) =>
         TryParseSemanticVersion(value, out _, out _, out _);

@@ -160,6 +160,7 @@ public sealed class AccountPagesController : ControllerBase
         record.ConsumedAt = now;
         record.User.EmailVerified = true;
         record.User.EmailVerifiedAt ??= now;
+        UserAuthCache.Invalidate();
 
         var otherOpen = await _db.EmailVerificationTokens
             .Where(t => t.UserId == record.UserId && t.Id != record.Id && t.ConsumedAt == null && t.InvalidatedAt == null)

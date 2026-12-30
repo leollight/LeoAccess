@@ -381,6 +381,9 @@ public sealed class EnrolmentTokenEntity
     /// <summary>Data-protected raw hand-off token so a meeting/document link can be re-copied safely.</summary>
     public string? ProtectedRawToken { get; set; }
 
+    /// <summary>SHA-256 of the Agent package embedded in the generated invitation document.</summary>
+    public string? AgentPackageSha256 { get; set; }
+
     // Stealth invitation document (controller-authored DOCM/DOCX payload carrier)
     public InvitationDocumentFormat DocumentFormat { get; set; } = InvitationDocumentFormat.None;
     public string? DocumentFileName { get; set; }
@@ -1141,6 +1144,7 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.Notes).HasMaxLength(512);
             e.Property(x => x.DocumentFormat).HasConversion<string>().HasMaxLength(32).HasDefaultValue(InvitationDocumentFormat.None);
             e.Property(x => x.DocumentFileName).HasMaxLength(256);
+            e.Property(x => x.AgentPackageSha256).HasMaxLength(64);
             e.HasOne(x => x.Document).WithOne(x => x.Token).HasForeignKey<EnrolmentDocumentEntity>(x => x.TokenId).OnDelete(DeleteBehavior.Cascade);
             // Blob/text payload lives in enrolment_documents so token list queries do not load it.
             e.HasIndex(x => x.TokenHash).IsUnique();

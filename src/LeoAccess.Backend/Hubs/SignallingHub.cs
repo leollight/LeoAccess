@@ -584,7 +584,12 @@ public sealed class SignallingHub : Hub
             .SendAsync("ReceiveIceCandidate", candidate);
     }
 
-    /// <summary>Starts the dedicated camera WebRTC peer on the Host for this session.</summary>
+    /// <summary>
+    /// Starts the dedicated camera WebRTC peer on the Host for this session.
+    /// Legacy path retained for pre-1.1.16.31 Controllers; remove after Controller
+    /// adoption reaches 1.1.16.31 (planned for 1.1.16.33).
+    /// </summary>
+    [Obsolete("Use StartCameraStreamWithStepUp after all Controllers are on 1.1.16.31+.")]
     public async Task StartCameraStream(Guid sessionId)
     {
         await StartCameraStreamCoreAsync(sessionId);

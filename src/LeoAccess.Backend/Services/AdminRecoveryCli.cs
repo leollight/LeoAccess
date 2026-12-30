@@ -153,6 +153,7 @@ public static class AdminRecoveryCli
             admin.FailedLoginCount = 0;
             admin.MfaEnabled = false;
             admin.SecurityStamp = Guid.NewGuid().ToString("N");
+            UserAuthCache.Invalidate();
             if (markVerified && !admin.EmailVerified)
             {
                 admin.EmailVerified = true;
@@ -219,6 +220,7 @@ public static class AdminRecoveryCli
         var now = DateTimeOffset.UtcNow;
         user.EmailVerified = true;
         user.EmailVerifiedAt ??= now;
+        UserAuthCache.Invalidate();
 
         var pendingTokens = await db.EmailVerificationTokens
             .Where(t => t.UserId == user.Id && t.ConsumedAt == null && t.InvalidatedAt == null)
@@ -286,6 +288,7 @@ public static class AdminRecoveryCli
             admin.IsDisabled = true;
             admin.Email = archivedEmail;
             admin.SecurityStamp = Guid.NewGuid().ToString("N");
+            UserAuthCache.Invalidate();
 
             var activeRefreshTokens = await db.RefreshTokens
                 .Where(t => t.UserId == admin.Id && t.RevokedAt == null)

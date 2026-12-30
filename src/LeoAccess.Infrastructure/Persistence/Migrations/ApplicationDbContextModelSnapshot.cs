@@ -1019,6 +1019,10 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("AgentPackageSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<bool>("AutoApproveOnEnrol")
                         .HasColumnType("boolean");
 

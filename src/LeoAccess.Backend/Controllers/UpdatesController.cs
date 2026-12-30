@@ -143,13 +143,13 @@ public sealed class UpdatesController : ControllerBase
     [Authorize]
     [HttpGet("api/updates/host/latest")]
     [HttpHead("api/updates/host/latest")]
-    public ActionResult<ReleaseManifestDto> HostLatest()
+    public async Task<ActionResult<ReleaseManifestDto>> HostLatest(CancellationToken cancellationToken)
     {
         if (!IsDeviceOrAdminCaller())
             return Forbid();
 
         ApplyFeedHeaders();
-        var snapshot = _hostPackages.TryGetCurrentPackage();
+        var snapshot = await _hostPackages.TryGetCurrentPackageAsync(cancellationToken);
         if (snapshot is null)
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "No verified host agent update package is currently staged." });
 
@@ -162,12 +162,12 @@ public sealed class UpdatesController : ControllerBase
 
     [Authorize]
     [HttpGet("api/updates/host/package")]
-    public IActionResult DownloadHostUpdatePackage()
+    public async Task<IActionResult> DownloadHostUpdatePackage(CancellationToken cancellationToken)
     {
         if (!IsDeviceOrAdminCaller())
             return Forbid();
 
-        var snapshot = _hostPackages.TryGetCurrentPackage();
+        var snapshot = await _hostPackages.TryGetCurrentPackageAsync(cancellationToken);
         if (snapshot is null || !System.IO.File.Exists(snapshot.ZipPath))
             return NotFound(new { error = "The staged host agent update package is not available." });
 
@@ -179,7 +179,7 @@ public sealed class UpdatesController : ControllerBase
     [HttpPost("api/updates/host/notify")]
     public async Task<ActionResult<HostUpdateNotificationDto>> NotifyConnectedHostsOfUpdate(CancellationToken cancellationToken)
     {
-        var snapshot = _hostPackages.TryGetCurrentPackage();
+        var snapshot = await _hostPackages.TryGetCurrentPackageAsync(cancellationToken);
         if (snapshot is null)
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "No verified host agent update package is currently staged." });
 

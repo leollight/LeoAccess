@@ -803,6 +803,12 @@ public sealed class SessionsController : ControllerBase
                 }
 
                 Hubs.SignallingHub.InvalidateSessionVerifications(sessionId: session.Id);
+                _tracker.ClearRemoteInputState(session.Id);
+                Hubs.SignallingHub.ClearSessionAnswerOwner(session.Id);
+                await _notifier.DetachDeviceFromSessionChannelAsync(
+                    session.HostDeviceId,
+                    session.Id,
+                    cancellationToken);
                 await _notifier.NotifySessionRevokedAsync(
                     session.Id,
                     session.EndReason,

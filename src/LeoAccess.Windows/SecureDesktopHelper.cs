@@ -817,12 +817,6 @@ public static class SecureDesktopHelper
             PipeAccessRights.FullControl,
             AccessControlType.Allow));
 
-        var userSid = GetConsoleUserSid();
-        security.AddAccessRule(new PipeAccessRule(
-            userSid ?? new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
-            PipeAccessRights.ReadData,
-            AccessControlType.Allow));
-
         return NamedPipeServerStreamAcl.Create(
             pipeName,
             PipeDirection.Out,
@@ -832,29 +826,6 @@ public static class SecureDesktopHelper
             4096,
             4096,
             security);
-    }
-
-    private static SecurityIdentifier? GetConsoleUserSid()
-    {
-        IntPtr token = IntPtr.Zero;
-        try
-        {
-            var session = WTSGetActiveConsoleSessionId();
-            if (session is 0 or 0xFFFFFFFF || !WTSQueryUserToken(session, out token) || token == IntPtr.Zero)
-                return null;
-
-            using var identity = new WindowsIdentity(token);
-            return identity.User;
-        }
-        catch
-        {
-            return null;
-        }
-        finally
-        {
-            if (token != IntPtr.Zero)
-                CloseHandle(token);
-        }
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

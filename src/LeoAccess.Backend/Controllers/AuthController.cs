@@ -85,11 +85,8 @@ public sealed class AuthController : ControllerBase
 
     private bool IsEmailVerificationEnforced => !_env.IsDevelopment() || _securityOptions.RequireEmailVerification;
 
-    private string? _dummyPasswordHash;
-
-    /// <summary>A valid PBKDF2 hash used only to equalize login timing for unknown accounts.</summary>
-    private string DummyPasswordHash =>
-        _dummyPasswordHash ??= _passwordHasher.HashPassword(Guid.NewGuid().ToString("N"));
+    private static readonly Lazy<string> DummyPasswordHash = new(
+        () => new Pbkdf2PasswordHasher().HashPassword(Guid.NewGuid().ToString("N")));
 
     private string GetOrganisationName() =>
         _configuration["Branding:OrganisationName"]
@@ -957,7 +954,7 @@ public sealed class AuthController : ControllerBase
         if (user is null)
         {
             // Equalize timing with the real-user path so account existence cannot be probed.
-            _ = _passwordHasher.VerifyPassword(request.Password, DummyPasswordHash);
+            _ = _passwordHasher.VerifyPassword(request.Password, DummyPasswordHash.Value);
             await RecordFailedUserAttemptAsync(null, cleanEmail, remoteIp, "Unknown account.", now, cancellationToken);
             return Unauthorized(new AuthErrorResponseDto(
                 "We couldn't sign you in with those details. Check your username, email address, account ID, and password, or use Forgot password.",
@@ -1118,6 +1115,7 @@ public sealed class AuthController : ControllerBase
         record.ConsumedAt = now;
         record.User.EmailVerified = true;
         record.User.EmailVerifiedAt ??= now;
+        UserAuthCache.Invalidate();
 
         var otherTokens = await _db.EmailVerificationTokens
             .Where(t => t.UserId == record.UserId && t.Id != record.Id && t.ConsumedAt == null && t.InvalidatedAt == null)
@@ -1362,6 +1360,7 @@ public sealed class AuthController : ControllerBase
         record.User.LockoutEnd = null;
         record.User.FailedLoginCount = 0;
         record.User.SecurityStamp = Guid.NewGuid().ToString("N");
+        UserAuthCache.Invalidate();
 
         var activeRefreshTokens = await _db.RefreshTokens
             .Where(t => t.UserId == record.UserId && t.RevokedAt == null)
@@ -2408,6 +2407,7 @@ public sealed class AuthController : ControllerBase
         record.User.EmailVerified = true;
         record.User.EmailVerifiedAt = now;
         record.User.SecurityStamp = Guid.NewGuid().ToString("N");
+        UserAuthCache.Invalidate();
 
         // Synchronise the updated email address across owned Hosts, Controller workstations, and active invitations
         // so People & Accounts and every management screen automatically reflect the new address.
@@ -2767,7 +2767,10 @@ public sealed class AuthController : ControllerBase
         user.LastKnownIp = remoteIp;
         user.LastSeenAt = now;
         if (string.IsNullOrWhiteSpace(user.SecurityStamp))
+        {
             user.SecurityStamp = Guid.NewGuid().ToString("N");
+            UserAuthCache.Invalidate();
+        }
 
         var (rawRefresh, refreshHash, refreshExpiresAt) = _tokenService.IssueRefreshToken();
         _db.RefreshTokens.Add(new RefreshTokenEntity

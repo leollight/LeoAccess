@@ -144,6 +144,7 @@ builder.Services.AddSingleton<StorageStatusService>();
 builder.Services.AddSingleton<AdministratorContactStore>();
 builder.Services.AddHostedService<StorageMonitorService>();
 builder.Services.AddHostedService<HostUpdateMonitorService>();
+builder.Services.AddHostedService<InvitationPackageHashBackfillService>();
 
 builder.Services.AddRateLimiter(_ => { });
 builder.Services.AddOptions<RateLimiterOptions>()
@@ -358,9 +359,23 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
 
                     var tokenStamp = context.Principal?.FindFirst("sec_stamp")?.Value;
                     var tokenRole = context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
-                    var user = await db.Users.AsNoTracking()
-                        .FirstOrDefaultAsync(u => u.Id == userId, context.HttpContext.RequestAborted);
-                    if (user is null || user.IsDisabled || user.IsDeleted)
+                    var userAuth = await cache.GetOrCreateAsync(
+                        $"user-auth:{UserAuthCache.Version}:{JwtRevocationCache.Version}:{userId}:{tokenStamp}:{tokenRole}",
+                        async entry =>
+                        {
+                            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(10);
+                            return await db.Users.AsNoTracking()
+                                .Where(u => u.Id == userId)
+                                .Select(u => new UserAuthSnapshot(
+                                    u.IsDisabled,
+                                    u.IsDeleted,
+                                    u.EmailVerified,
+                                    u.ActivatedAt,
+                                    u.SecurityStamp,
+                                    u.Role))
+                                .FirstOrDefaultAsync(context.HttpContext.RequestAborted);
+                        });
+                    if (userAuth is null || userAuth.IsDisabled || userAuth.IsDeleted)
                     {
                         context.Fail("User account is missing, disabled, or deleted.");
                         return;
@@ -369,26 +384,26 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
                     var env = context.HttpContext.RequestServices.GetRequiredService<IHostEnvironment>();
                     var securityOpts = context.HttpContext.RequestServices.GetRequiredService<SecurityOptions>();
                     var enforceEmailVerification = !env.IsDevelopment() || securityOpts.RequireEmailVerification;
-                    if (enforceEmailVerification && !user.EmailVerified)
+                    if (enforceEmailVerification && !userAuth.EmailVerified)
                     {
                         context.Fail("Email address must be verified before signing in or accessing LEO ACCESS.");
                         return;
                     }
-                    if (user.ActivatedAt is null)
+                    if (userAuth.ActivatedAt is null)
                     {
                         context.Fail("Account activation with an Administrator-issued key is required.");
                         return;
                     }
 
-                    if (!string.IsNullOrWhiteSpace(user.SecurityStamp)
-                        && !string.Equals(tokenStamp, user.SecurityStamp, StringComparison.Ordinal))
+                    if (!string.IsNullOrWhiteSpace(userAuth.SecurityStamp)
+                        && !string.Equals(tokenStamp, userAuth.SecurityStamp, StringComparison.Ordinal))
                     {
                         context.Fail("Session has been revoked after a password reset or security update. Please sign in again.");
                         return;
                     }
 
-                    if (!AppRoles.IsValidUserAccountRole(user.Role)
-                        || !string.Equals(tokenRole, user.Role, StringComparison.Ordinal))
+                    if (!AppRoles.IsValidUserAccountRole(userAuth.Role)
+                        || !string.Equals(tokenRole, userAuth.Role, StringComparison.Ordinal))
                     {
                         context.Fail("User role claim does not match authoritative account role.");
                         return;

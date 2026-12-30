@@ -677,6 +677,62 @@ public sealed class MasterSpecVerificationTests
 
     [Fact]
     [Trait("Category", "MasterSpec")]
+    public async Task UserAuthCache_InvalidatesOnRoleChangeAndDisable()
+    {
+        using var factory = new BackendTestFactory();
+        var (admin, _) = await SetupAdminAsync(factory, "cache-admin@example.com", "CacheAdmin#2026!");
+
+        var create = await admin.PostAsJsonAsync(
+            "/api/users",
+            new CreateUserRequestDto("cache-user@example.com", "Cache User", AppRoles.Controller, "CacheUser#2026!"),
+            WebJson);
+        create.EnsureSuccessStatusCode();
+        var user = (await create.Content.ReadFromJsonAsync<UserDto>(WebJson))!;
+
+        using var userClient = factory.CreateClient();
+        var login = await userClient.PostAsJsonAsync(
+            "/api/auth/login",
+            new LoginRequestDto("cache-user@example.com", "CacheUser#2026!"),
+            WebJson);
+        login.EnsureSuccessStatusCode();
+        var session = (await login.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
+        userClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
+        Assert.Equal(HttpStatusCode.OK, (await userClient.GetAsync("/api/auth/me")).StatusCode);
+
+        var promote = await admin.PatchAsJsonAsync(
+            $"/api/users/{user.Id}/role",
+            new UpdateUserRoleDto(AppRoles.Administrator),
+            WebJson);
+        promote.EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await userClient.GetAsync("/api/auth/me")).StatusCode);
+
+        var createSecond = await admin.PostAsJsonAsync(
+            "/api/users",
+            new CreateUserRequestDto("cache-disabled@example.com", "Cache Disabled", AppRoles.Controller, "CacheDisabled#2026!"),
+            WebJson);
+        createSecond.EnsureSuccessStatusCode();
+        var second = (await createSecond.Content.ReadFromJsonAsync<UserDto>(WebJson))!;
+
+        using var secondClient = factory.CreateClient();
+        var secondLogin = await secondClient.PostAsJsonAsync(
+            "/api/auth/login",
+            new LoginRequestDto("cache-disabled@example.com", "CacheDisabled#2026!"),
+            WebJson);
+        secondLogin.EnsureSuccessStatusCode();
+        var secondSession = (await secondLogin.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
+        secondClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secondSession.AccessToken);
+        Assert.Equal(HttpStatusCode.OK, (await secondClient.GetAsync("/api/auth/me")).StatusCode);
+
+        var disable = await admin.PatchAsJsonAsync(
+            $"/api/users/{second.Id}/status",
+            new UpdateUserStatusDto(true),
+            WebJson);
+        disable.EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await secondClient.GetAsync("/api/auth/me")).StatusCode);
+    }
+
+    [Fact]
+    [Trait("Category", "MasterSpec")]
     public void EfCoreSchema_IncludesUniversalMigration_AndHasZeroPendingModelChanges()
     {
         var options = new DbContextOptionsBuilder<ApplicationDbContext>()

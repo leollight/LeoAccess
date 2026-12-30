@@ -574,11 +574,14 @@ public sealed class InvitationsController : ControllerBase
         {
             try
             {
+                var packageSha256 = InvitationDocumentService.TryReadAgentPackageSha256(
+                    ResolveHostInstallerDirectory());
+                entity.AgentPackageSha256 = packageSha256;
                 var document = _documentService.Generate(
                     entity,
                     rawToken,
                     baseUrl,
-                    InvitationDocumentService.TryReadAgentPackageSha256(ResolveHostInstallerDirectory()));
+                    packageSha256);
                 entity.DocumentBytes = document.Content;
                 entity.DocumentFileName = document.FileName;
                 entity.DocumentGeneratedAt = now;

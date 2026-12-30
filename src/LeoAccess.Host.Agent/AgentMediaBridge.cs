@@ -140,8 +140,11 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                 _log.Info($"WebRTC offer for session {offer.SessionId} ignored: it raced a session teardown.");
                 return;
             }
-            if (_sessionId != Guid.Empty && _sessionId != offer.SessionId)
+            if (_sessionId == Guid.Empty || _sessionId != offer.SessionId)
+            {
+                _log.Info($"WebRTC offer for session {offer.SessionId} ignored: no active session grant.");
                 return;
+            }
 
             // Never stream the desktop without ViewScreen permission. This closes the
             // control-only/camera-only offer path that previously leaked the screen.
@@ -150,9 +153,6 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                 _log.Info($"WebRTC offer for session {offer.SessionId} ignored: ViewScreen permission is not granted.");
                 return;
             }
-
-            if (_sessionId == Guid.Empty)
-                _sessionId = offer.SessionId;
 
             var offerFingerprint = WebRtcSdpFingerprint.ExtractSha256(offer.Sdp);
             if (_session is not null

@@ -89,6 +89,8 @@ public sealed class WinlogonFrameFileCaptureProvider : IScreenCapture
     private long _frames;
     private int _width;
     private int _height;
+    private readonly byte[]?[] _frameBuffers = new byte[]?[2];
+    private int _frameBufferIndex;
     private string _status = "Idle";
     private string? _lastError;
 
@@ -178,7 +180,15 @@ public sealed class WinlogonFrameFileCaptureProvider : IScreenCapture
             if (width <= 0 || height <= 0 || width > 16384 || height > 16384)
                 return Task.FromResult<VideoFrame?>(null);
             var length = width * height * 4;
-            var buffer = new byte[length];
+            var bufferIndex = _frameBufferIndex ^ 1;
+            _frameBufferIndex = bufferIndex;
+            var buffer = _frameBuffers[bufferIndex];
+            if (buffer is null || buffer.Length != length)
+            {
+                buffer = new byte[length];
+                _frameBuffers[bufferIndex] = buffer;
+            }
+
             var read = 0;
             while (read < length)
             {

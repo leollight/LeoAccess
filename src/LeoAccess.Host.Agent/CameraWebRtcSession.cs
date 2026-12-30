@@ -64,6 +64,8 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
     private bool _cameraDeviceMissing;
     private DateTimeOffset _previewRetryAtUtc = DateTimeOffset.MinValue;
     private int _previewNullFrames;
+    private readonly byte[]?[] _frameBuffers = new byte[]?[2];
+    private int _frameBufferIndex;
     private int _started;
     private int _audioStarted;
     private int _disposed;
@@ -466,20 +468,25 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
 
             Interlocked.Exchange(ref _previewNullFrames, 0);
 
-            SoftwareBitmap? converted = null;
-            var source = bitmap;
-            if (bitmap.BitmapPixelFormat != BitmapPixelFormat.Bgra8)
-            {
-                converted = SoftwareBitmap.Convert(bitmap, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore);
-                source = converted;
-            }
+            using var converted = bitmap.BitmapPixelFormat != BitmapPixelFormat.Bgra8
+                ? SoftwareBitmap.Convert(bitmap, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore)
+                : null;
+            var source = converted ?? bitmap;
 
             var width = source.PixelWidth;
             var height = source.PixelHeight;
             var stride = width * 4;
-            var pixels = new byte[stride * height];
+            var requiredBytes = stride * height;
+            var bufferIndex = _frameBufferIndex ^ 1;
+            _frameBufferIndex = bufferIndex;
+            var pixels = _frameBuffers[bufferIndex];
+            if (pixels is null || pixels.Length != requiredBytes)
+            {
+                pixels = new byte[requiredBytes];
+                _frameBuffers[bufferIndex] = pixels;
+            }
+
             source.CopyToBuffer(pixels.AsBuffer());
-            converted?.Dispose();
             return new LeoFrame(width, height, _clock.ElapsedMilliseconds, pixels, stride);
         }
         catch (Exception ex)

@@ -592,7 +592,14 @@ public sealed class SignallingConnectionTracker
             return false;
 
         connections.TryRemove(connectionId, out _);
-        return connections.IsEmpty;
+        if (!connections.IsEmpty)
+            return false;
+
+        // Remove the exact empty dictionary instance so a concurrently registered
+        // connection for the same device cannot be discarded.
+        _deviceConnections.TryRemove(
+            new KeyValuePair<Guid, ConcurrentDictionary<string, TrackedDeviceConnection>>(deviceId, connections));
+        return true;
     }
 
     public IReadOnlyList<(Guid SessionId, string ParticipantRole)> RemoveConnectionWithMemberships(string connectionId)

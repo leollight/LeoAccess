@@ -194,9 +194,11 @@ public sealed class SignallingHub : Hub
                         }
                     }
                 }
-                catch
+                catch (Exception ex)
                 {
-                    // Best-effort live presence update on hub connect.
+                    // Presence/invitation reconciliation is best-effort, but a failure
+                    // must be observable instead of leaving a connected Host silently Offline.
+                    _log.LogWarning(ex, "Device connect reconciliation failed for {DeviceId}.", deviceId);
                 }
             }
         }
@@ -1286,9 +1288,9 @@ public sealed class SignallingHub : Hub
                         }
                     }
                 }
-                catch
+                catch (Exception ex)
                 {
-                    // Best-effort status/session update on unexpected disconnect.
+                    _log.LogWarning(ex, "Unexpected-disconnect status/session update failed.");
                 }
             }
         }

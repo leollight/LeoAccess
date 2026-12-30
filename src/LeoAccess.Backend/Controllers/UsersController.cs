@@ -523,6 +523,7 @@ public sealed class UsersController : ControllerBase
         };
         _db.AuditEvents.Add(audit);
         await _db.SaveChangesAsync(cancellationToken);
+        Hubs.SignallingHub.InvalidateSessionVerifications(actorUserId: user.Id);
 
         await RevokePermissionsLostFromActiveSessionsAsync(user, oldCeiling, newCeiling, actorEmail, cancellationToken);
         await _notifier.NotifyUserPermissionUpdatedAsync(ToUserDto(user, primary), cancellationToken);
@@ -576,6 +577,7 @@ public sealed class UsersController : ControllerBase
         };
         _db.AuditEvents.Add(audit);
         await _db.SaveChangesAsync(cancellationToken);
+        Hubs.SignallingHub.InvalidateSessionVerifications(actorUserId: user.Id);
 
         await RevokePermissionsLostFromActiveSessionsAsync(user, oldSelection, requestedSelection, actorEmail, cancellationToken, notifyCameraOnly: true);
         await _notifier.NotifyUserPermissionUpdatedAsync(ToUserDto(user, primary), cancellationToken);
@@ -888,6 +890,7 @@ public sealed class UsersController : ControllerBase
         };
         _db.AuditEvents.Add(audit);
         await _db.SaveChangesAsync(cancellationToken);
+        Hubs.SignallingHub.InvalidateSessionVerifications(actorUserId: user.Id);
 
         foreach (var host in restoredHosts.DistinctBy(h => h.Id))
             await _notifier.NotifyDeviceUpdatedAsync(EntityMappers.ToDto(host), cancellationToken);
@@ -1040,6 +1043,7 @@ public sealed class UsersController : ControllerBase
         };
         _db.AuditEvents.Add(audit);
         await _db.SaveChangesAsync(cancellationToken);
+        Hubs.SignallingHub.InvalidateSessionVerifications(actorUserId: user.Id);
         foreach (var session in sessions)
         {
             await _creditService.ReleaseLeonReservationAsync(

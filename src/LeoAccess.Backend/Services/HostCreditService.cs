@@ -15,8 +15,19 @@ public sealed class HostCreditService
 {
     private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> WalletLocks = new();
 
-    private static SemaphoreSlim GetWalletLock(Guid userId) =>
-        WalletLocks.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+    private static SemaphoreSlim GetWalletLock(Guid userId)
+    {
+        if (WalletLocks.Count > 1024)
+        {
+            foreach (var pair in WalletLocks)
+            {
+                if (pair.Value.CurrentCount == 1)
+                    WalletLocks.TryRemove(pair);
+            }
+        }
+
+        return WalletLocks.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+    }
 
     private readonly ApplicationDbContext _db;
     private readonly EmailTemplateService _emailTemplates;

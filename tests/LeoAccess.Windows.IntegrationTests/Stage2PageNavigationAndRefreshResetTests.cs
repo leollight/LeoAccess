@@ -97,6 +97,12 @@ public sealed class Stage2PageNavigationAndRefreshResetTests
             win.Left = -32000;
             win.Show();
 
+            // Suppress the live startup update feed check so it cannot clear the seeded
+            // fake update banner while this test is exercising refresh/navigation.
+            typeof(MainWindow)
+                .GetField("_startupUpdateCheckDone", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .SetValue(win, true);
+
             try
             {
                 await win.SignInProgrammaticallyAsync(backend.BaseUrl, adminEmail, adminPass);

@@ -21,17 +21,18 @@
 - Previous environment file:
   `/etc/leoaccess/leoaccess.env.pre-1.1.16.35`
 
-Rollback to the previous backend binaries:
+Rollback to the previous application tree:
 
 ```bash
 sudo systemctl stop leoaccess-backend
 sudo mv /opt/leoaccess/app /opt/leoaccess/app-failed-1.1.16.35
-sudo mv /opt/leoaccess/app-bak-1.1.16.34-20261230T191500Z /opt/leoaccess/app
+sudo mv /opt/leoaccess/app-pre-1.1.16.35-20261230T184651Z /opt/leoaccess/app
 sudo systemctl start leoaccess-backend
 ```
 
-The full `app-pre-*` tree still contains the pre-deploy `App_Data` if a data
-restore is needed.
+The `app-pre-*` tree is a complete pre-deploy copy, including the previous
+`App_Data` and package feeds. The `app-bak-*` tree contains only the previous
+backend binaries after the live `App_Data` was moved into the new tree.
 
 ## Package hashes
 

@@ -1109,10 +1109,12 @@ public sealed class WebRtcControllerMediaSession : IAsyncDisposable
             try { await _audioPlaybackSink.DisposeAsync().ConfigureAwait(false); } catch { }
         }
         _audioCodec?.Dispose();
-        _audioSendCodec?.Dispose();
         try { _microphoneCts?.Cancel(); } catch { }
+        if (_microphoneTask is not null)
+            try { await Task.WhenAny(_microphoneTask, Task.Delay(750)).ConfigureAwait(false); } catch { }
         if (_microphoneSource is not null)
             try { await _microphoneSource.DisposeAsync().ConfigureAwait(false); } catch { }
+        _audioSendCodec?.Dispose();
         _peerConnection.Dispose();
         _decoder.Dispose();
         _sessionCts.Dispose();

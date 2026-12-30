@@ -11,10 +11,15 @@ OUTPUT_DIR="${1:-/var/backups/leoaccess}"
 RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
 
 if [[ -f "$ENV_FILE" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "$ENV_FILE"
-  set +a
+  # Parse KEY=VALUE lines without executing the environment file as shell code.
+  while IFS='=' read -r key value || [[ -n "$key" ]]; do
+    [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    value="${value%$'\r'}"
+    if [[ "$value" == \"*\" || "$value" == \'*\' ]]; then
+      value="${value:1:${#value}-2}"
+    fi
+    export "$key=$value"
+  done < "$ENV_FILE"
 fi
 
 DB_NAME="${PGDATABASE:-leoaccess_prod}"

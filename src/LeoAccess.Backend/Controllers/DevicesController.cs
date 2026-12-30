@@ -143,7 +143,7 @@ public sealed class DevicesController : ControllerBase
 
         // The administrator's Host Devices column shows the permissions actually assigned
         // to the Host's owning account, not the administrator's own separate grant.
-        var ownerGrantsByDevice = new Dictionary<Guid, DevicePermissionEntity>();
+        var ownerGrantsByDevice = new Dictionary<(Guid DeviceId, Guid UserId), DevicePermissionEntity>();
         if (isAdmin)
         {
             var deviceIds = devices.Select(d => d.Id).ToList();
@@ -157,7 +157,7 @@ public sealed class DevicesController : ControllerBase
                 ownerGrantsByDevice = (await _db.DevicePermissions.AsNoTracking()
                         .Where(p => ownerIds.Contains(p.UserId) && deviceIds.Contains(p.DeviceId))
                         .ToListAsync(cancellationToken))
-                    .GroupBy(p => p.DeviceId)
+                    .GroupBy(p => (p.DeviceId, p.UserId))
                     .ToDictionary(g => g.Key, g => g.First());
             }
         }
@@ -184,7 +184,7 @@ public sealed class DevicesController : ControllerBase
             var callerGrant = grantsByDevice.TryGetValue(d.Id, out var found) ? found : null;
             var ownerGrant = isAdmin
                 && d.OwnerUserId.HasValue
-                && ownerGrantsByDevice.TryGetValue(d.Id, out var foundOwnerGrant)
+                && ownerGrantsByDevice.TryGetValue((d.Id, d.OwnerUserId!.Value), out var foundOwnerGrant)
                     ? foundOwnerGrant
                     : null;
             var grant = ownerGrant ?? callerGrant;
@@ -1668,6 +1668,7 @@ public sealed class DevicesController : ControllerBase
             cancellationToken);
         await _notifier.NotifyDeviceRevokedAsync(device.Id, "Host device revoked by administrator", cancellationToken);
         Hubs.SignallingHub.InvalidateSessionVerifications(hostDeviceId: device.Id);
+        JwtRevocationCache.Invalidate();
         foreach (var s in activeSessions)
         {
             await _notifier.NotifySessionRevokedAsync(s.Id, s.EndReason ?? "Device revoked", cancellationToken);
@@ -1730,6 +1731,7 @@ public sealed class DevicesController : ControllerBase
                 cancellationToken);
             await _notifier.NotifyDeviceRevokedAsync(device.Id, reason, cancellationToken);
             Hubs.SignallingHub.InvalidateSessionVerifications(hostDeviceId: device.Id);
+        JwtRevocationCache.Invalidate();
             foreach (var s in activeSessions)
             {
                 await _notifier.NotifySessionRevokedAsync(s.Id, s.EndReason ?? "Device unregistered", cancellationToken);
@@ -1884,6 +1886,7 @@ public sealed class DevicesController : ControllerBase
 
         await _db.SaveChangesAsync(cancellationToken);
         Hubs.SignallingHub.InvalidateSessionVerifications(hostDeviceId: device.Id);
+        JwtRevocationCache.Invalidate();
         foreach (var session in activeSessions)
             await _notifier.NotifySessionRevokedAsync(session.Id, "Host permanently deleted", cancellationToken);
         try { await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(deleteAudit), cancellationToken); } catch { }
@@ -1930,6 +1933,7 @@ public sealed class DevicesController : ControllerBase
             "Host device temporarily suspended by administrator",
             cancellationToken);
         Hubs.SignallingHub.InvalidateSessionVerifications(hostDeviceId: device.Id);
+        JwtRevocationCache.Invalidate();
         foreach (var s in activeSessions)
         {
             await _notifier.NotifySessionRevokedAsync(s.Id, s.EndReason ?? "Device suspended", cancellationToken);
@@ -2039,6 +2043,7 @@ public sealed class DevicesController : ControllerBase
         await _db.SaveChangesAsync(cancellationToken);
 
         Hubs.SignallingHub.InvalidateSessionVerifications(hostDeviceId: device.Id);
+        JwtRevocationCache.Invalidate();
         foreach (var s in terminatedUnattended)
         {
             await _notifier.NotifySessionRevokedAsync(s.Id, s.EndReason ?? "Unattended disabled", cancellationToken);
@@ -2262,7 +2267,9 @@ public sealed class DevicesController : ControllerBase
             return Forbid();
 
         var media = await _db.DeviceCameraMedia.AsNoTracking()
-            .FirstOrDefaultAsync(m => m.DeviceId == id, cancellationToken);
+            .Where(m => m.DeviceId == id)
+            .Select(m => new { m.Video })
+            .FirstOrDefaultAsync(cancellationToken);
         var video = _atRest.UnprotectBytes(media?.Video);
         if (video is null || video.Length == 0)
             return NotFound(new { error = "No camera recording has been captured yet." });
@@ -2282,7 +2289,9 @@ public sealed class DevicesController : ControllerBase
             return Forbid();
 
         var media = await _db.DeviceCameraMedia.AsNoTracking()
-            .FirstOrDefaultAsync(m => m.DeviceId == id, cancellationToken);
+            .Where(m => m.DeviceId == id)
+            .Select(m => new { m.Snapshot })
+            .FirstOrDefaultAsync(cancellationToken);
         var snapshot = _atRest.UnprotectBytes(media?.Snapshot);
         if (snapshot is null || snapshot.Length == 0)
             return NotFound(new { error = "No camera snapshot has been captured yet." });

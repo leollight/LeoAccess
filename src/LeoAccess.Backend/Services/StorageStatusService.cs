@@ -414,7 +414,7 @@ public sealed class StorageStatusService
             using var scope = _scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             var now = DateTimeOffset.UtcNow;
-            const int batchSize = 32;
+            const int batchSize = 4;
             var offset = 0;
             while (true)
             {

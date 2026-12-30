@@ -1285,6 +1285,8 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Reference");
 
+                    b.HasIndex("SessionId");
+
                     b.HasIndex("UserId", "CreatedAt");
 
                     b.ToTable("host_credit_transactions", (string)null);
@@ -1959,6 +1961,10 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.HasIndex("ControllerUserId");
 
                     b.HasIndex("HostDeviceId");
+
+                    b.HasIndex("State");
+
+                    b.HasIndex("ControllerUserId", "State");
 
                     b.ToTable("sessions", (string)null);
                 });

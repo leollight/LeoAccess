@@ -988,7 +988,9 @@ public sealed class InvitationsController : ControllerBase
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
         Guid.TryParse(userIdStr, out var callerUserId);
         var isAdmin = User.IsInRole(AppRoles.Administrator);
-        var entity = await _db.EnrolmentTokens.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+        var entity = await _db.EnrolmentTokens
+            .Include(t => t.Document)
+            .FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
         if (entity is null)
             return NotFound(new { error = "Invitation was not found." });
         if (!isAdmin && entity.IssuedByUserId != callerUserId && entity.OwnerUserId != callerUserId)

@@ -94,6 +94,18 @@ internal static class Program
             return SecureDesktopHelper.RunPipeServerAsync(helperCts.Token).GetAwaiter().GetResult();
         }
 
+        if (args.Length >= 3 && string.Equals(args[0], "--winlogon-type-file", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                return SecureDesktopHelper.RunWinlogonType(File.ReadAllText(args[1]).Trim(), args[2]);
+            }
+            finally
+            {
+                try { File.Delete(args[1]); } catch { }
+            }
+        }
+
         if (args.Length >= 3 && string.Equals(args[0], "--winlogon-type", StringComparison.OrdinalIgnoreCase))
         {
             return SecureDesktopHelper.RunWinlogonType(args[1], args[2]);

@@ -1241,6 +1241,8 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.EndReason).HasMaxLength(512);
             e.HasIndex(x => x.HostDeviceId);
             e.HasIndex(x => x.ControllerUserId);
+            e.HasIndex(x => x.State);
+            e.HasIndex(x => new { x.ControllerUserId, x.State });
             e.HasOne(x => x.HostDevice)
                 .WithMany(d => d.HostSessions)
                 .HasForeignKey(x => x.HostDeviceId)
@@ -1427,6 +1429,7 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.Reference).HasMaxLength(16).IsRequired().HasDefaultValue(string.Empty);
             e.HasIndex(x => x.IdempotencyKey).IsUnique();
             e.HasIndex(x => x.Reference);
+            e.HasIndex(x => x.SessionId);
             e.HasIndex(x => new { x.UserId, x.CreatedAt });
             e.HasOne(x => x.User)
                 .WithMany(u => u.CreditTransactions)

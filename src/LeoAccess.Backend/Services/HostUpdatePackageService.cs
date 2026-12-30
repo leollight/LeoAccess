@@ -22,6 +22,7 @@ public sealed class HostUpdatePackageService
     private readonly IWebHostEnvironment _environment;
     private readonly IConfiguration _configuration;
     private readonly object _cacheLock = new();
+    private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private DateTime _cachedManifestWriteUtc;
     private DateTime _cachedZipWriteUtc;
     private long _cachedZipLength;
@@ -42,7 +43,21 @@ public sealed class HostUpdatePackageService
         return Path.Combine(_environment.ContentRootPath, "App_Data", "HostInstaller");
     }
 
-    public HostUpdatePackageSnapshot? TryGetCurrentPackage()    {
+    public HostUpdatePackageSnapshot? TryGetCurrentPackage()
+    {
+        _refreshGate.Wait();
+        try
+        {
+            return TryGetCurrentPackageCore();
+        }
+        finally
+        {
+            _refreshGate.Release();
+        }
+    }
+
+    private HostUpdatePackageSnapshot? TryGetCurrentPackageCore()
+    {
         var dir = ResolveHostInstallerDirectory();
         var manifestPath = Path.Combine(dir, "host-agent-manifest.json");
         var zipPath = Path.Combine(dir, "LeoAccess.Host.Agent.zip");

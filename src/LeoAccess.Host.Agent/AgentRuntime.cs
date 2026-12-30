@@ -835,6 +835,25 @@ public sealed class AgentRuntime
                 }
             }
 
+            if (_activeSessionId is null)
+            {
+                try
+                {
+                    var activeGrant = await hub.InvokeAsync<SessionGrantPayload?>(
+                        "GetActiveSessionForDevice", _cts.Token);
+                    if (activeGrant is not null)
+                    {
+                        _log.Info($"Rehydrating active session {activeGrant.SessionId} after reconnect.");
+                        await ApplySessionGrantAsync(hub, activeGrant);
+                        return;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _log.Warn($"Active session rehydration after reconnect failed: {ex.Message}");
+                }
+            }
+
             await ReportStatusAsync(DeviceStatus.Online, powerState: "Awake");
             StartBackgroundUpdateCheck("Hub reconnected");
         };

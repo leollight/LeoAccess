@@ -257,6 +257,7 @@ public sealed class SignallingConnectionTracker
 {
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<Guid, string>> _memberships = new();
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, TrackedDeviceConnection>> _deviceConnections = new();
+    private readonly object _deviceConnectionsGate = new();
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, TrackedDeviceToken>> _issuedDeviceTokens = new();
     private readonly ConcurrentDictionary<string, byte> _invalidatedConnections = new();
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, DateTimeOffset>> _userConnections = new();
@@ -551,8 +552,11 @@ public sealed class SignallingConnectionTracker
         string? jti,
         Action abortConnection)
     {
-        var connections = _deviceConnections.GetOrAdd(deviceId, _ => new ConcurrentDictionary<string, TrackedDeviceConnection>());
-        connections[connectionId] = new TrackedDeviceConnection(connectionId, deviceId, fingerprint, jti, abortConnection);
+        lock (_deviceConnectionsGate)
+        {
+            var connections = _deviceConnections.GetOrAdd(deviceId, _ => new ConcurrentDictionary<string, TrackedDeviceConnection>());
+            connections[connectionId] = new TrackedDeviceConnection(connectionId, deviceId, fingerprint, jti, abortConnection);
+        }
     }
 
     public IReadOnlyList<TrackedDeviceConnection> InvalidateObsoleteDeviceConnections(
@@ -590,18 +594,21 @@ public sealed class SignallingConnectionTracker
     public bool UnregisterDeviceConnection(Guid deviceId, string connectionId)
     {
         _invalidatedConnections.TryRemove(connectionId, out _);
-        if (!_deviceConnections.TryGetValue(deviceId, out var connections))
-            return false;
+        lock (_deviceConnectionsGate)
+        {
+            if (!_deviceConnections.TryGetValue(deviceId, out var connections))
+                return false;
 
-        connections.TryRemove(connectionId, out _);
-        if (!connections.IsEmpty)
-            return false;
+            connections.TryRemove(connectionId, out _);
+            if (!connections.IsEmpty)
+                return false;
 
-        // Remove the exact empty dictionary instance so a concurrently registered
-        // connection for the same device cannot be discarded.
-        _deviceConnections.TryRemove(
-            new KeyValuePair<Guid, ConcurrentDictionary<string, TrackedDeviceConnection>>(deviceId, connections));
-        return true;
+            // The gate prevents a concurrent reconnect from adding to this bucket
+            // between the IsEmpty check and the removal.
+            _deviceConnections.TryRemove(
+                new KeyValuePair<Guid, ConcurrentDictionary<string, TrackedDeviceConnection>>(deviceId, connections));
+            return true;
+        }
     }
 
     public IReadOnlyList<(Guid SessionId, string ParticipantRole)> RemoveConnectionWithMemberships(string connectionId)

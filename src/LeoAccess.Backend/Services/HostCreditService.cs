@@ -531,6 +531,16 @@ public sealed class HostCreditService
             .Select(t => (Guid?)t.UserId)
             .FirstOrDefaultAsync(ct);
         if (!reservationUserId.HasValue)
+        {
+            // The reservation row may not be visible yet when a failed connect races
+            // the reservation write; fall back to the session owner inside the lock.
+            reservationUserId = await _db.Sessions
+                .AsNoTracking()
+                .Where(s => s.Id == sessionId)
+                .Select(s => (Guid?)s.ControllerUserId)
+                .FirstOrDefaultAsync(ct);
+        }
+        if (!reservationUserId.HasValue)
             return false;
 
         var refunded = false;
@@ -606,10 +616,10 @@ public sealed class HostCreditService
                     .Where(r => !SessionStateTransitions.IsTerminal(r.State) && r.State != SessionState.Disconnected)
                     .Sum(r => ConnectionAccessPolicy.Cost(r.AccessLevel)));
             var affordable = ConnectionAccessPolicy.AffordableLevel(spendable);
-            if (affordable != ConnectionAccessLevel.None && affordable < session.AccessLevel)
+            if (affordable < session.AccessLevel)
                 session.AccessLevel = affordable;
             else if (spendable < ConnectionAccessPolicy.ViewOnlyCost)
-                session.AccessLevel = ConnectionAccessLevel.ViewOnly;
+                session.AccessLevel = ConnectionAccessLevel.None;
 
             var price = Math.Max(0, ConnectionAccessPolicy.Cost(session.AccessLevel));
             var connectionNumber = await _db.HostCreditTransactions
@@ -623,7 +633,9 @@ public sealed class HostCreditService
                 var reference = session.LeonReference
                     ?? reservation?.Reference
                     ?? CreditReferencePolicy.Create(session.Id);
-                var charged = Math.Min(price, spendable);
+                if (price <= 0 || spendable < price)
+                    return false;
+                var charged = price;
                 controller.HostCreditBalance -= charged;
 
                 if (reservation is not null
@@ -654,14 +666,14 @@ public sealed class HostCreditService
 
             // Reconnection: every successful re-establishment is charged immediately with its
             // own debit reference. The ordinal keeps the operation idempotent.
-            if (price <= 0)
-                return true;
+            if (price <= 0 || spendable < price)
+                return false;
             var nextNumber = connectionNumber + 1;
             var reconnectKey = $"session-connect:{session.Id}:{nextNumber}";
             if (await _db.HostCreditTransactions.AnyAsync(t => t.IdempotencyKey == reconnectKey, ct))
                 return false;
 
-            var reconnectCharge = Math.Min(price, spendable);
+            var reconnectCharge = price;
             controller.HostCreditBalance -= reconnectCharge;
             var reconnectReference = CreditReferencePolicy.Create($"{session.Id}:{nextNumber}");
             _db.HostCreditTransactions.Add(BuildConsumptionTransaction(

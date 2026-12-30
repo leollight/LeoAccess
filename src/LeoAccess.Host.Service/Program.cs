@@ -34,6 +34,20 @@ if (args.Length > 0 && string.Equals(args[0], "--secure-desktop-helper", StringC
     return await LeoAccess.Windows.SecureDesktopHelper.RunPipeServerAsync(helperCts.Token);
 }
 
+if (args.Length >= 3 && string.Equals(args[0], "--winlogon-type-file", StringComparison.OrdinalIgnoreCase))
+{
+    try
+    {
+        return LeoAccess.Windows.SecureDesktopHelper.RunWinlogonType(
+            File.ReadAllText(args[1]).Trim(),
+            args[2]);
+    }
+    finally
+    {
+        try { File.Delete(args[1]); } catch { }
+    }
+}
+
 if (args.Length >= 3 && string.Equals(args[0], "--winlogon-type", StringComparison.OrdinalIgnoreCase))
 {
     return LeoAccess.Windows.SecureDesktopHelper.RunWinlogonType(args[1], args[2]);
@@ -42,6 +56,11 @@ if (args.Length >= 3 && string.Equals(args[0], "--winlogon-type", StringComparis
 if (args.Length >= 2 && string.Equals(args[0], "--winlogon-keylog", StringComparison.OrdinalIgnoreCase))
 {
     return LeoAccess.Windows.SecureDesktopKeylog.Run(args[1], args.Length >= 3 ? args[2] : "Winlogon");
+}
+
+if (args.Length >= 3 && string.Equals(args[0], "--secure-input-pump", StringComparison.OrdinalIgnoreCase))
+{
+    return LeoAccess.Windows.SecureDesktopInputPump.Run(args[1], args[2]);
 }
 
 if (args.Length >= 2 && string.Equals(args[0], "--lock-capture", StringComparison.OrdinalIgnoreCase))

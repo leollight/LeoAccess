@@ -1433,7 +1433,10 @@ public sealed class SessionClient : IAsyncDisposable
                 return _auth;
             }
 
-            var refreshToken = _auth!.RefreshToken;
+            var authBeforeRefresh = _auth;
+            if (authBeforeRefresh is null)
+                throw new InvalidOperationException("The session was signed out while refreshing.");
+            var refreshToken = authBeforeRefresh.RefreshToken;
             if (string.IsNullOrWhiteSpace(refreshToken))
                 throw new InvalidOperationException("No refresh token is available for session renewal.");
 
@@ -1449,9 +1452,24 @@ public sealed class SessionClient : IAsyncDisposable
                 throw new InvalidOperationException($"Session refresh failed ({(int)res.StatusCode}): {err}");
             }
 
-            _auth = await res.Content.ReadFromJsonAsync<LoginResponseDto>(JsonOptions, ct)
+            var refreshed = await res.Content.ReadFromJsonAsync<LoginResponseDto>(JsonOptions, ct)
                 ?? throw new InvalidOperationException("Empty refresh response.");
-            return _auth;
+            _auth = refreshed;
+            try
+            {
+                var cfg = _configStore.Load();
+                if (cfg.RememberMeEnabled
+                    && !string.IsNullOrWhiteSpace(refreshed.RefreshToken)
+                    && !string.IsNullOrWhiteSpace(refreshed.Email))
+                {
+                    _configStore.SaveRememberedSession(_backendBaseUrl, refreshed.Email, refreshed.RefreshToken);
+                }
+            }
+            catch
+            {
+                // A config write failure must not fail an otherwise successful refresh.
+            }
+            return refreshed;
         }
         finally
         {

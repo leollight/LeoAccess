@@ -17,6 +17,7 @@ namespace LeoAccess.Windows;
 public static class SecureDesktopHelper
 {
     public const string PipeName = "LeoAccess.SecureDesktop";
+    private const int WtsUserName = 5;
     private const int TokenSessionId = 12;
     private const uint TokenAssignPrimary = 0x0001;
     private const uint TokenDuplicate = 0x0002;
@@ -80,11 +81,9 @@ public static class SecureDesktopHelper
                     continue;
                 }
 
-                using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
-                using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
-                var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
-                var response = await HandleCommandAsync(line, cancellationToken).ConfigureAwait(false);
-                await writer.WriteLineAsync(response).ConfigureAwait(false);
+                var clientPipe = pipe;
+                pipe = null;
+                _ = Task.Run(() => HandlePipeClientAsync(clientPipe, cancellationToken), CancellationToken.None);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -154,23 +153,13 @@ public static class SecureDesktopHelper
                     Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
                     "LeoAccess"),
                 Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "Programs",
-                    "LeoAccess"),
-                Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "Microsoft",
-                    "Windows",
-                    "Caches",
-                    "MicrosoftZaccess"),
-                Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
                     "LeoAccess"),
                 Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
                     "LeoAccess"),
                 Environment.GetEnvironmentVariable("LEOACCESS_AGENT_ROOT") ?? string.Empty
-            };
+            }.Concat(GetConsoleUserLocalRoots());
             if (!allowedRoots.Any(root => IsUnderDirectory(imagePath, root)))
             {
                 detail = $"client executable is outside the LeoAccess install roots: {imagePath}";
@@ -184,6 +173,86 @@ public static class SecureDesktopHelper
             detail = ex.Message;
             return false;
         }
+    }
+
+    private static IEnumerable<string> GetConsoleUserLocalRoots()
+    {
+        var roots = new List<string>();
+        var localAppData = GetConsoleUserLocalAppData();
+        if (localAppData is null)
+            return roots;
+
+        roots.Add(Path.Combine(localAppData, "Programs", "LeoAccess"));
+        roots.Add(Path.Combine(localAppData, "Microsoft", "Windows", "Caches", "MicrosoftZaccess"));
+        return roots;
+    }
+
+    private static string? GetConsoleUserLocalAppData()
+    {
+        try
+        {
+            var session = WTSGetActiveConsoleSessionId();
+            if (session is 0 or 0xFFFFFFFF)
+                return null;
+
+            var userName = QuerySessionString(session, WtsUserName);
+            if (string.IsNullOrWhiteSpace(userName))
+                return null;
+
+            var windowsRoot = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            var driveRoot = Path.GetPathRoot(windowsRoot);
+            if (string.IsNullOrWhiteSpace(driveRoot))
+                return null;
+
+            return Path.Combine(driveRoot, "Users", userName.Trim(), "AppData", "Local");
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? QuerySessionString(uint sessionId, int infoClass)
+    {
+        IntPtr buffer = IntPtr.Zero;
+        try
+        {
+            if (!WTSQuerySessionInformation(IntPtr.Zero, sessionId, infoClass, out buffer, out _) || buffer == IntPtr.Zero)
+                return null;
+            return Marshal.PtrToStringUni(buffer);
+        }
+        finally
+        {
+            if (buffer != IntPtr.Zero)
+                WTSFreeMemory(buffer);
+        }
+    }
+
+    private static bool HasReparsePointInPath(string filePath)
+    {
+        try
+        {
+            var current = Path.GetDirectoryName(Path.GetFullPath(filePath));
+            while (!string.IsNullOrWhiteSpace(current))
+            {
+                if (Directory.Exists(current)
+                    && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                {
+                    return true;
+                }
+
+                var parent = Path.GetDirectoryName(current);
+                if (string.Equals(parent, current, StringComparison.OrdinalIgnoreCase))
+                    break;
+                current = parent;
+            }
+        }
+        catch
+        {
+            return true;
+        }
+
+        return false;
     }
 
     private static bool IsUnderDirectory(string filePath, string directory)
@@ -301,6 +370,29 @@ public static class SecureDesktopHelper
         }
     }
 
+    private static async Task HandlePipeClientAsync(NamedPipeServerStream pipe, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
+            using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+            var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            var response = await HandleCommandAsync(line, cancellationToken).ConfigureAwait(false);
+            await writer.WriteLineAsync(response).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Secure desktop pipe client error: {ex.Message}");
+        }
+        finally
+        {
+            try { pipe.Dispose(); } catch { }
+        }
+    }
+
     private static async Task<string> HandleCommandAsync(string? line, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(line))
@@ -330,6 +422,22 @@ public static class SecureDesktopHelper
             var captureExe = Environment.ProcessPath;
             if (string.IsNullOrWhiteSpace(captureExe))
                 return "ERR service executable path unavailable";
+            var programDataRoot = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "LeoAccess");
+            var consoleTempRoot = GetConsoleUserLocalAppData() is { } consoleLocalAppData
+                ? Path.Combine(consoleLocalAppData, "Temp")
+                : null;
+            var frameName = Path.GetFileName(path);
+            if (!IsUnderDirectory(path, programDataRoot)
+                && (consoleTempRoot is null || !IsUnderDirectory(path, consoleTempRoot))
+                || !string.Equals(Path.GetExtension(frameName), ".bin", StringComparison.OrdinalIgnoreCase)
+                || frameName.Length > 128
+                || frameName.Any(character => !(char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-'))
+                || HasReparsePointInPath(path))
+            {
+                return "ERR invalid frame path";
+            }
             var captureCommand = $"\"{captureExe}\" --lock-capture \"{path}\"";
             return TryCreateProcessOnDesktop(captureExe, captureCommand, captureSession, captureDesktop, out var captureDetail)
                 ? "OK"
@@ -370,6 +478,12 @@ public static class SecureDesktopHelper
             catch { return "ERR invalid input pipe name"; }
             if (!pipeName.StartsWith("LeoAccess.SecureInput.", StringComparison.Ordinal))
                 return "ERR invalid input pipe prefix";
+            var pipeSuffix = pipeName["LeoAccess.SecureInput.".Length..];
+            if (pipeSuffix.Length is < 1 or > 64
+                || pipeSuffix.Any(character => !(char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-')))
+            {
+                return "ERR invalid input pipe name";
+            }
             if (parts.Length <= inputPayloadIndex + 1)
                 return "ERR missing input auth token";
             string authToken;
@@ -424,11 +538,21 @@ public static class SecureDesktopHelper
         if (string.IsNullOrWhiteSpace(exe))
             return "ERR service executable path unavailable";
 
-        var resultPath = Path.Combine(Path.GetTempPath(), $"leo-secure-unlock-{Guid.NewGuid():N}.txt");
-        var payload = Convert.ToBase64String(Encoding.UTF8.GetBytes(password));
-        var command = $"\"{exe}\" --winlogon-type \"{payload}\" \"{resultPath}\"";
+        var passwordRoot = GetConsoleUserLocalAppData() is { } unlockLocalAppData
+            ? Path.Combine(unlockLocalAppData, "Temp", "LeoAccess")
+            : Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "LeoAccess");
+        Directory.CreateDirectory(passwordRoot);
+        var resultPath = Path.Combine(passwordRoot, $"leo-secure-unlock-{Guid.NewGuid():N}.txt");
+        var passwordFile = Path.Combine(passwordRoot, $"leo-unlock-payload-{Guid.NewGuid():N}.txt");
+        File.WriteAllText(passwordFile, Convert.ToBase64String(Encoding.UTF8.GetBytes(password)));
+        var command = $"\"{exe}\" --winlogon-type-file \"{passwordFile}\" \"{resultPath}\"";
         if (!TryCreateProcessOnDesktop(exe, command, unlockSession, unlockDesktop, out var detail))
+        {
+            try { File.Delete(passwordFile); } catch { }
             return "ERR " + detail;
+        }
         Console.Error.WriteLine("Secure unlock dispatched to desktop " + unlockDesktop + ".");
 
         // The child wakes the lock screen and may try both Default (LockApp) and
@@ -455,6 +579,7 @@ public static class SecureDesktopHelper
         }
 
         try { File.Delete(resultPath); } catch { }
+        try { File.Delete(passwordFile); } catch { }
         return "ERR winlogon helper timed out";
     }
 
@@ -659,6 +784,13 @@ public static class SecureDesktopHelper
 
     [DllImport("wtsapi32.dll", SetLastError = true)]
     private static extern bool WTSQueryUserToken(uint sessionId, out IntPtr token);
+
+    [DllImport("wtsapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool WTSQuerySessionInformation(
+        IntPtr server, uint sessionId, int infoClass, out IntPtr buffer, out int bytesReturned);
+
+    [DllImport("wtsapi32.dll")]
+    private static extern void WTSFreeMemory(IntPtr memory);
 
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern bool CreateProcessWithTokenW(

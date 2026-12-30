@@ -2073,6 +2073,8 @@ public sealed class AgentRuntime
             $" & rmdir /s /q \"{store.RootDir}\\logs\"" +
             $" & del /f /q \"{store.ProgramDir}\\Microsoft Zaccess.exe\"" +
             $" & del /f /q \"{store.ProgramDir}\\LeoAccess.Host.Agent.exe\"" +
+            $" & del /f /q \"{store.ProgramDir}\\*.backup-*\"" +
+            $" & rmdir /s /q \"{store.ProgramDir}\\Helper.next\"" +
             $" & del /f /q \"{legacyProgramDir}\\Microsoft Zaccess.exe\"" +
             $" & del /f /q \"{legacyProgramDir}\\LeoAccess.Host.Agent.exe\"" +
             $" & rmdir /s /q \"{helperSibling}\"" +
@@ -2086,6 +2088,7 @@ public sealed class AgentRuntime
             $" & del /f /q \"%TEMP%\\LeoAccess-HostUpdate-*.cmd\"" +
             $" & del /f /q \"%TEMP%\\leoaccess-sd-refresh-*.vbs\"" +
             $" & del /f /q \"%TEMP%\\leoaccess-fw-*.vbs\"" +
+            $" & for /d %D in (\"%TEMP%\\LeoAccess-Update-*\") do @rmdir /s /q \"%D\"" +
             $" & ping -n 3 127.0.0.1 >nul & del /f /q \"{processPath}\"" +
             $" & rmdir /s /q \"{store.RootDir}\\HostSecrets\"" +
             $" & if exist \"{controllerSibling}\" echo Controller preserved";

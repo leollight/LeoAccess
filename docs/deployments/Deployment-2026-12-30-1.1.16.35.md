@@ -40,10 +40,10 @@ backend binaries after the live `App_Data` was moved into the new tree.
   SHA-256 `120a7f0d88304e2a26de7119f225e017085a4e291d48dcde1933a5ff868f7217`
 - Controller setup ZIP: `152,035,885` bytes,
   SHA-256 `18fbcc80a8af8d72c49aedfe2ecb16f0b5bf4b8d21b23537e1eea5a840fcfd3c`
-- Host Agent ZIP: `150,630,202` bytes,
-  SHA-256 `0a4151b4ec358fc4d6cbb22524e3c9705b0205eedd24c3b190ac0dd24c2efed1`
-- Host setup EXE: `152,609,792` bytes,
-  SHA-256 `9883d56d48216a240e92ea78f7b459871f42cc08abb81259c60f42c60958abc8`
+- Host Agent ZIP: `150,630,304` bytes,
+  SHA-256 `c8079403eb22f69dad9dc603d2c79dd30046d8f97c799f220d4d5d4da3718be1`
+- Host setup EXE: `152,609,869` bytes,
+  SHA-256 `024c728aa6dceb011508d11d1ceaa1be67bbfd70028db3338219d92cb460cbc3`
 
 ## Security and compatibility configuration
 

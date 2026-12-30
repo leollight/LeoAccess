@@ -33,7 +33,7 @@ public static class SecureDesktopInput
     {
         var diagnostics = new StringBuilder();
         diagnostics.AppendLine($"{DateTimeOffset.Now:O} begin session={Environment.ProcessId} " +
-                              $"screen={GetSystemMetrics(0)}x{GetSystemMetrics(1)}");
+                              $"screen={VirtualScreenMetrics.Get().Width}x{VirtualScreenMetrics.Get().Height}");
 
         // A LogonUI that has been idle since a failed sign-in can be left showing a
         // blank "Windows sign-in" window with no credential provider. Windows restarts
@@ -405,8 +405,9 @@ public static class SecureDesktopInput
         targetHandle = IntPtr.Zero;
         try
         {
-            var screenWidth = Math.Max(1, GetSystemMetrics(0));
-            var screenHeight = Math.Max(1, GetSystemMetrics(1));
+            var metrics = VirtualScreenMetrics.Get();
+            var screenWidth = metrics.Width;
+            var screenHeight = metrics.Height;
             var visible = new List<(IntPtr Handle, string Class, string Process, string Title)>();
             var candidates = new List<(IntPtr Handle, string Class, string Process, string Title)>();
             EnumWindows((window, _) =>
@@ -507,9 +508,8 @@ public static class SecureDesktopInput
         try
         {
             SetThreadExecutionState(0x80000000 | 0x00000002);
-            var width = Math.Max(1, GetSystemMetrics(0));
-            var height = Math.Max(1, GetSystemMetrics(1));
-            SetCursorPos(width / 2, height / 2);
+            var metrics = VirtualScreenMetrics.Get();
+            SetCursorPos(metrics.CenterX, metrics.CenterY);
             mouse_event(0x0001, 24, 0, 0, UIntPtr.Zero);
             Thread.Sleep(120);
             mouse_event(0x0001, unchecked((uint)-24), 0, 0, UIntPtr.Zero);
@@ -525,9 +525,8 @@ public static class SecureDesktopInput
     {
         try
         {
-            var width = Math.Max(1, GetSystemMetrics(0));
-            var height = Math.Max(1, GetSystemMetrics(1));
-            SetCursorPos(width / 2, height / 2);
+            var metrics = VirtualScreenMetrics.Get();
+            SetCursorPos(metrics.CenterX, metrics.CenterY);
             Thread.Sleep(150);
             mouse_event(MouseeventfLeftdown, 0, 0, 0, UIntPtr.Zero);
             Thread.Sleep(80);

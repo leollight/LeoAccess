@@ -1847,11 +1847,11 @@ public sealed class DevicesController : ControllerBase
             cancellationToken);
 
         _db.Sessions.RemoveRange(sessions);
-        _db.DevicePermissions.RemoveRange(await _db.DevicePermissions.Where(p => p.DeviceId == device.Id).ToListAsync(cancellationToken));
-        _db.DeviceChallenges.RemoveRange(await _db.DeviceChallenges.Where(c => c.DeviceId == device.Id).ToListAsync(cancellationToken));
-        _db.Keystrokes.RemoveRange(await _db.Keystrokes.Where(k => k.DeviceId == device.Id).ToListAsync(cancellationToken));
-        _db.DeviceCameraMedia.RemoveRange(await _db.DeviceCameraMedia.Where(m => m.DeviceId == device.Id).ToListAsync(cancellationToken));
-        _db.NetworkObservations.RemoveRange(await _db.NetworkObservations.Where(o => o.DeviceId == device.Id).ToListAsync(cancellationToken));
+        await DeleteDeviceRowsAsync(_db.DevicePermissions.Where(p => p.DeviceId == device.Id), cancellationToken);
+        await DeleteDeviceRowsAsync(_db.DeviceChallenges.Where(c => c.DeviceId == device.Id), cancellationToken);
+        await DeleteDeviceRowsAsync(_db.Keystrokes.Where(k => k.DeviceId == device.Id), cancellationToken);
+        await DeleteDeviceRowsAsync(_db.DeviceCameraMedia.Where(m => m.DeviceId == device.Id), cancellationToken);
+        await DeleteDeviceRowsAsync(_db.NetworkObservations.Where(o => o.DeviceId == device.Id), cancellationToken);
         await RevokeTrackedDeviceCredentialsAsync(
             device.Id,
             "Host permanently deleted",
@@ -3333,6 +3333,18 @@ public sealed class DevicesController : ControllerBase
 
             JwtRevocationCache.Revoke(candidate.Jti);
         }
+    }
+
+    private async Task DeleteDeviceRowsAsync<TEntity>(IQueryable<TEntity> query, CancellationToken cancellationToken)
+        where TEntity : class
+    {
+        if (_db.Database.IsRelational())
+        {
+            await query.ExecuteDeleteAsync(cancellationToken);
+            return;
+        }
+
+        _db.Set<TEntity>().RemoveRange(await query.ToListAsync(cancellationToken));
     }
 
     private async Task InvalidatePendingDeviceChallengesAsync(Guid deviceId, DateTimeOffset now, CancellationToken cancellationToken)

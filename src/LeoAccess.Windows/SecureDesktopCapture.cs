@@ -14,8 +14,6 @@ public static class SecureDesktopCapture
     private const uint CAPTUREBLT = 0x40000000;
     private const uint BI_RGB = 0;
     private const uint DIB_RGB_COLORS = 0;
-    private const int SM_CXSCREEN = 0;
-    private const int SM_CYSCREEN = 1;
     private const uint DESKTOP_READOBJECTS = 0x0001;
     private const uint DESKTOP_WRITEOBJECTS = 0x0080;
     private const uint DESKTOP_SWITCHDESKTOP = 0x0100;
@@ -40,22 +38,21 @@ public static class SecureDesktopCapture
                 SetThreadDesktop(desktop);
             }
 
-            var width = Math.Max(1, GetSystemMetrics(SM_CXSCREEN));
-            var height = Math.Max(1, GetSystemMetrics(SM_CYSCREEN));
+            var metrics = VirtualScreenMetrics.Get();
             var screenDc = GetDC(IntPtr.Zero);
             var memoryDc = CreateCompatibleDC(screenDc);
-            var bitmap = CreateCompatibleBitmap(screenDc, width, height);
+            var bitmap = CreateCompatibleBitmap(screenDc, metrics.Width, metrics.Height);
             var previous = SelectObject(memoryDc, bitmap);
             try
             {
-                var pixels = new byte[width * height * 4];
+                var pixels = new byte[metrics.Width * metrics.Height * 4];
                 var info = new BITMAPINFO
                 {
                     bmiHeader = new BITMAPINFOHEADER
                     {
                         biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
-                        biWidth = width,
-                        biHeight = -height,
+                        biWidth = metrics.Width,
+                        biHeight = -metrics.Height,
                         biPlanes = 1,
                         biBitCount = 32,
                         biCompression = BI_RGB
@@ -68,19 +65,19 @@ public static class SecureDesktopCapture
                 Thread.Sleep(900);
                 while (DateTimeOffset.UtcNow < deadline)
                 {
-                    if (!BitBlt(memoryDc, 0, 0, width, height, screenDc, 0, 0, SRCCOPY | CAPTUREBLT))
+                    if (!BitBlt(memoryDc, 0, 0, metrics.Width, metrics.Height, screenDc, metrics.X, metrics.Y, SRCCOPY | CAPTUREBLT))
                     {
                         Thread.Sleep(250);
                         continue;
                     }
 
-                    if (GetDIBits(memoryDc, bitmap, 0, (uint)height, pixels, ref info, DIB_RGB_COLORS) > 0)
+                    if (GetDIBits(memoryDc, bitmap, 0, (uint)metrics.Height, pixels, ref info, DIB_RGB_COLORS) > 0)
                     {
                         var temp = framePath + ".tmp";
                         using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.Read))
                         {
-                            BitConverter.TryWriteBytes(header.AsSpan(0, 4), width);
-                            BitConverter.TryWriteBytes(header.AsSpan(4, 4), height);
+                            BitConverter.TryWriteBytes(header.AsSpan(0, 4), metrics.Width);
+                            BitConverter.TryWriteBytes(header.AsSpan(4, 4), metrics.Height);
                             stream.Write(header);
                             stream.Write(pixels);
                         }
@@ -137,7 +134,6 @@ public static class SecureDesktopCapture
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern IntPtr OpenDesktop(string desktop, uint flags, bool inherit, uint access);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool SetThreadDesktop(IntPtr desktop);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool CloseDesktop(IntPtr desktop);
-    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hwnd, IntPtr hdc);
     [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr hdc);

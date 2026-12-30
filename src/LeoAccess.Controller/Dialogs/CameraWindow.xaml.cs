@@ -1,4 +1,5 @@
 using System.IO;
+using LeoAccess.Controller;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -269,7 +270,7 @@ public partial class CameraWindow : Window
             StatusText.Text = "Camera access is disabled for this session.";
             PlaceholderText.Text = "Camera access is disabled for this account by the administrator.\nContact admin to be granted Camera permission.";
             PlaceholderText.Visibility = Visibility.Visible;
-            CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+            CameraActivityDot.Fill = UiBrushes.FromRgb(0xDC, 0x26, 0x26);
             CameraActivityText.Text = "Camera: permission denied";
             return false;
         }
@@ -385,7 +386,7 @@ public partial class CameraWindow : Window
 
             var reason = _hostTerminalError ?? "Live camera connection timed out (30 s).";
             StatusText.Text = $"{reason} Trying snapshot fallback…";
-            CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+            CameraActivityDot.Fill = UiBrushes.FromRgb(0xDC, 0x26, 0x26);
             CameraActivityText.Text = _hostTerminalError is not null ? "Camera: unavailable" : "Camera: timed out";
             await StopLiveCameraTrackLockedAsync();
             return false;
@@ -401,7 +402,7 @@ public partial class CameraWindow : Window
             if (!_isClosing && _hostTerminalError is not null)
             {
                 StatusText.Text = _hostTerminalError;
-                CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+                CameraActivityDot.Fill = UiBrushes.FromRgb(0xDC, 0x26, 0x26);
                 CameraActivityText.Text = "Camera: unavailable";
             }
             if (livePeer is null || ReferenceEquals(_livePeer, livePeer))
@@ -418,7 +419,7 @@ public partial class CameraWindow : Window
 
             var friendly = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
             StatusText.Text = $"Live camera unavailable: {friendly}";
-            CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+            CameraActivityDot.Fill = UiBrushes.FromRgb(0xDC, 0x26, 0x26);
             CameraActivityText.Text = "Camera: error";
             if (livePeer is null || ReferenceEquals(_livePeer, livePeer))
                 await StopLiveCameraTrackLockedAsync();
@@ -531,7 +532,7 @@ public partial class CameraWindow : Window
     {
         if (_recording)
         {
-            CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+            CameraActivityDot.Fill = UiBrushes.FromRgb(0xDC, 0x26, 0x26);
             CameraActivityText.Text = "Camera: recording";
             return;
         }
@@ -541,19 +542,19 @@ public partial class CameraWindow : Window
         {
             if (!CanUseCamera)
             {
-                CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+                CameraActivityDot.Fill = UiBrushes.FromRgb(0xDC, 0x26, 0x26);
                 CameraActivityText.Text = "Camera: permission denied";
                 return;
             }
 
             if (!string.IsNullOrWhiteSpace(_hostTerminalError) && _lastJpeg is null)
             {
-                CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+                CameraActivityDot.Fill = UiBrushes.FromRgb(0xDC, 0x26, 0x26);
                 CameraActivityText.Text = "Camera: unavailable";
                 return;
             }
 
-            CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
+            CameraActivityDot.Fill = UiBrushes.FromRgb(0x64, 0x74, 0x8B);
             CameraActivityText.Text = _usingLiveTrack ? "Camera: closing" : "Camera: snapshot mode";
             return;
         }
@@ -585,7 +586,7 @@ public partial class CameraWindow : Window
                     : UserFriendlyErrorMapper.ToFriendlyMessage(status.Message);
                 try { _connectCts?.Cancel(); } catch { }
                 StatusText.Text = _hostTerminalError;
-                CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+                CameraActivityDot.Fill = UiBrushes.FromRgb(0xDC, 0x26, 0x26);
                 CameraActivityText.Text = status.State == "PermissionDenied"
                     ? "Camera: permission denied"
                     : "Camera: unavailable";
@@ -609,7 +610,7 @@ public partial class CameraWindow : Window
             _hostTerminalError = $"Camera & Audio stopped: {UserFriendlyErrorMapper.ToFriendlyMessage(reason)}";
             StatusText.Text = _hostTerminalError;
             await StopLiveCameraTrackAsync();
-            CameraActivityDot.Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26));
+            CameraActivityDot.Fill = UiBrushes.FromRgb(0xDC, 0x26, 0x26);
             CameraActivityText.Text = "Camera: revoked";
         });
     }
@@ -791,7 +792,7 @@ public partial class CameraWindow : Window
                     Height = 22,
                     RadiusX = 3,
                     RadiusY = 3,
-                    Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x3B, 0x30))
+                    Fill = UiBrushes.FromRgb(0xFF, 0x3B, 0x30)
                 }
             };
             return;

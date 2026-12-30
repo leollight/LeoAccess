@@ -51,28 +51,27 @@ public sealed class AuditController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var boundedLimit = Math.Clamp(limit, 1, 500);
-        var events = await _db.AuditEvents
-            .AsNoTracking()
-            .OrderByDescending(e => e.OccurredAt)
-            .Take(500)
-            .ToListAsync(cancellationToken);
-
-        var filtered = events.Select(EntityMappers.ToDto);
+        var query = _db.AuditEvents.AsNoTracking();
         if (!string.IsNullOrWhiteSpace(eventType))
         {
             var cleanType = eventType.Trim();
-            filtered = filtered.Where(e => string.Equals(e.EventType, cleanType, StringComparison.OrdinalIgnoreCase));
+            query = query.Where(e => e.EventType == cleanType);
         }
         if (!string.IsNullOrWhiteSpace(search))
         {
             var term = search.Trim();
-            filtered = filtered.Where(e =>
-                e.EventType.Contains(term, StringComparison.OrdinalIgnoreCase)
-                || e.ActorEmail.Contains(term, StringComparison.OrdinalIgnoreCase)
-                || e.Summary.Contains(term, StringComparison.OrdinalIgnoreCase));
+            query = query.Where(e =>
+                e.EventType.Contains(term)
+                || e.ActorEmail.Contains(term)
+                || e.Summary.Contains(term));
         }
 
-        return Ok(filtered.Take(boundedLimit).ToList());
+        var events = await query
+            .OrderByDescending(e => e.OccurredAt)
+            .Take(boundedLimit)
+            .ToListAsync(cancellationToken);
+
+        return Ok(events.Select(EntityMappers.ToDto).ToList());
     }
 
     [HttpGet("overview")]

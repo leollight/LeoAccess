@@ -452,9 +452,8 @@ public sealed class UnlockManager
     {
         try
         {
-            var width = Math.Max(1, GetSystemMetrics(0));
-            var height = Math.Max(1, GetSystemMetrics(1));
-            SetCursorPos(width / 2, height / 2);
+            var metrics = LeoAccess.Windows.VirtualScreenMetrics.Get();
+            SetCursorPos(metrics.CenterX, metrics.CenterY);
             mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
             mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
             Thread.Sleep(400);

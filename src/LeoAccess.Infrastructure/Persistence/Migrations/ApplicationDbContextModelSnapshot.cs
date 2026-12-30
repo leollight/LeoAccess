@@ -943,6 +943,29 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.ToTable("email_verification_tokens", (string)null);
                 });
 
+            modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.EnrolmentDocumentEntity", b =>
+                {
+                    b.Property<Guid>("TokenId")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("DocumentBytes")
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("DocumentContentBase64")
+                        .HasColumnType("text");
+
+                    b.Property<string>("DocumentContentName")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<DateTimeOffset?>("DocumentGeneratedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("TokenId");
+
+                    b.ToTable("enrolment_documents", (string)null);
+                });
+
             modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.EnrolmentPackageEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1025,16 +1048,6 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("DeliveredAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<byte[]>("DocumentBytes")
-                        .HasColumnType("bytea");
-
-                    b.Property<string>("DocumentContentBase64")
-                        .HasColumnType("text");
-
-                    b.Property<string>("DocumentContentName")
-                        .HasMaxLength(256)
-                        .HasColumnType("character varying(256)");
-
                     b.Property<string>("DocumentContentText")
                         .HasColumnType("text");
 
@@ -1048,9 +1061,6 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)")
                         .HasDefaultValue("None");
-
-                    b.Property<DateTimeOffset?>("DocumentGeneratedAt")
-                        .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("DownloadCount")
                         .ValueGeneratedOnAdd()
@@ -1613,9 +1623,9 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("DeviceId", "At");
-
                     b.HasIndex("At");
+
+                    b.HasIndex("DeviceId", "At");
 
                     b.ToTable("keystrokes", (string)null);
                 });
@@ -2373,6 +2383,17 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.EnrolmentDocumentEntity", b =>
+                {
+                    b.HasOne("LeoAccess.Infrastructure.Persistence.EnrolmentTokenEntity", "Token")
+                        .WithOne("Document")
+                        .HasForeignKey("LeoAccess.Infrastructure.Persistence.EnrolmentDocumentEntity", "TokenId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Token");
+                });
+
             modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.HostCreditTransactionEntity", b =>
                 {
                     b.HasOne("LeoAccess.Infrastructure.Persistence.UserEntity", "User")
@@ -2553,6 +2574,11 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Navigation("Keys");
 
                     b.Navigation("Permissions");
+                });
+
+            modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.EnrolmentTokenEntity", b =>
+                {
+                    b.Navigation("Document");
                 });
 
             modelBuilder.Entity("LeoAccess.Infrastructure.Persistence.HostIdentityProfileEntity", b =>

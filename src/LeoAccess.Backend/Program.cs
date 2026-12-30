@@ -281,6 +281,7 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
             OnTokenValidated = async context =>
             {
                 var db = context.HttpContext.RequestServices.GetRequiredService<ApplicationDbContext>();
+                var cache = context.HttpContext.RequestServices.GetRequiredService<IMemoryCache>();
                 var jti = context.Principal?.FindFirst("jti")?.Value;
                 if (!string.IsNullOrWhiteSpace(jti))
                 {
@@ -290,7 +291,6 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
                         return;
                     }
 
-                    var cache = context.HttpContext.RequestServices.GetRequiredService<IMemoryCache>();
                     var revoked = await cache.GetOrCreateAsync(
                         $"jwt-revoked:{JwtRevocationCache.Version}:{jti}",
                         async entry =>
@@ -319,14 +319,6 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
                         return;
                     }
 
-                    var device = await db.Devices.AsNoTracking()
-                        .FirstOrDefaultAsync(d => d.Id == deviceId, context.HttpContext.RequestAborted);
-                    if (device is null || device.IsRevoked || !device.IsApproved)
-                    {
-                        context.Fail("Device is revoked or no longer approved.");
-                        return;
-                    }
-
                     var fpClaim = context.Principal?.FindFirst("device_fingerprint")?.Value;
                     if (string.IsNullOrWhiteSpace(fpClaim))
                     {
@@ -334,11 +326,23 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
                         return;
                     }
 
-                    var keyStillActive = await db.DeviceKeys.AsNoTracking()
-                        .AnyAsync(k => k.DeviceId == deviceId && k.Fingerprint == fpClaim && k.RevokedAt == null, context.HttpContext.RequestAborted);
-                    if (!keyStillActive)
+                    var deviceKeyValid = await cache.GetOrCreateAsync(
+                        $"auth-device:{JwtRevocationCache.Version}:{deviceId}:{fpClaim}",
+                        async entry =>
+                        {
+                            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(15);
+                            var activeDevice = await db.Devices.AsNoTracking()
+                                .AnyAsync(d => d.Id == deviceId && !d.IsRevoked && d.IsApproved,
+                                    context.HttpContext.RequestAborted);
+                            if (!activeDevice)
+                                return false;
+                            return await db.DeviceKeys.AsNoTracking()
+                                .AnyAsync(k => k.DeviceId == deviceId && k.Fingerprint == fpClaim && k.RevokedAt == null,
+                                    context.HttpContext.RequestAborted);
+                        });
+                    if (!deviceKeyValid)
                     {
-                        context.Fail("Device key bound to this token has been revoked or rotated.");
+                        context.Fail("Device is revoked, no longer approved, or its key has been rotated.");
                         return;
                     }
                 }
@@ -352,6 +356,8 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
                         return;
                     }
 
+                    var tokenStamp = context.Principal?.FindFirst("sec_stamp")?.Value;
+                    var tokenRole = context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
                     var user = await db.Users.AsNoTracking()
                         .FirstOrDefaultAsync(u => u.Id == userId, context.HttpContext.RequestAborted);
                     if (user is null || user.IsDisabled || user.IsDeleted)
@@ -374,7 +380,6 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
                         return;
                     }
 
-                    var tokenStamp = context.Principal?.FindFirst("sec_stamp")?.Value;
                     if (!string.IsNullOrWhiteSpace(user.SecurityStamp)
                         && !string.Equals(tokenStamp, user.SecurityStamp, StringComparison.Ordinal))
                     {
@@ -382,7 +387,6 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
                         return;
                     }
 
-                    var tokenRole = context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
                     if (!AppRoles.IsValidUserAccountRole(user.Role)
                         || !string.Equals(tokenRole, user.Role, StringComparison.Ordinal))
                     {

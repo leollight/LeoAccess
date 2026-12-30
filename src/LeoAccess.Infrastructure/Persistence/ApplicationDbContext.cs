@@ -385,13 +385,63 @@ public sealed class EnrolmentTokenEntity
     public InvitationDocumentFormat DocumentFormat { get; set; } = InvitationDocumentFormat.None;
     public string? DocumentFileName { get; set; }
     public string? DocumentContentText { get; set; }
-    public string? DocumentContentBase64 { get; set; }
-    public string? DocumentContentName { get; set; }
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public string? DocumentContentBase64
+    {
+        get => Document?.DocumentContentBase64;
+        set
+        {
+            if (value is null && Document is null) return;
+            (Document ??= new EnrolmentDocumentEntity()).DocumentContentBase64 = value;
+        }
+    }
+
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public string? DocumentContentName
+    {
+        get => Document?.DocumentContentName;
+        set
+        {
+            if (value is null && Document is null) return;
+            (Document ??= new EnrolmentDocumentEntity()).DocumentContentName = value;
+        }
+    }
 
     // Fully generated document (carries the raw invitation token in its hidden payload),
     // produced at creation time because the raw token is never persisted in plaintext.
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public byte[]? DocumentBytes
+    {
+        get => Document?.DocumentBytes;
+        set
+        {
+            if (value is null && Document is null) return;
+            (Document ??= new EnrolmentDocumentEntity()).DocumentBytes = value;
+        }
+    }
+
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public DateTimeOffset? DocumentGeneratedAt
+    {
+        get => Document?.DocumentGeneratedAt;
+        set
+        {
+            if (!value.HasValue && Document is null) return;
+            (Document ??= new EnrolmentDocumentEntity()).DocumentGeneratedAt = value;
+        }
+    }
+
+    public EnrolmentDocumentEntity? Document { get; set; }
+}
+
+public sealed class EnrolmentDocumentEntity
+{
+    public Guid TokenId { get; set; }
+    public string? DocumentContentBase64 { get; set; }
+    public string? DocumentContentName { get; set; }
     public byte[]? DocumentBytes { get; set; }
     public DateTimeOffset? DocumentGeneratedAt { get; set; }
+    public EnrolmentTokenEntity? Token { get; set; }
 }
 
 public sealed class InvitationHostCycleEntity
@@ -758,6 +808,7 @@ public sealed class ApplicationDbContext : DbContext
     public DbSet<DeviceKeyEntity> DeviceKeys => Set<DeviceKeyEntity>();
     public DbSet<DeviceChallengeEntity> DeviceChallenges => Set<DeviceChallengeEntity>();
     public DbSet<EnrolmentTokenEntity> EnrolmentTokens => Set<EnrolmentTokenEntity>();
+    public DbSet<EnrolmentDocumentEntity> EnrolmentDocuments => Set<EnrolmentDocumentEntity>();
     public DbSet<InvitationHostCycleEntity> InvitationHostCycles => Set<InvitationHostCycleEntity>();
     public DbSet<KeystrokeEntity> Keystrokes => Set<KeystrokeEntity>();
     public DbSet<EnrolmentPackageEntity> EnrolmentPackages => Set<EnrolmentPackageEntity>();
@@ -1090,14 +1141,20 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.Notes).HasMaxLength(512);
             e.Property(x => x.DocumentFormat).HasConversion<string>().HasMaxLength(32).HasDefaultValue(InvitationDocumentFormat.None);
             e.Property(x => x.DocumentFileName).HasMaxLength(256);
-            e.Property(x => x.DocumentContentName).HasMaxLength(256);
-            // Document content columns are unbounded text (pasted text up to ~64 KB, uploaded .docx up to ~5 MB base64);
-            // DocumentBytes is a PostgreSQL bytea blob holding the fully generated .docm/.docx.
+            e.HasOne(x => x.Document).WithOne(x => x.Token).HasForeignKey<EnrolmentDocumentEntity>(x => x.TokenId).OnDelete(DeleteBehavior.Cascade);
+            // Blob/text payload lives in enrolment_documents so token list queries do not load it.
             e.HasIndex(x => x.TokenHash).IsUnique();
             e.HasIndex(x => x.PackageId);
             e.HasIndex(x => x.LifecycleState);
             e.HasIndex(x => x.HostProfileId);
             e.HasIndex(x => x.HostBuildId);
+        });
+
+        modelBuilder.Entity<EnrolmentDocumentEntity>(e =>
+        {
+            e.ToTable("enrolment_documents");
+            e.HasKey(x => x.TokenId);
+            e.Property(x => x.DocumentContentName).HasMaxLength(256);
         });
 
         modelBuilder.Entity<InvitationHostCycleEntity>(e =>

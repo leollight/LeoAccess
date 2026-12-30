@@ -1,4 +1,4 @@
-﻿using System.Data;
+using System.Data;
 using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -421,12 +421,13 @@ public sealed class StorageStatusService
                 var documents = await db.EnrolmentTokens.AsNoTracking()
                     .Where(t => t.RevokedAt == null
                         && t.ExpiresAt > now
-                        && t.DocumentBytes != null
-                        && t.DocumentBytes.Length > 0)
+                        && t.Document != null
+                        && t.Document.DocumentBytes != null
+                        && t.Document.DocumentBytes.Length > 0)
                     .OrderBy(t => t.Id)
                     .Skip(offset)
                     .Take(batchSize)
-                    .Select(t => t.DocumentBytes!)
+                    .Select(t => t.Document!.DocumentBytes!)
                     .ToListAsync(cancellationToken);
 
                 foreach (var document in documents)

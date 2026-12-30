@@ -186,7 +186,7 @@ public sealed class SignallingHub : Hub
                             }
                         }
 
-                        var stagedPackage = _hostPackages.TryGetCurrentPackage();
+                        var stagedPackage = await _hostPackages.GetCurrentPackageAsync(Context.ConnectionAborted);
                         if (stagedPackage is not null
                             && VersionCompatibilityHelper.Compare(stagedPackage.Notification.Version, device.AppVersion) > 0)
                         {

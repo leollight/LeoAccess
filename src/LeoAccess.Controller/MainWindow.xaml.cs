@@ -710,45 +710,61 @@ public partial class MainWindow : Window
             }
             if (_sessionClient.ActiveSessionId is not Guid activeId || frame.SessionId != activeId || frame.SessionId != _activeSessionId)
                 return;
-            try
-            {
-                var bytes = Convert.FromBase64String(frame.JpegBase64);
-                using var ms = new MemoryStream(bytes);
-                var bmp = new BitmapImage();
-                bmp.BeginInit();
-                bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.StreamSource = ms;
-                bmp.EndInit();
-                bmp.Freeze();
 
-                var firstRenderedFrame = _lastRenderedFrameUtc == DateTime.MinValue;
-                if (!_previewFallbackActive)
+            var jpegBase64 = frame.JpegBase64;
+            _ = Task.Run(() =>
+            {
+                BitmapImage? bmp = null;
+                try
                 {
-                    _previewFallbackActive = true;
-                    _videoResumeSinceUtc = DateTime.MinValue;
+                    var bytes = Convert.FromBase64String(jpegBase64);
+                    using var ms = new MemoryStream(bytes);
+                    bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.StreamSource = ms;
+                    bmp.EndInit();
+                    bmp.Freeze();
+                }
+                catch
+                {
+                    return;
                 }
 
-                _videoRenderer.SubmitPreview(bmp);
-                _lastRenderedFrameUtc = nowUtc;
-                PreviewMetaText.Text = string.Empty;
-                if (firstRenderedFrame)
+                BeginUi(() =>
                 {
-                    // The Host preview is a real live picture of the screen. Treat the first
-                    // preview frame as a completed connection even when the VP8/WebRTC lane is
-                    // still negotiating or stalled, otherwise the Controller waits for a
-                    // rendered WebRTC frame and tears down a session that is already usable.
-                    UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(
-                        FriendlyConnectionState.Connected,
-                        _activeHostDisplayName,
-                        "Connected via the Host's live screen preview."));
-                    ControllerSounds.Play(ControllerSound.HostConnected);
-                    UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
-                }
-            }
-            catch
-            {
-                // Ignore malformed preview payloads.
-            }
+                    if (_sessionClient.ActiveSessionId is not Guid currentId
+                        || currentId != frame.SessionId
+                        || _activeSessionId != frame.SessionId)
+                    {
+                        return;
+                    }
+
+                    var firstRenderedFrame = _lastRenderedFrameUtc == DateTime.MinValue;
+                    if (!_previewFallbackActive)
+                    {
+                        _previewFallbackActive = true;
+                        _videoResumeSinceUtc = DateTime.MinValue;
+                    }
+
+                    _videoRenderer.SubmitPreview(bmp);
+                    _lastRenderedFrameUtc = nowUtc;
+                    PreviewMetaText.Text = string.Empty;
+                    if (firstRenderedFrame)
+                    {
+                        // The Host preview is a real live picture of the screen. Treat the first
+                        // preview frame as a completed connection even when the VP8/WebRTC lane is
+                        // still negotiating or stalled, otherwise the Controller waits for a
+                        // rendered WebRTC frame and tears down a session that is already usable.
+                        UpdateFriendlyConnectionBanner(ConnectionStatusTranslator.FromPhase(
+                            FriendlyConnectionState.Connected,
+                            _activeHostDisplayName,
+                            "Connected via the Host's live screen preview."));
+                        ControllerSounds.Play(ControllerSound.HostConnected);
+                        UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
+                    }
+                });
+            });
         });
     }
 
@@ -10066,7 +10082,7 @@ public partial class MainWindow : Window
             if (!_securityPromptNoticeActive)
                 _lastBannerKey = string.Empty;
             _securityPromptNoticeActive = true;
-            var amber = new SolidColorBrush(Color.FromRgb(0xB4, 0x53, 0x09));
+            var amber = UiBrushes.FromRgb(0xB4, 0x53, 0x09);
             ConnectionStatusDot.Fill = amber;
             ConnectionStatusHeadlineText.Foreground = amber;
             ConnectionStatusHeadlineText.Text = "WINDOWS SECURITY PROMPT";
@@ -11209,7 +11225,7 @@ public partial class MainWindow : Window
         {
             Width = rx * 2,
             Height = ry * 2,
-            Fill = new SolidColorBrush(Color.FromRgb(0x0B, 0x5A, 0x2E)),
+            Fill = UiBrushes.FromRgb(0x0B, 0x5A, 0x2E),
             Opacity = 0.75
         });
         Canvas.SetLeft(StoragePieCanvas.Children[^1], cx - rx);
@@ -11218,7 +11234,7 @@ public partial class MainWindow : Window
         {
             Width = rx * 2,
             Height = ry * 2,
-            Fill = new SolidColorBrush(Color.FromRgb(0x16, 0xA3, 0x4A))
+            Fill = UiBrushes.FromRgb(0x16, 0xA3, 0x4A)
         });
         Canvas.SetLeft(StoragePieCanvas.Children[^1], cx - rx);
         Canvas.SetTop(StoragePieCanvas.Children[^1], cy - ry);
@@ -11229,7 +11245,7 @@ public partial class MainWindow : Window
             {
                 Width = rx * 2,
                 Height = ry * 2,
-                Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26))
+                Fill = UiBrushes.FromRgb(0xDC, 0x26, 0x26)
             });
             Canvas.SetLeft(StoragePieCanvas.Children[^1], cx - rx);
             Canvas.SetTop(StoragePieCanvas.Children[^1], cy - ry);
@@ -11259,7 +11275,7 @@ public partial class MainWindow : Window
             var slice = new System.Windows.Shapes.Path
             {
                 Data = geometry,
-                Fill = new SolidColorBrush(Color.FromRgb(0xDC, 0x26, 0x26))
+                Fill = UiBrushes.FromRgb(0xDC, 0x26, 0x26)
             };
             StoragePieCanvas.Children.Add(slice);
         }

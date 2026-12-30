@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using System.Security.Claims;
@@ -150,7 +150,7 @@ public sealed class InvitationsController : ControllerBase
                 .Select(t => new
                 {
                     t.Id,
-                    Size = t.DocumentBytes == null ? 0 : t.DocumentBytes.Length
+                    Size = t.Document == null || t.Document.DocumentBytes == null ? 0 : t.Document.DocumentBytes.Length
                 })
                 .ToDictionaryAsync(t => t.Id, t => t.Size, cancellationToken);
 
@@ -630,6 +630,7 @@ public sealed class InvitationsController : ControllerBase
         var isAdmin = User.IsInRole(AppRoles.Administrator);
 
         var invitation = await _db.EnrolmentTokens.AsNoTracking()
+            .Include(t => t.Document)
             .FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
         if (invitation is null)
             return NotFound(new { error = "Invitation was not found." });
@@ -661,6 +662,7 @@ public sealed class InvitationsController : ControllerBase
         Guid.TryParse(userIdStr, out var callerUserId);
         var isAdmin = User.IsInRole(AppRoles.Administrator);
         var invitation = await _db.EnrolmentTokens.AsNoTracking()
+            .Include(t => t.Document)
             .FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
         if (invitation is null)
             return NotFound(new { error = "Invitation was not found." });
@@ -716,6 +718,7 @@ public sealed class InvitationsController : ControllerBase
         var tokenHash = InvitationHandoffTokenService.ComputeTokenSha256Hex(token);
         var now = DateTimeOffset.UtcNow;
         var invitation = await _db.EnrolmentTokens.AsNoTracking()
+            .Include(t => t.Document)
             .FirstOrDefaultAsync(t => t.TokenHash == tokenHash, cancellationToken);
         if (invitation is null)
             return NotFound(new { error = "This installation link is not valid." });
@@ -854,6 +857,7 @@ public sealed class InvitationsController : ControllerBase
         var tokenHash = InvitationHandoffTokenService.ComputeTokenSha256Hex(token);
         var now = DateTimeOffset.UtcNow;
         var invitation = await _db.EnrolmentTokens.AsNoTracking()
+            .Include(t => t.Document)
             .FirstOrDefaultAsync(t => t.TokenHash == tokenHash, cancellationToken);
         if (invitation is null || !InvitationHandoffTokenService.VerifyTokenHashConstantTime(token, invitation.TokenHash))
             return NotFound(new { error = "This invitation link is not valid." });
@@ -885,7 +889,9 @@ public sealed class InvitationsController : ControllerBase
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
         Guid.TryParse(userIdStr, out var callerUserId);
         var isAdmin = User.IsInRole(AppRoles.Administrator);
-        var entity = await _db.EnrolmentTokens.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+        var entity = await _db.EnrolmentTokens.AsNoTracking()
+            .Include(t => t.Document)
+            .FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
         if (entity is null)
             return NotFound(new { error = "Invitation was not found." });
         if (!isAdmin && entity.IssuedByUserId != callerUserId && entity.OwnerUserId != callerUserId)
@@ -1309,7 +1315,9 @@ public sealed class InvitationsController : ControllerBase
 
         var now = DateTimeOffset.UtcNow;
         var tokenHash = InvitationHandoffTokenService.ComputeTokenSha256Hex(token);
-        var entity = await _db.EnrolmentTokens.FirstOrDefaultAsync(t => t.TokenHash == tokenHash, cancellationToken);
+        var entity = await _db.EnrolmentTokens
+            .Include(t => t.Document)
+            .FirstOrDefaultAsync(t => t.TokenHash == tokenHash, cancellationToken);
 
         if (entity is null || !InvitationHandoffTokenService.VerifyTokenHashConstantTime(token, entity.TokenHash))
         {

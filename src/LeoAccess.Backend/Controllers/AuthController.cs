@@ -84,7 +84,6 @@ public sealed class AuthController : ControllerBase
     }
 
     private bool IsEmailVerificationEnforced => !_env.IsDevelopment() || _securityOptions.RequireEmailVerification;
-    private bool IsTwoFactorEnforcedOnLogin => false;
 
     private string? _dummyPasswordHash;
 
@@ -298,7 +297,7 @@ public sealed class AuthController : ControllerBase
             EnvPasscodeMode: envPasscodeBootstrap,
             EmailVerificationRequired: IsEmailVerificationEnforced,
             EmailDeliveryConfigured: _emailSender.IsConfigured,
-            TwoFactorEnforcedOnLogin: IsTwoFactorEnforcedOnLogin));
+            TwoFactorEnforcedOnLogin: false));
     }
 
     [HttpGet("username-available")]
@@ -1038,15 +1037,6 @@ public sealed class AuthController : ControllerBase
                 Email: user.Email));
         }
 
-        if (IsTwoFactorEnforcedOnLogin && user.MfaEnabled && user.Mfa is { IsVerified: true })
-        {
-            var mfaPassed = await VerifyUserMfaOrRecoveryCodeAsync(user, request.MfaCode, request.RecoveryCode, now, cancellationToken);
-            if (!mfaPassed)
-            {
-                await RecordFailedUserAttemptAsync(user, cleanEmail, remoteIp, "Missing or invalid TOTP MFA or recovery code.", now, cancellationToken);
-                return Unauthorized(new { error = "Valid 6-digit MFA code or unused recovery code is required.", code = "mfa_required", mfaRequired = true });
-            }
-        }
 
         // Two-factor authentication is intentionally no longer part of the LEO ACCESS UI/workflow.
         // Existing email-2FA flags are ignored during sign-in to preserve backward compatibility without
@@ -1804,15 +1794,6 @@ public sealed class AuthController : ControllerBase
             return Unauthorized(new AuthErrorResponseDto("Incorrect password. Please try again.", "incorrect_password"));
         }
 
-        if (IsTwoFactorEnforcedOnLogin && user.MfaEnabled && user.Mfa is { IsVerified: true })
-        {
-            var mfaPassed = await VerifyUserMfaOrRecoveryCodeAsync(user, request.Code, request.RecoveryCode, now, cancellationToken);
-            if (!mfaPassed)
-            {
-                await RecordFailedUserAttemptAsync(user, user.Email, remoteIp, "Invalid TOTP or recovery code when disabling MFA.", now, cancellationToken);
-                return Unauthorized(new { error = "Valid TOTP MFA code or unused recovery code is required to disable MFA." });
-            }
-        }
 
         if (user.Mfa is not null)
         {
@@ -1864,15 +1845,6 @@ public sealed class AuthController : ControllerBase
             return Unauthorized(new AuthErrorResponseDto("Incorrect password. Please try again.", "incorrect_password"));
         }
 
-        if (IsTwoFactorEnforcedOnLogin && user.MfaEnabled && user.Mfa is { IsVerified: true })
-        {
-            var mfaPassed = await VerifyUserMfaOrRecoveryCodeAsync(user, request.MfaCode, request.RecoveryCode, now, cancellationToken);
-            if (!mfaPassed)
-            {
-                await RecordFailedUserAttemptAsync(user, user.Email, remoteIp, "Missing or invalid MFA/recovery code during step-up reauthentication.", now, cancellationToken);
-                return Unauthorized(new { error = "Valid 6-digit MFA code or unused recovery code is required.", code = "mfa_required", mfaRequired = true });
-            }
-        }
 
         var grant = await _stepUpGrantService.IssueAsync(user.Id, remoteIp, cancellationToken);
         _db.AuditEvents.Add(new AuditEventEntity
@@ -2224,15 +2196,6 @@ public sealed class AuthController : ControllerBase
             return Unauthorized(new AuthErrorResponseDto("Current password is incorrect.", "incorrect_password"));
         }
 
-        if (IsTwoFactorEnforcedOnLogin && user.MfaEnabled && user.Mfa is { IsVerified: true })
-        {
-            var mfaPassed = await VerifyUserMfaOrRecoveryCodeAsync(user, request.MfaCode, request.RecoveryCode, now, cancellationToken);
-            if (!mfaPassed)
-            {
-                await RecordFailedUserAttemptAsync(user, user.Email, remoteIp, "Invalid MFA code during password change.", now, cancellationToken);
-                return Unauthorized(new { error = "Valid 6-digit MFA code or unused recovery code is required.", code = "mfa_required", mfaRequired = true });
-            }
-        }
 
         user.PasswordHash = _passwordHasher.HashPassword(request.NewPassword);
         user.FailedLoginCount = 0;
@@ -2672,15 +2635,6 @@ public sealed class AuthController : ControllerBase
                 return (true, Unauthorized(new AuthErrorResponseDto("We couldn't sign you in with those details.", "invalid_credentials")));
             }
 
-            if (IsTwoFactorEnforcedOnLogin && existingUser.MfaEnabled && existingUser.Mfa is { IsVerified: true })
-            {
-                var mfaPassed = await VerifyUserMfaOrRecoveryCodeAsync(existingUser, request.MfaCode, request.RecoveryCode, now, cancellationToken);
-                if (!mfaPassed)
-                {
-                    await RecordFailedUserAttemptAsync(existingUser, cleanEmail, remoteIp, "Emergency passcode rejected: missing or invalid MFA/recovery code.", now, cancellationToken);
-                    return (true, Unauthorized(new { error = "Valid 6-digit MFA code or unused recovery code is required.", code = "mfa_required", mfaRequired = true }));
-                }
-            }
 
             var response = await IssueSuccessfulLoginResponseAsync(existingUser, remoteIp, now, isEmergencyPasscode: true, cancellationToken);
             return (true, response);

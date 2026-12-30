@@ -8,7 +8,9 @@ param(
     [string]$Runtime = "win-x64",
     [string]$Version = "",
     [string]$MinControllerVersion = "",
-    [string]$MinimumOsBuild = "17763"
+    [string]$MinimumOsBuild = "17763",
+    [string]$SigningKeyPath = "",
+    [switch]$AllowUnsignedHelper
 )
 
 $ErrorActionPreference = "Stop"
@@ -81,6 +83,31 @@ dotnet publish $project -c Release -r $Runtime --self-contained true `
     -p:InformationalVersion=$Version `
     -o $helperDir --nologo -v q
 if ($LASTEXITCODE -ne 0) { throw "framework-dependent helper publish failed with exit code $LASTEXITCODE" }
+
+# Sign a manifest of every helper file. The elevated SYSTEM helper installer verifies
+# this manifest and every file hash before copying the payload into ProgramData.
+if ([string]::IsNullOrWhiteSpace($SigningKeyPath)) {
+    $SigningKeyPath = if (-not [string]::IsNullOrWhiteSpace($env:LEOACCESS_HELPER_SIGNING_KEY)) {
+        $env:LEOACCESS_HELPER_SIGNING_KEY
+    } else {
+        Join-Path $env:USERPROFILE ".opencode\secrets\leoaccess-helper-signing.key"
+    }
+}
+if (Test-Path $SigningKeyPath) {
+    $signerProject = Join-Path $root "tools\HelperManifestSigner\HelperManifestSigner.csproj"
+    if (-not (Test-Path $signerProject)) { throw "Helper manifest signer project is missing: $signerProject" }
+    Write-Host "Signing helper payload manifest..."
+    & dotnet run --project $signerProject -- $helperDir $Version $SigningKeyPath $helperDir --nologo -v q
+    if ($LASTEXITCODE -ne 0) { throw "Helper payload manifest signing failed." }
+} elseif (-not $AllowUnsignedHelper) {
+    throw "Helper signing key not found: $SigningKeyPath. Set LEOACCESS_HELPER_SIGNING_KEY or pass -SigningKeyPath (or -AllowUnsignedHelper for local-only builds)."
+} else {
+    Write-Warning "Building an unsigned helper payload (-AllowUnsignedHelper)."
+}
+
+$helperArtifact = Join-Path $OutputDir "Helper"
+if (Test-Path $helperArtifact) { Remove-Item $helperArtifact -Recurse -Force }
+Copy-Item $helperDir $helperArtifact -Recurse -Force
 
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 $zipPath = Join-Path $OutputDir "LeoAccess.Host.Agent.zip"

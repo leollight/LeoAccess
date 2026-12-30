@@ -1136,7 +1136,9 @@ public sealed class InvitationsController : ControllerBase
 
         var linkedDeviceIds = await _db.Devices.AsNoTracking()
             .Where(d => d.EnrolledViaTokenId == entity.Id
-                || (entity.UsedByDeviceId != null && d.Id == entity.UsedByDeviceId.Value))
+                || (d.EnrolledViaTokenId == null
+                    && entity.UsedByDeviceId != null
+                    && d.Id == entity.UsedByDeviceId.Value))
             .Select(d => d.Id)
             .Distinct()
             .ToListAsync(cancellationToken);
@@ -1300,7 +1302,8 @@ public sealed class InvitationsController : ControllerBase
         if (!linkOnly && deviceId is Guid targetDeviceId)
         {
             device = await _db.Devices.FirstOrDefaultAsync(d => d.Id == targetDeviceId, cancellationToken);
-            if (device is not null)
+            if (device is not null
+                && (device.EnrolledViaTokenId is null || device.EnrolledViaTokenId == entity.Id))
             {
                 device.IsRevoked = true;
                 device.Status = DeviceStatus.Revoked;
@@ -1321,6 +1324,11 @@ public sealed class InvitationsController : ControllerBase
                     session.EndedAt = now;
                     session.EndReason = "Host invitation revoked by administrator.";
                 }
+            }
+            else
+            {
+                // The device has moved to a newer invitation; only the old token is revoked.
+                device = null;
             }
         }
 
@@ -2204,6 +2212,14 @@ public sealed class InvitationsController : ControllerBase
         {
             entity.LastLifecycleError = AuditSecretRedactor.Sanitize(TrimBounded(request.Reason ?? "Host declined or cancelled installation.", 500));
         }
+
+        await InvitationSupersessionService.SupersedeEarlierAsync(
+            _db,
+            entity.Id,
+            deviceId: null,
+            request.HostName,
+            now,
+            cancellationToken);
 
         await InvitationHostCycleService.UpsertAsync(
             _db,

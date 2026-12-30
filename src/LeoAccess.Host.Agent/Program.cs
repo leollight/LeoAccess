@@ -81,8 +81,10 @@ internal static class Program
 
         if (args.Length >= 1 && string.Equals(args[0], "--install-secure-desktop-helper", StringComparison.OrdinalIgnoreCase))
         {
-            return AgentInstaller.InstallSecureDesktopHelperNext(
-                args.Length >= 2 ? args[1] : null);
+            var helperArgument = args.Length >= 2 ? args[1] : null;
+            if (helperArgument is not null && SecureDesktopClientTrust.IsValidSha256(helperArgument))
+                helperArgument = null; // legacy expected-hash argument is no longer trusted
+            return AgentInstaller.InstallSecureDesktopHelperNext(helperArgument);
         }
 
         if (args.Length >= 1 && string.Equals(args[0], "--secure-desktop-helper", StringComparison.OrdinalIgnoreCase))

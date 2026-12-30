@@ -156,6 +156,60 @@ public sealed class InvitationLinkManagementTests
     }
 
     [Fact]
+    public async Task NewInviteForConnectedHost_SupersedesOldToken_WithoutRevokingDevice()
+    {
+        await using var factory = new BackendTestFactory();
+        using var admin = factory.CreateClient();
+        await SetupAdminAsync(admin);
+
+        var firstRes = await admin.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto(
+            TargetDeviceName: "REINVITE-HOST",
+            AutoApprove: true), WebJson);
+        firstRes.EnsureSuccessStatusCode();
+        var first = (await firstRes.Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
+
+        var identity = new DeviceIdentityService();
+        var firstKey = identity.CreateDeviceKeyPair();
+        using var anon = factory.CreateClient();
+        var firstEnrol = await anon.PostAsJsonAsync("/api/devices/enrol", new DeviceRegistrationDto(
+            "REINVITE-HOST", "Windows 11", "1.3.102", firstKey.PublicKeyBase64, first.RawToken,
+            new DeviceCapabilitiesDto(1, true, true, "VP8", false, true), "HW-REINVITE-01"), WebJson);
+        Assert.Equal(HttpStatusCode.Created, firstEnrol.StatusCode);
+        var device = (await firstEnrol.Content.ReadFromJsonAsync<DeviceDto>(WebJson))!;
+
+        var secondRes = await admin.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto(
+            TargetDeviceName: "REINVITE-HOST",
+            AutoApprove: true), WebJson);
+        secondRes.EnsureSuccessStatusCode();
+        var second = (await secondRes.Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
+
+        var secondKey = identity.CreateDeviceKeyPair();
+        using var anon2 = factory.CreateClient();
+        var secondEnrol = await anon2.PostAsJsonAsync("/api/devices/enrol", new DeviceRegistrationDto(
+            "REINVITE-HOST", "Windows 11", "1.3.102", secondKey.PublicKeyBase64, second.RawToken,
+            new DeviceCapabilitiesDto(1, true, true, "VP8", false, true), "HW-REINVITE-01",
+            ExistingDeviceId: device.Id), WebJson);
+        Assert.Equal(HttpStatusCode.Created, secondEnrol.StatusCode);
+
+        var summaries = await admin.GetFromJsonAsync<List<InvitationSummaryDto>>("/api/invitations", WebJson);
+        var oldSummary = Assert.Single(summaries!, i => i.Id == first.Invitation.Id);
+        Assert.True(oldSummary.LifecycleState is InvitationLifecycleState.Revoked or InvitationLifecycleState.Failed);
+
+        var afterUpdate = await admin.GetFromJsonAsync<List<DeviceDto>>("/api/devices", WebJson);
+        var activeDevice = Assert.Single(afterUpdate!, d => d.Id == device.Id);
+        Assert.True(activeDevice.IsApproved);
+        Assert.False(activeDevice.IsRevoked);
+
+        var deleteOld = await admin.DeleteAsync($"/api/invitations/{first.Invitation.Id}");
+        Assert.Equal(HttpStatusCode.NoContent, deleteOld.StatusCode);
+
+        var afterDelete = await admin.GetFromJsonAsync<List<DeviceDto>>("/api/devices", WebJson);
+        var stillActive = Assert.Single(afterDelete!, d => d.Id == device.Id);
+        Assert.True(stillActive.IsApproved);
+        Assert.False(stillActive.IsRevoked);
+    }
+
+    [Fact]
     public async Task LinkPermissionChanges_ApplyOnlyToFutureConnections()
     {
         await using var factory = new BackendTestFactory();

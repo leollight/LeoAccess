@@ -204,6 +204,23 @@ public sealed class Hotfix11635Tests
     }
 
     [Fact]
+    public void ErrorMapper_DistinguishesRevokedPendingAndUserEndedSessions()
+    {
+        Assert.Equal(
+            "Access to this computer was revoked.",
+            LeoAccess.Controller.Services.UserFriendlyErrorMapper.ToFriendlyMessage("DEVICE_REVOKED: denied"));
+        Assert.Equal(
+            "This Host is waiting for administrator approval.",
+            LeoAccess.Controller.Services.UserFriendlyErrorMapper.ToFriendlyMessage("DEVICE_PENDING_APPROVAL: denied"));
+        Assert.Equal(
+            "The remote session was ended.",
+            LeoAccess.Controller.Services.UserFriendlyErrorMapper.ToFriendlyMessage("Terminated by LEO ACCESS User"));
+        Assert.Equal(
+            "The Host was updated with a new invitation; reconnecting.",
+            LeoAccess.Controller.Services.UserFriendlyErrorMapper.ToFriendlyMessage("RE_ENROLLED_KEY_ROTATED"));
+    }
+
+    [Fact]
     public void DispatcherPolicy_TreatsMemoryAndRuntimeCorruptionAsFatal()
     {
         Assert.True(LeoAccess.Controller.App.IsFatalDispatcherException(new OutOfMemoryException()));

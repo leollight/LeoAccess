@@ -299,6 +299,47 @@ public sealed class StorageDashboardTests
         }
     }
 
+    [Fact]
+    public async Task ClearStorage_SelectsNewestPackageByTimestampName_NotMutableMtime()
+    {
+        var parent = Path.Combine(Path.GetTempPath(), $"leoaccess-package-order-{Guid.NewGuid():N}");
+        var root = Path.Combine(parent, "app");
+        var backups = Path.Combine(parent, "backups");
+        var olderByName = Path.Combine(backups, "packages-1.1.16.10-20261225T000000Z");
+        var newerByName = Path.Combine(backups, "packages-1.1.16.20-20261226T000000Z");
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(olderByName);
+        Directory.CreateDirectory(newerByName);
+        try
+        {
+            await File.WriteAllBytesAsync(Path.Combine(olderByName, "old.bin"), new byte[1024]);
+            await File.WriteAllBytesAsync(Path.Combine(newerByName, "new.bin"), new byte[1024]);
+            // Deliberately invert mtimes: the older timestamp must still win by name.
+            Directory.SetLastWriteTimeUtc(olderByName, DateTime.UtcNow);
+            Directory.SetLastWriteTimeUtc(newerByName, DateTime.UtcNow.AddDays(-2));
+
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Storage:BackupDirectories:0"] = backups
+                })
+                .Build();
+            var service = new StorageStatusService(new TestHostEnvironment(root), configuration);
+
+            await service.ClearStorageAsync(
+                includeTemporaryFiles: false,
+                includeOldPackages: false,
+                includePreviousBackups: true);
+
+            Assert.False(Directory.Exists(olderByName), "The older timestamped package must be removed.");
+            Assert.True(Directory.Exists(newerByName), "The newest timestamped package must be preserved.");
+        }
+        finally
+        {
+            try { Directory.Delete(parent, recursive: true); } catch { }
+        }
+    }
+
     private sealed class TestHostEnvironment(string contentRootPath) : IHostEnvironment
     {
         public string EnvironmentName { get; set; } = Environments.Development;

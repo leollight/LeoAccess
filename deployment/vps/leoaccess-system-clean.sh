@@ -70,7 +70,7 @@ clean_os_caches() {
 is_allowed_path() {
     local path="$1"
     case "$path" in
-        "${APP_ROOT}/app-pre-"*|"${APP_ROOT}/app-bak-"*|"${BACKUP_ROOT}/packages-"*)
+        "${APP_ROOT}/app-pre-"*|"${APP_ROOT}/app-bak-"*|"${APP_ROOT}/app-"*"-bak-"*|"${BACKUP_ROOT}/packages-"*)
             ;;
         *)
             return 1
@@ -95,9 +95,22 @@ is_allowed_path() {
     return 0
 }
 
+path_timestamp() {
+    basename -- "$1" | sed -n 's/.*-\([0-9]\{8\}T[0-9]\{6\}Z\)$/\1/p'
+}
+
+timestamp_epoch() {
+    local stamp="$1"
+    date -u -d "${stamp:0:8} ${stamp:9:2}:${stamp:11:2}:${stamp:13:2}" +%s 2>/dev/null || echo 0
+}
+
 newest_package_backup() {
-    find "$BACKUP_ROOT" -maxdepth 1 -mindepth 1 -type d -name 'packages-*' \
-        -printf '%T@ %p\n' 2>/dev/null | sort -nr | awk 'NR==1 {print $2}'
+    local candidate stamp
+    for candidate in "$BACKUP_ROOT"/packages-*; do
+        [ -d "$candidate" ] || continue
+        stamp="$(path_timestamp "$candidate")"
+        [ -n "$stamp" ] && printf '%s %s\n' "$stamp" "$candidate"
+    done | sort -r | head -n 1 | cut -d' ' -f2-
 }
 
 delete_app_backup() {
@@ -124,7 +137,17 @@ delete_app_backup() {
         echo "ERR path is not a directory"
         return 1
     fi
-    if [ -n "$(find -P "$path" -maxdepth 0 -mmin -30 2>/dev/null)" ]; then
+    local stamp
+    stamp="$(path_timestamp "$path")"
+    if [ -n "$stamp" ]; then
+        local created now
+        created="$(timestamp_epoch "$stamp")"
+        now="$(date -u +%s)"
+        if [ "$created" -gt 0 ] && [ $((now - created)) -lt 1800 ]; then
+            echo "ERR path is younger than the 30-minute deployment guard"
+            return 1
+        fi
+    elif [ -n "$(find -P "$path" -maxdepth 0 -mmin -30 2>/dev/null)" ]; then
         echo "ERR path is younger than the 30-minute deployment guard"
         return 1
     fi

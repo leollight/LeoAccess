@@ -55,6 +55,16 @@ $agArgs = @("publish", (Join-Path $RepoRoot "src\LeoAccess.Host.Agent\LeoAccess.
 & dotnet @agArgs
 if ($LASTEXITCODE -ne 0) { throw "Failed to publish LeoAccess.Host.Agent." }
 
+$helperSource = Join-Path $RepoRoot "artifacts\host-agent\Helper"
+if (Test-Path $helperSource) {
+    $helperPayload = Join-Path $PayloadDir "Helper"
+    if (Test-Path $helperPayload) { Remove-Item $helperPayload -Recurse -Force }
+    Copy-Item $helperSource $helperPayload -Recurse -Force
+    Write-Host "Included signed secure-desktop Helper payload in Host package."
+} else {
+    Write-Warning "Signed helper payload was not found at $helperSource; Host package will use the Service executable as its secure-desktop helper."
+}
+
 Write-Host "Publishing LeoAccess.Host.Installer (single-file Windows Setup base)..."
 $instArgs = @(
     "publish",

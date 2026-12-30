@@ -120,10 +120,31 @@ public sealed class AgentConfigStore
 
     public void Save(AgentConfig config)
     {
-        Directory.CreateDirectory(RootDir);
-        var temp = ConfigPath + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(config, Json));
-        File.Move(temp, ConfigPath, overwrite: true);
+        using var configMutex = new Mutex(false, @"Local\LeoAccess.Host.AgentConfig");
+        var ownsMutex = false;
+        try
+        {
+            try
+            {
+                ownsMutex = configMutex.WaitOne(TimeSpan.FromSeconds(10));
+            }
+            catch (AbandonedMutexException)
+            {
+                ownsMutex = true;
+            }
+
+            Directory.CreateDirectory(RootDir);
+            var temp = ConfigPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(config, Json));
+            File.Move(temp, ConfigPath, overwrite: true);
+        }
+        finally
+        {
+            if (ownsMutex)
+            {
+                try { configMutex.ReleaseMutex(); } catch { }
+            }
+        }
     }
 
     public void EnsureDirectories()

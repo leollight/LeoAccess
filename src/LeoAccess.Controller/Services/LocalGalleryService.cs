@@ -53,6 +53,8 @@ public sealed class LocalGalleryService
     private const int MaxVideoThumbnailCacheEntries = 200;
     private static readonly ConcurrentDictionary<string, CachedVideoThumbnail> VideoThumbnails =
         new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, Lazy<Task<BitmapSource?>>> VideoThumbnailInFlight =
+        new(StringComparer.OrdinalIgnoreCase);
 
     private sealed record CachedVideoThumbnail(BitmapSource Image, long LastWriteTicks);
 
@@ -316,10 +318,34 @@ public sealed class LocalGalleryService
         GalleryItem item,
         CancellationToken cancellationToken)
     {
-        string? temporaryPath = null;
+        var sidecarPath = VideoThumbnailPath(item.FilePath, item.IsProtected);
+        if (TryGetCachedThumbnail(sidecarPath, out var cached))
+            return cached;
+
+        var lazy = VideoThumbnailInFlight.GetOrAdd(
+            sidecarPath,
+            _ => new Lazy<Task<BitmapSource?>>(
+                () => CreateVideoThumbnailCoreAsync(item, sidecarPath, cancellationToken),
+                LazyThreadSafetyMode.ExecutionAndPublication));
         try
         {
-            var sidecarPath = VideoThumbnailPath(item.FilePath, item.IsProtected);
+            return await lazy.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            VideoThumbnailInFlight.TryRemove(sidecarPath, out _);
+        }
+    }
+
+    private async Task<BitmapSource?> CreateVideoThumbnailCoreAsync(
+        GalleryItem item,
+        string sidecarPath,
+        CancellationToken cancellationToken)
+    {
+        string? temporaryPath = null;
+        string? temporarySidecar = null;
+        try
+        {
             if (TryGetCachedThumbnail(sidecarPath, out var cached))
                 return cached;
 
@@ -374,9 +400,16 @@ public sealed class LocalGalleryService
             // Persist the tiny JPEG once. Protected videos keep an encrypted sidecar
             // beside the encrypted original, so later refreshes never decrypt the MP4.
             if (item.IsProtected && _fileProtection is not null)
+            {
                 _fileProtection.ProtectBytesToFile(item.HostId, item.HostName, jpegBytes, sidecarPath);
+            }
             else
-                await File.WriteAllBytesAsync(sidecarPath, jpegBytes, cancellationToken).ConfigureAwait(false);
+            {
+                temporarySidecar = sidecarPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                await File.WriteAllBytesAsync(temporarySidecar, jpegBytes, cancellationToken).ConfigureAwait(false);
+                File.Move(temporarySidecar, sidecarPath, overwrite: true);
+                temporarySidecar = null;
+            }
 
             CacheThumbnail(sidecarPath, image);
             return image;
@@ -390,6 +423,10 @@ public sealed class LocalGalleryService
             if (temporaryPath is not null)
             {
                 try { File.Delete(temporaryPath); } catch { }
+            }
+            if (temporarySidecar is not null)
+            {
+                try { File.Delete(temporarySidecar); } catch { }
             }
         }
     }

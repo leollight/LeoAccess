@@ -179,13 +179,40 @@ public static partial class UserFriendlyErrorMapper
             return "The server is temporarily unavailable. Please try again in a moment.";
         }
 
-        if (sanitized.Contains("revoked", StringComparison.OrdinalIgnoreCase)
-            && (sanitized.Contains("computer", StringComparison.OrdinalIgnoreCase)
-                || sanitized.Contains("device", StringComparison.OrdinalIgnoreCase)
-                || sanitized.Contains("session", StringComparison.OrdinalIgnoreCase)
-                || sanitized.Contains("host", StringComparison.OrdinalIgnoreCase)))
+        if (sanitized.Contains("DEVICE_PENDING_APPROVAL", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("pending approval", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("not approved", StringComparison.OrdinalIgnoreCase))
+        {
+            return "This Host is waiting for administrator approval.";
+        }
+
+        if (sanitized.Contains("RE_ENROLLED_KEY_ROTATED", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("re-enrolled with new", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("key rotation", StringComparison.OrdinalIgnoreCase))
+        {
+            return "The Host was updated with a new invitation; reconnecting.";
+        }
+
+        if (sanitized.Contains("DEVICE_REVOKED", StringComparison.OrdinalIgnoreCase)
+            || (sanitized.Contains("revoked", StringComparison.OrdinalIgnoreCase)
+                && (sanitized.Contains("computer", StringComparison.OrdinalIgnoreCase)
+                    || sanitized.Contains("device", StringComparison.OrdinalIgnoreCase)
+                    || sanitized.Contains("host", StringComparison.OrdinalIgnoreCase))))
         {
             return "Access to this computer was revoked.";
+        }
+
+        if (sanitized.Contains("SESSION_REVOKED", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("Terminated by LEO ACCESS User", StringComparison.OrdinalIgnoreCase)
+            || sanitized.Contains("session was ended", StringComparison.OrdinalIgnoreCase))
+        {
+            return "The remote session was ended.";
+        }
+
+        if (sanitized.Contains("revoked", StringComparison.OrdinalIgnoreCase)
+            && sanitized.Contains("session", StringComparison.OrdinalIgnoreCase))
+        {
+            return "The remote session was ended.";
         }
 
         if (sanitized.Contains("Backend Server URL", StringComparison.OrdinalIgnoreCase)

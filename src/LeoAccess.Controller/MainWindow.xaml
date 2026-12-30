@@ -1184,20 +1184,10 @@
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
-                            <ScrollViewer Grid.Column="1"
-                                          Height="{Binding ActualHeight, ElementName=InvitationCreateColumn}"
-                                          MinHeight="620"
-                                          VerticalScrollBarVisibility="Auto"
-                                          HorizontalScrollBarVisibility="Disabled"
-                                          Padding="0,0,4,0">
-                                <StackPanel>
+                            <StackPanel Grid.Column="1" Margin="0,0,4,0">
                                     <Border x:Name="InvitationPreviewCard" Style="{StaticResource SectionCardStyle}">
                                         <StackPanel>
                                             <DockPanel Margin="0,0,0,6">
-                                                <Button x:Name="ExitDocumentPreviewButton" DockPanel.Dock="Right" Content="Exit Preview"
-                                                        Height="28" Padding="10,0" Margin="0,0,8,0" Style="{StaticResource DangerButtonStyle}"
-                                                        ToolTip="Exit document preview (keeps the selected invitation)"
-                                                        Visibility="Collapsed" Click="ExitDocumentPreviewButton_Click"/>
                                                 <Button x:Name="CloseInvitationPreviewButton" DockPanel.Dock="Right" Content="&#x2715;"
                                                         Width="28" Height="28" Padding="0" Style="{StaticResource SecondaryButtonStyle}"
                                                         ToolTip="Close preview and clear the selected invitation"
@@ -1249,7 +1239,6 @@
                                             </StackPanel>
                                     </Border>
                                 </StackPanel>
-                            </ScrollViewer>
                             </Grid>
 
                         <!-- Invitation Links -->

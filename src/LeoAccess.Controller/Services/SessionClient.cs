@@ -1928,16 +1928,17 @@ public sealed partial class SessionClient : IAsyncDisposable
                 _recoveryDeadlineUtc = null;
                 _recoveryCancelledByUser = false;
                 CancelActiveRecovery();
+                var userEnded = IsUserEndedReason(term.Reason);
                 EmitRecoveryProgress(new SessionRecoveryProgressDto(
                     activeId,
-                    SessionRecoveryState.AccessRevoked,
-                    RecoveryFailureCategory.AccessRevoked,
+                    userEnded ? SessionRecoveryState.SessionEnded : SessionRecoveryState.AccessRevoked,
+                    userEnded ? RecoveryFailureCategory.UserTerminatedSession : RecoveryFailureCategory.AccessRevoked,
                     0,
                     _recoveryBackoff.MaxAttempts,
                     null,
                     null,
-                    "Host could not be reached",
-                    $"Host could not be reached. {term.Reason}".TrimEnd(),
+                    userEnded ? "Session Ended" : "Host could not be reached",
+                    userEnded ? "The remote session was ended." : $"Host could not be reached. {term.Reason}".TrimEnd(),
                     CanCancel: false,
                     CanRetryNow: false,
                     RequiresNewConnection: true));
@@ -2212,7 +2213,8 @@ public sealed partial class SessionClient : IAsyncDisposable
             _recoveryDeadlineUtc = null;
             _recoveryCancelledByUser = false;
             CancelActiveRecovery();
-            var isRevoked = sess.State == SessionState.Revoked;
+            var userEnded = IsUserEndedReason(sess.EndReason);
+            var isRevoked = sess.State == SessionState.Revoked && !userEnded;
             EmitRecoveryProgress(new SessionRecoveryProgressDto(
                 activeId,
                 isRevoked ? SessionRecoveryState.AccessRevoked : SessionRecoveryState.SessionEnded,
@@ -2222,7 +2224,7 @@ public sealed partial class SessionClient : IAsyncDisposable
                 null,
                 null,
                 Headline: isRevoked ? "Access Revoked" : "Session Ended",
-                Detail: sess.EndReason ?? $"Session ended ({sess.State}).",
+                Detail: userEnded ? "The remote session was ended." : sess.EndReason ?? $"Session ended ({sess.State}).",
                 CanCancel: false,
                 CanRetryNow: false,
                 RequiresNewConnection: true));
@@ -2230,6 +2232,11 @@ public sealed partial class SessionClient : IAsyncDisposable
             SessionEnded?.Invoke($"Session {activeId} ended ({sess.State}): {sess.EndReason ?? "Closed"}");
         }
     }
+
+    private static bool IsUserEndedReason(string? reason) =>
+        !string.IsNullOrWhiteSpace(reason)
+        && (reason.Contains("Terminated by LEO ACCESS User", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("You ended the remote session", StringComparison.OrdinalIgnoreCase));
 
     internal void HandleNegotiationRecoverySignal(Guid activeId, WebRtcNegotiationStateDto state)
     {

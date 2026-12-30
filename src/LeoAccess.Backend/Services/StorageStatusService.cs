@@ -318,8 +318,11 @@ public sealed class StorageStatusService
                     cancellationToken.ThrowIfCancellationRequested();
                     if (!SafeToDeleteDirectory(dir, contentRoot))
                         continue;
-                    if (DateTime.UtcNow - Directory.GetLastWriteTimeUtc(dir) < TimeSpan.FromMinutes(30))
+                    if (DateTime.UtcNow - (BackupTimestamp(Path.GetFileName(dir))
+                            ?? Directory.GetLastWriteTimeUtc(dir)) < TimeSpan.FromMinutes(30))
+                    {
                         continue; // Deployment may still be finishing.
+                    }
 
                     var result = await DeleteDirectoryWithPrivilegedFallbackAsync(dir, cancellationToken)
                         .ConfigureAwait(false);
@@ -622,22 +625,45 @@ public sealed class StorageStatusService
             if ((File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
                 return new DirectoryDeleteResult(0, 0, 0, false);
 
-            var options = new EnumerationOptions
+            var pending = new Stack<string>();
+            var directoriesToDelete = new List<string>();
+            pending.Push(root);
+            while (pending.Count > 0)
             {
-                RecurseSubdirectories = true,
-                IgnoreInaccessible = false,
-                ReturnSpecialDirectories = false,
-                AttributesToSkip = FileAttributes.ReparsePoint
-            };
-
-            foreach (var file in Directory.EnumerateFiles(root, "*", options))
-            {
+                var current = pending.Pop();
                 try
                 {
-                    var length = new FileInfo(file).Length;
-                    File.Delete(file);
-                    bytes += Math.Max(0L, length);
-                    files++;
+                    var info = new DirectoryInfo(current);
+                    if (!info.Exists || (info.Attributes & FileAttributes.ReparsePoint) != 0)
+                        continue;
+
+                    foreach (var file in info.EnumerateFiles("*", SearchOption.TopDirectoryOnly))
+                    {
+                        try
+                        {
+                            var length = file.Length;
+                            file.Delete();
+                            bytes += Math.Max(0L, length);
+                            files++;
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            complete = false;
+                        }
+                    }
+
+                    foreach (var child in info.EnumerateDirectories("*", SearchOption.TopDirectoryOnly))
+                    {
+                        if ((child.Attributes & FileAttributes.ReparsePoint) != 0)
+                        {
+                            complete = false;
+                            continue;
+                        }
+
+                        pending.Push(child.FullName);
+                    }
+
+                    directoriesToDelete.Add(current);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -645,30 +671,17 @@ public sealed class StorageStatusService
                 }
             }
 
-            var subdirectories = Directory.EnumerateDirectories(root, "*", options)
-                .OrderByDescending(path => path.Length)
-                .ToList();
-            foreach (var subdirectory in subdirectories)
+            foreach (var dir in directoriesToDelete.OrderByDescending(path => path.Length))
             {
                 try
                 {
-                    Directory.Delete(subdirectory, recursive: false);
+                    Directory.Delete(dir, recursive: false);
                     directories++;
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     complete = false;
                 }
-            }
-
-            try
-            {
-                Directory.Delete(root, recursive: false);
-                directories++;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                complete = false;
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -768,6 +781,11 @@ public sealed class StorageStatusService
             cancellationToken.ThrowIfCancellationRequested();
             if (!SafeToDeleteDirectory(dir, contentRoot))
                 continue;
+            if (DateTime.UtcNow - (BackupTimestamp(Path.GetFileName(dir))
+                    ?? Directory.GetLastWriteTimeUtc(dir)) < TimeSpan.FromMinutes(30))
+            {
+                continue;
+            }
             var result = await DeleteDirectoryWithPrivilegedFallbackAsync(dir, cancellationToken)
                 .ConfigureAwait(false);
             bytes += result.Bytes;
@@ -782,14 +800,17 @@ public sealed class StorageStatusService
         // only after the 30-minute deployment guard.
         var packageDirectories = Directory.EnumerateDirectories(root, "packages-*", SearchOption.TopDirectoryOnly)
             .Select(path => new DirectoryInfo(path))
-            .OrderByDescending(info => info.LastWriteTimeUtc)
+            .OrderByDescending(info => BackupTimestamp(info.Name) ?? info.LastWriteTimeUtc)
             .ToList();
         for (var i = 1; i < packageDirectories.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var info = packageDirectories[i];
-            if (DateTime.UtcNow - info.LastWriteTimeUtc < TimeSpan.FromMinutes(30))
+            if (DateTime.UtcNow - (BackupTimestamp(info.Name) ?? info.LastWriteTimeUtc)
+                < TimeSpan.FromMinutes(30))
+            {
                 continue;
+            }
             if (!SafeToDeleteDirectory(info.FullName, contentRoot))
                 continue;
             var result = await DeleteDirectoryWithPrivilegedFallbackAsync(info.FullName, cancellationToken)
@@ -808,6 +829,22 @@ public sealed class StorageStatusService
         string directory,
         CancellationToken cancellationToken)
     {
+        // On Linux, never mutate an allow-listed tree locally first. Deleting a child
+        // updates the parent directory mtime and can make the 30-minute helper guard
+        // reject a half-deleted rollback folder.
+        if (!OperatingSystem.IsWindows() && IsPrivilegedCleanupPath(directory))
+        {
+            var privilegedFirst = await TryPrivilegedDeleteAsync(directory, cancellationToken).ConfigureAwait(false);
+            if (privilegedFirst is not null)
+            {
+                return new DirectoryDeleteResult(
+                    privilegedFirst.Value.Bytes,
+                    privilegedFirst.Value.Files,
+                    privilegedFirst.Value.Directories,
+                    privilegedFirst.Value.Complete);
+            }
+        }
+
         var local = DeleteDirectoryMeasuredCore(directory);
         if (local.Complete || OperatingSystem.IsWindows() || !IsPrivilegedCleanupPath(directory))
             return local;
@@ -837,9 +874,21 @@ public sealed class StorageStatusService
             return remainder.Length > 0 && !remainder.Contains(Path.DirectorySeparatorChar);
         }
 
-        return SingleSegment(full, "/opt/leoaccess", "app-pre-")
+        if (SingleSegment(full, "/opt/leoaccess", "app-pre-")
             || SingleSegment(full, "/opt/leoaccess", "app-bak-")
-            || SingleSegment(full, "/opt/leoaccess/backups", "packages-");
+            || SingleSegment(full, "/opt/leoaccess/backups", "packages-"))
+        {
+            return true;
+        }
+
+        // app-<name>-bak-<timestamp> is a deployment swap sibling.
+        var name = Path.GetFileName(full);
+        var parent = Path.GetDirectoryName(full);
+        return string.Equals(parent, "/opt/leoaccess", StringComparison.Ordinal)
+            && name.StartsWith("app-", StringComparison.Ordinal)
+            && name.Contains("-bak-", StringComparison.Ordinal)
+            && name.Length > 5
+            && !name.Contains(Path.DirectorySeparatorChar);
     }
 
     /// <summary>
@@ -898,6 +947,22 @@ public sealed class StorageStatusService
         {
             return null;
         }
+    }
+
+    private static DateTimeOffset? BackupTimestamp(string name)
+    {
+        var separator = name.LastIndexOf('-');
+        if (separator < 0 || separator + 1 >= name.Length)
+            return null;
+        var value = name[(separator + 1)..];
+        return DateTimeOffset.TryParseExact(
+            value,
+            "yyyyMMdd'T'HHmmss'Z'",
+            System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal,
+            out var parsed)
+            ? parsed
+            : null;
     }
 
     private static string? TryReadCurrentAgentHash(string contentRoot)

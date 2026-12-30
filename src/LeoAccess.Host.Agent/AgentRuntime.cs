@@ -2060,6 +2060,10 @@ public sealed class AgentRuntime
         var controllerSibling = Path.Combine(store.ProgramDir, "Controller");
         var helperSibling = Path.Combine(store.ProgramDir, "Helper");
         var secureUnlock = Path.Combine(commonData, "LeoAccess", "SecureUnlock");
+        var programFilesRoot = Path.Combine(programFiles, "LeoAccess");
+        var programFilesHost = Path.Combine(programFilesRoot, "Host");
+        var programFilesHelper = Path.Combine(programFilesRoot, "Helper");
+        var programDataHelper = Path.Combine(commonData, "LeoAccess", "Helper");
 
         // Host-owned files only. The Controller's sibling folder and the shared
         // LeoAccess config/Gallery root are deliberately never removed.
@@ -2080,7 +2084,10 @@ public sealed class AgentRuntime
             $" & rmdir /s /q \"{helperSibling}\"" +
             $" & rmdir /s /q \"{Path.Combine(legacyProgramDir, "Helper")}\"" +
             $" & rmdir /s /q \"{legacyHostRoot}\"" +
-            $" & rmdir /s /q \"{programFiles}\\LeoAccess\"" +
+            $" & rmdir /s /q \"{programFilesHost}\"" +
+            $" & rmdir /s /q \"{programFilesHelper}\"" +
+            $" & rmdir \"{programFilesRoot}\" >nul 2>&1" +
+            $" & rmdir /s /q \"{programDataHelper}\"" +
             $" & rmdir /s /q \"{secureUnlock}\"" +
             $" & del /f /q \"{commonData}\\LeoAccess\\secure-desktop-clients.json\"" +
             $" & del /f /q \"{commonData}\\LeoAccess\\secure-desktop-helper.version\"" +

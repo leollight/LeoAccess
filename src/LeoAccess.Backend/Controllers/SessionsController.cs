@@ -204,7 +204,17 @@ public sealed class SessionsController : ControllerBase
                 OccurredAt = DateTimeOffset.UtcNow
             });
             await _db.SaveChangesAsync(cancellationToken);
-            return StatusCode(StatusCodes.Status403Forbidden, new { error = "Device is revoked or not approved for sessions." });
+            return device.IsRevoked
+                ? StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    error = "DEVICE_REVOKED: Access to this computer was revoked by an administrator.",
+                    code = "DEVICE_REVOKED"
+                })
+                : StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    error = "DEVICE_PENDING_APPROVAL: This Host is waiting for administrator approval.",
+                    code = "DEVICE_PENDING_APPROVAL"
+                });
         }
 
         if (request.SessionMode == RemoteSessionMode.SeparateIsolatedSession)
@@ -597,10 +607,10 @@ public sealed class SessionsController : ControllerBase
         }
 
         if (session.HostDevice.IsRevoked && request.NextState != SessionState.Revoked)
-            return Conflict(new { error = "Host device is revoked; session can only transition to Revoked." });
+            return Conflict(new { error = "DEVICE_REVOKED: Host device is revoked; session can only transition to Revoked." });
 
         if (!session.HostDevice.IsApproved && request.NextState is not (SessionState.Revoked or SessionState.Cancelled))
-            return Conflict(new { error = "Host device is not approved." });
+            return Conflict(new { error = "DEVICE_PENDING_APPROVAL: Host device is not approved." });
 
         if (session.RelayOnlyEnforced && request.NextState is SessionState.RelayConnecting or SessionState.Connected)
         {

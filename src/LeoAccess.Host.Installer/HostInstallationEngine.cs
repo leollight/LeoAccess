@@ -2017,6 +2017,42 @@ public sealed class HostInstallationEngine : IHostInstallerActions
                 return;
             }
 
+            var installDirectory = Path.GetDirectoryName(Path.GetFullPath(serviceExePath));
+            var helperDirectory = string.IsNullOrWhiteSpace(installDirectory)
+                ? null
+                : Path.Combine(installDirectory, "Helper");
+            var installedAgent = string.IsNullOrWhiteSpace(installDirectory)
+                ? null
+                : ResolveHostExePath(
+                    installDirectory,
+                    AgentExecutableName,
+                    LegacyAgentExecutableName);
+            if (!string.IsNullOrWhiteSpace(helperDirectory)
+                && Directory.Exists(helperDirectory)
+                && File.Exists(Path.Combine(helperDirectory, HelperPayloadTrust.ManifestFileName))
+                && !string.IsNullOrWhiteSpace(installedAgent)
+                && File.Exists(installedAgent))
+            {
+                var nextDirectory = Path.Combine(installDirectory!, "Helper.next");
+                if (Directory.Exists(nextDirectory))
+                    Directory.Delete(nextDirectory, recursive: true);
+                CopyDirectoryRecursive(helperDirectory, nextDirectory);
+                var helperResult = await _executor.RunProcessAsync(
+                    installedAgent!,
+                    "--install-secure-desktop-helper",
+                    installDirectory!,
+                    log,
+                    ct);
+                try { Directory.Delete(nextDirectory, recursive: true); } catch { }
+                if (helperResult.ExitCode == 0)
+                {
+                    log.Info("Signed ProgramData secure-desktop helper installed and service verified.");
+                    return;
+                }
+
+                log.Warn($"Signed secure-desktop helper install returned {helperResult.ExitCode}; falling back to the Host Service executable.");
+            }
+
             var binPath = $"\"{serviceExePath}\" --secure-desktop-helper --service";
             var create = await _executor.RunProcessAsync(
                 "sc.exe",

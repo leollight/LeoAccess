@@ -6773,6 +6773,7 @@ public partial class MainWindow : Window
         InvitePermKeylogCheck.IsChecked = perms.HasFlag(DevicePermission.KeylogAccess);
         InvitePermUnlockCheck.IsChecked = perms.HasFlag(DevicePermission.RemoteUnlock);
         ApplyInvitePermissionCeiling(_invitePermissionCeiling);
+        UpdateSelectedInvitationDirtyState();
     }
 
     private void ApplyInvitePermissionCeiling(DevicePermission ceiling)
@@ -6973,9 +6974,6 @@ public partial class MainWindow : Window
         _ = LoadInvitationDocumentPreviewAsync(invitationId);
     }
 
-    private void ExitDocumentPreviewButton_Click(object sender, RoutedEventArgs e) =>
-        CloseInvitationDocumentPreview();
-
     private void InviteDocumentPreviewWebView_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         // Clicking the document focuses Chromium's PDF viewer, so Page Up/Page Down scroll it.
@@ -7037,8 +7035,6 @@ public partial class MainWindow : Window
                 _selectedInvitationId is not null ? Visibility.Visible : Visibility.Collapsed;
             OpenInvitationPreviewButton.IsEnabled = true;
         }
-        if (ExitDocumentPreviewButton is not null)
-            ExitDocumentPreviewButton.Visibility = Visibility.Collapsed;
         if (InviteDocumentPreviewPlaceholderText is not null)
         {
             InviteDocumentPreviewPlaceholderText.Text = "Preview closed. Click Preview Document to reopen it.";
@@ -7057,7 +7053,6 @@ public partial class MainWindow : Window
             InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Collapsed;
             InviteDocumentPreviewWebView.Visibility = Visibility.Visible;
             OpenInvitationPreviewButton.Visibility = Visibility.Collapsed;
-            ExitDocumentPreviewButton.Visibility = Visibility.Visible;
         }
         else
         {
@@ -7066,7 +7061,6 @@ public partial class MainWindow : Window
                 "The generated document preview could not be opened.";
             InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
             OpenInvitationPreviewButton.Visibility = Visibility.Visible;
-            ExitDocumentPreviewButton.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -7078,7 +7072,6 @@ public partial class MainWindow : Window
         // Re-selecting the same invitation is a no-op: re-navigating the PDF viewer caused
         // visible white flashes and reset the page zoom every refresh.
         OpenInvitationPreviewButton.Visibility = Visibility.Collapsed;
-        ExitDocumentPreviewButton.Visibility = Visibility.Visible;
         if (_invitePreviewReady
             && _invitePreviewLoadedId == invitationId
             && _invitePreviewDocumentPath is { Length: > 0 } loadedPath
@@ -7124,7 +7117,6 @@ public partial class MainWindow : Window
                 $"The generated document preview could not be opened. {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
             InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
             OpenInvitationPreviewButton.Visibility = Visibility.Visible;
-            ExitDocumentPreviewButton.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -7179,7 +7171,6 @@ public partial class MainWindow : Window
         {
             OpenInvitationPreviewButton.Visibility = Visibility.Collapsed;
             OpenInvitationPreviewButton.IsEnabled = true;
-            ExitDocumentPreviewButton.Visibility = Visibility.Collapsed;
             InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
         }
         InviteDocumentPreviewPlaceholderText.Text = "Rendering the generated document preview...";
@@ -7513,7 +7504,6 @@ public partial class MainWindow : Window
             _invitePreviewLoadingId = null;
             _invitePreviewDocumentPath = null;
             InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
-            ExitDocumentPreviewButton.Visibility = Visibility.Collapsed;
             OpenInvitationPreviewButton.Visibility = Visibility.Visible;
             OpenInvitationPreviewButton.IsEnabled = true;
             InviteDocumentPreviewPlaceholderText.Text =
@@ -8112,7 +8102,6 @@ public partial class MainWindow : Window
                     _invitePreviewLoadedId = null;
                     _invitePreviewLoadingId = null;
                     InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
-                    ExitDocumentPreviewButton.Visibility = Visibility.Collapsed;
                     if (unusable)
                     {
                         OpenInvitationPreviewButton.Visibility = Visibility.Collapsed;
@@ -8133,7 +8122,6 @@ public partial class MainWindow : Window
                 {
                     InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
                     OpenInvitationPreviewButton.Visibility = Visibility.Collapsed;
-                    ExitDocumentPreviewButton.Visibility = Visibility.Collapsed;
                     InviteDocumentPreviewPlaceholderText.Text = "This invitation has no generated document to preview.";
                     InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
                 }
@@ -8172,7 +8160,6 @@ public partial class MainWindow : Window
                     // A metadata error must not auto-open the PDF; keep the explicit
                     // Preview action so selecting rows remains stable.
                     InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
-                    ExitDocumentPreviewButton.Visibility = Visibility.Collapsed;
                     OpenInvitationPreviewButton.Visibility = Visibility.Visible;
                     OpenInvitationPreviewButton.IsEnabled = true;
                     InviteDocumentPreviewPlaceholderText.Text =
@@ -8217,23 +8204,42 @@ public partial class MainWindow : Window
     }
 
     private void InvitationEditField_TextChanged(object sender, TextChangedEventArgs e)
+        => UpdateSelectedInvitationDirtyState();
+
+    private void UpdateSelectedInvitationDirtyState()
     {
-        if (_suppressInvitationPermissionUi
-            || _selectedInvitationId is null
-            || _selectedInvitationIsConnection)
+        if (InviteDocNameBox is null
+            || InviteMeetingLinkNameBox is null
+            || InviteExpiryDaysBox is null
+            || InvitationLinkEditSavePanel is null
+            || SaveInvitationLinkPermissionsButton is null
+            || InvitationPermissionStatusText is null
+            || InviteBundleCombo is null)
         {
             return;
         }
+
+        if (_suppressInvitationPermissionUi
+            || _selectedInvitationId is null
+            || _selectedInvitationIsConnection
+            || !InvitationPermissionControlsReady)
+        {
+            SaveInvitationLinkPermissionsButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+
         var currentName = InvitationLinkKinds.IsMeeting(_selectedInvitationKind)
             ? InviteMeetingLinkNameBox.Text.Trim()
             : InviteDocNameBox.Text.Trim();
+        var nameChanged = !string.Equals(currentName, _invitationNameSnapshot, StringComparison.Ordinal);
         var expiryChanged = !string.Equals(
             InviteExpiryDaysBox.Text.Trim(),
             _invitationExpirySnapshot,
             StringComparison.Ordinal);
-        var nameChanged = !string.Equals(currentName, _invitationNameSnapshot, StringComparison.Ordinal);
+        var permissionsChanged = ReadSelectedInvitationPermissions() != _invitationPermissionSnapshot;
+        var editable = InvitationLinkEditSavePanel.IsEnabled;
         SaveInvitationLinkPermissionsButton.Visibility =
-            nameChanged || expiryChanged || ReadSelectedInvitationPermissions() != _invitationPermissionSnapshot
+            editable && (nameChanged || expiryChanged || permissionsChanged)
                 ? Visibility.Visible
                 : Visibility.Collapsed;
         InvitationPermissionStatusText.Text = SaveInvitationLinkPermissionsButton.Visibility == Visibility.Visible
@@ -8245,15 +8251,8 @@ public partial class MainWindow : Window
     {
         if (_suppressInvitationPermissionUi || !InvitationPermissionControlsReady)
             return;
-        if (_selectedInvitationId is not null && !_selectedInvitationIsConnection)
-        {
-            SaveInvitationLinkPermissionsButton.Visibility =
-                ReadSelectedInvitationPermissions() != _invitationPermissionSnapshot
-                    ? Visibility.Visible
-                    : Visibility.Collapsed;
-            InvitationPermissionStatusText.Text = "Unsaved permission changes for future connections.";
-        }
         SyncInviteBundleToPermissions();
+        UpdateSelectedInvitationDirtyState();
     }
 
     private bool InvitationPermissionControlsReady =>
@@ -8332,6 +8331,8 @@ public partial class MainWindow : Window
             _invitationPermissionSnapshot = permissions;
             _invitationNameSnapshot = linkName;
             _invitationExpirySnapshot = InviteExpiryDaysBox.Text.Trim();
+            _selectedInvitationLinkKey = link.Id.ToString("N");
+            RestoreSelections();
             SaveInvitationLinkPermissionsButton.Visibility = Visibility.Collapsed;
             InvitationPermissionStatusText.Text = "Saved. Existing connections are unchanged.";
             SetActivityStatus("Invitation link changes saved for future connections.");

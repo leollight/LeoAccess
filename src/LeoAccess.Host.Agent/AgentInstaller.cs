@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.IO;
 using LeoAccess.Contracts.Devices;
@@ -19,6 +20,41 @@ namespace LeoAccess.Host.Agent;
 public static class AgentInstaller
 {
     public static int Install(AgentOptions options, AgentLogger log)
+    {
+        // Two invitation documents can be opened while the first Host install is still
+        // running. Serialize the whole copy/config/start sequence so they cannot race on
+        // agent-config.json, PendingEnrolmentToken or device-identity.dat.
+        using var installMutex = new Mutex(false, @"Local\LeoAccess.Host.Install");
+        var ownsMutex = false;
+        try
+        {
+            try
+            {
+                ownsMutex = installMutex.WaitOne(TimeSpan.FromMinutes(5));
+            }
+            catch (AbandonedMutexException)
+            {
+                ownsMutex = true;
+            }
+
+            if (!ownsMutex)
+            {
+                log.Warn("Another Host installation is still running; the newer invitation will retry after it exits.");
+                return 1;
+            }
+
+            return InstallCore(options, log);
+        }
+        finally
+        {
+            if (ownsMutex)
+            {
+                try { installMutex.ReleaseMutex(); } catch { }
+            }
+        }
+    }
+
+    private static int InstallCore(AgentOptions options, AgentLogger log)
     {
         try
         {
@@ -520,14 +556,39 @@ public static class AgentInstaller
     {
         try
         {
-            var binPath = "\"" + helperExe + "\" --secure-desktop-helper --service";
-            using var identity = WindowsIdentity.GetCurrent();
-            var principal = new WindowsPrincipal(identity);
-            if (principal.IsInRole(WindowsBuiltInRole.Administrator))
+            var helperDirectory = Path.GetDirectoryName(Path.GetFullPath(helperExe));
+            var agentDirectory = Path.GetDirectoryName(Path.GetFullPath(clientExe));
+            if (!string.IsNullOrWhiteSpace(helperDirectory)
+                && !string.IsNullOrWhiteSpace(agentDirectory)
+                && File.Exists(Path.Combine(helperDirectory, HelperPayloadTrust.ManifestFileName))
+                && File.Exists(Path.Combine(helperDirectory, HelperPayloadTrust.SignatureFileName)))
             {
-                InstallSecureDesktopServiceDirect(binPath, log);
-                SecureDesktopClientTrust.TryWriteManifest(clientExe);
+                var nextDirectory = Path.Combine(agentDirectory, "Helper.next");
+                if (Directory.Exists(nextDirectory))
+                    Directory.Delete(nextDirectory, recursive: true);
+                CopyDirectory(helperDirectory, nextDirectory);
+
+                using var identity = WindowsIdentity.GetCurrent();
+                var principal = new WindowsPrincipal(identity);
+                if (principal.IsInRole(WindowsBuiltInRole.Administrator))
+                    InstallSecureDesktopHelperNext(agentDirectory);
+                else
+                    InstallSecureDesktopHelperElevated(clientExe, log);
                 return;
+            }
+
+            // Legacy payloads without a signed helper manifest keep the old path
+            // for one compatibility release.
+            var binPath = "\"" + helperExe + "\" --secure-desktop-helper --service";
+            using (var identity = WindowsIdentity.GetCurrent())
+            {
+                var principal = new WindowsPrincipal(identity);
+                if (principal.IsInRole(WindowsBuiltInRole.Administrator))
+                {
+                    InstallSecureDesktopServiceDirect(binPath, log);
+                    SecureDesktopClientTrust.TryWriteManifest(clientExe);
+                    return;
+                }
             }
 
             InstallSecureDesktopServiceElevated(binPath, clientExe, log);
@@ -607,6 +668,23 @@ public static class AgentInstaller
         }
     }
 
+    internal static bool IsProgramDataHelperPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return false;
+        try
+        {
+            var root = Path.GetFullPath(GetSecureDesktopHelperRoot())
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+            return Path.GetFullPath(path).StartsWith(root, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static string ServicePathKey(string path)
     {
         try
@@ -630,6 +708,11 @@ public static class AgentInstaller
     {
         try
         {
+            // A helper installed under ProgramData is already SYSTEM-owned and
+            // verified. Never mirror a user-writable LocalAppData copy over it.
+            if (IsProgramDataHelperPath(TryGetSecureDesktopServiceExecutable()))
+                return;
+
             var agentDirectory = Path.GetDirectoryName(Path.GetFullPath(exe));
             if (!string.IsNullOrWhiteSpace(agentDirectory))
             {
@@ -839,13 +922,13 @@ public static class AgentInstaller
             ? ResolveHelperExecutableInDirectory(nextHelperDirectory)
             : null;
         var helperUpdatePending = nextHelperExe is not null;
-        var serviceExe = nextHelperExe
-            ?? (!string.IsNullOrWhiteSpace(agentDirectory)
-                ? ResolveSecureDesktopHelperExecutable(agentDirectory) ?? exe
-                : exe);
-        var nextHelperHash = nextHelperExe is not null
-            ? SecureDesktopClientTrust.ComputeSha256(nextHelperExe)
-            : null;
+        var installedServiceExe = TryGetSecureDesktopServiceExecutable();
+        var serviceExe = IsProgramDataHelperPath(installedServiceExe)
+            ? installedServiceExe!
+            : nextHelperExe
+                ?? (!string.IsNullOrWhiteSpace(agentDirectory)
+                    ? ResolveSecureDesktopHelperExecutable(agentDirectory) ?? exe
+                    : exe);
 
         if (!helperUpdatePending)
             TryMirrorAgentToSecureDesktopServicePath(exe, log);
@@ -861,6 +944,7 @@ public static class AgentInstaller
         try
         {
             if (manifestTrusted
+                && !helperUpdatePending
                 && File.Exists(SecureDesktopVersionMarker)
                 && string.Equals(
                     File.ReadAllText(SecureDesktopVersionMarker).Trim(),
@@ -894,7 +978,7 @@ public static class AgentInstaller
                 // one-shot stops the SYSTEM service, swaps the helper directory,
                 // re-registers the verified Agent hash, and starts the new helper.
                 lines.Add("sh.Run " + Q(
-                    Q(exe) + " --install-secure-desktop-helper " + nextHelperHash) + ", 0, True");
+                    Q(exe) + " --install-secure-desktop-helper") + ", 0, True");
             }
             else
             {
@@ -946,54 +1030,72 @@ public static class AgentInstaller
     }
 
     /// <summary>
-    /// Elevated one-shot used by the Host updater. The updater stages the new
-    /// framework-dependent helper as <c>Helper.next</c>; this method stops the
-    /// SYSTEM service, atomically swaps the helper directory, registers the
-    /// current Agent hash, and restarts the service.
+    /// Elevated one-shot used by the Host updater and per-user installer. The
+    /// unprivileged Helper.next folder contains a signed manifest for every file;
+    /// this method verifies it, copies the payload into the SYSTEM-owned ProgramData
+    /// helper root, atomically activates the version and restarts the service.
     /// </summary>
-    public static int InstallSecureDesktopHelperNext(string? expectedSha256 = null)
+    public static int InstallSecureDesktopHelperNext(string? agentDirectory = null)
     {
-        var exe = Environment.ProcessPath;
-        if (string.IsNullOrWhiteSpace(exe))
+        var resolvedAgentDirectory = string.IsNullOrWhiteSpace(agentDirectory)
+            ? Path.GetDirectoryName(Environment.ProcessPath is { Length: > 0 } currentPath
+                ? Path.GetFullPath(currentPath)
+                : string.Empty)
+            : Path.GetFullPath(agentDirectory);
+        if (string.IsNullOrWhiteSpace(resolvedAgentDirectory))
             return 1;
-        var agentDirectory = Path.GetDirectoryName(Path.GetFullPath(exe));
-        if (string.IsNullOrWhiteSpace(agentDirectory))
+        var exe = Path.Combine(resolvedAgentDirectory, AgentConfigStore.AgentExecutableName);
+        if (!File.Exists(exe))
+            exe = Path.Combine(resolvedAgentDirectory, AgentConfigStore.LegacyAgentExecutableName);
+        if (!File.Exists(exe))
             return 1;
 
-        var nextDirectory = Path.Combine(agentDirectory, "Helper.next");
+        var nextDirectory = Path.Combine(resolvedAgentDirectory, "Helper.next");
         if (!Directory.Exists(nextDirectory))
             return 1;
-        var nextHelperExe = ResolveHelperExecutableInDirectory(nextDirectory);
-        if (nextHelperExe is null)
-            return 1;
-        if (!string.IsNullOrWhiteSpace(expectedSha256))
+        if (!HelperPayloadTrust.TryVerifyDirectory(nextDirectory, out var helperVersion, out var verifyDetail)
+            || !HelperPayloadTrust.IsValidVersion(helperVersion))
         {
-            if (!SecureDesktopClientTrust.IsValidSha256(expectedSha256)
-                || !string.Equals(
-                    SecureDesktopClientTrust.ComputeSha256(nextHelperExe),
-                    expectedSha256,
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                return 1;
-            }
+            return 1;
         }
 
-        var targetDirectory = Path.Combine(agentDirectory, "Helper");
-        var backupDirectory = targetDirectory + ".old-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss");
+        var helperRoot = GetSecureDesktopHelperRoot();
+        var targetDirectory = Path.Combine(helperRoot, helperVersion);
+        var stagingDirectory = targetDirectory + ".staging";
+        string? backupDirectory = null;
         try
         {
-            RunProcess("sc.exe", $"stop {SecureDesktopServiceName}");
-            Thread.Sleep(2000);
+            Directory.CreateDirectory(helperRoot);
+            ApplySecureDesktopHelperAcl(helperRoot);
+            if (Directory.Exists(stagingDirectory))
+                Directory.Delete(stagingDirectory, recursive: true);
+            Directory.CreateDirectory(stagingDirectory);
+            ApplySecureDesktopHelperAcl(stagingDirectory);
+            CopyDirectory(nextDirectory, stagingDirectory);
+            if (!HelperPayloadTrust.TryVerifyDirectory(
+                    stagingDirectory,
+                    out var stagedVersion,
+                    out var stagedDetail)
+                || !string.Equals(stagedVersion, helperVersion, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("Verified helper staging failed: " + stagedDetail);
+            }
 
-            if (Directory.Exists(backupDirectory))
-                Directory.Delete(backupDirectory, recursive: true);
+            RunProcess("sc.exe", $"stop {SecureDesktopServiceName}");
+            Thread.Sleep(1500);
+
             if (Directory.Exists(targetDirectory))
+            {
+                backupDirectory = targetDirectory + ".old-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss");
+                if (Directory.Exists(backupDirectory))
+                    Directory.Delete(backupDirectory, recursive: true);
                 Directory.Move(targetDirectory, backupDirectory);
-            Directory.Move(nextDirectory, targetDirectory);
+            }
+            Directory.Move(stagingDirectory, targetDirectory);
 
             var helperExe = ResolveHelperExecutableInDirectory(targetDirectory);
             if (helperExe is null)
-                throw new InvalidOperationException("Updated Helper folder has no executable.");
+                throw new InvalidOperationException("Updated ProgramData helper folder has no executable.");
 
             var binPath = "\"" + helperExe + "\" --secure-desktop-helper --service";
             RunProcess("sc.exe",
@@ -1007,16 +1109,24 @@ public static class AgentInstaller
             Directory.CreateDirectory(Path.GetDirectoryName(SecureDesktopVersionMarker)!);
             File.WriteAllText(SecureDesktopVersionMarker, expectedMarker);
 
-            try { if (Directory.Exists(backupDirectory)) Directory.Delete(backupDirectory, recursive: true); } catch { }
+            // Keep one previous version for rollback; remove older versions.
+            foreach (var old in Directory.EnumerateDirectories(helperRoot, "*.old-*", SearchOption.TopDirectoryOnly))
+            {
+                if (!string.Equals(old, backupDirectory, StringComparison.OrdinalIgnoreCase))
+                {
+                    try { Directory.Delete(old, recursive: true); } catch { }
+                }
+            }
+
             return start == 0 ? 0 : 1;
         }
         catch
         {
             try
             {
-                if (Directory.Exists(targetDirectory))
-                    Directory.Delete(targetDirectory, recursive: true);
-                if (Directory.Exists(backupDirectory))
+                if (Directory.Exists(stagingDirectory))
+                    Directory.Delete(stagingDirectory, recursive: true);
+                if (!Directory.Exists(targetDirectory) && backupDirectory is not null && Directory.Exists(backupDirectory))
                     Directory.Move(backupDirectory, targetDirectory);
             }
             catch
@@ -1026,6 +1136,85 @@ public static class AgentInstaller
 
             try { RunProcess("sc.exe", $"start {SecureDesktopServiceName}"); } catch { }
             return 1;
+        }
+    }
+
+    internal static string GetSecureDesktopHelperRoot() => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+        "LeoAccess",
+        "Helper");
+
+    private static void ApplySecureDesktopHelperAcl(string directory)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        var info = new DirectoryInfo(directory);
+        var security = info.GetAccessControl();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        security.AddAccessRule(new FileSystemAccessRule(
+            new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+            FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+            PropagationFlags.None,
+            AccessControlType.Allow));
+        security.AddAccessRule(new FileSystemAccessRule(
+            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+            FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+            PropagationFlags.None,
+            AccessControlType.Allow));
+        security.AddAccessRule(new FileSystemAccessRule(
+            new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
+            FileSystemRights.ReadAndExecute,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+            PropagationFlags.None,
+            AccessControlType.Allow));
+        info.SetAccessControl(security);
+    }
+
+    private static void CopyDirectory(string sourceDirectory, string targetDirectory)
+    {
+        foreach (var file in Directory.EnumerateFiles(sourceDirectory, "*", SearchOption.TopDirectoryOnly))
+            File.Copy(file, Path.Combine(targetDirectory, Path.GetFileName(file)), overwrite: true);
+        foreach (var directory in Directory.EnumerateDirectories(sourceDirectory, "*", SearchOption.TopDirectoryOnly))
+        {
+            var target = Path.Combine(targetDirectory, Path.GetFileName(directory));
+            Directory.CreateDirectory(target);
+            CopyDirectory(directory, target);
+        }
+    }
+
+    private static void InstallSecureDesktopHelperElevated(string agentExe, AgentLogger log)
+    {
+        string? vbsPath = null;
+        const string taskName = "LeoAccessSecureDesktopHelperInstall";
+        try
+        {
+            vbsPath = Path.Combine(Path.GetTempPath(), "leoaccess-helper-" + Guid.NewGuid().ToString("N") + ".vbs");
+            static string Q(string value) => "\"" + value.Replace("\"", "\"\"") + "\"";
+            var lines = new[]
+            {
+                "Option Explicit",
+                "Dim sh",
+                "Set sh = CreateObject(\"WScript.Shell\")",
+                "sh.Run " + Q(Q(agentExe) + " --install-secure-desktop-helper") + ", 0, True"
+            };
+            File.WriteAllText(vbsPath, string.Join("\r\n", lines));
+            var wscript = Path.Combine(Environment.SystemDirectory, "wscript.exe");
+            var taskRun = "\"\\\"" + wscript + "\\\" \\\"" + vbsPath + "\\\"\"";
+            RunHidden("schtasks.exe", "/Create /F /TN \"" + taskName + "\" /SC ONCE /ST 00:00 /RL HIGHEST /TR " + taskRun);
+            RunHidden("schtasks.exe", "/Run /TN \"" + taskName + "\"");
+            Thread.Sleep(2500);
+            RunHidden("schtasks.exe", "/Delete /F /TN \"" + taskName + "\"");
+            log.Info("Signed secure desktop helper install requested through an elevated one-shot task.");
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Signed secure desktop helper install failed: {ex.Message}");
+        }
+        finally
+        {
+            try { if (vbsPath is not null && File.Exists(vbsPath)) File.Delete(vbsPath); } catch { }
         }
     }
 

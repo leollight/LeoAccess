@@ -3107,6 +3107,13 @@ public sealed class DevicesController : ControllerBase
             device.FailedAuthCount = 0;
             device.AuthLockoutEnd = null;
             device.LastOnlineAt = null;
+            await InvitationSupersessionService.SupersedeEarlierAsync(
+                _db,
+                tokenEntity.Id,
+                device.Id,
+                device.DisplayName,
+                now,
+                cancellationToken);
         }
         else
         {

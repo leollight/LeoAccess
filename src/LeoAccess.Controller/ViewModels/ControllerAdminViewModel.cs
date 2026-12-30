@@ -2962,7 +2962,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     internal static InvitationViewItem MapInvitationSummary(InvitationSummaryDto summary, DateTimeOffset now)
     {
         var isRevoked = summary.RevokedAt is not null
-            || summary.LifecycleState == InvitationLifecycleState.Revoked;
+            || summary.LifecycleState == InvitationLifecycleState.Revoked
+            || summary.EnrolledDeviceStatus == DeviceStatus.Revoked;
         var deviceActive = !isRevoked
             && summary.EnrolledDeviceStatus is DeviceStatus.Online or DeviceStatus.InSession;
         var hasConnected = !isRevoked

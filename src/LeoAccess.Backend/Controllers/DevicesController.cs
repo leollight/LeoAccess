@@ -194,17 +194,15 @@ public sealed class DevicesController : ControllerBase
                 ? (grant is null
                     ? d.ConsentedPermissions
                     : DevicePermissionGroups.Normalize(grant.Permissions & d.ConsentedPermissions))
-                : _sessionAuth.ResolveEffectivePermissions(
+                : PermissionResolution.Resolve(
+                    _sessionAuth,
                     caller?.Role ?? AppRoles.User,
                     grant?.Permissions ?? DevicePermission.None,
                     d.OwnerUserId == callerId,
                     hasExplicitGrantRecord: grant is not null,
-                    hostConsentedCeiling: d.ConsentedPermissions);
-            // The administrator's per-device view is the Host-consented ceiling. Their
-            // user-level Controller selection must not blank out administration access.
-            if (caller is not null && !isAdmin)
-                effective = DevicePermissionGroups.Normalize(
-                    effective & UserPermissionPolicy.Effective(caller.PermissionCeiling, caller.PermissionSelection));
+                    hostConsentedCeiling: d.ConsentedPermissions,
+                    caller?.PermissionCeiling,
+                    caller?.PermissionSelection);
             var enrolmentToken = d.EnrolledViaTokenId is Guid tokenId
                 && enrolmentTokensById.TryGetValue(tokenId, out var foundToken)
                 ? foundToken
@@ -2524,19 +2522,15 @@ public sealed class DevicesController : ControllerBase
         foreach (var device in devices)
         {
             grants.TryGetValue(device.Id, out var grant);
-            var effective = _sessionAuth.ResolveEffectivePermissions(
+            var effective = PermissionResolution.Resolve(
+                _sessionAuth,
                 callerRole,
                 grant?.Permissions ?? DevicePermission.None,
                 device.OwnerUserId == callerId,
                 hasExplicitGrantRecord: grant is not null,
-                hostConsentedCeiling: device.ConsentedPermissions);
-            if (callerUser is not null)
-            {
-                effective = DevicePermissionGroups.Normalize(
-                    effective & UserPermissionPolicy.Effective(
-                        callerUser.PermissionCeiling,
-                        callerUser.PermissionSelection));
-            }
+                hostConsentedCeiling: device.ConsentedPermissions,
+                callerUser?.PermissionCeiling,
+                callerUser?.PermissionSelection);
 
             if (effective.HasFlag(DevicePermission.KeylogAccess))
                 allowed.Add(device);

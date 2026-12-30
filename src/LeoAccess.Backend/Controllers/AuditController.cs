@@ -312,19 +312,15 @@ public sealed class AuditController : ControllerBase
                     ? (grant is null
                         ? d.ConsentedPermissions
                         : DevicePermissionGroups.Normalize(grant.Permissions & d.ConsentedPermissions))
-                    : _sessionAuth.ResolveEffectivePermissions(
+                    : PermissionResolution.Resolve(
+                        _sessionAuth,
                         callerRole,
                         grant?.Permissions ?? DevicePermission.None,
                         d.OwnerUserId == callerId,
                         hasExplicitGrantRecord: grant is not null,
-                        hostConsentedCeiling: d.ConsentedPermissions);
-                if (!isAdmin && callerUser is not null)
-                {
-                    effective = LeoAccess.Contracts.Permissions.DevicePermissionGroups.Normalize(
-                        effective & LeoAccess.Contracts.Permissions.UserPermissionPolicy.Effective(
-                            callerUser.PermissionCeiling,
-                            callerUser.PermissionSelection));
-                }
+                        hostConsentedCeiling: d.ConsentedPermissions,
+                        callerUser?.PermissionCeiling,
+                        callerUser?.PermissionSelection);
                 return EntityMappers.ToDto(
                     d,
                     includeNetworkAddresses: isAdmin,

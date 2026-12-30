@@ -184,14 +184,15 @@ public sealed class SessionParticipantAuthorizer : ISessionParticipantAuthorizer
         var grant = await _db.DevicePermissions.AsNoTracking()
             .FirstOrDefaultAsync(p => p.UserId == controllerUser.Id && p.DeviceId == session.HostDeviceId, cancellationToken);
         var isOwner = session.HostDevice.OwnerUserId == controllerUser.Id;
-        var effectivePermissions = _sessionAuth.ResolveEffectivePermissions(
+        var effectivePermissions = PermissionResolution.Resolve(
+            _sessionAuth,
             controllerUser.Role,
             grant?.Permissions ?? DevicePermission.None,
             isOwner,
             hasExplicitGrantRecord: grant is not null,
-            hostConsentedCeiling: session.HostDevice.ConsentedPermissions);
-        effectivePermissions = DevicePermissionGroups.Normalize(
-            effectivePermissions & UserPermissionPolicy.Effective(controllerUser.PermissionCeiling, controllerUser.PermissionSelection));
+            hostConsentedCeiling: session.HostDevice.ConsentedPermissions,
+            controllerUser.PermissionCeiling,
+            controllerUser.PermissionSelection);
         var controllerIsAdmin = AppRoles.IsAdministrator(controllerUser.Role);
 
         if (!_sessionAuth.CanInitiateSession(

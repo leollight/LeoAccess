@@ -113,15 +113,15 @@ public sealed class SessionsController : ControllerBase
             grantLookup.TryGetValue((s.ControllerUserId, s.HostDeviceId), out var g);
             var perms = u is null
                 ? DevicePermission.None
-                : _sessionAuth.ResolveEffectivePermissions(
+                : PermissionResolution.Resolve(
+                    _sessionAuth,
                     u.Role,
                     g?.Permissions ?? DevicePermission.None,
                     d?.OwnerUserId == u.Id,
                     hasExplicitGrantRecord: g is not null,
-                    hostConsentedCeiling: d?.ConsentedPermissions);
-            if (u is not null)
-                perms = DevicePermissionGroups.Normalize(
-                    perms & UserPermissionPolicy.Effective(u.PermissionCeiling, u.PermissionSelection));
+                    hostConsentedCeiling: d?.ConsentedPermissions ?? DevicePermission.None,
+                    u.PermissionCeiling,
+                    u.PermissionSelection);
             return EntityMappers.ToDto(
                 s,
                 perms,
@@ -313,14 +313,15 @@ public sealed class SessionsController : ControllerBase
             .FirstOrDefaultAsync(p => p.UserId == userId && p.DeviceId == device.Id, cancellationToken);
 
         var isOwner = device.OwnerUserId == userId;
-        var effectivePermissions = _sessionAuth.ResolveEffectivePermissions(
+        var effectivePermissions = PermissionResolution.Resolve(
+            _sessionAuth,
             caller.Role,
             grant?.Permissions ?? DevicePermission.None,
             isOwner,
             hasExplicitGrantRecord: grant is not null,
-            hostConsentedCeiling: device.ConsentedPermissions);
-        effectivePermissions = DevicePermissionGroups.Normalize(
-            effectivePermissions & UserPermissionPolicy.Effective(caller.PermissionCeiling, caller.PermissionSelection));
+            hostConsentedCeiling: device.ConsentedPermissions,
+            caller.PermissionCeiling,
+            caller.PermissionSelection);
 
         var sessionId = Guid.NewGuid();
         var requestedLevel = ConnectionAccessPolicy.RequestedLevel(effectivePermissions);

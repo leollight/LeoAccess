@@ -182,9 +182,18 @@ public partial class CameraWindow : Window
             {
                 _connectCts?.Dispose();
                 _connectCts = null;
-                _closeCleanupTcs.TrySetResult();
-                _closeApproved = true;
-                _ = Dispatcher.BeginInvoke(() => Close());
+                _ = Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _closeApproved = true;
+                    try
+                    {
+                        Close();
+                    }
+                    finally
+                    {
+                        _closeCleanupTcs.TrySetResult();
+                    }
+                }));
             }
         };
     }

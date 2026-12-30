@@ -100,6 +100,62 @@ public sealed class InvitationLinkManagementTests
     }
 
     [Fact]
+    public async Task ConnectionDelete_AllowsPreCompletion_ButRequiresRevokeAfterEnrolment()
+    {
+        await using var factory = new BackendTestFactory();
+        using var admin = factory.CreateClient();
+        await SetupAdminAsync(admin);
+
+        var preRes = await admin.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto(
+            TargetDeviceName: "PRE-COMPLETE-HOST",
+            AutoApprove: true), WebJson);
+        preRes.EnsureSuccessStatusCode();
+        var pre = (await preRes.Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
+
+        using (var anon = factory.CreateClient())
+        {
+            var started = await anon.PostAsJsonAsync(
+                "/api/invitations/lifecycle",
+                new InvitationLifecycleReportDto(
+                    pre.RawToken,
+                    InvitationLifecycleState.InstallationStarted,
+                    "Installing Host Agent files"),
+                WebJson);
+            started.EnsureSuccessStatusCode();
+        }
+
+        var deletePre = await admin.DeleteAsync($"/api/invitations/{pre.Invitation.Id}");
+        Assert.Equal(HttpStatusCode.NoContent, deletePre.StatusCode);
+
+        var completedRes = await admin.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto(
+            TargetDeviceName: "COMPLETED-HOST",
+            AutoApprove: true), WebJson);
+        completedRes.EnsureSuccessStatusCode();
+        var completed = (await completedRes.Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
+
+        var identity = new DeviceIdentityService();
+        var key = identity.CreateDeviceKeyPair();
+        using (var anon = factory.CreateClient())
+        {
+            var enrol = await anon.PostAsJsonAsync("/api/devices/enrol", new DeviceRegistrationDto(
+                "COMPLETED-HOST", "Windows 11", "1.3.100", key.PublicKeyBase64, completed.RawToken,
+                new DeviceCapabilitiesDto(1, true, true, "VP8", false, true), "HW-COMPLETED-01"), WebJson);
+            Assert.Equal(HttpStatusCode.Created, enrol.StatusCode);
+        }
+
+        var deleteCompleted = await admin.DeleteAsync($"/api/invitations/{completed.Invitation.Id}");
+        Assert.Equal(HttpStatusCode.Conflict, deleteCompleted.StatusCode);
+
+        var revoke = await admin.PostAsync(
+            $"/api/invitations/{completed.Invitation.Id}/revoke",
+            null);
+        revoke.EnsureSuccessStatusCode();
+
+        var deleteRevoked = await admin.DeleteAsync($"/api/invitations/{completed.Invitation.Id}");
+        Assert.Equal(HttpStatusCode.NoContent, deleteRevoked.StatusCode);
+    }
+
+    [Fact]
     public async Task LinkPermissionChanges_ApplyOnlyToFutureConnections()
     {
         await using var factory = new BackendTestFactory();

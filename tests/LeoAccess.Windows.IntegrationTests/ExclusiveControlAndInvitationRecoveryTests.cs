@@ -52,7 +52,8 @@ public sealed class ExclusiveControlAndInvitationRecoveryTests
             Guid? deviceId = null,
             DeviceStatus? deviceStatus = null,
             DateTimeOffset? revokedAt = null,
-            DateTimeOffset? usedAt = null) => new(
+            DateTimeOffset? usedAt = null,
+            DateTimeOffset? lastConnectedAt = null) => new(
                 Id: Guid.NewGuid(),
                 MaskedPreview: "INV_TEST...",
                 IssuedByEmail: "admin@leoaccess.local",
@@ -78,7 +79,8 @@ public sealed class ExclusiveControlAndInvitationRecoveryTests
                 EnrolledDeviceId: deviceId,
                 EnrolledDeviceStatus: deviceStatus,
                 LastLifecycleError: lastError,
-                LifecycleUpdatedAt: lifecycleUpdatedAt);
+                LifecycleUpdatedAt: lifecycleUpdatedAt,
+                EnrolledDeviceLastConnectedAt: lastConnectedAt);
 
         // 1. Fresh InstallationStarted
         var fresh = ControllerAdminViewModel.MapInvitationSummary(
@@ -124,14 +126,30 @@ public sealed class ExclusiveControlAndInvitationRecoveryTests
             Make(InvitationLifecycleState.Approved, installStartedAt: now.AddMinutes(-3), lifecycleUpdatedAt: now.AddSeconds(-20), deviceId: Guid.NewGuid(), deviceStatus: DeviceStatus.Offline, usedAt: now.AddSeconds(-20)),
             now);
         Assert.Equal("Installation Completed", completed.Status);
-        Assert.False(completed.CanConnect);
+        Assert.True(completed.CanConnect);
+        Assert.False(completed.CanDelete);
+        Assert.True(completed.RequiresRevokeBeforeDelete);
 
-        // 8. Enrolled and Host Online -> Active
+        // 8. Enrolled and Host Online -> Connected
         var active = ControllerAdminViewModel.MapInvitationSummary(
             Make(InvitationLifecycleState.Active, installStartedAt: now.AddMinutes(-3), lifecycleUpdatedAt: now.AddSeconds(-5), deviceId: Guid.NewGuid(), deviceStatus: DeviceStatus.Online, usedAt: now.AddSeconds(-30)),
             now);
-        Assert.Equal("Active", active.Status);
+        Assert.Equal("Connected", active.Status);
         Assert.True(active.CanConnect);
+        Assert.False(active.CanDelete);
+        Assert.True(active.RequiresRevokeBeforeDelete);
+
+        // 8b. A Host that connected once stays Connected after going offline.
+        var previouslyConnected = ControllerAdminViewModel.MapInvitationSummary(
+            Make(InvitationLifecycleState.Approved, deviceId: Guid.NewGuid(), deviceStatus: DeviceStatus.Offline, usedAt: now.AddSeconds(-60), lastConnectedAt: now.AddMinutes(-2)),
+            now);
+        Assert.Equal("Connected", previouslyConnected.Status);
+        Assert.False(previouslyConnected.CanDelete);
+        Assert.True(previouslyConnected.RequiresRevokeBeforeDelete);
+
+        // 8c. A failed/cancelled installation that never connected may be deleted directly.
+        Assert.True(cancelled.CanDelete);
+        Assert.False(cancelled.RequiresRevokeBeforeDelete);
 
         // 9. Revoked
         var revoked = ControllerAdminViewModel.MapInvitationSummary(

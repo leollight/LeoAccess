@@ -1106,16 +1106,18 @@ public sealed class InvitationsController : ControllerBase
     [HttpDelete("api/invitations/{id:guid}")]
     [Authorize(Policy = "UserAuthenticated")]
     public Task<IActionResult> DeleteInvitation(Guid id, CancellationToken cancellationToken) =>
-        DeleteInvitationCore(id, allowUnrevoked: false, cancellationToken);
+        DeleteInvitationCore(id, allowUnrevoked: false, allowPreCompletionDelete: true, terminateHostConnections: true, cancellationToken);
 
     [HttpDelete("api/invitations/{id:guid}/link")]
     [Authorize(Policy = "UserAuthenticated")]
     public Task<IActionResult> DeleteInvitationLink(Guid id, CancellationToken cancellationToken) =>
-        DeleteInvitationCore(id, allowUnrevoked: false, cancellationToken);
+        DeleteInvitationCore(id, allowUnrevoked: false, allowPreCompletionDelete: false, terminateHostConnections: false, cancellationToken);
 
     private async Task<IActionResult> DeleteInvitationCore(
         Guid id,
         bool allowUnrevoked,
+        bool allowPreCompletionDelete,
+        bool terminateHostConnections,
         CancellationToken cancellationToken)
     {
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
@@ -1127,12 +1129,72 @@ public sealed class InvitationsController : ControllerBase
         if (!isAdmin && entity.IssuedByUserId != callerUserId && entity.OwnerUserId != callerUserId)
             return NotFound(new { error = "Invitation was not found." });
 
-        var isExpired = entity.ExpiresAt <= DateTimeOffset.UtcNow;
-        if (!allowUnrevoked
-            && entity.RevokedAt is null
-            && entity.LifecycleState != InvitationLifecycleState.Revoked
-            && !isExpired)
-            return Conflict(new { error = "This invitation must be revoked or expired before it can be deleted." });
+        var now = DateTimeOffset.UtcNow;
+        var isExpired = entity.ExpiresAt <= now;
+        var isRevoked = entity.RevokedAt is not null
+            || entity.LifecycleState == InvitationLifecycleState.Revoked;
+
+        var linkedDeviceIds = await _db.Devices.AsNoTracking()
+            .Where(d => d.EnrolledViaTokenId == entity.Id
+                || (entity.UsedByDeviceId != null && d.Id == entity.UsedByDeviceId.Value))
+            .Select(d => d.Id)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        var isCompletedInstallation = entity.UsedAt is not null
+            || entity.UsedByDeviceId is not null
+            || linkedDeviceIds.Count > 0
+            || entity.LifecycleState is InvitationLifecycleState.Consumed
+                or InvitationLifecycleState.Approved
+                or InvitationLifecycleState.Active
+                or InvitationLifecycleState.EnrolmentPending;
+
+        // A connection that completed installation or connected at least once must be
+        // revoked before its record is deleted. Pre-enrolment / failed / cancelled rows
+        // can be removed directly without a revocation step. Invitation links keep the
+        // stricter revoke-first rule.
+        var mustBeRevoked = !isRevoked
+            && (isCompletedInstallation || (!allowPreCompletionDelete && !isExpired));
+        if (!allowUnrevoked && mustBeRevoked)
+            return Conflict(new
+            {
+                error = isCompletedInstallation
+                    ? "Installation completed or connected. Revoke this connection before deleting it."
+                    : "This invitation must be revoked or expired before it can be deleted."
+            });
+
+        var devices = terminateHostConnections && linkedDeviceIds.Count > 0
+            ? await _db.Devices.Where(d => linkedDeviceIds.Contains(d.Id)).ToListAsync(cancellationToken)
+            : new List<DeviceEntity>();
+        var deviceIds = devices.Select(d => d.Id).ToList();
+        var activeSessions = deviceIds.Count == 0
+            ? new List<SessionEntity>()
+            : await _db.Sessions
+                .Where(s => deviceIds.Contains(s.HostDeviceId)
+                    && s.State != SessionState.Completed
+                    && s.State != SessionState.Rejected
+                    && s.State != SessionState.TimedOut
+                    && s.State != SessionState.Cancelled
+                    && s.State != SessionState.Failed
+                    && s.State != SessionState.Revoked)
+                .ToListAsync(cancellationToken);
+
+        foreach (var device in devices)
+        {
+            // Deleting a Host connection permanently ends its signalling credential
+            // and every live session for that Host.
+            device.IsRevoked = true;
+            device.Status = DeviceStatus.Revoked;
+            device.UnattendedAccessEnabled = false;
+            device.LastDisconnectedAt = now;
+        }
+
+        foreach (var session in activeSessions)
+        {
+            session.State = SessionState.Revoked;
+            session.EndedAt = now;
+            session.EndReason = "Host connection deleted by administrator.";
+        }
 
         var actor = User.FindFirst(ClaimTypes.Email)?.Value ?? "admin";
         _db.AuditEvents.Add(new AuditEventEntity
@@ -1141,11 +1203,34 @@ public sealed class InvitationsController : ControllerBase
             EventType = allowUnrevoked ? "InvitationLinkDeleted" : "InvitationDeleted",
             ActorEmail = actor,
             TargetDeviceId = entity.UsedByDeviceId ?? entity.TargetDeviceId,
-            Summary = $"Permanently deleted {(allowUnrevoked ? "invitation link" : "revoked invitation")} {entity.TokenPreview}.",
-            OccurredAt = DateTimeOffset.UtcNow
+            Summary = $"Permanently deleted {(allowUnrevoked ? "invitation link" : "connection")} {entity.TokenPreview}; any active Host connection was ended.",
+            OccurredAt = now
         });
         _db.EnrolmentTokens.Remove(entity);
         await _db.SaveChangesAsync(cancellationToken);
+
+        foreach (var device in devices)
+        {
+            await _notifier.NotifyDeviceRevokedAsync(
+                device.Id,
+                "Host connection deleted by administrator.",
+                cancellationToken);
+            await _notifier.DisconnectObsoleteDeviceConnectionsAsync(
+                device.Id,
+                validFingerprintToKeep: null,
+                reason: "Host connection deleted by administrator.",
+                cancellationToken);
+            await _notifier.NotifyDeviceUpdatedAsync(EntityMappers.ToDto(device), cancellationToken);
+        }
+        foreach (var session in activeSessions)
+        {
+            await _notifier.NotifySessionRevokedAsync(
+                session.Id,
+                session.EndReason ?? "Host connection deleted.",
+                cancellationToken);
+            await _notifier.NotifySessionUpdatedAsync(EntityMappers.ToDto(session), cancellationToken);
+        }
+
         return NoContent();
     }
 
@@ -2208,15 +2293,17 @@ public sealed class InvitationsController : ControllerBase
                     state = InvitationLifecycleState.EnrolmentPending;
                     status = "Enrolled - awaiting approval";
                 }
-                else if (device.Status is DeviceStatus.Online or DeviceStatus.InSession)
+                else if (device.LastConnectedAt is not null
+                         || cycle.LastActiveAt is not null
+                         || device.Status is DeviceStatus.Online or DeviceStatus.InSession)
                 {
                     state = InvitationLifecycleState.Active;
-                    status = "Active (connected)";
+                    status = "Connected";
                 }
                 else
                 {
                     state = InvitationLifecycleState.Approved;
-                    status = "Approved (connecting)";
+                    status = "Installation Completed";
                 }
             }
             else
@@ -2225,8 +2312,8 @@ public sealed class InvitationsController : ControllerBase
                 {
                     InvitationLifecycleState.AwaitingHostConsent => "Awaiting Host consent",
                     InvitationLifecycleState.EnrolmentPending => "Enrolled - awaiting approval",
-                    InvitationLifecycleState.Approved => "Approved (connecting)",
-                    InvitationLifecycleState.Active => "Active (connected)",
+                    InvitationLifecycleState.Approved => "Installation Completed",
+                    InvitationLifecycleState.Active => "Connected",
                     InvitationLifecycleState.Failed => "Installation failed / declined",
                     InvitationLifecycleState.Revoked => "Revoked",
                     InvitationLifecycleState.Expired => "Expired",

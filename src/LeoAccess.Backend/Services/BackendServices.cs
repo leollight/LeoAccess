@@ -1434,7 +1434,8 @@ public static class EntityMappers
             entity.LinkKind,
             entity.LinkName,
             entity.LifecycleUpdatedAt,
-            hostCycles);
+            hostCycles,
+            enrolledDevice?.LastConnectedAt);
     }
 
     /// <summary>
@@ -1471,15 +1472,15 @@ public static class EntityMappers
             state = InvitationLifecycleState.EnrolmentPending;
             status = "Enrolled - awaiting approval";
         }
-        else if (device.Status is DeviceStatus.Online or DeviceStatus.InSession)
+        else if (device.LastConnectedAt is not null || device.Status is DeviceStatus.Online or DeviceStatus.InSession)
         {
             state = InvitationLifecycleState.Active;
-            status = "Active (connected)";
+            status = "Connected";
         }
         else
         {
             state = InvitationLifecycleState.Approved;
-            status = "Approved (connecting)";
+            status = "Installation Completed";
         }
 
         return new InvitationHostCycleDto(

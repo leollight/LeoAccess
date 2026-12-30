@@ -81,7 +81,8 @@ public sealed record InvitationViewItem(
     InvitationLinkKind LinkKind = InvitationLinkKind.Document,
     string? LinkName = null,
     DateTimeOffset CreatedAt = default,
-    IReadOnlyList<InvitationHostCycleViewItem>? HostCycles = null)
+    IReadOnlyList<InvitationHostCycleViewItem>? HostCycles = null,
+    DateTimeOffset? EnrolledDeviceLastConnectedAt = null)
 {
     public string DocumentNameDisplay =>
         HasDocument && !string.IsNullOrWhiteSpace(DocumentFileName)
@@ -106,9 +107,17 @@ public sealed record InvitationViewItem(
 
     public bool IsExpired => ExpiresAt <= DateTimeOffset.UtcNow;
     public bool HasResponded => InstallationActivityAt is not null;
-    public bool CanConnect => string.Equals(Status, "Active", StringComparison.OrdinalIgnoreCase)
+    public bool HasEverConnected => EnrolledDeviceLastConnectedAt is not null
+        || string.Equals(Status, "Connected", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Status, "Active", StringComparison.OrdinalIgnoreCase);
+    public bool RequiresRevokeBeforeDelete => HasEverConnected
+        || string.Equals(Status, "Installation Completed", StringComparison.OrdinalIgnoreCase);
+    public bool CanConnect => (string.Equals(Status, "Connected", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(Status, "Active", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(Status, "Installation Completed", StringComparison.OrdinalIgnoreCase))
         && EnrolledDeviceId is not null;
-    public bool CanDelete => string.Equals(Status, "Revoked", StringComparison.OrdinalIgnoreCase);
+    public bool CanDelete => string.Equals(Status, "Revoked", StringComparison.OrdinalIgnoreCase)
+        || !RequiresRevokeBeforeDelete;
     public string LinkTypeDisplay => InvitationLinkKinds.DisplayName(LinkKind);
 
     public IReadOnlyList<InvitationHostCycleViewItem> HostCycleRows =>
@@ -2956,6 +2965,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             || summary.LifecycleState == InvitationLifecycleState.Revoked;
         var deviceActive = !isRevoked
             && summary.EnrolledDeviceStatus is DeviceStatus.Online or DeviceStatus.InSession;
+        var hasConnected = !isRevoked
+            && (deviceActive || summary.EnrolledDeviceLastConnectedAt is not null);
         var lastError = summary.LastLifecycleError?.Trim();
         var isProgressNote = !string.IsNullOrWhiteSpace(lastError)
             && lastError.StartsWith(InvitationLifecycleTransitions.ProgressReasonPrefix, StringComparison.OrdinalIgnoreCase);
@@ -2993,11 +3004,11 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             lifecycleText = "Revoked";
             hostStatusText = "Revoked";
         }
-        else if (deviceActive)
+        else if (hasConnected)
         {
-            status = "Active";
-            lifecycleText = InvitationLifecycleTransitions.FormatFriendlyState(InvitationLifecycleState.Active);
-            hostStatusText = summary.EnrolledDeviceStatus?.ToString() ?? "Online";
+            status = "Connected";
+            lifecycleText = "Connected";
+            hostStatusText = "Connected";
         }
         else if (isUacOrExplicitCancel || isFailedCancelled
                  || (summary.LifecycleState == InvitationLifecycleState.Expired && summary.InstallationStartedAt is not null))
@@ -3117,7 +3128,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
                 cycle.ApprovedAt is DateTimeOffset approved ? DisplayTime.Format(approved) : "—",
                 cycle.LastActiveAt is DateTimeOffset active ? DisplayTime.Format(active) : "—",
                 cycle.StatusText,
-                cycle.State)).ToList());
+                cycle.State)).ToList(),
+            summary.EnrolledDeviceLastConnectedAt);
     }
 
     private InvitationViewItem MapInvitationToken(EnrolmentTokenDto token)

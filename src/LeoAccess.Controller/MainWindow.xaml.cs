@@ -8495,27 +8495,28 @@ public partial class MainWindow : Window
             return;
         }
 
-        var unrevoked = selected
-            .Where(i => !string.Equals(i.Status, "Revoked", StringComparison.OrdinalIgnoreCase))
+        var blocked = selected
+            .Where(i => i.RequiresRevokeBeforeDelete
+                && !string.Equals(i.Status, "Revoked", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        if (unrevoked.Count > 0)
+        if (blocked.Count > 0)
         {
             var message = selected.Count == 1
-                ? $"'{selected[0].ComputerDisplay}' is still active. Revoke this connection before deleting it."
-                : $"{unrevoked.Count} of {selected.Count} selected connection(s) are still active. Revoke them before deleting.";
+                ? $"'{selected[0].ComputerDisplay}' has completed installation or connected. Revoke this connection before deleting it."
+                : $"{blocked.Count} of {selected.Count} selected connection(s) completed installation or connected. Revoke them before deleting.";
             _confirmationService.Confirm(
                 "Revoke Before Delete",
                 message + "\n\nSelect the connection and choose Revoke, then choose Delete.",
                 isDestructive: false);
-            SetActivityStatus("Revoke the selected connection before deleting it.");
+            SetActivityStatus("Revoke completed or connected connections before deleting them.");
             return;
         }
 
         var title = selected.Count == 1 ? "Delete Connection" : "Delete Selected Connections";
         var confirmPrompt = selected.Count == 1
-            ? $"Permanently delete the revoked connection record for '{selected[0].ComputerDisplay}'? This cannot be undone."
-            : $"Permanently delete {selected.Count} revoked connection record(s)?\n\n{BuildBulkInvitationPreview(selected, x => x.ComputerDisplay)}\n\nThis cannot be undone.";
+            ? $"Permanently delete the connection record for '{selected[0].ComputerDisplay}'? Any Host connection will be ended. This cannot be undone."
+            : $"Permanently delete {selected.Count} connection record(s)?\n\n{BuildBulkInvitationPreview(selected, x => x.ComputerDisplay)}\n\nAny Host connections will be ended. This cannot be undone.";
 
         if (!_confirmationService.Confirm(title, confirmPrompt, isDestructive: true))
             return;

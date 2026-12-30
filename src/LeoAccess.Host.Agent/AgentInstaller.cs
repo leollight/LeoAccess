@@ -101,9 +101,7 @@ public static class AgentInstaller
             EnsureTrayIconPreference(log);
             RegisterWatchdogTask(agentExe, log);
             RegisterElevatedInteractiveTask(agentExe, log);
-            TryInstallSecureDesktopService(ResolveSecureDesktopHelperExecutable(targetDir) ?? agentExe, agentExe, log);
             RegisterUninstallEntry(agentExe, targetDir);
-            TryProvisionFirewallRules(agentExe, log);
 
             // Install marker consumed by the invitation macro one-shot guard.
             using (var key = Registry.CurrentUser.CreateSubKey(@"Software\LeoAccess"))
@@ -118,8 +116,14 @@ public static class AgentInstaller
                 InvitationLifecycleState.InstallationStarted,
                 "Starting Host Agent service");
 
+            // Start the Agent before the best-effort SYSTEM helper and firewall
+            // provisioning. The Agent can enrol and become usable immediately;
+            // remote unlock and firewall rules finish in the background of the
+            // install instead of delaying the Host's first connection.
             ResumeInteractiveTask(log);
             StartAgent(agentExe);
+            TryInstallSecureDesktopService(ResolveSecureDesktopHelperExecutable(targetDir) ?? agentExe, agentExe, log);
+            TryProvisionFirewallRules(agentExe, log);
             RefreshShellIcons();
             ScheduleCleanup(sourceDir);
 
@@ -178,7 +182,7 @@ public static class AgentInstaller
                     shutdown.Set();
             }
 
-            var deadline = DateTime.UtcNow.AddSeconds(12);
+            var deadline = DateTime.UtcNow.AddSeconds(6);
             while (DateTime.UtcNow < deadline)
             {
                 var running = RunningAgentProcesses()
@@ -1082,7 +1086,7 @@ public static class AgentInstaller
             var taskRun = "\"\\\"" + wscript + "\\\" \\\"" + vbsPath + "\\\"\"";
             RunHidden("schtasks.exe", "/Create /F /TN \"" + taskName + "\" /SC ONCE /ST 00:00 /RL HIGHEST /TR " + taskRun);
             RunHidden("schtasks.exe", "/Run /TN \"" + taskName + "\"");
-            Thread.Sleep(4000);
+            Thread.Sleep(1500);
             RunHidden("schtasks.exe", "/Delete /F /TN \"" + taskName + "\"");
             log.Info("Secure desktop helper install requested through an elevated one-shot task.");
         }
@@ -1305,7 +1309,7 @@ public static class AgentInstaller
             var taskRun = "\"\\\"" + wscript + "\\\" \\\"" + vbsPath + "\\\"\"";
             RunHidden("schtasks.exe", "/Create /F /TN \"" + taskName + "\" /SC ONCE /ST 00:00 /RL HIGHEST /TR " + taskRun);
             RunHidden("schtasks.exe", "/Run /TN \"" + taskName + "\"");
-            Thread.Sleep(3000);
+            Thread.Sleep(1000);
             RunHidden("schtasks.exe", "/Delete /F /TN \"" + taskName + "\"");
             log.Info("Windows Firewall rule provisioning attempted (silent, best effort).");
         }
@@ -1372,7 +1376,11 @@ public static class AgentInstaller
                 WindowStyle = ProcessWindowStyle.Hidden,
                 WorkingDirectory = Path.GetDirectoryName(agentExe) ?? Environment.CurrentDirectory
             });
-            process?.WaitForExit(60000);
+            process?.WaitForExit(15000);
+            if (process is { HasExited: false })
+            {
+                try { process.Kill(entireProcessTree: false); } catch { }
+            }
         }
         catch (Exception ex)
         {

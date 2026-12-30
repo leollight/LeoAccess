@@ -1,10 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <Version>1.1.16.35</Version>
-    <AssemblyVersion>1.1.16.35</AssemblyVersion>
-    <FileVersion>1.1.16.35</FileVersion>
-    <InformationalVersion>1.1.16.35</InformationalVersion>
+    <Version>1.1.16.36</Version>
+    <AssemblyVersion>1.1.16.36</AssemblyVersion>
+    <FileVersion>1.1.16.36</FileVersion>
+    <InformationalVersion>1.1.16.36</InformationalVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>

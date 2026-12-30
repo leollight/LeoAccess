@@ -19,10 +19,15 @@ public static class InvitationLifecycleReporter
         string? token,
         InvitationLifecycleState state,
         string? reason,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        int maxAttempts = 2,
+        TimeSpan? attemptTimeout = null)
     {
         if (string.IsNullOrWhiteSpace(token))
             return false;
+
+        maxAttempts = Math.Max(1, maxAttempts);
+        var timeout = attemptTimeout ?? TimeSpan.FromSeconds(8);
 
         try
         {
@@ -51,12 +56,12 @@ public static class InvitationLifecycleReporter
                 state,
                 reason,
                 Environment.MachineName);
-            for (var attempt = 1; attempt <= 2; attempt++)
+            for (var attempt = 1; attempt <= maxAttempts; attempt++)
             {
                 try
                 {
                     using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    attemptCts.CancelAfter(TimeSpan.FromSeconds(8));
+                    attemptCts.CancelAfter(timeout);
                     using var response = await client.PostAsJsonAsync(endpoint, payload, AgentJson.Options, attemptCts.Token);
                     if (response.IsSuccessStatusCode)
                         return true;
@@ -71,9 +76,9 @@ public static class InvitationLifecycleReporter
                 }
                 catch
                 {
-                    if (attempt == 1)
+                    if (attempt < maxAttempts)
                     {
-                        try { await Task.Delay(500, ct); } catch { return false; }
+                        try { await Task.Delay(250, ct); } catch { return false; }
                     }
                 }
             }
@@ -97,8 +102,18 @@ public static class InvitationLifecycleReporter
 
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            ReportAsync(null, serverUrl, token, state, reason, cts.Token).GetAwaiter().GetResult();
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            ReportAsync(
+                null,
+                serverUrl,
+                token,
+                state,
+                reason,
+                cts.Token,
+                maxAttempts: 1,
+                attemptTimeout: TimeSpan.FromSeconds(4))
+                .GetAwaiter()
+                .GetResult();
         }
         catch
         {

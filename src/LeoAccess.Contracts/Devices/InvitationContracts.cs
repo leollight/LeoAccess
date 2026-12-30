@@ -298,7 +298,8 @@ public sealed record InvitationSummaryDto(
     InvitationLinkKind LinkKind = InvitationLinkKind.Document,
     string? LinkName = null,
     DateTimeOffset? LifecycleUpdatedAt = null,
-    IReadOnlyList<InvitationHostCycleDto>? HostCycles = null)
+    IReadOnlyList<InvitationHostCycleDto>? HostCycles = null,
+    DateTimeOffset? EnrolledDeviceLastConnectedAt = null)
 {
     public bool HasDocument => DocumentFormat != InvitationDocumentFormat.None;
 

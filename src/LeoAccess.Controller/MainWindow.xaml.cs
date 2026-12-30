@@ -71,6 +71,7 @@ public partial class MainWindow : Window
     private string? _hostLockedDetail;
     private DateTime _lastWebRtcFrameUtc = DateTime.MinValue;
     private DateTime _lastRenderedFrameUtc = DateTime.MinValue;
+    private DateTime _lastFrameUiDispatchUtc = DateTime.MinValue;
     private bool _previewFallbackActive;
     private DateTime _videoResumeSinceUtc = DateTime.MinValue;
     private string _lastBannerKey = string.Empty;
@@ -784,11 +785,15 @@ public partial class MainWindow : Window
 
         _lastRenderedFrameUtc = nowUtc;
         _videoRenderer.SubmitFrame(frame);
-        // Decoded frames arrive on the media decode thread. Cursor access is WPF UI
-        // state, so marshal it instead of letting a cross-thread exception kill the
-        // decode loop after the first few frames.
-        BeginUi(UpdateControllerCursorFromCurrentPointer);
-        BeginUi(UpdateActiveSessionIndicator);
+        // Decoded frames arrive on the media decode thread. Cursor/indicator chrome only
+        // needs roughly display-rate updates; coalesce the dispatcher work so a 60fps
+        // stream does not queue two UI callbacks per frame.
+        if (nowUtc - _lastFrameUiDispatchUtc >= TimeSpan.FromMilliseconds(33))
+        {
+            _lastFrameUiDispatchUtc = nowUtc;
+            BeginUi(UpdateControllerCursorFromCurrentPointer);
+            BeginUi(UpdateActiveSessionIndicator);
+        }
     }
 
     internal void HandleDeepLinkTarget(string rawLink)

@@ -406,7 +406,8 @@ public partial class CameraWindow : Window
             _cameraFirstFrameAt ??= DateTime.UtcNow;
             _usingLiveTrack = true;
             _liveTimer.Stop();
-            if (_recording)
+            if (_recording
+                && DateTimeOffset.Now - _lastRecordedFrameAt >= TimeSpan.FromMilliseconds(200))
             {
                 _lastJpeg = EncodeJpeg(bitmap);
                 AppendRecordingFrame(_lastJpeg);

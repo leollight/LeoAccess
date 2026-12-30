@@ -202,9 +202,18 @@ public sealed class AuditController : ControllerBase
                 .Take(100)
                 .ToListAsync(cancellationToken);
             var tokenIds = rawPackages.Select(p => p.TokenId).ToList();
-            var tokensById = await _db.EnrolmentTokens
-                .Where(t => tokenIds.Contains(t.Id))
-                .ToDictionaryAsync(t => t.Id, cancellationToken);
+            var tokensById = (await _db.EnrolmentTokens.AsNoTracking()
+                    .Where(t => tokenIds.Contains(t.Id))
+                    .Select(t => new
+                    {
+                        t.Id,
+                        t.TokenPreview,
+                        t.UsedAt,
+                        t.RevokedAt,
+                        t.UsedByDeviceId
+                    })
+                    .ToListAsync(cancellationToken))
+                .ToDictionary(t => t.Id);
             packages = rawPackages.Select(p =>
             {
                 tokensById.TryGetValue(p.TokenId, out var tok);

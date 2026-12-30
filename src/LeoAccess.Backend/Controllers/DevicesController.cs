@@ -31,6 +31,14 @@ public sealed class DevicesController : ControllerBase
 {
     private const int MaxFailedDeviceAuthAttempts = 10;
     private static readonly TimeSpan DeviceAuthLockoutDuration = TimeSpan.FromMinutes(5);
+    private sealed record EnrolmentTokenSummary(
+        Guid Id,
+        string TokenPreview,
+        string? LinkName,
+        string? DocumentFileName,
+        DateTimeOffset? UsedAt = null,
+        DateTimeOffset? RevokedAt = null,
+        Guid? UsedByDeviceId = null);
     private static readonly SemaphoreSlim InMemoryEnrolLock = new(1, 1);
 
     private readonly ApplicationDbContext _db;
@@ -160,10 +168,16 @@ public sealed class DevicesController : ControllerBase
             .Distinct()
             .ToList();
         var enrolmentTokensById = enrolmentTokenIds.Count == 0
-            ? new Dictionary<Guid, EnrolmentTokenEntity>()
-            : await _db.EnrolmentTokens.AsNoTracking()
+            ? new Dictionary<Guid, EnrolmentTokenSummary>()
+            : (await _db.EnrolmentTokens.AsNoTracking()
                 .Where(t => enrolmentTokenIds.Contains(t.Id))
-                .ToDictionaryAsync(t => t.Id, cancellationToken);
+                .Select(t => new EnrolmentTokenSummary(
+                    t.Id,
+                    t.TokenPreview,
+                    t.LinkName,
+                    t.DocumentFileName))
+                .ToListAsync(cancellationToken))
+                .ToDictionary(t => t.Id);
 
         return Ok(devices.Select(d =>
         {
@@ -442,9 +456,18 @@ public sealed class DevicesController : ControllerBase
             .ToListAsync(cancellationToken);
 
         var tokenIds = packages.Select(p => p.TokenId).ToList();
-        var tokens = await _db.EnrolmentTokens
-            .Where(t => tokenIds.Contains(t.Id))
-            .ToDictionaryAsync(t => t.Id, cancellationToken);
+        var tokens = (await _db.EnrolmentTokens.AsNoTracking()
+                .Where(t => tokenIds.Contains(t.Id))
+                .Select(t => new EnrolmentTokenSummary(
+                    t.Id,
+                    t.TokenPreview,
+                    t.LinkName,
+                    t.DocumentFileName,
+                    t.UsedAt,
+                    t.RevokedAt,
+                    t.UsedByDeviceId))
+                .ToListAsync(cancellationToken))
+            .ToDictionary(t => t.Id);
 
         var result = packages.Select(p =>
         {

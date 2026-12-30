@@ -81,7 +81,8 @@ internal static class Program
 
         if (args.Length >= 1 && string.Equals(args[0], "--install-secure-desktop-helper", StringComparison.OrdinalIgnoreCase))
         {
-            return AgentInstaller.InstallSecureDesktopHelperNext();
+            return AgentInstaller.InstallSecureDesktopHelperNext(
+                args.Length >= 2 ? args[1] : null);
         }
 
         if (args.Length >= 1 && string.Equals(args[0], "--secure-desktop-helper", StringComparison.OrdinalIgnoreCase))

@@ -39,10 +39,10 @@ restore is needed.
   SHA-256 `120a7f0d88304e2a26de7119f225e017085a4e291d48dcde1933a5ff868f7217`
 - Controller setup ZIP: `152,035,885` bytes,
   SHA-256 `18fbcc80a8af8d72c49aedfe2ecb16f0b5bf4b8d21b23537e1eea5a840fcfd3c`
-- Host Agent ZIP: `150,629,902` bytes,
-  SHA-256 `611d5e6baf776101f7716c1906e1e2d3f9731bc7c7c0ab5ae1bc280c07bd3eb7`
-- Host setup EXE: `152,609,776` bytes,
-  SHA-256 `322cc7ed3d126d4014e456f7d4f2b800b26a0d99922ce055f8084120352647de`
+- Host Agent ZIP: `150,630,202` bytes,
+  SHA-256 `0a4151b4ec358fc4d6cbb22524e3c9705b0205eedd24c3b190ac0dd24c2efed1`
+- Host setup EXE: `152,609,792` bytes,
+  SHA-256 `9883d56d48216a240e92ea78f7b459871f42cc08abb81259c60f42c60958abc8`
 
 ## Security and compatibility configuration
 

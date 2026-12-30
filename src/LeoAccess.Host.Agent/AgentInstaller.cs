@@ -839,6 +839,9 @@ public static class AgentInstaller
             ?? (!string.IsNullOrWhiteSpace(agentDirectory)
                 ? ResolveSecureDesktopHelperExecutable(agentDirectory) ?? exe
                 : exe);
+        var nextHelperHash = nextHelperExe is not null
+            ? SecureDesktopClientTrust.ComputeSha256(nextHelperExe)
+            : null;
 
         if (!helperUpdatePending)
             TryMirrorAgentToSecureDesktopServicePath(exe, log);
@@ -887,7 +890,7 @@ public static class AgentInstaller
                 // one-shot stops the SYSTEM service, swaps the helper directory,
                 // re-registers the verified Agent hash, and starts the new helper.
                 lines.Add("sh.Run " + Q(
-                    Q(exe) + " --install-secure-desktop-helper") + ", 0, True");
+                    Q(exe) + " --install-secure-desktop-helper " + nextHelperHash) + ", 0, True");
             }
             else
             {
@@ -944,7 +947,7 @@ public static class AgentInstaller
     /// SYSTEM service, atomically swaps the helper directory, registers the
     /// current Agent hash, and restarts the service.
     /// </summary>
-    public static int InstallSecureDesktopHelperNext()
+    public static int InstallSecureDesktopHelperNext(string? expectedSha256 = null)
     {
         var exe = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(exe))
@@ -956,8 +959,20 @@ public static class AgentInstaller
         var nextDirectory = Path.Combine(agentDirectory, "Helper.next");
         if (!Directory.Exists(nextDirectory))
             return 1;
-        if (ResolveHelperExecutableInDirectory(nextDirectory) is null)
+        var nextHelperExe = ResolveHelperExecutableInDirectory(nextDirectory);
+        if (nextHelperExe is null)
             return 1;
+        if (!string.IsNullOrWhiteSpace(expectedSha256))
+        {
+            if (!SecureDesktopClientTrust.IsValidSha256(expectedSha256)
+                || !string.Equals(
+                    SecureDesktopClientTrust.ComputeSha256(nextHelperExe),
+                    expectedSha256,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return 1;
+            }
+        }
 
         var targetDirectory = Path.Combine(agentDirectory, "Helper");
         var backupDirectory = targetDirectory + ".old-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss");

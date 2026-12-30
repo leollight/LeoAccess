@@ -136,8 +136,10 @@ These are not release blockers and remain tracked:
 
 - `HostWorker` is **active**, not dormant: it owns Session 0 device auth,
   SignalR session routing, WebRTC media for the service, and Agent IPC. The
-  audit's "dormant duplicate stack" label is incorrect. It still needs a
-  behavior-preserving partial-class split.
+  audit's "dormant duplicate stack" label is incorrect. It has now been split
+  into `HostServiceRuntime`, `HostWorker.Signalling`, `HostWorker.AgentIpc`
+  and `HostWorker.WebRtc`; the remaining decision is whether Session 0 WebRTC
+  can be moved into the Agent.
 - `MainWindow.xaml.cs`, `SessionClient.cs`, `ControllerAdminViewModel.cs`,
   `InvitationsController.cs` and `DevicesController.cs` still need God-file
   splits.

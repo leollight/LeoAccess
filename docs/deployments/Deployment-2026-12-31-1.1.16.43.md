@@ -43,8 +43,26 @@ Root causes addressed in this release:
 - Backend `1.1.16.43`:
   - ships the regenerated invitation macro and the `1.3.106` Agent package
 
+## Artifacts
+
+- Host Agent zip: `150,671,881` bytes, SHA-256 `dc6e6aad0570d564e78375e33fbcc48a841c063f66ad1ae22b5d3d530891d942`
+- Host setup: `231,851,893` bytes, SHA-256 `f8c8377847ea8990774aa483ac6e39bcb3ee46702b52a918a1bd3806d25a4de7`
+- Controller update: `84,647,053` bytes, SHA-256 `c31a8074e413d049ad5fbf2e79426dbe7691dd204016ac7d42400ad58f733ad5`
+- Controller setup: `152,048,315` bytes, SHA-256 `625939053c42a909a963edbf3867d0a6e3c2b1c2806d0cd4c6d979aa43ac4b10`
+
+## Live verification
+
+- Deployed at `20261231T140058Z`; release gate passed:
+  `backend=1.1.16.43 controller=1.1.16.43 host=1.3.106`.
+- A freshly created test invitation's DOCM contained the new macro (`max-time`,
+  `:recover`, staged progress strings); the test invitation was deleted afterwards.
+- `DESKTOP-619J3PN` downloaded the `1.3.106` package at 14:05:21Z and staged it.
+  The Agent applies staged updates only when no remote session is active.
+- The older `INV_b4CM…` completed at 13:43:03Z and is Active. The superseded
+  `INV_gBeR…` was marked Failed/revoked.
+
 ## Live rollback
 
-- `/opt/leoaccess/app-pre-1.1.16.43-<stamp>`
-- `/opt/leoaccess/backups/packages-1.1.16.43-<stamp>`
+- `/opt/leoaccess/app-pre-1.1.16.43-20261231T140058Z`
+- `/opt/leoaccess/backups/packages-1.1.16.43-20261231T140058Z`
 - `/etc/leoaccess/leoaccess.env.pre-1.1.16.43`

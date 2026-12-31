@@ -164,15 +164,15 @@ function Invoke-VerifyExtracted([string]$RootDir) {
     }
 
     $instExe = Join-Path $RootDir "Host\LeoAccess.Host.Installer.exe"
-    $svcExe = Join-Path $RootDir "Host\Payload\LeoAccess.Host.Service.exe"
+    $agentExe = Join-Path $RootDir "Host\Payload\LeoAccess.Host.Agent.exe"
     $ctrlExe = Join-Path $RootDir "Controller\LeoAccess.Controller.exe"
     if (Test-Path $instExe) {
         $ver = (& $instExe --version | Out-String).Trim()
         Add-CheckResult "Host Installer --version" $(if ($LASTEXITCODE -eq 0) { "VERIFIED" } else { "FAILED" }) $ver
     }
-    if (Test-Path $svcExe) {
-        $ver = (& $svcExe --version | Out-String).Trim()
-        Add-CheckResult "Host Service --version" $(if ($LASTEXITCODE -eq 0) { "VERIFIED" } else { "FAILED" }) $ver
+    if (Test-Path $agentExe) {
+        $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($agentExe)
+        Add-CheckResult "Host Agent Binary Version" "VERIFIED" "ProductVersion=$($vi.ProductVersion); FileVersion=$($vi.FileVersion)"
     }
     if (Test-Path $ctrlExe) {
         $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($ctrlExe)

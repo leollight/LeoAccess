@@ -133,7 +133,6 @@ try {
 
     # Verify CLI --version and binary ProductVersion/FileVersion metadata.
     $instExe = Join-Path $hostDst "LeoAccess.Host.Installer.exe"
-    $svcExe = Join-Path $hostDst "Payload\LeoAccess.Host.Service.exe"
     $agentExe = Join-Path $hostDst "Payload\LeoAccess.Host.Agent.exe"
     $ctrlExe = Join-Path $ctrlDst "LeoAccess.Controller.exe"
     $ctrlSetupExe = Join-Path $ctrlSetupDst "LeoAccess.Controller.Installer.exe"
@@ -149,13 +148,9 @@ start "" "%~dp0ControllerSetup\LeoAccess.Controller.Installer.exe"
     if ($LASTEXITCODE -ne 0 -or -not $instVerOut.Contains($expectedVersion)) {
         throw "Host Installer --version check failed: '$instVerOut' (exit=$LASTEXITCODE)"
     }
-    $svcVerOut = (& $svcExe --version | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or -not $svcVerOut.Contains($expectedVersion)) {
-        throw "Host Service --version check failed: '$svcVerOut' (exit=$LASTEXITCODE)"
-    }
-    Write-Host "Verified CLI outputs: '$instVerOut' | '$svcVerOut'"
+    Write-Host "Verified CLI outputs: '$instVerOut'"
 
-    foreach ($exe in @($instExe, $svcExe, $agentExe, $ctrlExe, $ctrlSetupExe)) {
+    foreach ($exe in @($instExe, $agentExe, $ctrlExe, $ctrlSetupExe)) {
         $exeExpectedVersion = if ($exe -eq $agentExe) { $agentVersion } else { $expectedVersion }
         $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
         Write-Host "FileVersionInfo $(Split-Path -Leaf $exe): ProductVersion=$($vi.ProductVersion) FileVersion=$($vi.FileVersion) (expected $exeExpectedVersion)"

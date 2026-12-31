@@ -10,7 +10,6 @@ public static class HostPackageArchive
     private static readonly string[] RootAllowlist =
     [
         "LeoAccess.Host.Installer.exe",
-        "LeoAccess.Host.Service.exe",
         "LeoAccess.Host.Agent.exe",
         "LeoAccessHost-Setup.exe",
         "LeoAccess.Host.Agent.zip",

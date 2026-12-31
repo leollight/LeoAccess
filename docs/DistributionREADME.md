@@ -9,7 +9,7 @@ Leo Access uses **one standard universal Windows Host application** (`LeoAccessH
 - `Install-LeoAccess.cmd` — One-click launcher for the standard Windows Controller installer.
 - `LeoAccessHost-Setup.exe` — Primary standalone universal Windows Host installer.
 - `ControllerSetup\` — **One-Click Controller Setup (`LeoAccess.Controller.Installer.exe`)**, `Payload\` (self-contained `win-x64`), `controller-package-manifest.json`, and `version-manifest.json`.
-- `Host\` — **Universal Host Setup (`LeoAccess.Host.Installer.exe` + `LeoAccessHost-Setup.exe`)**, `Payload\LeoAccess.Host.Service.exe`, `Payload\LeoAccess.Host.Agent.exe`, `host-package-manifest.json`, and `version-manifest.json`.
+- `Host\` — **Agent-only Universal Host Setup (`LeoAccess.Host.Installer.exe` + `LeoAccessHost-Setup.exe`)**, `Payload\LeoAccess.Host.Agent.exe`, signed `Payload\Helper\`, `host-package-manifest.json`, and `version-manifest.json`.
 - `Controller\` — Portable self-contained `win-x64` WPF Controller (`LeoAccess.Controller.exe`).
 - `BackendDeployment\` — Portable .NET 10 ASP.NET Core Backend (`app\`), Ubuntu Linux VPS + Coturn deployment scripts (`vps\`), Windows PostgreSQL backup/restore scripts (`windows-scripts\`), and `version-manifest.json`.
 - `ConfigurationTemplates\` — Non-secret configuration templates (`server.production.example.json`, `turnserver.conf.template`, `nginx-leoaccess.conf.template`, etc.).

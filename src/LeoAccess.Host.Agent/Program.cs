@@ -204,6 +204,14 @@ internal static class Program
         var options = AgentOptions.Parse(args);
         var log = new AgentLogger();
 
+        // Host installer bootstrap path: enrol the per-user Agent and exit without
+        // starting the long-running control loop, tray icon or media pipeline.
+        if (options.EnrolOnly)
+        {
+            var enrolmentRuntime = new AgentRuntime(options, log);
+            return enrolmentRuntime.EnrolOnlyAsync(CancellationToken.None).GetAwaiter().GetResult() ? 0 : 1;
+        }
+
         // A crashed Privacy Screen session can leave blank system cursors behind.
         // Restore them before any UI/agent work and again if this process exits
         // while an overlay is active.

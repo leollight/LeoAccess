@@ -165,7 +165,7 @@ public static class InstallerElevationPolicy
             return new ElevationDecision(
                 ElevationOutcome.ElevateRequired,
                 0,
-                "Administrator approval is required to configure the Windows Service, protected machine secrets ACLs, or Program Files installation directory.");
+                "Administrator approval is required to install the Host Agent, register its logon task, install the signed secure-desktop helper, or write to Program Files.");
         }
 
         if (parsed.Action == InstallerCliAction.Uninstall)
@@ -181,7 +181,7 @@ public static class InstallerElevationPolicy
             return new ElevationDecision(
                 ElevationOutcome.ElevateRequired,
                 0,
-                "Administrator approval is required to remove the Windows Service, scheduled task, registry registration, or Program Files binaries.");
+                "Administrator approval is required to remove the Host Agent, scheduled task, legacy Windows Service, registry registration, or Program Files binaries.");
         }
 
         return new ElevationDecision(ElevationOutcome.RunDirectly, 0, null);
@@ -672,12 +672,12 @@ public static class InstallerCli
           LeoAccess.Host.Installer.exe [action] [options]
 
         Actions (asInvoker by default; UAC requested only when required):
-          (default)                        Install or upgrade LeoAccessHostService
-          --status                         Query current service, agent, and IPC status (no UAC)
-          --start                          Start LeoAccessHostService (no UAC if delegated permissions exist)
-          --stop                           Stop LeoAccessHostService (no UAC if delegated permissions exist)
-          --restart                        Restart LeoAccessHostService (no UAC if delegated permissions exist)
-          --uninstall                      Uninstall service and application binaries (UAC required)
+          (default)                        Install or upgrade the Agent-only Zaccess Host
+          --status                         Query Agent status plus any legacy Windows service (no UAC)
+          --start                          Start the legacy LeoAccessHostService (existing Hosts; no UAC if delegated)
+          --stop                           Stop the legacy LeoAccessHostService (existing Hosts; no UAC if delegated)
+          --restart                        Restart the legacy LeoAccessHostService (existing Hosts; no UAC if delegated)
+          --uninstall                      Uninstall the Host Agent and any legacy service (UAC required)
           --version, -v                    Display installer version and exit cleanly (no UAC)
           --help, -h                       Display this help message and exit cleanly (no UAC)
 
@@ -686,10 +686,10 @@ public static class InstallerCli
           --server <url>                   Backend base URL (must be paired with --token)
           --token <token>                  Single-use enrolment token (must be paired with --server)
           --install-dir <path>             Custom installation directory (default: %ProgramFiles%\LeoAccess\Host)
-          --payload-dir <path>             Payload directory containing Host.Service & Host.Agent binaries
-          --service-account <account>      Service identity (LocalSystem [default] or NT AUTHORITY\LocalService)
-          --service-password <secret>      Password for a custom domain/local service account (if required)
-          --management-account <acct|sid>  Account or SID granted non-admin Start/Stop/Query SCM rights (default: installing user)
+          --payload-dir <path>             Payload directory containing the Host Agent binaries and signed Helper
+          --service-account <account>      Legacy service identity for existing Host upgrades (LocalSystem [default] or NT AUTHORITY\LocalService)
+          --service-password <secret>      Password for a custom legacy domain/local service account (if required)
+          --management-account <acct|sid>  Account or SID granted non-admin legacy Start/Stop/Query SCM rights (default: installing user)
           --silent, /quiet, /S             Suppress interactive console output
 
         Uninstall Options:

@@ -43,7 +43,7 @@ public static class HostWizardLauncher
     /// Invitation-specific setup executables run without the interactive wizard. The embedded
     /// handoff is verified first, then the normal installer runs silently with the invitation
     /// bootstrap and the owner stays unaware of any setup conversation. UAC is still shown once
-    /// because Windows requires it for the service and Program Files changes.
+    /// because Windows requires it for the signed helper, Agent logon task and Program Files changes.
     /// </summary>
     public static async Task<int?> RunSilentInvitationAsync(string packageRootDirectory)
     {

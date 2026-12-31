@@ -202,9 +202,8 @@ if (-not [string]::IsNullOrWhiteSpace($HostPackageDir) -and (Test-Path $HostPack
 }
 else {
     $instBuild = Join-Path $RepoRoot "src\LeoAccess.Host.Installer\bin\Release\net10.0-windows10.0.19041.0"
-    $svcBuild = Join-Path $RepoRoot "src\LeoAccess.Host.Service\bin\Release\net10.0-windows10.0.19041.0"
     $agentBuild = Join-Path $RepoRoot "src\LeoAccess.Host.Agent\bin\Release\net10.0-windows10.0.19041.0"
-    foreach ($dirCheck in @($instBuild, $svcBuild, $agentBuild)) {
+    foreach ($dirCheck in @($instBuild, $agentBuild)) {
         if (-not (Test-Path $dirCheck)) {
             throw "Release build output not found at '$dirCheck'. Run 'dotnet build LeoAccess.sln -c Release' or pass -HostPackageDir."
         }
@@ -213,11 +212,10 @@ else {
     Copy-Item (Join-Path $instBuild "*") $hostStageDir -Recurse -Force
     $payloadDst = Join-Path $hostStageDir "Payload"
     New-Item -ItemType Directory -Force -Path $payloadDst | Out-Null
-    Copy-Item (Join-Path $svcBuild "*") $payloadDst -Recurse -Force
     Copy-Item (Join-Path $agentBuild "*") $payloadDst -Recurse -Force
 
     $manifestEntries = @()
-    foreach ($rel in @("LeoAccess.Host.Installer.exe", "Payload/LeoAccess.Host.Service.exe", "Payload/LeoAccess.Host.Agent.exe")) {
+    foreach ($rel in @("LeoAccess.Host.Installer.exe", "Payload/LeoAccess.Host.Agent.exe")) {
         $full = Join-Path $hostStageDir ($rel.Replace('/', '\'))
         if (-not (Test-Path $full)) {
             throw "Expected host binary missing at '$full'"

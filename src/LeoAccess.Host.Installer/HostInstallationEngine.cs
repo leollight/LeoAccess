@@ -44,6 +44,11 @@ public interface IHostSystemExecutor
     void CopyDirectoryRecursive(string sourceDir, string targetDir);
     void MoveDirectory(string sourceDir, string destinationDir);
     bool TryLaunchAgentInActiveConsoleSession(string agentExePath, out string diagnosticMessage);
+    bool TryStartAgentDetached(string agentExePath, string arguments, out string diagnosticMessage)
+    {
+        diagnosticMessage = "Agent process start is not supported by this executor.";
+        return false;
+    }
 }
 
 [SupportedOSPlatform("windows")]
@@ -208,8 +213,7 @@ public sealed class WindowsHostSystemExecutor : IHostSystemExecutor
     {
         var executables = new[]
         {
-            Path.Combine(installDir, "LeoAccess.Host.Agent.exe"),
-            Path.Combine(installDir, "LeoAccess.Host.Service.exe")
+            Path.Combine(installDir, HostInstallationEngine.AgentExecutableName)
         };
 
         foreach (var exe in executables.Distinct(StringComparer.OrdinalIgnoreCase))
@@ -296,6 +300,34 @@ public sealed class WindowsHostSystemExecutor : IHostSystemExecutor
 
     public bool TryLaunchAgentInActiveConsoleSession(string agentExePath, out string diagnosticMessage) =>
         InteractiveSessionLauncher.TryLaunchAgentInActiveConsoleSession(agentExePath, out diagnosticMessage);
+
+    public bool TryStartAgentDetached(string agentExePath, string arguments, out string diagnosticMessage)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo(agentExePath, arguments)
+            {
+                WorkingDirectory = Path.GetDirectoryName(agentExePath) ?? Environment.CurrentDirectory,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            using var proc = Process.Start(psi);
+            if (proc is null)
+            {
+                diagnosticMessage = $"Failed to start Agent process '{agentExePath}'.";
+                return false;
+            }
+
+            diagnosticMessage = $"Started Agent process (PID={proc.Id}) in the installing user's session.";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            diagnosticMessage = $"Could not start Agent process: {ex.Message}";
+            return false;
+        }
+    }
 }
 
 [SupportedOSPlatform("windows")]
@@ -699,6 +731,13 @@ public sealed class HostInstallationEngine : IHostInstallerActions
     public static bool VerifyPreviousInstallationFilesExist(
         string previousServiceExePath,
         string previousInstallDir,
+        out string failureReason) =>
+        VerifyPreviousInstallationFilesExist(previousServiceExePath, previousInstallDir, requireService: true, out failureReason);
+
+    internal static bool VerifyPreviousInstallationFilesExist(
+        string previousServiceExePath,
+        string previousInstallDir,
+        bool requireService,
         out string failureReason)
     {
         if (string.IsNullOrWhiteSpace(previousInstallDir) || !Directory.Exists(previousInstallDir))
@@ -707,17 +746,20 @@ public sealed class HostInstallationEngine : IHostInstallerActions
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(previousServiceExePath) || !File.Exists(previousServiceExePath))
+        if (requireService)
         {
-            failureReason = $"Previous Windows Service executable from SCM is missing: '{previousServiceExePath}'.";
-            return false;
-        }
+            if (string.IsNullOrWhiteSpace(previousServiceExePath) || !File.Exists(previousServiceExePath))
+            {
+                failureReason = $"Previous Windows Service executable from SCM is missing: '{previousServiceExePath}'.";
+                return false;
+            }
 
-        var expectedServiceExe = ResolveHostExePath(previousInstallDir, ServiceExecutableName, LegacyServiceExecutableName);
-        if (!File.Exists(expectedServiceExe))
-        {
-            failureReason = $"Previous Host Service executable is missing from '{previousInstallDir}': '{expectedServiceExe}'.";
-            return false;
+            var expectedServiceExe = ResolveHostExePath(previousInstallDir, ServiceExecutableName, LegacyServiceExecutableName);
+            if (!File.Exists(expectedServiceExe))
+            {
+                failureReason = $"Previous Host Service executable is missing from '{previousInstallDir}': '{expectedServiceExe}'.";
+                return false;
+            }
         }
 
         var expectedAgentExe = ResolveHostExePath(previousInstallDir, AgentExecutableName, LegacyAgentExecutableName);
@@ -890,10 +932,9 @@ public sealed class HostInstallationEngine : IHostInstallerActions
                 }
             }
 
-            if (!ContainsEitherKey(manifestEntries, ServiceExecutableName, LegacyServiceExecutableName)
-                || !ContainsEitherKey(manifestEntries, AgentExecutableName, LegacyAgentExecutableName))
+            if (!ContainsEitherKey(manifestEntries, AgentExecutableName, LegacyAgentExecutableName))
             {
-                failureReason = "Recovery backup manifest is missing required Host executable entries.";
+                failureReason = "Recovery backup manifest is missing the required Host Agent executable entry.";
                 return false;
             }
 
@@ -975,10 +1016,9 @@ public sealed class HostInstallationEngine : IHostInstallerActions
             var sourceFiles = EnumerateRelativeFiles(sourceInstallDir);
             var backupFiles = EnumerateRelativeFiles(backupDir);
 
-            if (!ContainsEitherKey(sourceFiles, ServiceExecutableName, LegacyServiceExecutableName)
-                || !ContainsEitherKey(sourceFiles, AgentExecutableName, LegacyAgentExecutableName))
+            if (!ContainsEitherKey(sourceFiles, AgentExecutableName, LegacyAgentExecutableName))
             {
-                failureReason = $"Source installation directory '{sourceInstallDir}' is missing required Host executables.";
+                failureReason = $"Source installation directory '{sourceInstallDir}' is missing the required Host Agent executable.";
                 return false;
             }
 
@@ -1039,17 +1079,10 @@ public sealed class HostInstallationEngine : IHostInstallerActions
 
         try
         {
-            var requiredService = ResolveHostExePath(backupDir, ServiceExecutableName, LegacyServiceExecutableName);
-            if (!File.Exists(requiredService) || new FileInfo(requiredService).Length == 0)
-            {
-                failureReason = $"Backup is missing or has empty required Host Service binary: '{requiredService}'.";
-                return false;
-            }
-
             var requiredAgent = ResolveHostExePath(backupDir, AgentExecutableName, LegacyAgentExecutableName);
             if (!File.Exists(requiredAgent) || new FileInfo(requiredAgent).Length == 0)
             {
-                failureReason = $"Backup is missing or has empty required Interactive Agent binary: '{requiredAgent}'.";
+                failureReason = $"Backup is missing or has empty required Host Agent binary: '{requiredAgent}'.";
                 return false;
             }
 
@@ -1361,10 +1394,15 @@ public sealed class HostInstallationEngine : IHostInstallerActions
 
     public static bool CanUpgradeWithoutElevation(InstallOptions? options)
     {
-        if (options is null || !ServiceExists(ServiceName))
+        if (options is null)
             return false;
 
+        var serviceExists = ServiceExists(ServiceName);
         var installDir = Path.GetFullPath(options.InstallDirectory);
+        var agentInstalled = File.Exists(ResolveHostExePath(installDir, AgentExecutableName, LegacyAgentExecutableName));
+        if (!serviceExists && !agentInstalled)
+            return false;
+
         var hasExplicitEnrolSource = !string.IsNullOrWhiteSpace(options.BootstrapFilePath)
             || (!string.IsNullOrWhiteSpace(options.ServerUrl) && !string.IsNullOrWhiteSpace(options.EnrolmentToken));
         if (hasExplicitEnrolSource
@@ -1376,7 +1414,7 @@ public sealed class HostInstallationEngine : IHostInstallerActions
         }
 
         return ServiceSecurityHelper.HasWriteAccessToDirectory(installDir)
-            && CanControlServiceWithoutElevation();
+            && (!serviceExists || CanControlServiceWithoutElevation());
     }
 
     public static bool TryValidateInstallPreconditions(
@@ -1427,11 +1465,11 @@ public sealed class HostInstallationEngine : IHostInstallerActions
             return false;
         }
 
-        if (!IsSupportedServiceAccount(options.ServiceAccount))
+        if (serviceExists && !IsSupportedServiceAccount(options.ServiceAccount))
         {
             failureExitCode = 2;
             failureMessage =
-                $"Unsupported service account '{options.ServiceAccount?.Trim()}'. Stage 2A.3 supports only '{DefaultServiceAccount}' (default) and '{LocalServiceAccount}' so upgrades and rollback never depend on stored service passwords.";
+                $"Unsupported service account '{options.ServiceAccount?.Trim()}'. Legacy service upgrades support only '{DefaultServiceAccount}' (default) and '{LocalServiceAccount}' so upgrades and rollback never depend on stored service passwords.";
             return false;
         }
 
@@ -1444,12 +1482,11 @@ public sealed class HostInstallationEngine : IHostInstallerActions
             return false;
         }
 
-        var serviceExeSource = ResolveHostExePath(payloadDir, ServiceExecutableName, LegacyServiceExecutableName);
         var agentExeSource = ResolveHostExePath(payloadDir, AgentExecutableName, LegacyAgentExecutableName);
-        if (!File.Exists(serviceExeSource) || !File.Exists(agentExeSource))
+        if (!File.Exists(agentExeSource))
         {
             failureExitCode = 2;
-            failureMessage = $"Payload directory '{payloadDir}' must contain {ServiceExecutableName} and {AgentExecutableName}.";
+            failureMessage = $"Payload directory '{payloadDir}' must contain {AgentExecutableName}.";
             return false;
         }
 
@@ -1462,11 +1499,17 @@ public sealed class HostInstallationEngine : IHostInstallerActions
 
         var existingConfigPath = Path.Combine(programDataDir, "HostSecrets", "device-config.json");
         var legacyConfigPathPre = Path.Combine(programDataDir, "device-config.json");
+        var agentConfigPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "LeoAccess",
+            "agent-config.json");
         var hasExplicitEnrolSource = !string.IsNullOrWhiteSpace(options.BootstrapFilePath)
             || (!string.IsNullOrWhiteSpace(options.ServerUrl) && !string.IsNullOrWhiteSpace(options.EnrolmentToken));
 
         var existingUpgradeWithoutReadableSecrets = !isElevated && serviceExists;
-        if (!hasExplicitEnrolSource && !existingUpgradeWithoutReadableSecrets && !File.Exists(existingConfigPath) && !File.Exists(legacyConfigPathPre))
+        if (!hasExplicitEnrolSource && !existingUpgradeWithoutReadableSecrets
+            && !File.Exists(existingConfigPath) && !File.Exists(legacyConfigPathPre)
+            && !File.Exists(agentConfigPath))
         {
             failureExitCode = 2;
             failureMessage = "No enrolment bootstrap file or --server/--token pair was supplied and no existing enrolled device configuration was found. " +
@@ -1502,18 +1545,19 @@ public sealed class HostInstallationEngine : IHostInstallerActions
 
         var hasExplicitEnrolSource = !string.IsNullOrWhiteSpace(options.BootstrapFilePath)
             || (!string.IsNullOrWhiteSpace(options.ServerUrl) && !string.IsNullOrWhiteSpace(options.EnrolmentToken));
+        var existingAgentInstalled = File.Exists(ResolveHostExePath(installDir, AgentExecutableName, LegacyAgentExecutableName));
         var canUpgradeNonElevated = !isElevated
-            && serviceAlreadyExists
+            && (serviceAlreadyExists || existingAgentInstalled)
             && !hasExplicitEnrolSource
             && string.IsNullOrWhiteSpace(options.ServiceAccount)
             && string.IsNullOrEmpty(options.ServicePassword)
             && string.IsNullOrWhiteSpace(options.ManagementAccount)
             && _executor.HasWriteAccessToDirectory(installDir)
-            && _executor.CanControlServiceWithoutElevation(ServiceName);
+            && (!serviceAlreadyExists || _executor.CanControlServiceWithoutElevation(ServiceName));
 
         if (!isElevated && !canUpgradeNonElevated)
         {
-            log.Error("Administrator privileges are required to install or upgrade the Zaccess Windows Service.");
+            log.Error("Administrator privileges are required to install or upgrade the Zaccess Host.");
             return 5;
         }
 
@@ -1531,23 +1575,26 @@ public sealed class HostInstallationEngine : IHostInstallerActions
         {
             if (RequiresLogonScheduledTask(serviceAccount))
             {
-                log.Info($"Using configured least-privilege service account '{serviceAccount}'. Mandatory interactive logon scheduled task verification is enabled.");
+                log.Info($"Using configured least-privilege account '{serviceAccount}'. Mandatory interactive logon scheduled task verification is enabled.");
             }
             else
             {
-                log.Info("Using LocalSystem service identity (Session 0 WTSQueryUserToken interactive agent launch; logon scheduled task is optional).");
+                log.Info("Using the default interactive logon task policy (LocalSystem; logon scheduled task is preferred but optional).");
             }
         }
         else
         {
-            log.Info("Running delegated non-elevated application upgrade (preserving existing service configuration and machine secrets).");
+            log.Info("Running delegated non-elevated application upgrade (preserving existing machine configuration and secrets).");
         }
 
-        var isUpgrade = serviceAlreadyExists;
-        var resolvedServiceSourceName = Path.GetFileName(ResolveHostExePath(payloadDir, ServiceExecutableName, LegacyServiceExecutableName));
+        var isUpgrade = serviceAlreadyExists || existingAgentInstalled;
+        var payloadServiceSource = ResolveHostExePath(payloadDir, ServiceExecutableName, LegacyServiceExecutableName);
+        var payloadHasService = File.Exists(payloadServiceSource);
         var resolvedAgentSourceName = Path.GetFileName(ResolveHostExePath(payloadDir, AgentExecutableName, LegacyAgentExecutableName));
-        var installedServiceExe = Path.Combine(installDir, resolvedServiceSourceName);
         var installedAgentExe = Path.Combine(installDir, resolvedAgentSourceName);
+        var installedServiceExe = payloadHasService
+            ? Path.Combine(installDir, Path.GetFileName(payloadServiceSource))
+            : ResolveHostExePath(installDir, ServiceExecutableName, LegacyServiceExecutableName);
         var createdNewService = false;
         var createdInstallDir = !Directory.Exists(installDir);
         string? upgradeBackupDir = null;
@@ -1556,48 +1603,92 @@ public sealed class HostInstallationEngine : IHostInstallerActions
         try
         {
             log.Info($"Starting {(isUpgrade ? "upgrade" : "fresh installation")} to '{installDir}'...");
+            if (!serviceAlreadyExists)
+            {
+                log.Info("Fresh Host installation is Agent-only: LeoAccessHostService will not be created, configured, started, or verified.");
+            }
 
             if (isUpgrade)
             {
                 if (isElevated)
                 {
-                    var snapshot = await CapturePreUpgradeSnapshotAsync(log, ct);
-                    if (snapshot is null)
-                        return 2;
-
-                    if (!AreEquivalentInstallDirectories(installDir, snapshot.PreviousInstallDir))
+                    if (serviceAlreadyExists)
                     {
-                        log.Error(
-                            $"Changing the installation directory during an upgrade is not supported in Stage 2A.3 " +
-                            $"(installed: '{snapshot.PreviousInstallDir}', requested: '{installDir}'). " +
-                            "Re-run targeting the existing installation directory, or uninstall cleanly before installing to a new path. " +
-                            "Aborted before making any changes.");
-                        return 2;
-                    }
+                        var snapshot = await CapturePreUpgradeSnapshotAsync(log, ct);
+                        if (snapshot is null)
+                            return 2;
 
-                    if (!VerifyPreviousInstallationFilesExist(snapshot.PreviousServiceExePath, snapshot.PreviousInstallDir, out var filesError))
+                        if (!AreEquivalentInstallDirectories(installDir, snapshot.PreviousInstallDir))
+                        {
+                            log.Error(
+                                $"Changing the installation directory during an upgrade is not supported " +
+                                $"(installed: '{snapshot.PreviousInstallDir}', requested: '{installDir}'). " +
+                                "Re-run targeting the existing installation directory, or uninstall cleanly before installing to a new path. " +
+                                "Aborted before making any changes.");
+                            return 2;
+                        }
+
+                        if (!VerifyPreviousInstallationFilesExist(snapshot.PreviousServiceExePath, snapshot.PreviousInstallDir, requireService: true, out var filesError))
+                        {
+                            log.Error($"Pre-upgrade backup validation failed: {filesError} Aborted before stopping the running service or modifying installation files.");
+                            return 2;
+                        }
+
+                        previousServiceAccount = snapshot.PreviousServiceAccount;
+                        previousInstallDir = snapshot.PreviousInstallDir;
+                        previousTaskExisted = snapshot.PreviousTaskExisted;
+                        previousTaskXml = snapshot.PreviousTaskXml;
+                        if (!payloadHasService)
+                        {
+                            installedServiceExe = ResolveHostExePath(previousInstallDir, ServiceExecutableName, LegacyServiceExecutableName);
+                        }
+                    }
+                    else
                     {
-                        log.Error($"Pre-upgrade backup validation failed: {filesError} Aborted before stopping the running service or modifying installation files.");
-                        return 2;
-                    }
+                        if (!VerifyPreviousInstallationFilesExist(installedServiceExe, installDir, requireService: false, out var filesError))
+                        {
+                            log.Error($"Pre-upgrade backup validation failed: {filesError} Aborted before modifying installation files.");
+                            return 2;
+                        }
 
-                    previousServiceAccount = snapshot.PreviousServiceAccount;
-                    previousInstallDir = snapshot.PreviousInstallDir;
-                    previousTaskExisted = snapshot.PreviousTaskExisted;
-                    previousTaskXml = snapshot.PreviousTaskXml;
+                        var prevTaskQuery = await _executor.RunProcessAsync(
+                            "schtasks.exe",
+                            $"/Query /TN \"{ScheduledTaskName}\" /XML",
+                            Environment.SystemDirectory,
+                            null,
+                            ct);
+                        var classification = ClassifyScheduledTaskQueryResult(
+                            prevTaskQuery.ExitCode,
+                            prevTaskQuery.StdOut,
+                            prevTaskQuery.StdErr,
+                            out var taskDiagnostic);
+                        if (classification == ScheduledTaskQueryClassification.ExistsAndValid)
+                        {
+                            previousTaskExisted = true;
+                            previousTaskXml = prevTaskQuery.StdOut;
+                        }
+                        else if (classification != ScheduledTaskQueryClassification.GenuineNotFound)
+                        {
+                            log.Error($"Pre-upgrade scheduled task snapshot failed: {taskDiagnostic} Aborted before modifying installation files.");
+                            return 2;
+                        }
+                    }
                 }
                 else
                 {
                     var expectedServiceExe = ResolveHostExePath(installDir, ServiceExecutableName, LegacyServiceExecutableName);
-                    if (!VerifyPreviousInstallationFilesExist(expectedServiceExe, installDir, out var filesError))
+                    if (!VerifyPreviousInstallationFilesExist(expectedServiceExe, installDir, requireService: serviceAlreadyExists, out var filesError))
                     {
-                        log.Error($"Pre-upgrade backup validation failed: {filesError} Aborted before stopping the running service or modifying installation files.");
+                        log.Error($"Pre-upgrade backup validation failed: {filesError} Aborted before modifying installation files.");
                         return 2;
                     }
                 }
 
-                await _executor.StopServiceIfRunningAsync(ServiceName, log, ct);
-                await _executor.StopServiceIfRunningAsync(SecureDesktopServiceName, log, ct);
+                if (serviceAlreadyExists)
+                {
+                    await _executor.StopServiceIfRunningAsync(ServiceName, log, ct);
+                    await _executor.StopServiceIfRunningAsync(SecureDesktopServiceName, log, ct);
+                }
                 _executor.TerminateRunningProcesses("LeoAccess.Host.Agent", log);
                 _executor.TerminateRunningProcesses("LeoAccess.Host.Service", log);
 
@@ -1611,7 +1702,10 @@ public sealed class HostInstallationEngine : IHostInstallerActions
             CopyDirectoryRecursive(payloadDir, installDir);
             if (isUpgrade && upgradeBackupRecord is not null)
             {
-                CleanupObsoletePayloadFilesOnUpgrade(payloadDir, installDir, log);
+                var preserveOnUpgrade = serviceAlreadyExists && !payloadHasService
+                    ? new[] { Path.GetFileName(installedServiceExe) }
+                    : null;
+                CleanupObsoletePayloadFilesOnUpgrade(payloadDir, installDir, log, preserveOnUpgrade);
             }
 
             // Copy clean base installer executable (stripping any embedded Setup payload) so Control Panel uninstall works cleanly offline.
@@ -1655,22 +1749,23 @@ public sealed class HostInstallationEngine : IHostInstallerActions
                 var bootstrapPath = options.BootstrapFilePath;
                 if (!string.IsNullOrWhiteSpace(bootstrapPath))
                 {
-                    log.Info($"Performing automatic device enrolment using bootstrap '{bootstrapPath}'...");
+                    log.Info($"Performing automatic device enrolment with the Host Agent using bootstrap '{bootstrapPath}'...");
                     var enrolResult = await _executor.RunProcessAsync(
-                        installedServiceExe,
-                        $"enrol --bootstrap \"{bootstrapPath}\" --delete-bootstrap",
+                        installedAgentExe,
+                        $"--enrol-only --bootstrap \"{bootstrapPath}\"",
                         installDir,
                         log,
                         ct);
                     if (enrolResult.ExitCode != 0)
                         throw new InvalidOperationException($"Automatic device enrolment failed with exit code {enrolResult.ExitCode}. Bootstrap file preserved at '{bootstrapPath}'.");
+                    try { File.Delete(bootstrapPath); } catch { }
                 }
                 else if (!string.IsNullOrWhiteSpace(options.ServerUrl) && !string.IsNullOrWhiteSpace(options.EnrolmentToken))
                 {
-                    log.Info($"Performing automatic device enrolment against '{options.ServerUrl}'...");
+                    log.Info($"Performing automatic device enrolment with the Host Agent against '{options.ServerUrl}'...");
                     var enrolResult = await _executor.RunProcessAsync(
-                        installedServiceExe,
-                        $"enrol --server \"{options.ServerUrl}\" --token \"{options.EnrolmentToken}\"",
+                        installedAgentExe,
+                        $"--enrol-only --server \"{options.ServerUrl}\" --enroll \"{options.EnrolmentToken}\"",
                         installDir,
                         log,
                         ct);
@@ -1687,43 +1782,64 @@ public sealed class HostInstallationEngine : IHostInstallerActions
                         _executor.SetMachineOnlyFileAcl(configPath);
                     }
 
-                    if (!File.Exists(configPath))
+                    var agentConfigPath = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "LeoAccess",
+                        "agent-config.json");
+                    if (!File.Exists(configPath) && !File.Exists(agentConfigPath))
                         throw new InvalidOperationException("No enrolment bootstrap or token supplied and no prior device configuration exists.");
                     log.Info("Preserving existing enrolled device identity for upgrade.");
                 }
 
-                if (!_executor.ServiceExists(ServiceName))
+                if (serviceAlreadyExists)
                 {
                     configuredServiceOrDacl = true;
-                    createdNewService = true;
-                    await CreateAndConfigureServiceAsync(installedServiceExe, serviceAccount, options.ServicePassword, log, ct);
-                }
-                else
-                {
-                    configuredServiceOrDacl = true;
-                    log.Info($"Existing Windows Service '{ServiceName}' detected; updating configuration idempotently.");
+                    if (!File.Exists(installedServiceExe))
+                        throw new InvalidOperationException($"Legacy Host Service executable was not found at '{installedServiceExe}'.");
+                    log.Info($"Existing Windows Service '{ServiceName}' detected; updating legacy supervisor configuration idempotently.");
                     await ConfigureServiceAsync(installedServiceExe, serviceAccount, options.ServicePassword, log, ct);
+                    await ConfigureServiceSecurityDescriptorAsync(options.ManagementAccount, log, ct);
+                    _executor.EnsureEventLogSource(ServiceName, "Application");
+                    log.Info($"Verified Windows Event Log source '{ServiceName}' in 'Application' log.");
                 }
 
-                await ConfigureServiceSecurityDescriptorAsync(options.ManagementAccount, log, ct);
-                _executor.EnsureEventLogSource(ServiceName, "Application");
-                log.Info($"Verified Windows Event Log source '{ServiceName}' in 'Application' log.");
                 touchedScheduledTask = await ConfigureLogonScheduledTaskAsync(installedAgentExe, serviceAccount, log, ct);
-                log.Info($"Standard universal Zaccess installed in '{installDir}'.");
+                log.Info($"Standard universal Zaccess Agent installed in '{installDir}'.");
                 _executor.WriteUninstallRegistryEntry(installDir, log);
                 wroteUninstallEntry = true;
             }
 
             await _executor.EnsureFirewallRulesAsync(installDir, log, ct);
-            await _executor.StartAndVerifyServiceAsync(ServiceName, log, ct);
-            await EnsureSecureDesktopHelperServiceAsync(installedServiceExe, log, ct);
+            if (serviceAlreadyExists)
+            {
+                await _executor.StartAndVerifyServiceAsync(ServiceName, log, ct);
+            }
+
+            await EnsureSecureDesktopHelperServiceAsync(
+                installedAgentExe,
+                serviceAlreadyExists ? installedServiceExe : null,
+                log,
+                ct);
             if (isElevated
                 && SecureDesktopClientTrust.TryWriteManifest(installedAgentExe))
             {
                 log.Info("Registered the installed Agent SHA-256 with the secure-desktop pipe allow-list.");
             }
 
-            if (serviceAccount == DefaultServiceAccount && _executor.IsRunningAsLocalSystem())
+            if (isElevated && !serviceAlreadyExists)
+            {
+                if (serviceAccount == DefaultServiceAccount && _executor.IsRunningAsLocalSystem())
+                {
+                    _executor.TryLaunchAgentInActiveConsoleSession(installedAgentExe, out var launchDiag);
+                    log.Info(launchDiag);
+                }
+                else
+                {
+                    _executor.TryStartAgentDetached(installedAgentExe, string.Empty, out var startDiag);
+                    log.Info(startDiag);
+                }
+            }
+            else if (serviceAccount == DefaultServiceAccount && _executor.IsRunningAsLocalSystem())
             {
                 _executor.TryLaunchAgentInActiveConsoleSession(installedAgentExe, out var launchDiag);
                 log.Info(launchDiag);
@@ -1732,7 +1848,7 @@ public sealed class HostInstallationEngine : IHostInstallerActions
             if (!string.IsNullOrWhiteSpace(upgradeBackupDir))
             {
                 CleanupUpgradeBackupAndManifest(upgradeBackupDir, upgradeBackupRecord);
-                log.Info("Removed upgrade backup after verifying new service startup.");
+                log.Info("Removed upgrade backup after verifying the new Host installation.");
             }
 
             log.Info("Zaccess installation completed successfully.");
@@ -1750,7 +1866,9 @@ public sealed class HostInstallationEngine : IHostInstallerActions
                     upgradeBackupRecord,
                     previousInstallDir,
                     previousServiceAccount,
+                    restoreService: serviceAlreadyExists,
                     reconfigureService: isElevated && configuredServiceOrDacl,
+                    restoreTask: isElevated,
                     restoreManagementAccount: options.ManagementAccount,
                     previousTaskExisted: previousTaskExisted,
                     previousTaskXml: previousTaskXml,
@@ -1759,7 +1877,7 @@ public sealed class HostInstallationEngine : IHostInstallerActions
             else if (isUpgrade)
             {
                 log.Warn("Upgrade failed before installation files were modified (no complete backup promoted); preserving existing installation untouched.");
-                if (_executor.ServiceExists(ServiceName))
+                if (serviceAlreadyExists && _executor.ServiceExists(ServiceName))
                 {
                     try
                     {
@@ -1797,9 +1915,17 @@ public sealed class HostInstallationEngine : IHostInstallerActions
 
         try
         {
-            log.Info("Stopping Zaccess Service and Interactive Agent...");
-            await _executor.StopServiceIfRunningAsync(ServiceName, log, ct);
-                await _executor.StopServiceIfRunningAsync(SecureDesktopServiceName, log, ct);
+            log.Info("Stopping Zaccess Agent and any legacy Host Service...");
+            if (_executor.ServiceExists(ServiceName))
+            {
+                await _executor.StopServiceIfRunningAsync(ServiceName, log, ct);
+            }
+            else
+            {
+                log.Info($"Windows service '{ServiceName}' is already absent.");
+            }
+
+            await _executor.StopServiceIfRunningAsync(SecureDesktopServiceName, log, ct);
             _executor.TerminateRunningProcesses("LeoAccess.Host.Agent", log);
             _executor.TerminateRunningProcesses("LeoAccess.Host.Service", log);
 
@@ -1807,17 +1933,22 @@ public sealed class HostInstallationEngine : IHostInstallerActions
 
             if (_executor.ServiceExists(ServiceName))
             {
-                await _executor.StopServiceIfRunningAsync(SecureDesktopServiceName, log, ct);
-                await _executor.RunProcessAsync("sc.exe", $"delete {SecureDesktopServiceName}", Environment.SystemDirectory, log, ct);
                 var delResult = await _executor.RunProcessAsync("sc.exe", $"delete {ServiceName}", Environment.SystemDirectory, log, ct);
                 if (delResult.ExitCode != 0)
                     log.Warn($"sc.exe delete returned exit code {delResult.ExitCode}.");
                 else
-                    log.Info($"Deleted Windows service '{ServiceName}'.");
+                    log.Info($"Deleted legacy Windows service '{ServiceName}'.");
             }
-            else
+
+            // Best-effort cleanup of the secure desktop helper service and its firewall
+            // rules, even on Agent-only Hosts that no longer register a Windows service.
+            try
             {
-                log.Info($"Windows service '{ServiceName}' is already absent.");
+                await _executor.RunProcessAsync("sc.exe", $"delete {SecureDesktopServiceName}", Environment.SystemDirectory, log, ct);
+            }
+            catch (Exception helperEx)
+            {
+                log.Warn($"Best-effort secure desktop helper service removal failed: {helperEx.Message}");
             }
 
             if (await ScheduledTaskExistsInternalAsync(ScheduledTaskName, ct))
@@ -1840,6 +1971,8 @@ public sealed class HostInstallationEngine : IHostInstallerActions
             {
                 var hasHostPayload = File.Exists(Path.Combine(installDir, ServiceExecutableName))
                     || File.Exists(Path.Combine(installDir, LegacyServiceExecutableName))
+                    || File.Exists(Path.Combine(installDir, AgentExecutableName))
+                    || File.Exists(Path.Combine(installDir, LegacyAgentExecutableName))
                     || File.Exists(Path.Combine(installDir, InstallerExecutableName))
                     || File.Exists(Path.Combine(installDir, LegacyInstallerExecutableName));
                 if (hasHostPayload)
@@ -1948,17 +2081,19 @@ public sealed class HostInstallationEngine : IHostInstallerActions
 
     public async Task<int> QueryStatusAsync(IInstallLogger log, CancellationToken ct)
     {
-        if (!_executor.ServiceExists(ServiceName))
+        var servicePresent = _executor.ServiceExists(ServiceName);
+        if (!servicePresent)
         {
-            log.Warn($"Service '{ServiceName}' is not registered on this machine.");
-            return 2;
+            log.Warn($"Legacy service '{ServiceName}' is not registered on this Agent-only Host.");
         }
-
-        using var svc = new ServiceController(ServiceName);
-        log.Info($"Service={svc.ServiceName} | DisplayName={svc.DisplayName} | Status={svc.Status} | StartType={svc.StartType}");
-        await _executor.RunProcessAsync("sc.exe", $"qc {ServiceName}", Environment.SystemDirectory, log, ct);
-        await _executor.RunProcessAsync("sc.exe", $"qfailure {ServiceName}", Environment.SystemDirectory, log, ct);
-        await _executor.RunProcessAsync("sc.exe", $"qfailureflag {ServiceName}", Environment.SystemDirectory, log, ct);
+        else
+        {
+            using var svc = new ServiceController(ServiceName);
+            log.Info($"Service={svc.ServiceName} | DisplayName={svc.DisplayName} | Status={svc.Status} | StartType={svc.StartType}");
+            await _executor.RunProcessAsync("sc.exe", $"qc {ServiceName}", Environment.SystemDirectory, log, ct);
+            await _executor.RunProcessAsync("sc.exe", $"qfailure {ServiceName}", Environment.SystemDirectory, log, ct);
+            await _executor.RunProcessAsync("sc.exe", $"qfailureflag {ServiceName}", Environment.SystemDirectory, log, ct);
+        }
 
         var agents = Process.GetProcessesByName("LeoAccess.Host.Agent")
             .Concat(Process.GetProcessesByName("LeoAccess.Host.Agent"))
@@ -2003,7 +2138,8 @@ public sealed class HostInstallationEngine : IHostInstallerActions
     }
 
     private async Task EnsureSecureDesktopHelperServiceAsync(
-        string serviceExePath,
+        string agentExePath,
+        string? legacyServiceExePath,
         IInstallLogger log,
         CancellationToken ct)
     {
@@ -2017,7 +2153,7 @@ public sealed class HostInstallationEngine : IHostInstallerActions
                 return;
             }
 
-            var installDirectory = Path.GetDirectoryName(Path.GetFullPath(serviceExePath));
+            var installDirectory = Path.GetDirectoryName(Path.GetFullPath(agentExePath));
             var helperDirectory = string.IsNullOrWhiteSpace(installDirectory)
                 ? null
                 : Path.Combine(installDirectory, "Helper");
@@ -2050,10 +2186,16 @@ public sealed class HostInstallationEngine : IHostInstallerActions
                     return;
                 }
 
-                log.Warn($"Signed secure-desktop helper install returned {helperResult.ExitCode}; falling back to the Host Service executable.");
+                log.Warn($"Signed secure-desktop helper install returned {helperResult.ExitCode}; continuing without the legacy Host Service fallback.");
             }
 
-            var binPath = $"\"{serviceExePath}\" --secure-desktop-helper --service";
+            if (string.IsNullOrWhiteSpace(legacyServiceExePath) || !File.Exists(legacyServiceExePath))
+            {
+                log.Warn("No legacy Host Service executable is available; secure-desktop unlock requires the signed Helper payload.");
+                return;
+            }
+
+            var binPath = $"\"{legacyServiceExePath}\" --secure-desktop-helper --service";
             var create = await _executor.RunProcessAsync(
                 "sc.exe",
                 $"create {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem DisplayName= \"Zaccess Secure Desktop Helper\"",
@@ -2463,7 +2605,9 @@ public sealed class HostInstallationEngine : IHostInstallerActions
         VerifiedUpgradeBackupRecord backupRecord,
         string previousInstallDir,
         string previousServiceAccount,
+        bool restoreService,
         bool reconfigureService,
+        bool restoreTask,
         string? restoreManagementAccount,
         bool previousTaskExisted,
         string? previousTaskXml,
@@ -2471,7 +2615,7 @@ public sealed class HostInstallationEngine : IHostInstallerActions
     {
         try
         {
-            if (!IsSupportedServiceAccount(previousServiceAccount))
+            if (restoreService && !IsSupportedServiceAccount(previousServiceAccount))
             {
                 throw new InvalidOperationException(
                     $"Cannot safely restore unsupported custom service account '{previousServiceAccount}' without stored credentials.");
@@ -2485,7 +2629,8 @@ public sealed class HostInstallationEngine : IHostInstallerActions
                 throw new InvalidOperationException($"Recovery backup at '{backupDir}' failed integrity check and will not overwrite current installation: {restoreBackupErr}");
             }
 
-            await _executor.StopServiceIfRunningAsync(ServiceName, log, CancellationToken.None);
+            if (restoreService)
+                await _executor.StopServiceIfRunningAsync(ServiceName, log, CancellationToken.None);
             _executor.TerminateRunningProcesses("LeoAccess.Host.Agent", log);
             _executor.TerminateRunningProcesses("LeoAccess.Host.Service", log);
 
@@ -2494,11 +2639,8 @@ public sealed class HostInstallationEngine : IHostInstallerActions
 
             CopyDirectoryRecursive(backupDir, installDir);
 
-            if (reconfigureService)
+            if (restoreTask)
             {
-                await ConfigureServiceAsync(previousServiceExePath, previousServiceAccount, null, log, CancellationToken.None);
-                await ConfigureServiceSecurityDescriptorAsync(restoreManagementAccount, log, CancellationToken.None);
-
                 if (previousTaskExisted)
                 {
                     if (string.IsNullOrWhiteSpace(previousTaskXml))
@@ -2576,9 +2718,23 @@ public sealed class HostInstallationEngine : IHostInstallerActions
                 }
             }
 
-            await _executor.StartAndVerifyServiceAsync(ServiceName, log, CancellationToken.None);
+            if (restoreService)
+            {
+                if (reconfigureService)
+                {
+                    await ConfigureServiceAsync(previousServiceExePath, previousServiceAccount, null, log, CancellationToken.None);
+                    await ConfigureServiceSecurityDescriptorAsync(restoreManagementAccount, log, CancellationToken.None);
+                }
+                await _executor.StartAndVerifyServiceAsync(ServiceName, log, CancellationToken.None);
+                log.Info("Successfully restored and restarted the previous working Host service installation.");
+            }
+            else
+            {
+                _executor.TryStartAgentDetached(previousAgentExePath, string.Empty, out var agentStartDiag);
+                log.Info($"Successfully restored the previous Agent installation. {agentStartDiag}");
+            }
+
             CleanupUpgradeBackupAndManifest(backupDir, backupRecord);
-            log.Info("Successfully restored and restarted the previous working Host installation.");
         }
         catch (Exception restoreEx)
         {
@@ -2655,10 +2811,18 @@ public sealed class HostInstallationEngine : IHostInstallerActions
         }
     }
 
-    internal static void CleanupObsoletePayloadFilesOnUpgrade(string payloadDir, string installDir, IInstallLogger log)
+    internal static void CleanupObsoletePayloadFilesOnUpgrade(
+        string payloadDir,
+        string installDir,
+        IInstallLogger log,
+        IReadOnlyCollection<string>? preserveFileNames = null)
     {
         if (!Directory.Exists(payloadDir) || !Directory.Exists(installDir))
             return;
+
+        var preserved = new HashSet<string>(
+            preserveFileNames ?? Array.Empty<string>(),
+            StringComparer.OrdinalIgnoreCase);
 
         var payloadFullRoot = Path.GetFullPath(payloadDir);
         var installFullRoot = Path.GetFullPath(installDir);
@@ -2677,6 +2841,9 @@ public sealed class HostInstallationEngine : IHostInstallerActions
                 continue;
 
             var fileName = Path.GetFileName(existingFile);
+            if (preserved.Contains(fileName))
+                continue;
+
             // Never remove bootstrap, secret, key, or install log files if present alongside binaries.
             if (string.Equals(fileName, "enrolment-bootstrap.json", StringComparison.OrdinalIgnoreCase)
                 || fileName.EndsWith(".key", StringComparison.OrdinalIgnoreCase)

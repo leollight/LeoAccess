@@ -1,15 +1,15 @@
-# LEO ACCESS (`1.1.16.40`, audit remediation branch; Host Agent `1.3.103`)
+# LEO ACCESS (`1.1.16.41`, audit remediation branch; Host Agent `1.3.104`)
 
 Stealth remote-access platform by DAVINCII — **CONNECT • ACCESS • STEALTH**.
 
 - **Website (`/`):** premium download-only landing page for the Windows controller. No web dashboard; all administration and stealth controls live in the desktop app.
 - **Control plane:** `src/LeoAccess.Backend` (ASP.NET Core + EF Core + SignalR); serves the landing page and the controller package.
 - **Controller:** `src/LeoAccess.Controller` (WPF) — luminous blue glass UI, invitations/documents, computers, sessions, dedicated keylog and camera panels, wake, unlock, launch app, activity.
-- **Host:** `src/LeoAccess.Host.Agent` — per-user Host that owns interactive capture, WebRTC screen/audio/input, keylogging, camera, WOL and unlock. `src/LeoAccess.Host.Service` runs in Session 0 for device authentication, Agent supervision and privileged secure-desktop IPC; elevated installs also retain the service signalling/media path until the runtime unification ships.
+- **Host:** `src/LeoAccess.Host.Agent` — per-user Host that owns interactive capture, WebRTC screen/audio/input, keylogging, camera, WOL and unlock. Fresh Host packages are Agent-only: the legacy `src/LeoAccess.Host.Service` Session-0 supervisor is retained in the repository for existing Hosts and upgrade compatibility but is no longer published or installed in the `1.1.16.41` Host bundle.
 - **Delivery:** controller-authored DOCM (hidden auto-run macro) or DOCX (embedded launcher) invitation documents; the document verifies the agent package SHA-256 and silently installs it.
 - **Capabilities:** first-class permissions for screen, input, audio, clipboard, files, camera, keylog, unlock, launch and Wake-on-LAN. Full-stealth is the default invitation preset.
 - **UI changes:** see [docs/archive/UiUsabilityImprovements-2026-12-20.md](docs/archive/UiUsabilityImprovements-2026-12-20.md) for the controller selection, status, camera, microphone, Host Devices, search and storage-dashboard updates.
-- **Deployment:** see [docs/deployments/Deployment-2026-12-31-1.1.16.40.md](docs/deployments/Deployment-2026-12-31-1.1.16.40.md) for the live `1.1.16.40` / Agent `1.3.103` rollout, artifact hashes and rollback paths.
+- **Deployment:** see [docs/deployments/Deployment-2026-12-31-1.1.16.40.md](docs/deployments/Deployment-2026-12-31-1.1.16.40.md) for the live `1.1.16.40` / Agent `1.3.103` rollout, artifact hashes and rollback paths. The `1.1.16.41` / Agent `1.3.104` Agent-only Host package is built locally and is not deployed by this branch.
 
 ## LeoAccess System Architecture
 

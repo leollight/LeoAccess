@@ -74,14 +74,14 @@ The per-user Agent ZIP is the supported Host and is required by the invitation m
      .\HostInstaller\LeoAccess.Host.Installer.exe --bootstrap .\enrolment-bootstrap.json --silent
      ```
    - Optionally delegate non-admin service start/stop rights to a specific user or group via `--management-account <domain\user|SID>`.
-3. The installer automatically copies binaries to `%ProgramFiles%\LeoAccess\Host`, secures `%ProgramData%\LeoAccess\HostSecrets`, runs `enrol --bootstrap`, deletes the consumed `enrolment-bootstrap.json`, registers `LeoAccessHostService` (`AUTO_START`, `depend= Tcpip`, `restart/5000/restart/15000/restart/30000`, `failureflag 1`), applies the least-privilege SCM DACL, registers the `LeoAccessInteractiveAgent` ONLOGON task, starts the service, and brings the device `Online`.
-   - Re-running the installer detects an existing installation, stops the service cleanly, backs up the existing installation, updates binaries idempotently without creating duplicate service registrations or overwriting device identity/DPAPI secrets, and rolls back automatically on failure. Routine application updates into a writable install folder with delegated service-control rights run without UAC.
-   - Optional least-privilege mode: pass `--service-account "NT AUTHORITY\LocalService"` if agent startup will rely strictly on user logon rather than Session 0 `WTSQueryUserToken` launch.
+3. The installer copies the Agent payload to `%ProgramFiles%\LeoAccess\Host`, secures `%ProgramData%\LeoAccess\HostSecrets`, runs the Agent's `--enrol-only --bootstrap` flow, deletes the consumed `enrolment-bootstrap.json`, registers the signed ProgramData secure-desktop helper, registers the `LeoAccessInteractiveAgent` ONLOGON task, ensures firewall rules, starts the Agent, and brings the device `Online`. Fresh installs do **not** create, configure, start, or verify `LeoAccessHostService`.
+   - Re-running the installer detects an existing Agent (or a legacy Host Service), backs up the existing installation, updates binaries idempotently without overwriting device identity/DPAPI secrets, and rolls back automatically on failure. Legacy service upgrades preserve and reconfigure the existing service; Agent-only upgrades restore the previous Agent without requiring a service executable.
+   - Optional legacy-service mode: pass `--service-account "NT AUTHORITY\LocalService"` only when upgrading an existing Host Service installation.
 4. Service lifecycle CLI commands & verification script:
    - Query status (read-only, **never triggers UAC**): `.\LeoAccess.Host.Installer.exe --status` or `.\scripts\Verify-WindowsHostInstall.ps1` (`-Action Check` is safe and non-destructive by default).
-   - Start / Stop / Restart (**no UAC** when running as the delegated management account or an administrator; triggers single UAC prompt otherwise): `.\LeoAccess.Host.Installer.exe --start | --stop | --restart`.
-   - Uninstall cleanly (requests UAC cleanly if not already elevated; preserves `%ProgramData%\LeoAccess` unless `--purge` is passed): `.\LeoAccess.Host.Installer.exe --uninstall --silent`.
-5. Installation logs are written to `%ProgramData%\LeoAccess\Logs\host-*.log`, and runtime service diagnostics are emitted to the Windows `Application` Event Log (`Source = LeoAccessHostService`).
+   - Legacy service Start / Stop / Restart (**no UAC** when running as the delegated management account or an administrator; triggers single UAC prompt otherwise): `.\LeoAccess.Host.Installer.exe --start | --stop | --restart`.
+   - Uninstall cleanly (requests UAC cleanly if not already elevated; best-effort removes any legacy service; preserves `%ProgramData%\LeoAccess` unless `--purge` is passed): `.\LeoAccess.Host.Installer.exe --uninstall --silent`.
+5. Installation logs are written to `%ProgramData%\LeoAccess\Logs\host-*.log`; the Agent writes its own per-user diagnostics.
 
 ## 5. Building & Running the Standalone Windows Controller
 ```powershell
@@ -94,7 +94,7 @@ Copy `artifacts\Controller` to any administrator or operator Windows PC, launch 
 - **EF Core Migration Note:** Ensure `20261126170000_Stage2DAdministrationAndControllerTrust` is applied (`dotnet ef database update --project src/LeoAccess.Infrastructure --startup-project src/LeoAccess.Backend`) before deploying the Stage 2D/2E backend against PostgreSQL.
 
 ## 6. Stage 2E Operational Guides, Versioning & Backups
-- **Version Discovery & Manifests:** Both `Build-HostPackage.ps1` and `Build-ControllerPackage.ps1` read `<InformationalVersion>` dynamically from `Directory.Build.props` (`1.0.0-stage2e`), verify `.NET 10` SDK availability, and emit `version-manifest.json`. Check CLI/server versions via `.\LeoAccess.Host.Installer.exe --version`, `.\Payload\LeoAccess.Host.Service.exe --version` (both exit `0` without UAC), and `GET /api/health` (`version`).
+- **Version Discovery & Manifests:** Both `Build-HostPackage.ps1` and `Build-ControllerPackage.ps1` read `<InformationalVersion>` dynamically from `Directory.Build.props` (`1.0.0-stage2e`), verify `.NET 10` SDK availability, and emit `version-manifest.json`. Check the installer version via `.\LeoAccess.Host.Installer.exe --version` (exits `0` without UAC) and the server version via `GET /api/health` (`version`).
 - **Upgrades & Secret-Redacted Logs:** Upgrades clean up obsolete prior-version payload binaries inside the install folder only after verified backup (`device-identity.dat`, `device-config*.json`, `enrolment-bootstrap.json`, installer executable, and logs remain untouched). Installer logs in `%ProgramData%\LeoAccess\Logs\host-*.log` automatically redact secrets via `AuditSecretRedactor`.
 - **PostgreSQL Backup & Restore:**
   - *Linux VPS:* `sudo bash deployment/vps/backup-postgres.sh /var/backups/leoaccess` and `sudo systemctl stop leoaccess-backend && sudo bash deployment/vps/restore-postgres.sh <file.dump> --force`.

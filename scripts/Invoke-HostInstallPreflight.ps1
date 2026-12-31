@@ -53,7 +53,6 @@ $Script:DefaultTaskName = "LeoAccessInteractiveAgent"
 $Script:DefaultUninstallSubKey = "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LeoAccessHost"
 $Script:RequiredHostExecutables = @(
     "LeoAccess.Host.Installer.exe",
-    "Payload/LeoAccess.Host.Service.exe",
     "Payload/LeoAccess.Host.Agent.exe"
 )
 
@@ -1118,7 +1117,6 @@ function Test-HostPackageDirectory {
 
     $requiredHostExecutableSets = @(
         @("LeoAccess.Host.Installer.exe", "LeoAccess.Host.Installer.exe"),
-        @("Payload/LeoAccess.Host.Service.exe", "Payload/LeoAccess.Host.Service.exe"),
         @("Payload/LeoAccess.Host.Agent.exe", "Payload/LeoAccess.Host.Agent.exe")
     )
     $reqPresent = $true

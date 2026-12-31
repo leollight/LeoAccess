@@ -243,6 +243,98 @@ public sealed class AgentRuntime
         _trayDispatcher = null;
     }
 
+    /// <summary>
+    /// Minimal enrolment-only entry point used by the Host installer. It consumes an
+    /// enrolment bootstrap (or --server/--enroll), writes the per-user Agent configuration
+    /// and device identity, and exits without starting the long-running control loop.
+    /// </summary>
+    public async Task<bool> EnrolOnlyAsync(CancellationToken ct)
+    {
+        try
+        {
+            _store.EnsureDirectories();
+            _config = _store.Load();
+
+            if (!string.IsNullOrWhiteSpace(_options.BootstrapFilePath))
+            {
+                if (!File.Exists(_options.BootstrapFilePath))
+                {
+                    _log.Error($"Enrolment bootstrap file not found: '{_options.BootstrapFilePath}'.");
+                    return false;
+                }
+
+                var bootstrap = JsonSerializer.Deserialize<EnrolmentBootstrapDto>(
+                    await File.ReadAllTextAsync(_options.BootstrapFilePath, ct),
+                    AgentJson.Options);
+                if (bootstrap is null
+                    || string.IsNullOrWhiteSpace(bootstrap.BackendBaseUrl)
+                    || string.IsNullOrWhiteSpace(bootstrap.EnrolmentToken))
+                {
+                    _log.Error("Enrolment bootstrap file is invalid or missing BackendBaseUrl / EnrolmentToken.");
+                    return false;
+                }
+                if (bootstrap.ExpiresAt <= DateTimeOffset.UtcNow)
+                {
+                    _log.Warn($"Enrolment bootstrap expired at {bootstrap.ExpiresAt:O}; the server will validate the token.");
+                }
+
+                _config.BackendBaseUrl = bootstrap.BackendBaseUrl.TrimEnd('/');
+                _config.PendingEnrolmentToken = bootstrap.EnrolmentToken.Trim();
+            }
+
+            if (!string.IsNullOrWhiteSpace(_options.ServerUrl))
+                _config.BackendBaseUrl = _options.ServerUrl.TrimEnd('/');
+            if (!string.IsNullOrWhiteSpace(_options.EnrolmentToken))
+                _config.PendingEnrolmentToken = _options.EnrolmentToken.Trim();
+
+            if (string.IsNullOrWhiteSpace(_config.BackendBaseUrl)
+                || !Uri.TryCreate(_config.BackendBaseUrl, UriKind.Absolute, out var backendUri)
+                || backendUri.Scheme is not ("http" or "https"))
+            {
+                _log.Error($"Backend URL '{_config.BackendBaseUrl}' is not a valid absolute http(s) URL.");
+                return false;
+            }
+
+            _http.BaseAddress = new Uri(_config.BackendBaseUrl);
+            var token = _config.PendingEnrolmentToken;
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                var alreadyEnrolled = _config.DeviceId is Guid id
+                    && id != Guid.Empty
+                    && File.Exists(string.IsNullOrWhiteSpace(_config.IdentityFilePath)
+                        ? _store.IdentityPath
+                        : _config.IdentityFilePath);
+                if (!alreadyEnrolled)
+                {
+                    _log.Error("No enrolment token supplied and no existing Agent device identity was found.");
+                    return false;
+                }
+
+                _log.Info("Agent is already enrolled; no enrolment token was supplied.");
+                return true;
+            }
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromMinutes(2));
+            return await EnrolWithRetryAsync(token, timeoutCts.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            _log.Error("Agent enrolment timed out after 2 minutes.");
+            return false;
+        }
+        catch (OperationCanceledException)
+        {
+            _log.Error("Agent enrolment was cancelled.");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"Agent enrolment failed: {ex.Message}");
+            return false;
+        }
+    }
+
     private void StartClipboardSync(HubConnection hub, Guid sessionId, DevicePermission permissions)
     {
         StopClipboardSync();

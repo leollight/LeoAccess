@@ -13,7 +13,9 @@ public sealed class AgentOptions
     public string? EnrolmentToken { get; set; }
     public bool Uninstall { get; set; }
     public bool Install { get; set; }
+    public bool EnrolOnly { get; set; }
     public string? SourceDir { get; set; }
+    public string? BootstrapFilePath { get; set; }
 
     public static AgentOptions Parse(string[] args)
     {
@@ -34,6 +36,14 @@ public sealed class AgentOptions
                     break;
                 case "--install":
                     options.Install = true;
+                    break;
+                case "--enrol-only":
+                case "--enroll-only":
+                    options.EnrolOnly = true;
+                    break;
+                case "--bootstrap":
+                    options.BootstrapFilePath = i + 1 < args.Length ? args[++i] : null;
+                    options.EnrolOnly = true;
                     break;
                 case "--source":
                     options.SourceDir = i + 1 < args.Length ? args[++i] : null;

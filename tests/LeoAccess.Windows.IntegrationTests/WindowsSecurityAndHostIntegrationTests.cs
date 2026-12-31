@@ -1309,32 +1309,45 @@ public sealed class WindowsSecurityAndHostIntegrationTests
         using var sandbox = new InstallerSandbox();
         var log = new TestInstallLogger();
 
-        // 1. Fresh install: sc.exe failure fails -> must fail install (1) AND roll back created service, ARP metadata, and install dir.
+        // 1. Fresh Agent-only install: legacy sc.exe failure settings are irrelevant and must not create a service.
         var failRecoveryExec = new FakeHostSystemExecutor(sandbox.ProgramDataDir)
         {
             FailureCommandExitCode = 5
         };
         var engineFreshFail = new HostInstallationEngine(failRecoveryExec);
-        var exitFresh = await engineFreshFail.InstallAsync(sandbox.CreateOptions(), log, CancellationToken.None);
+        var freshOptions = new InstallOptions(
+            sandbox.InstallDir,
+            sandbox.PayloadDir,
+            null,
+            "https://controller.example.invalid",
+            "INV_fresh_agent_only",
+            Silent: true);
+        var exitFresh = await engineFreshFail.InstallAsync(freshOptions, log, CancellationToken.None);
 
-        Assert.Equal(1, exitFresh);
+        Assert.Equal(0, exitFresh);
         Assert.False(failRecoveryExec.ServiceRegistered);
-        Assert.False(failRecoveryExec.UninstallRegistryPresent);
-        Assert.False(Directory.Exists(sandbox.InstallDir));
-        Assert.Contains(failRecoveryExec.ExecutedCommands, c => c.Contains("sc.exe failure ", StringComparison.Ordinal));
-        Assert.Contains(failRecoveryExec.ExecutedCommands, c => c.Contains($"sc.exe delete {HostInstallationEngine.ServiceName}", StringComparison.Ordinal));
+        Assert.True(failRecoveryExec.UninstallRegistryPresent);
+        Assert.True(Directory.Exists(sandbox.InstallDir));
+        Assert.DoesNotContain(failRecoveryExec.ExecutedCommands, c => c.Contains("sc.exe create ", StringComparison.Ordinal));
+        Assert.DoesNotContain(failRecoveryExec.ExecutedCommands, c => c.Contains("sc.exe failure ", StringComparison.Ordinal));
 
-        // 2. Fresh install: sc.exe failure returns 0, BUT verification query shows missing recovery flag -> fails and rolls back.
+        if (Directory.Exists(sandbox.InstallDir))
+            Directory.Delete(sandbox.InstallDir, recursive: true);
+
+        // 2. Fresh Agent-only install ignores invalid legacy service recovery verification too.
         var badVerifyExec = new FakeHostSystemExecutor(sandbox.ProgramDataDir)
         {
             QFailureFlagOutputOverride = "FAILURE_ACTIONS_ON_NONCRASH_FAILURES: 0"
         };
-        var exitVerifyFail = await new HostInstallationEngine(badVerifyExec).InstallAsync(sandbox.CreateOptions(), log, CancellationToken.None);
-        Assert.Equal(1, exitVerifyFail);
+        var exitVerifyFail = await new HostInstallationEngine(badVerifyExec).InstallAsync(freshOptions, log, CancellationToken.None);
+        Assert.Equal(0, exitVerifyFail);
         Assert.False(badVerifyExec.ServiceRegistered);
-        Assert.False(Directory.Exists(sandbox.InstallDir));
+        Assert.True(Directory.Exists(sandbox.InstallDir));
 
-        // 3. Upgrade failure: existing LocalService installation with working marker binary must be restored cleanly.
+        if (Directory.Exists(sandbox.InstallDir))
+            Directory.Delete(sandbox.InstallDir, recursive: true);
+
+        // 3. Legacy upgrade failure: existing LocalService installation with working marker binary must be restored cleanly.
         Directory.CreateDirectory(sandbox.InstallDir);
         File.WriteAllText(Path.Combine(sandbox.InstallDir, "LeoAccess.Host.Service.exe"), "PREVIOUS-SERVICE-BINARY");
         File.WriteAllText(Path.Combine(sandbox.InstallDir, "LeoAccess.Host.Agent.exe"), "PREVIOUS-AGENT-BINARY");
@@ -1380,8 +1393,9 @@ public sealed class WindowsSecurityAndHostIntegrationTests
                 CancellationToken.None);
 
             Assert.Equal(0, exit);
-            Assert.True(exec.ServiceRegistered);
-            Assert.True(exec.ServiceRunning);
+            Assert.False(exec.ServiceRegistered);
+            Assert.False(exec.ServiceRunning);
+            Assert.True(exec.UninstallRegistryPresent);
         }
 
         // 2. LocalService mode with failing scheduled task creation -> MUST fail and roll back cleanly.
@@ -1409,7 +1423,8 @@ public sealed class WindowsSecurityAndHostIntegrationTests
             var options = localServiceOkSandbox.CreateOptions(serviceAccount: HostInstallationEngine.LocalServiceAccount);
 
             Assert.Equal(0, await engine.InstallAsync(options, log, CancellationToken.None));
-            Assert.True(exec.ServiceRegistered);
+            Assert.False(exec.ServiceRegistered);
+            Assert.False(exec.ServiceRunning);
             Assert.True(exec.ScheduledTaskPresent);
             Assert.True(HostInstallationEngine.VerifyInteractiveAgentTaskXml(
                 exec.StoredTaskXml!,
@@ -1462,7 +1477,7 @@ public sealed class WindowsSecurityAndHostIntegrationTests
             Assert.Equal("OLD-SVC", File.ReadAllText(Path.Combine(sandbox.InstallDir, "LeoAccess.Host.Service.exe")));
             Assert.True(exec.SchtasksXmlQueryCount >= 2); // Both pre-upgrade snapshot AND post-restore verification ran.
             Assert.Contains(log.Messages, m => m.Contains("Restored and verified interactive logon task", StringComparison.Ordinal));
-            Assert.Contains(log.Messages, m => m.Contains("Successfully restored and restarted the previous working Host installation.", StringComparison.Ordinal));
+            Assert.Contains(log.Messages, m => m.Contains("Successfully restored and restarted the previous working Host service installation.", StringComparison.Ordinal));
         }
 
         // 2. Existing LocalSystem installation with NO task: upgrade switching to LocalService creates task then fails -> rollback restores LocalSystem AND removes unexpected task + verifies absence.
@@ -1594,7 +1609,8 @@ public sealed class WindowsSecurityAndHostIntegrationTests
     [Trait("Category", "WindowsIntegration")]
     public async Task HostInstallationEngine_UnsupportedCustomServiceAccount_IsRejectedSafelyWithoutLosingConfigOrLoggingPasswords()
     {
-        // 1. Fresh/requested install with custom account & password: fails precondition check cleanly (exit 2), never calls sc.exe create/config, never logs password.
+        // 1. Fresh Agent-only install with a legacy custom account/password: no service is created,
+        // no service credential is used, and the password is never logged.
         using (var sandboxRequested = new InstallerSandbox())
         {
             var log = new TestInstallLogger();
@@ -1610,10 +1626,10 @@ public sealed class WindowsSecurityAndHostIntegrationTests
                 ServicePassword: "TopSecretPassword!99");
 
             var exit = await new HostInstallationEngine(exec).InstallAsync(options, log, CancellationToken.None);
-            Assert.Equal(2, exit);
+            Assert.Equal(0, exit);
             Assert.False(exec.ServiceRegistered);
-            Assert.Empty(exec.ExecutedCommands);
-            Assert.Contains(log.Messages, m => m.Contains("Unsupported service account", StringComparison.Ordinal));
+            Assert.DoesNotContain(exec.ExecutedCommands, c => c.StartsWith("sc.exe create ", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(exec.ExecutedCommands, c => c.StartsWith("sc.exe config ", StringComparison.OrdinalIgnoreCase));
             Assert.DoesNotContain(log.Messages, m => m.Contains("TopSecretPassword!99", StringComparison.Ordinal));
         }
 
@@ -1878,9 +1894,10 @@ public sealed class WindowsSecurityAndHostIntegrationTests
             var exit = await new HostInstallationEngine(exec).InstallAsync(options, log, CancellationToken.None);
 
             Assert.Equal(0, exit);
-            Assert.True(exec.ServiceRegistered);
-            Assert.True(exec.ServiceRunning);
-            Assert.Equal("NEW-SERVICE-BINARY", File.ReadAllText(Path.Combine(customFreshDir, "LeoAccess.Host.Service.exe")));
+            Assert.False(exec.ServiceRegistered);
+            Assert.False(exec.ServiceRunning);
+            Assert.True(exec.UninstallRegistryPresent);
+            Assert.Equal("NEW-AGENT-BINARY", File.ReadAllText(Path.Combine(customFreshDir, "LeoAccess.Host.Agent.exe")));
         }
     }
 
@@ -1996,7 +2013,7 @@ public sealed class WindowsSecurityAndHostIntegrationTests
         // 2. Incomplete backup (missing Agent binary in staged copy)
         await AssertBackupFailurePreservesOriginalUntouchedAsync(
             e => e.OmitAgentOnBackupCopy = true,
-            "missing or has empty required Interactive Agent binary");
+            "missing or has empty required Host Agent binary");
 
         // 3. Backup verification failure (truncated/byte-mismatched file in staged copy)
         await AssertBackupFailurePreservesOriginalUntouchedAsync(
@@ -2115,7 +2132,7 @@ public sealed class WindowsSecurityAndHostIntegrationTests
         // 2. Non-elevated incomplete backup (missing Agent binary)
         await AssertDelegatedBackupFailurePreservesOriginalAsync(
             e => e.OmitAgentOnBackupCopy = true,
-            "missing or has empty required Interactive Agent binary");
+            "missing or has empty required Host Agent binary");
 
         // 3. Non-elevated same-length corruption during staged copy caught by SHA-256 verification
         await AssertDelegatedBackupFailurePreservesOriginalAsync(
@@ -2184,7 +2201,7 @@ public sealed class WindowsSecurityAndHostIntegrationTests
             Assert.Equal("{\"mode\":\"old\"}", File.ReadAllText(Path.Combine(restoreOkSandbox.InstallDir, "Config", "host.json")));
             Assert.Empty(Directory.EnumerateFileSystemEntries(exec.GetUpgradeBackupRootDirectory(isElevated: false)));
             Assert.DoesNotContain(exec.ExecutedCommands, c => c.StartsWith("sc.exe ", StringComparison.OrdinalIgnoreCase) || c.StartsWith("schtasks.exe ", StringComparison.OrdinalIgnoreCase));
-            Assert.Contains(log.Messages, m => m.Contains("Successfully restored and restarted the previous working Host installation.", StringComparison.Ordinal));
+            Assert.Contains(log.Messages, m => m.Contains("Successfully restored and restarted the previous working Host service installation.", StringComparison.Ordinal));
         }
 
         // 7. Non-elevated failed restoration retains verified recovery backup + manifest on disk
@@ -2849,7 +2866,8 @@ public sealed class WindowsSecurityAndHostIntegrationTests
                 .InstallAsync(ltscSandbox.CreateOptions(HostInstallationEngine.LocalServiceAccount), log, CancellationToken.None);
 
             Assert.Equal(0, okExit);
-            Assert.True(okExec.EventLogSourceEnsured);
+            Assert.False(okExec.EventLogSourceEnsured);
+            Assert.False(okExec.ServiceRegistered);
             Assert.True(okExec.UninstallRegistryPresent);
 
             using var eventFailSandbox = new InstallerSandbox();
@@ -2858,10 +2876,11 @@ public sealed class WindowsSecurityAndHostIntegrationTests
             var failExit = await new HostInstallationEngine(failExec, ltscProbe)
                 .InstallAsync(eventFailSandbox.CreateOptions(HostInstallationEngine.LocalServiceAccount), failLog, CancellationToken.None);
 
-            Assert.Equal(1, failExit);
+            // The legacy service event-log source is service-only and must not block an Agent-only fresh install.
+            Assert.Equal(0, failExit);
             Assert.False(failExec.ServiceRegistered);
-            Assert.False(Directory.Exists(eventFailSandbox.InstallDir));
-            Assert.Contains(failLog.Messages, m => m.Contains("Event Log registration failure", StringComparison.OrdinalIgnoreCase));
+            Assert.True(Directory.Exists(eventFailSandbox.InstallDir));
+            Assert.DoesNotContain(failLog.Messages, m => m.Contains("Event Log registration failure", StringComparison.OrdinalIgnoreCase));
         }
     }
 

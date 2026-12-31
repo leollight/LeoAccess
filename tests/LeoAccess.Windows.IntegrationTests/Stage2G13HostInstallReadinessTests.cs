@@ -104,10 +104,12 @@ public sealed class Stage2G13HostInstallReadinessTests
         public string? StoredTaskXml { get; private set; }
         public bool ScheduledTaskPresent => !string.IsNullOrWhiteSpace(StoredTaskXml);
         public string? LastRegisteredServiceBinaryPath { get; private set; }
+        public string? PreviousServiceBinaryPathForQc { get; set; }
         public bool FailOnScCreate { get; set; }
         public bool FailOnScFailure { get; set; }
         public bool FailOnScSdSet { get; set; }
         public bool FailOnSchtasksCreate { get; set; }
+        public bool FailOnAgentEnrol { get; set; }
         public int FailOnStartAttempt { get; set; }
         public bool FailAgentConsoleLaunch { get; set; }
         public List<string> Commands { get; } = [];
@@ -130,6 +132,27 @@ public sealed class Stage2G13HostInstallReadinessTests
             CancellationToken ct)
         {
             Commands.Add($"{fileName} {arguments}");
+
+            if (fileName.EndsWith("LeoAccess.Host.Agent.exe", StringComparison.OrdinalIgnoreCase)
+                && arguments.Contains("--enrol-only", StringComparison.OrdinalIgnoreCase))
+            {
+                if (FailOnAgentEnrol)
+                    return Task.FromResult((2, string.Empty, "Simulated Agent enrolment failure"));
+
+                // Write fake enrolled identity inside isolated ProgramData HostSecrets to simulate enrolment cleanly.
+                var secretsDir = Path.Combine(_programDataDir, "HostSecrets");
+                Directory.CreateDirectory(secretsDir);
+                var cfg = new DeviceConfiguration
+                {
+                    BackendBaseUrl = "https://controller.example.invalid",
+                    DeviceId = Guid.NewGuid(),
+                    PublicKeyFingerprint = "TEST-FP-2G13-AGENT",
+                    IdentityFilePath = Path.Combine(secretsDir, "device-identity.dat")
+                };
+                File.WriteAllText(Path.Combine(secretsDir, "device-config.json"), JsonSerializer.Serialize(cfg, WebJson));
+                File.WriteAllBytes(cfg.IdentityFilePath, [1, 2, 3, 4]);
+                return Task.FromResult((0, "Agent enrolment succeeded (simulated)", string.Empty));
+            }
 
             if (fileName.EndsWith("LeoAccess.Host.Service.exe", StringComparison.OrdinalIgnoreCase))
             {
@@ -185,9 +208,12 @@ public sealed class Stage2G13HostInstallReadinessTests
                 }
                 if (arguments.StartsWith("qc ", StringComparison.OrdinalIgnoreCase))
                 {
-                    var binLine = string.IsNullOrWhiteSpace(LastRegisteredServiceBinaryPath)
+                    var binPath = string.IsNullOrWhiteSpace(PreviousServiceBinaryPathForQc)
+                        ? LastRegisteredServiceBinaryPath
+                        : PreviousServiceBinaryPathForQc;
+                    var binLine = string.IsNullOrWhiteSpace(binPath)
                         ? string.Empty
-                        : $"\n        BINARY_PATH_NAME   : \"{LastRegisteredServiceBinaryPath}\"";
+                        : $"\n        BINARY_PATH_NAME   : \"{binPath}\"";
                     return Task.FromResult((0, $"SERVICE_NAME: {HostInstallationEngine.ServiceName}{binLine}\n        SERVICE_START_NAME : {CurrentServiceAccount}", string.Empty));
                 }
                 if (arguments.StartsWith("delete ", StringComparison.OrdinalIgnoreCase))
@@ -576,7 +602,7 @@ public sealed class Stage2G13HostInstallReadinessTests
     [InlineData("sc_failure")]
     [InlineData("sc_sdset")]
     [InlineData("svc_start")]
-    public async Task FreshInstall_PartialFailures_RollbackServiceTaskRegistryAndDirectoryCleanly(string failureMode)
+    public async Task FreshInstall_LegacyServiceFaults_DoNotBlockAgentOnlyInstallation(string failureMode)
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"rd-2g13-rb-{failureMode}-{Guid.NewGuid():N}");
         var pkgDir = CreateStagedPackage(tempRoot);
@@ -608,13 +634,16 @@ public sealed class Stage2G13HostInstallReadinessTests
                 logger,
                 CancellationToken.None);
 
-            Assert.Equal(1, exitCode);
+            Assert.Equal(0, exitCode);
             Assert.False(exec.ServiceRegistered);
             Assert.False(exec.ServiceRunning);
-            Assert.False(exec.ScheduledTaskPresent);
-            Assert.False(exec.UninstallRegistryPresent);
-            Assert.False(Directory.Exists(installDir));
+            Assert.True(exec.ScheduledTaskPresent);
+            Assert.True(exec.UninstallRegistryPresent);
+            Assert.True(Directory.Exists(installDir));
+            Assert.True(File.Exists(Path.Combine(installDir, "LeoAccess.Host.Agent.exe")));
             Assert.True(File.Exists(Path.Combine(unrelatedDir, "keep-me.txt")));
+            Assert.Contains(exec.Commands, c => c.Contains("--enrol-only", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(exec.Commands, c => c.StartsWith("sc.exe create ", StringComparison.OrdinalIgnoreCase));
         }
         finally
         {
@@ -647,7 +676,9 @@ public sealed class Stage2G13HostInstallReadinessTests
             Assert.False(execLs.ServiceRegistered);
             Assert.False(Directory.Exists(installLs));
 
-            // 2. LocalSystem account with optional agent launch failing continues cleanly (Session 0 supervisor will retry)
+            // 2. LocalSystem account with optional agent task creation failing continues cleanly (Agent-only install).
+            await File.WriteAllTextAsync(bootstrapPath, JsonSerializer.Serialize(new EnrolmentBootstrapDto(
+                Guid.NewGuid(), "https://controller.example.invalid", "INV_test_ag2", "AG-PC", DateTimeOffset.UtcNow.AddMinutes(30)), WebJson));
             var execSys = new IsolatedFakeHostExecutor(Path.Combine(tempRoot, "DataSys"))
             {
                 FailOnSchtasksCreate = true,
@@ -660,8 +691,10 @@ public sealed class Stage2G13HostInstallReadinessTests
                 logSys,
                 CancellationToken.None);
             Assert.Equal(0, codeSys);
-            Assert.True(execSys.ServiceRegistered);
-            Assert.True(execSys.ServiceRunning);
+            Assert.False(execSys.ServiceRegistered);
+            Assert.False(execSys.ServiceRunning);
+            Assert.True(execSys.UninstallRegistryPresent);
+            Assert.True(File.Exists(Path.Combine(installSys, "LeoAccess.Host.Agent.exe")));
             Assert.Contains(logSys.Lines, l => l.Contains("WARN:", StringComparison.Ordinal) && l.Contains("LocalSystem", StringComparison.OrdinalIgnoreCase));
         }
         finally
@@ -687,16 +720,24 @@ public sealed class Stage2G13HostInstallReadinessTests
         var engine = new HostInstallationEngine(exec);
         try
         {
-            // Install v1 cleanly
+            // Install v1 cleanly as an Agent-only Host.
             var installExit = await engine.InstallAsync(
                 new InstallOptions(installDir, Path.Combine(v1Pkg, "Payload"), bootstrapPath, null, null, Silent: true),
                 new TestLogger(),
                 CancellationToken.None);
             Assert.Equal(0, installExit);
+            Assert.False(exec.ServiceRegistered);
             Assert.Equal("service-1.0.0-v1", await File.ReadAllTextAsync(Path.Combine(installDir, "LeoAccess.Host.Service.exe")));
 
-            // Fail upgrade to v2 during new service startup (2nd StartAndVerifyServiceAsync call overall)
-            exec.FailOnStartAttempt = 2;
+            // Simulate the same directory being supervised by a legacy Host Service so the
+            // next install exercises the legacy service upgrade/rollback path.
+            exec.ServiceRegistered = true;
+            exec.ServiceRunning = true;
+            exec.CurrentServiceAccount = HostInstallationEngine.DefaultServiceAccount;
+            exec.PreviousServiceBinaryPathForQc = Path.Combine(installDir, "LeoAccess.Host.Service.exe");
+
+            // Fail upgrade to v2 during the first legacy service startup attempt.
+            exec.FailOnStartAttempt = 1;
             var upgradeExit = await engine.InstallAsync(
                 new InstallOptions(installDir, Path.Combine(v2Pkg, "Payload"), null, null, null, Silent: true),
                 new TestLogger(),
@@ -709,6 +750,60 @@ public sealed class Stage2G13HostInstallReadinessTests
             Assert.True(exec.ServiceRegistered);
             Assert.True(exec.ServiceRunning);
             Assert.True(exec.ScheduledTaskPresent);
+            var backupDir = Path.Combine(dataDir, "Backup");
+            if (Directory.Exists(backupDir))
+                Assert.Empty(Directory.EnumerateFileSystemEntries(backupDir));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Stage2G13")]
+    public async Task AgentOnlyUpgradeFailure_RestoresPreviousAgentWithoutServiceExecutable()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"rd-2g13-agent-upg-{Guid.NewGuid():N}");
+        var v1Pkg = CreateStagedPackage(Path.Combine(tempRoot, "v1"), "1.0.0-v1");
+        var v2Pkg = CreateStagedPackage(Path.Combine(tempRoot, "v2"), "1.0.0-v2");
+        File.Delete(Path.Combine(v1Pkg, "Payload", "LeoAccess.Host.Service.exe"));
+        File.Delete(Path.Combine(v2Pkg, "Payload", "LeoAccess.Host.Service.exe"));
+
+        var dataDir = Path.Combine(tempRoot, "ProgramData");
+        var installDir = Path.Combine(tempRoot, "HostInstall");
+        var bootstrapPath = Path.Combine(tempRoot, "bootstrap.json");
+        await File.WriteAllTextAsync(bootstrapPath, JsonSerializer.Serialize(new EnrolmentBootstrapDto(
+            Guid.NewGuid(), "https://controller.example.invalid", "INV_test_agent_upg", "AGENT-UPG-PC", DateTimeOffset.UtcNow.AddMinutes(30)), WebJson));
+
+        var exec = new IsolatedFakeHostExecutor(dataDir);
+        var engine = new HostInstallationEngine(exec);
+        try
+        {
+            Assert.Equal(0, await engine.InstallAsync(
+                new InstallOptions(installDir, Path.Combine(v1Pkg, "Payload"), bootstrapPath, null, null, Silent: true),
+                new TestLogger(),
+                CancellationToken.None));
+            Assert.False(exec.ServiceRegistered);
+            Assert.False(File.Exists(Path.Combine(installDir, "LeoAccess.Host.Service.exe")));
+            Assert.Equal("agent-1.0.0-v1", await File.ReadAllTextAsync(Path.Combine(installDir, "LeoAccess.Host.Agent.exe")));
+
+            await File.WriteAllTextAsync(
+                Path.Combine(installDir, "keep-me.txt"),
+                "agent-only-upgrade-marker");
+            await File.WriteAllTextAsync(bootstrapPath, JsonSerializer.Serialize(new EnrolmentBootstrapDto(
+                Guid.NewGuid(), "https://controller.example.invalid", "INV_test_agent_fail", "AGENT-UPG-PC", DateTimeOffset.UtcNow.AddMinutes(30)), WebJson));
+
+            exec.FailOnAgentEnrol = true;
+            var exit = await engine.InstallAsync(
+                new InstallOptions(installDir, Path.Combine(v2Pkg, "Payload"), bootstrapPath, null, null, Silent: true),
+                new TestLogger(),
+                CancellationToken.None);
+
+            Assert.Equal(1, exit);
+            Assert.False(exec.ServiceRegistered);
+            Assert.Equal("agent-1.0.0-v1", await File.ReadAllTextAsync(Path.Combine(installDir, "LeoAccess.Host.Agent.exe")));
+            Assert.Equal("agent-only-upgrade-marker", await File.ReadAllTextAsync(Path.Combine(installDir, "keep-me.txt")));
             var backupDir = Path.Combine(dataDir, "Backup");
             if (Directory.Exists(backupDir))
                 Assert.Empty(Directory.EnumerateFileSystemEntries(backupDir));
@@ -761,14 +856,19 @@ public sealed class Stage2G13HostInstallReadinessTests
 
             // Cycle 2: Reinstall using preserved identity -> Purge Uninstall -> Fresh Install
             Assert.Equal(0, await engine.InstallAsync(new InstallOptions(installDir, payloadDir, null, null, null, Silent: true), new TestLogger(), CancellationToken.None));
-            Assert.True(exec.ServiceRunning);
+            Assert.False(exec.ServiceRegistered);
+            Assert.False(exec.ServiceRunning);
             Assert.Equal(0, await engine.UninstallAsync(purgeData: true, installDir, new TestLogger(), CancellationToken.None));
             Assert.False(Directory.Exists(dataDir));
             Assert.True(File.Exists(Path.Combine(controllerIdentityDir, "controller-config.json")));
 
+            await File.WriteAllTextAsync(bootstrapPath, JsonSerializer.Serialize(new EnrolmentBootstrapDto(
+                Guid.NewGuid(), "https://controller.example.invalid", "INV_test_cyc3", "CYC-PC", DateTimeOffset.UtcNow.AddMinutes(30)), WebJson));
             Assert.Equal(0, await engine.InstallAsync(new InstallOptions(installDir, payloadDir, bootstrapPath, null, null, Silent: true), new TestLogger(), CancellationToken.None));
-            Assert.True(exec.ServiceRegistered);
-            Assert.True(exec.ServiceRunning);
+            Assert.False(exec.ServiceRegistered);
+            Assert.False(exec.ServiceRunning);
+            Assert.True(exec.ScheduledTaskPresent);
+            Assert.True(exec.UninstallRegistryPresent);
         }
         finally
         {

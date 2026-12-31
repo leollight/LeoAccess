@@ -45,11 +45,6 @@ $restoreArgs = @()
 if ($NoRestore) { $restoreArgs += "--no-restore" }
 if ($SingleProc) { $restoreArgs += @("-m:1", "-p:UseSharedCompilation=false") }
 
-Write-Host "Publishing LeoAccess.Host.Service..."
-$svcArgs = @("publish", (Join-Path $RepoRoot "src\LeoAccess.Host.Service\LeoAccess.Host.Service.csproj"), "-c", $Configuration, "-r", $Runtime, "--self-contained:$SelfContained", "-o", $PayloadDir) + $restoreArgs
-& dotnet @svcArgs
-if ($LASTEXITCODE -ne 0) { throw "Failed to publish LeoAccess.Host.Service." }
-
 Write-Host "Publishing LeoAccess.Host.Agent..."
 $agArgs = @("publish", (Join-Path $RepoRoot "src\LeoAccess.Host.Agent\LeoAccess.Host.Agent.csproj"), "-c", $Configuration, "-r", $Runtime, "--self-contained:$SelfContained", "-o", $PayloadDir) + $restoreArgs
 & dotnet @agArgs
@@ -62,7 +57,7 @@ if (Test-Path $helperSource) {
     Copy-Item $helperSource $helperPayload -Recurse -Force
     Write-Host "Included signed secure-desktop Helper payload in Host package."
 } else {
-    Write-Warning "Signed helper payload was not found at $helperSource; Host package will use the Service executable as its secure-desktop helper."
+    throw "Signed helper payload was not found at $helperSource. Run scripts\Build-HostAgentPayload.ps1 before packaging the Agent-only Host."
 }
 
 Write-Host "Publishing LeoAccess.Host.Installer (single-file Windows Setup base)..."
@@ -92,7 +87,6 @@ if (Test-Path $propsPath) {
 
 $coreRelativePaths = @(
     "LeoAccess.Host.Installer.exe",
-    "Payload/LeoAccess.Host.Service.exe",
     "Payload/LeoAccess.Host.Agent.exe"
 )
 $coreFullPaths = @($coreRelativePaths | ForEach-Object { Join-Path $OutDir ($_.Replace('/', '\')) })
@@ -124,7 +118,7 @@ $manifest = @{
 } | ConvertTo-Json -Depth 4
 Set-Content -Path (Join-Path $OutDir "version-manifest.json") -Value $manifest -Encoding UTF8
 
-# Hash every file the installer copies, not just the three main executables. The payload
+# Hash every file the installer copies, not just the main executables. The payload
 # contains hundreds of managed/native DLLs; hashing only the EXEs let an attacker replace a
 # dependency without failing the package integrity check.
 $manifestRelativePaths = New-Object System.Collections.Generic.List[string]

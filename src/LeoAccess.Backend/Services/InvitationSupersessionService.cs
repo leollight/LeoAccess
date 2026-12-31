@@ -5,33 +5,68 @@ using Microsoft.EntityFrameworkCore;
 namespace LeoAccess.Backend.Services;
 
 /// <summary>
-/// A Host may have two invitation documents opened while the first is still installing.
-/// When the newer invitation starts or enrols, retire the older pending token so its
-/// delayed installer cannot complete later and overwrite the active Host identity.
-/// A connected old invitation is marked revoked on the token only; the device stays
-/// owned by the newer invitation (EnrolledViaTokenId).
+/// Retires earlier invitation tokens that belong to the same owner and Host identity.
+/// A token is never revoked until the newer invitation actually starts installing, and a
+/// connected token is only superseded after the newer invitation successfully enrols the
+/// same device. Matching uses an explicit superseded token or the machine hardware ID,
+/// never a raw Host name across different PCs or accounts.
 /// </summary>
 public static class InvitationSupersessionService
 {
-    public static async Task SupersedeEarlierAsync(
+    private static readonly InvitationLifecycleState[] IncompleteStates =
+    [
+        InvitationLifecycleState.Created,
+        InvitationLifecycleState.Delivered,
+        InvitationLifecycleState.Opened,
+        InvitationLifecycleState.Downloaded,
+        InvitationLifecycleState.AwaitingHostConsent,
+        InvitationLifecycleState.InstallationStarted,
+        InvitationLifecycleState.EnrolmentPending,
+        InvitationLifecycleState.Failed
+    ];
+
+    /// <summary>
+    /// Called when a newer invitation starts installing. Only older, not-yet-used tokens
+    /// issued by the same owner for the same Host are retired. Connected tokens are left
+    /// untouched until enrolment completes.
+    /// </summary>
+    public static async Task SupersedeIncompleteAsync(
         ApplicationDbContext db,
-        Guid newInvitationId,
+        EnrolmentTokenEntity newInvitation,
         Guid? deviceId,
+        string? machineHardwareId,
+        string? explicitSupersededTokenHash,
         string? hostName,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        var normalizedHost = string.IsNullOrWhiteSpace(hostName)
+        var ownerId = newInvitation.OwnerUserId
+            ?? (newInvitation.IssuedByUserId != Guid.Empty ? newInvitation.IssuedByUserId : null);
+        if (ownerId is null)
+            return;
+
+        var normalizedHardwareId = string.IsNullOrWhiteSpace(machineHardwareId)
             ? null
-            : InvitationHostCycleService.NormalizeHostKey(hostName);
+            : machineHardwareId.Trim();
+        var normalizedHash = string.IsNullOrWhiteSpace(explicitSupersededTokenHash)
+            ? null
+            : explicitSupersededTokenHash.Trim().ToLowerInvariant();
 
         var candidateIds = new HashSet<Guid>();
+
+        foreach (var id in await OwnedIncompleteTokens(db, newInvitation, ownerId.Value)
+                     .Where(t => t.TokenHash == normalizedHash)
+                     .Select(t => t.Id)
+                     .ToListAsync(cancellationToken))
+        {
+            candidateIds.Add(id);
+        }
+
         if (deviceId is Guid hostDeviceId)
         {
-            foreach (var id in await db.EnrolmentTokens.AsNoTracking()
-                         .Where(t => t.Id != newInvitationId
-                             && t.UsedByDeviceId == hostDeviceId
-                             && t.RevokedAt == null)
+            foreach (var id in await OwnedIncompleteTokens(db, newInvitation, ownerId.Value)
+                         .Where(t => t.UsedByDeviceId == hostDeviceId
+                             || t.TargetDeviceId == hostDeviceId)
                          .Select(t => t.Id)
                          .ToListAsync(cancellationToken))
             {
@@ -39,14 +74,16 @@ public static class InvitationSupersessionService
             }
         }
 
-        if (normalizedHost is not null)
+        if (normalizedHardwareId is not null)
         {
-            foreach (var id in await db.InvitationHostCycles.AsNoTracking()
-                         .Where(c => c.InvitationId != newInvitationId
-                             && c.HostKey == normalizedHost)
-                         .Select(c => c.InvitationId)
-                         .Distinct()
-                         .ToListAsync(cancellationToken))
+            foreach (var id in await (
+                         from cycle in db.InvitationHostCycles.AsNoTracking()
+                         join device in db.Devices.AsNoTracking() on cycle.DeviceId equals device.Id
+                         where cycle.InvitationId != newInvitation.Id
+                             && device.MachineHardwareId == normalizedHardwareId
+                         select cycle.InvitationId)
+                     .Distinct()
+                     .ToListAsync(cancellationToken))
             {
                 candidateIds.Add(id);
             }
@@ -55,49 +92,129 @@ public static class InvitationSupersessionService
         if (candidateIds.Count == 0)
             return;
 
-        var candidates = await db.EnrolmentTokens
+        var candidates = await OwnedIncompleteTokens(db, newInvitation, ownerId.Value)
             .Where(t => candidateIds.Contains(t.Id)
-                && t.Id != newInvitationId
-                && t.RevokedAt == null)
+                && IncompleteStates.Contains(t.LifecycleState))
             .ToListAsync(cancellationToken);
 
         foreach (var token in candidates)
         {
-            var isConnected = token.LifecycleState is InvitationLifecycleState.Active
-                or InvitationLifecycleState.Approved
-                or InvitationLifecycleState.Consumed;
-            if (!isConnected
-                && token.LifecycleState is not (
-                    InvitationLifecycleState.Created or
-                    InvitationLifecycleState.Delivered or
-                    InvitationLifecycleState.Opened or
-                    InvitationLifecycleState.Downloaded or
-                    InvitationLifecycleState.AwaitingHostConsent or
-                    InvitationLifecycleState.InstallationStarted or
-                    InvitationLifecycleState.EnrolmentPending or
-                    InvitationLifecycleState.Failed))
-            {
-                continue;
-            }
-
-            token.LifecycleState = isConnected
-                ? InvitationLifecycleState.Revoked
-                : InvitationLifecycleState.Failed;
-            token.RevokedAt ??= isConnected ? now : null;
-            token.RevokedByEmail ??= isConnected ? "system: superseded" : null;
-            token.LastLifecycleError = isConnected
-                ? "Superseded by a newer invitation; the Host was updated to the newer invitation."
-                : "Superseded by a newer invitation; installation cancelled.";
+            token.LifecycleState = InvitationLifecycleState.Failed;
+            token.RevokedAt ??= now;
+            token.RevokedByEmail ??= "system: superseded";
+            token.LastLifecycleError =
+                "Superseded by a newer invitation; installation cancelled.";
             token.LifecycleUpdatedAt = now;
         }
 
+        var retiredInvitationIds = candidates.Select(t => t.Id).ToHashSet();
+        if (retiredInvitationIds.Count > 0)
+        {
+            var normalizedHost = NormalizeHostKey(hostName);
+            var cycles = await db.InvitationHostCycles
+                .Where(c => retiredInvitationIds.Contains(c.InvitationId))
+                .Where(c => deviceId != null
+                    ? c.DeviceId == deviceId
+                    : normalizedHost != null && c.HostKey == normalizedHost)
+                .ToListAsync(cancellationToken);
+            foreach (var cycle in cycles)
+            {
+                cycle.State = InvitationLifecycleState.Failed;
+                cycle.UpdatedAt = now;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Called only after a device has completed enrolment through the newer invitation.
+    /// Earlier connected tokens for that exact device are revoked, while the device itself
+    /// stays enrolled and approved.
+    /// </summary>
+    public static async Task SupersedeConnectedAfterEnrolAsync(
+        ApplicationDbContext db,
+        EnrolmentTokenEntity newInvitation,
+        DeviceEntity device,
+        Guid? previousEnrolledTokenId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var candidateIds = new HashSet<Guid>();
+        if (previousEnrolledTokenId is Guid previousId && previousId != newInvitation.Id)
+            candidateIds.Add(previousId);
+
+        foreach (var id in await db.EnrolmentTokens.AsNoTracking()
+                     .Where(t => t.Id != newInvitation.Id
+                         && (t.UsedByDeviceId == device.Id || t.TargetDeviceId == device.Id)
+                         && t.RevokedAt == null)
+                     .Select(t => t.Id)
+                     .ToListAsync(cancellationToken))
+        {
+            candidateIds.Add(id);
+        }
+
+        foreach (var id in await db.InvitationHostCycles.AsNoTracking()
+                     .Where(c => c.InvitationId != newInvitation.Id
+                         && c.DeviceId == device.Id)
+                     .Select(c => c.InvitationId)
+                     .Distinct()
+                     .ToListAsync(cancellationToken))
+        {
+            candidateIds.Add(id);
+        }
+
+        if (candidateIds.Count == 0)
+            return;
+
+        var connectedStates = new[]
+        {
+            InvitationLifecycleState.Active,
+            InvitationLifecycleState.Approved,
+            InvitationLifecycleState.Consumed
+        };
+        var candidates = await db.EnrolmentTokens
+            .Where(t => candidateIds.Contains(t.Id)
+                && t.Id != newInvitation.Id
+                && t.RevokedAt == null
+                && connectedStates.Contains(t.LifecycleState))
+            .ToListAsync(cancellationToken);
+
+        foreach (var token in candidates)
+        {
+            token.LifecycleState = InvitationLifecycleState.Revoked;
+            token.RevokedAt ??= now;
+            token.RevokedByEmail ??= "system: superseded";
+            token.LastLifecycleError =
+                "Superseded by a newer invitation after this Host re-enrolled; the device remains connected.";
+            token.LifecycleUpdatedAt = now;
+        }
+
+        var retiredInvitationIds = candidates.Select(t => t.Id).ToHashSet();
+        if (retiredInvitationIds.Count == 0)
+            return;
+
         var cycles = await db.InvitationHostCycles
-            .Where(c => candidateIds.Contains(c.InvitationId))
+            .Where(c => retiredInvitationIds.Contains(c.InvitationId)
+                && c.DeviceId == device.Id)
             .ToListAsync(cancellationToken);
         foreach (var cycle in cycles)
         {
-            cycle.State = InvitationLifecycleState.Failed;
+            cycle.State = InvitationLifecycleState.Revoked;
             cycle.UpdatedAt = now;
         }
     }
+
+    private static IQueryable<EnrolmentTokenEntity> OwnedIncompleteTokens(
+        ApplicationDbContext db,
+        EnrolmentTokenEntity newInvitation,
+        Guid ownerId)
+    {
+        return db.EnrolmentTokens.Where(t =>
+            t.Id != newInvitation.Id
+            && t.RevokedAt == null
+            && t.UsedAt == null
+            && (t.OwnerUserId == ownerId || t.IssuedByUserId == ownerId));
+    }
+
+    internal static string NormalizeHostKey(string? hostName) =>
+        InvitationHostCycleService.NormalizeHostKey(hostName);
 }

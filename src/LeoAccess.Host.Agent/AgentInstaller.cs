@@ -58,14 +58,24 @@ public static class AgentInstaller
     {
         try
         {
+            var store = new AgentConfigStore();
+            store.EnsureDirectories();
+            var config = store.Load();
+            var supersededToken = !string.IsNullOrWhiteSpace(config.PendingEnrolmentToken)
+                && !string.IsNullOrWhiteSpace(options.EnrolmentToken)
+                && !string.Equals(
+                    config.PendingEnrolmentToken.Trim(),
+                    options.EnrolmentToken.Trim(),
+                    StringComparison.Ordinal)
+                ? config.PendingEnrolmentToken.Trim()
+                : null;
+
             InvitationLifecycleReporter.ReportBestEffortSync(
                 options.ServerUrl,
                 options.EnrolmentToken,
                 InvitationLifecycleState.InstallationStarted,
-                "Installing Host Agent files");
-
-            var store = new AgentConfigStore();
-            store.EnsureDirectories();
+                "Installing Host Agent files",
+                supersededToken);
 
             var sourceDir = ResolveSourceDirectory(options);
             var targetDir = store.ProgramDir;
@@ -126,7 +136,6 @@ public static class AgentInstaller
             // Never delete an existing device identity when applying a new invitation: preserve the
             // active DeviceId and device-identity.dat so already-connected hosts stay operational
             // while a repeat invitation awaits approval.
-            var config = store.Load();
             if (!string.IsNullOrWhiteSpace(options.ServerUrl))
                 config.BackendBaseUrl = options.ServerUrl.TrimEnd('/');
             if (!string.IsNullOrWhiteSpace(options.EnrolmentToken))
@@ -150,7 +159,8 @@ public static class AgentInstaller
                 config.BackendBaseUrl,
                 options.EnrolmentToken,
                 InvitationLifecycleState.InstallationStarted,
-                "Starting Host Agent service");
+                "Starting Host Agent service",
+                supersededToken);
 
             // Start the Agent before the best-effort SYSTEM helper and firewall
             // provisioning. The Agent can enrol and become usable immediately;
@@ -1063,6 +1073,9 @@ public static class AgentInstaller
         var targetDirectory = Path.Combine(helperRoot, helperVersion);
         var stagingDirectory = targetDirectory + ".staging";
         string? backupDirectory = null;
+        var previousImagePath = TryGetServiceImagePath(SecureDesktopServiceName);
+        var serviceExisted = previousImagePath is not null
+            || RunProcess("sc.exe", $"query {SecureDesktopServiceName}") == 0;
         try
         {
             Directory.CreateDirectory(helperRoot);
@@ -1082,7 +1095,8 @@ public static class AgentInstaller
             }
 
             RunProcess("sc.exe", $"stop {SecureDesktopServiceName}");
-            Thread.Sleep(1500);
+            if (!WaitForSecureDesktopServiceState(stopped: true))
+                throw new InvalidOperationException("The secure desktop helper service did not stop before the update.");
 
             if (Directory.Exists(targetDirectory))
             {
@@ -1098,36 +1112,69 @@ public static class AgentInstaller
                 throw new InvalidOperationException("Updated ProgramData helper folder has no executable.");
 
             var binPath = "\"" + helperExe + "\" --secure-desktop-helper --service";
+            if (SelectServiceAction(serviceExisted) == HelperServiceAction.Create)
+            {
+                var create = RunProcess("sc.exe",
+                    $"create {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem DisplayName= \"Zaccess Secure Desktop Helper\"");
+                if (create != 0 && RunProcess("sc.exe", $"query {SecureDesktopServiceName}") != 0)
+                    throw new InvalidOperationException($"Could not create the secure desktop helper service (sc.exe create exit {create}).");
+            }
+
             RunProcess("sc.exe",
                 $"config {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem");
             RunProcess("sc.exe", $"description {SecureDesktopServiceName} \"SYSTEM helper used to unlock the Windows secure desktop (Winlogon) for remote unlock.\"");
             RunProcess("sc.exe", $"failure {SecureDesktopServiceName} reset= 86400 actions= restart/5000");
-            var start = RunProcess("sc.exe", $"start {SecureDesktopServiceName}");
+            if (!EnsureSecureDesktopServiceRunning())
+                throw new InvalidOperationException("The secure desktop helper service did not reach the running state.");
 
             SecureDesktopClientTrust.TryWriteManifest(exe);
             var expectedMarker = CurrentAgentVersion + "|" + ServicePathKey(helperExe);
             Directory.CreateDirectory(Path.GetDirectoryName(SecureDesktopVersionMarker)!);
             File.WriteAllText(SecureDesktopVersionMarker, expectedMarker);
 
-            // Keep one previous version for rollback; remove older versions.
-            foreach (var old in Directory.EnumerateDirectories(helperRoot, "*.old-*", SearchOption.TopDirectoryOnly))
+            foreach (var old in SelectHelperDirectoriesToPrune(helperRoot, helperVersion, backupDirectory))
             {
-                if (!string.Equals(old, backupDirectory, StringComparison.OrdinalIgnoreCase))
+                try
                 {
-                    try { Directory.Delete(old, recursive: true); } catch { }
+                    if (!IsReparsePoint(old))
+                        Directory.Delete(old, recursive: true);
+                }
+                catch
+                {
+                    // A busy old version can be removed on the next successful install.
                 }
             }
 
-            return start == 0 ? 0 : 1;
+            return 0;
         }
         catch
         {
             try
             {
+                RunProcess("sc.exe", $"stop {SecureDesktopServiceName}");
                 if (Directory.Exists(stagingDirectory))
                     Directory.Delete(stagingDirectory, recursive: true);
-                if (!Directory.Exists(targetDirectory) && backupDirectory is not null && Directory.Exists(backupDirectory))
+                if (backupDirectory is not null && Directory.Exists(backupDirectory))
+                {
+                    if (Directory.Exists(targetDirectory))
+                        Directory.Delete(targetDirectory, recursive: true);
                     Directory.Move(backupDirectory, targetDirectory);
+                }
+                else if (!serviceExisted && Directory.Exists(targetDirectory))
+                {
+                    Directory.Delete(targetDirectory, recursive: true);
+                }
+
+                if (previousImagePath is not null)
+                {
+                    RunProcess("sc.exe",
+                        $"config {SecureDesktopServiceName} binPath= {FormatServiceBinPath(previousImagePath)} start= auto obj= LocalSystem");
+                    EnsureSecureDesktopServiceRunning();
+                }
+                else if (!serviceExisted)
+                {
+                    RunProcess("sc.exe", $"delete {SecureDesktopServiceName}");
+                }
             }
             catch
             {
@@ -1136,6 +1183,121 @@ public static class AgentInstaller
 
             try { RunProcess("sc.exe", $"start {SecureDesktopServiceName}"); } catch { }
             return 1;
+        }
+    }
+
+    internal enum HelperServiceAction
+    {
+        Create,
+        Configure
+    }
+
+    internal static HelperServiceAction SelectServiceAction(bool serviceExists) =>
+        serviceExists ? HelperServiceAction.Configure : HelperServiceAction.Create;
+
+    internal static IReadOnlyList<string> SelectHelperDirectoriesToPrune(
+        string helperRoot,
+        string activeVersion,
+        string? previousDirectory)
+    {
+        if (!Directory.Exists(helperRoot))
+            return Array.Empty<string>();
+
+        var candidates = Directory.EnumerateDirectories(helperRoot, "*", SearchOption.TopDirectoryOnly)
+            .Where(path => !string.Equals(Path.GetFileName(path), activeVersion, StringComparison.OrdinalIgnoreCase))
+            .Where(path =>
+            {
+                var name = Path.GetFileName(path);
+                return name.Contains(".old-", StringComparison.OrdinalIgnoreCase)
+                    || HelperPayloadTrust.IsValidVersion(name);
+            })
+            .ToList();
+
+        string? keep = null;
+        if (!string.IsNullOrWhiteSpace(previousDirectory) && Directory.Exists(previousDirectory))
+        {
+            keep = previousDirectory;
+        }
+        else if (candidates.Count > 0)
+        {
+            keep = candidates
+                .OrderByDescending(Directory.GetLastWriteTimeUtc)
+                .First();
+        }
+
+        return candidates
+            .Where(path => !string.Equals(path, keep, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+    }
+
+    private static bool EnsureSecureDesktopServiceRunning()
+    {
+        var start = RunProcess("sc.exe", $"start {SecureDesktopServiceName}");
+        if (start is 0 or 1056)
+            return WaitForSecureDesktopServiceState(stopped: false);
+
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            if (WaitForSecureDesktopServiceState(stopped: false, attempts: 1))
+                return true;
+            Thread.Sleep(500);
+        }
+
+        return false;
+    }
+
+    private static bool WaitForSecureDesktopServiceState(bool stopped, int attempts = 40)
+    {
+        for (var attempt = 0; attempt < attempts; attempt++)
+        {
+            var (exitCode, output) = RunProcessCapture("sc.exe", $"query {SecureDesktopServiceName}");
+            if (exitCode == 1060)
+                return stopped;
+            if (exitCode == 0)
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(output, @":\s*(\d+)\s+");
+                if (match.Success && int.TryParse(match.Groups[1].Value, out var state))
+                {
+                    // 1 = stopped, 4 = running.
+                    if ((stopped && state == 1) || (!stopped && state == 4))
+                        return true;
+                }
+            }
+            Thread.Sleep(500);
+        }
+
+        return false;
+    }
+
+    private static string? TryGetServiceImagePath(string serviceName)
+    {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(
+                $@"SYSTEM\CurrentControlSet\Services\{serviceName}");
+            return key?.GetValue("ImagePath") as string;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string FormatServiceBinPath(string imagePath)
+    {
+        var trimmed = imagePath.Trim();
+        return trimmed.StartsWith('"') ? trimmed : "\"" + trimmed + "\"";
+    }
+
+    private static bool IsReparsePoint(string path)
+    {
+        try
+        {
+            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+        }
+        catch
+        {
+            return true;
         }
     }
 
@@ -1187,25 +1349,33 @@ public static class AgentInstaller
     private static void InstallSecureDesktopHelperElevated(string agentExe, AgentLogger log)
     {
         string? vbsPath = null;
+        var taskCreated = false;
+        var taskStarted = false;
         const string taskName = "LeoAccessSecureDesktopHelperInstall";
         try
         {
             vbsPath = Path.Combine(Path.GetTempPath(), "leoaccess-helper-" + Guid.NewGuid().ToString("N") + ".vbs");
             static string Q(string value) => "\"" + value.Replace("\"", "\"\"") + "\"";
+            // The one-shot removes its own task registration and VBS file a few seconds
+            // after wscript exits. No fixed sleep in the caller can race a slow helper
+            // copy, hash verification, or service restart.
+            var cleanup = "cmd.exe /c ping -n 4 127.0.0.1 >nul & schtasks.exe /Delete /F /TN \""
+                + taskName + "\" & del /f /q \"" + vbsPath + "\"";
             var lines = new[]
             {
                 "Option Explicit",
                 "Dim sh",
                 "Set sh = CreateObject(\"WScript.Shell\")",
-                "sh.Run " + Q(Q(agentExe) + " --install-secure-desktop-helper") + ", 0, True"
+                "sh.Run " + Q(Q(agentExe) + " --install-secure-desktop-helper") + ", 0, True",
+                "sh.Run " + Q(cleanup) + ", 0, False"
             };
             File.WriteAllText(vbsPath, string.Join("\r\n", lines));
             var wscript = Path.Combine(Environment.SystemDirectory, "wscript.exe");
             var taskRun = "\"\\\"" + wscript + "\\\" \\\"" + vbsPath + "\\\"\"";
             RunHidden("schtasks.exe", "/Create /F /TN \"" + taskName + "\" /SC ONCE /ST 00:00 /RL HIGHEST /TR " + taskRun);
+            taskCreated = true;
             RunHidden("schtasks.exe", "/Run /TN \"" + taskName + "\"");
-            Thread.Sleep(2500);
-            RunHidden("schtasks.exe", "/Delete /F /TN \"" + taskName + "\"");
+            taskStarted = true;
             log.Info("Signed secure desktop helper install requested through an elevated one-shot task.");
         }
         catch (Exception ex)
@@ -1214,7 +1384,14 @@ public static class AgentInstaller
         }
         finally
         {
-            try { if (vbsPath is not null && File.Exists(vbsPath)) File.Delete(vbsPath); } catch { }
+            if (!taskStarted)
+            {
+                if (taskCreated)
+                {
+                    try { RunHidden("schtasks.exe", "/Delete /F /TN \"" + taskName + "\""); } catch { }
+                }
+                try { if (vbsPath is not null && File.Exists(vbsPath)) File.Delete(vbsPath); } catch { }
+            }
         }
     }
 
@@ -1294,6 +1471,31 @@ public static class AgentInstaller
             {
                 // The elevated task may still hold the script briefly.
             }
+        }
+    }
+
+    private static (int ExitCode, string Output) RunProcessCapture(string fileName, string arguments)
+    {
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(fileName, arguments)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            if (process is null)
+                return (-1, string.Empty);
+            var output = process.StandardOutput.ReadToEnd();
+            var error = process.StandardError.ReadToEnd();
+            process.WaitForExit(15000);
+            return (process.HasExited ? process.ExitCode : -1, output + error);
+        }
+        catch
+        {
+            return (-1, string.Empty);
         }
     }
 

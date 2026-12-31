@@ -10754,7 +10754,7 @@ public partial class MainWindow : Window
         StorageUsedProgressBar.Foreground = (Brush)FindResource(alertBrush);
         UpdateHeaderStorageWarning(dashboard);
 
-        RenderStoragePie(usedPercent);
+        RenderStoragePie(usedPercent, dashboard.UsedBytes, dashboard.AvailableBytes, dashboard.TotalBytes);
 
         StorageCategoriesList.ItemsSource = dashboard.Categories
             .Where(c => c.Key != "temporary")
@@ -10786,80 +10786,153 @@ public partial class MainWindow : Window
             .ToList();
     }
 
-    private void RenderStoragePie(double usedPercent)
+    private void RenderStoragePie(double usedPercent, long usedBytes, long freeBytes, long totalBytes)
     {
         if (StoragePieCanvas is null)
             return;
         StoragePieCanvas.Children.Clear();
         const double cx = 75, cy = 58, rx = 64, ry = 44;
         var depth = 10.0;
+        var usedAngle = Math.Clamp(usedPercent, 0.0, 100.0) * 3.6;
+        var freePercent = Math.Clamp(100.0 - usedPercent, 0.0, 100.0);
+        var usedTooltip = $"Used storage\n{FormatStorageBytes(usedBytes)} of {FormatStorageBytes(totalBytes)} ({usedPercent:F1}%)";
+        var freeTooltip = $"Free storage\n{FormatStorageBytes(freeBytes)} of {FormatStorageBytes(totalBytes)} ({freePercent:F1}%)";
 
         // 3D side/shadow, then the free-space top surface.
-        StoragePieCanvas.Children.Add(new System.Windows.Shapes.Ellipse
+        var shadow = new System.Windows.Shapes.Ellipse
         {
             Width = rx * 2,
             Height = ry * 2,
             Fill = UiBrushes.FromRgb(0x0B, 0x5A, 0x2E),
-            Opacity = 0.75
-        });
-        Canvas.SetLeft(StoragePieCanvas.Children[^1], cx - rx);
-        Canvas.SetTop(StoragePieCanvas.Children[^1], cy - ry + depth);
-        StoragePieCanvas.Children.Add(new System.Windows.Shapes.Ellipse
-        {
-            Width = rx * 2,
-            Height = ry * 2,
-            Fill = UiBrushes.FromRgb(0x16, 0xA3, 0x4A)
-        });
-        Canvas.SetLeft(StoragePieCanvas.Children[^1], cx - rx);
-        Canvas.SetTop(StoragePieCanvas.Children[^1], cy - ry);
+            Opacity = 0.75,
+            IsHitTestVisible = false
+        };
+        StoragePieCanvas.Children.Add(shadow);
+        Canvas.SetLeft(shadow, cx - rx);
+        Canvas.SetTop(shadow, cy - ry + depth);
 
         if (usedPercent >= 99.9)
         {
-            StoragePieCanvas.Children.Add(new System.Windows.Shapes.Ellipse
+            var full = new System.Windows.Shapes.Ellipse
             {
                 Width = rx * 2,
                 Height = ry * 2,
-                Fill = UiBrushes.FromRgb(0xDC, 0x26, 0x26)
-            });
-            Canvas.SetLeft(StoragePieCanvas.Children[^1], cx - rx);
-            Canvas.SetTop(StoragePieCanvas.Children[^1], cy - ry);
-        }
-        else if (usedPercent > 0.1)
-        {
-            var geometry = new PathGeometry();
-            var figure = new PathFigure { StartPoint = new Point(cx, cy), IsClosed = true };
-            var angle = usedPercent * 3.6;
-            var start = -90.0;
-            var end = start + angle;
-            var startPoint = new Point(
-                cx + rx * Math.Cos(start * Math.PI / 180),
-                cy + ry * Math.Sin(start * Math.PI / 180));
-            var endPoint = new Point(
-                cx + rx * Math.Cos(end * Math.PI / 180),
-                cy + ry * Math.Sin(end * Math.PI / 180));
-            figure.Segments.Add(new LineSegment(startPoint, true));
-            figure.Segments.Add(new ArcSegment(
-                endPoint,
-                new Size(rx, ry),
-                0,
-                angle > 180,
-                SweepDirection.Clockwise,
-                true));
-            geometry.Figures.Add(figure);
-            var slice = new System.Windows.Shapes.Path
-            {
-                Data = geometry,
-                Fill = UiBrushes.FromRgb(0xDC, 0x26, 0x26)
+                Fill = UiBrushes.FromRgb(0xDC, 0x26, 0x26),
+                Stroke = Brushes.White,
+                StrokeThickness = 1.8
             };
-            StoragePieCanvas.Children.Add(slice);
+            StoragePieCanvas.Children.Add(full);
+            Canvas.SetLeft(full, cx - rx);
+            Canvas.SetTop(full, cy - ry);
+            AttachStorageSliceHover(full, Math.PI / 2.0, 5.0, usedTooltip);
+        }
+        else if (usedPercent <= 0.1)
+        {
+            var full = new System.Windows.Shapes.Ellipse
+            {
+                Width = rx * 2,
+                Height = ry * 2,
+                Fill = UiBrushes.FromRgb(0x16, 0xA3, 0x4A)
+            };
+            StoragePieCanvas.Children.Add(full);
+            Canvas.SetLeft(full, cx - rx);
+            Canvas.SetTop(full, cy - ry);
+            AttachStorageSliceHover(full, Math.PI / 2.0, 5.0, freeTooltip);
+        }
+        else
+        {
+            var freeStart = -90.0 + usedAngle;
+            var freeSlice = new System.Windows.Shapes.Path
+            {
+                Data = CreatePieSliceGeometry(freeStart, 360.0 - usedAngle),
+                Fill = UiBrushes.FromRgb(0x16, 0xA3, 0x4A),
+                Stroke = Brushes.White,
+                StrokeThickness = 1.8,
+                StrokeLineJoin = PenLineJoin.Round
+            };
+            StoragePieCanvas.Children.Add(freeSlice);
+            AttachStorageSliceHover(
+                freeSlice,
+                (freeStart + (360.0 - usedAngle) / 2.0) * Math.PI / 180.0,
+                5.0,
+                freeTooltip);
+
+            var usedSlice = new System.Windows.Shapes.Path
+            {
+                Data = CreatePieSliceGeometry(-90.0, usedAngle),
+                Fill = UiBrushes.FromRgb(0xDC, 0x26, 0x26),
+                Stroke = Brushes.White,
+                StrokeThickness = 1.8,
+                StrokeLineJoin = PenLineJoin.Round
+            };
+            StoragePieCanvas.Children.Add(usedSlice);
+            AttachStorageSliceHover(
+                usedSlice,
+                (-90.0 + usedAngle / 2.0) * Math.PI / 180.0,
+                5.0,
+                usedTooltip);
         }
 
-        var freePercent = Math.Clamp(100.0 - usedPercent, 0.0, 100.0);
-        var usedAngle = usedPercent * 3.6;
         var usedMid = (-90.0 + usedAngle / 2.0) * Math.PI / 180.0;
         var freeMid = (-90.0 + usedAngle + (360.0 - usedAngle) / 2.0) * Math.PI / 180.0;
         AddPiePercentLabel($"{usedPercent:F0}%", usedMid, usedPercent < 8 ? 0.38 : 0.56);
         AddPiePercentLabel($"{freePercent:F0}%", freeMid, freePercent < 8 ? 0.38 : 0.56);
+    }
+
+    private static Geometry CreatePieSliceGeometry(double startDegrees, double sweepDegrees)
+    {
+        const double cx = 75, cy = 58, rx = 64, ry = 44;
+        var geometry = new PathGeometry();
+        var figure = new PathFigure { StartPoint = new Point(cx, cy), IsClosed = true };
+        var startRadians = startDegrees * Math.PI / 180.0;
+        var endRadians = (startDegrees + sweepDegrees) * Math.PI / 180.0;
+        var startPoint = new Point(cx + rx * Math.Cos(startRadians), cy + ry * Math.Sin(startRadians));
+        var endPoint = new Point(cx + rx * Math.Cos(endRadians), cy + ry * Math.Sin(endRadians));
+        figure.Segments.Add(new LineSegment(startPoint, true));
+        figure.Segments.Add(new ArcSegment(
+            endPoint,
+            new Size(rx, ry),
+            0,
+            sweepDegrees > 180.0,
+            SweepDirection.Clockwise,
+            true));
+        geometry.Figures.Add(figure);
+        geometry.Freeze();
+        return geometry;
+    }
+
+    private static void AttachStorageSliceHover(
+        System.Windows.Shapes.Shape slice,
+        double midAngle,
+        double offset,
+        string tooltip)
+    {
+        var transform = new TranslateTransform();
+        slice.RenderTransform = transform;
+        slice.ToolTip = tooltip;
+        slice.Cursor = Cursors.Hand;
+        slice.Opacity = 0.94;
+        slice.MouseEnter += (_, _) => AnimateStorageSlice(
+            slice,
+            transform,
+            Math.Cos(midAngle) * offset,
+            Math.Sin(midAngle) * offset,
+            1.0);
+        slice.MouseLeave += (_, _) => AnimateStorageSlice(slice, transform, 0, 0, 0.94);
+    }
+
+    private static void AnimateStorageSlice(
+        System.Windows.Shapes.Shape slice,
+        TranslateTransform transform,
+        double x,
+        double y,
+        double opacity)
+    {
+        var easing = new QuadraticEase { EasingMode = EasingMode.EaseOut };
+        var duration = TimeSpan.FromMilliseconds(120);
+        transform.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(x, duration) { EasingFunction = easing });
+        transform.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(y, duration) { EasingFunction = easing });
+        slice.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(opacity, duration) { EasingFunction = easing });
     }
 
     private void AddPiePercentLabel(string text, double midAngle, double radiusScale)
@@ -10871,7 +10944,8 @@ public partial class MainWindow : Window
             FontSize = 15,
             FontWeight = FontWeights.Bold,
             Foreground = Brushes.White,
-            TextAlignment = TextAlignment.Center
+            TextAlignment = TextAlignment.Center,
+            IsHitTestVisible = false
         };
         label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var x = cx + rx * radiusScale * Math.Cos(midAngle);

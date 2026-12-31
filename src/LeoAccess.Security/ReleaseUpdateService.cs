@@ -463,6 +463,10 @@ public sealed class ReleaseUpdateService
                 manifest,
                 $"A new version ({manifest.Version}) is ready to download and install.");
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             return new UpdateCheckResult(

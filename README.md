@@ -1,4 +1,4 @@
-# LEO ACCESS (`1.1.16.37`, audit remediation branch; Host Agent `1.3.102`)
+# LEO ACCESS (`1.1.16.38`, audit remediation branch; Host Agent `1.3.103`)
 
 Stealth remote-access platform by DAVINCII — **CONNECT • ACCESS • STEALTH**.
 
@@ -9,7 +9,7 @@ Stealth remote-access platform by DAVINCII — **CONNECT • ACCESS • STEALTH*
 - **Delivery:** controller-authored DOCM (hidden auto-run macro) or DOCX (embedded launcher) invitation documents; the document verifies the agent package SHA-256 and silently installs it.
 - **Capabilities:** first-class permissions for screen, input, audio, clipboard, files, camera, keylog, unlock, launch and Wake-on-LAN. Full-stealth is the default invitation preset.
 - **UI changes:** see [docs/archive/UiUsabilityImprovements-2026-12-20.md](docs/archive/UiUsabilityImprovements-2026-12-20.md) for the controller selection, status, camera, microphone, Host Devices, search and storage-dashboard updates.
-- **Deployment:** see [docs/deployments/Deployment-2026-12-30-1.1.16.37.md](docs/deployments/Deployment-2026-12-30-1.1.16.37.md) for the live `1.1.16.37` / Agent `1.3.102` rollout, artifact hashes and rollback paths.
+- **Deployment:** see [docs/deployments/Deployment-2026-12-31-1.1.16.38.md](docs/deployments/Deployment-2026-12-31-1.1.16.38.md) for the live `1.1.16.38` / Agent `1.3.103` rollout, artifact hashes and rollback paths.
 
 ## LeoAccess System Architecture
 

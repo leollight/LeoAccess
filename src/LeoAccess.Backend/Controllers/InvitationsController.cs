@@ -2213,13 +2213,26 @@ public sealed class InvitationsController : ControllerBase
             entity.LastLifecycleError = AuditSecretRedactor.Sanitize(TrimBounded(request.Reason ?? "Host declined or cancelled installation.", 500));
         }
 
-        await InvitationSupersessionService.SupersedeEarlierAsync(
-            _db,
-            entity.Id,
-            deviceId: null,
-            request.HostName,
-            now,
-            cancellationToken);
+        if (request.State == InvitationLifecycleState.InstallationStarted
+            && previousState != InvitationLifecycleState.InstallationStarted)
+        {
+            // Only retire earlier incomplete tokens once the newer invitation actually
+            // starts installing. Failed/declined or consent-only reports must never
+            // disable an invitation that may still be in use.
+            var supersededHash = string.IsNullOrWhiteSpace(request.SupersededToken)
+                || !request.SupersededToken.StartsWith("INV_", StringComparison.Ordinal)
+                ? null
+                : InvitationHandoffTokenService.ComputeTokenSha256Hex(request.SupersededToken);
+            await InvitationSupersessionService.SupersedeIncompleteAsync(
+                _db,
+                entity,
+                deviceId: null,
+                request.MachineHardwareId,
+                supersededHash,
+                request.HostName,
+                now,
+                cancellationToken);
+        }
 
         await InvitationHostCycleService.UpsertAsync(
             _db,

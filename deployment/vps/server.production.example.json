@@ -31,7 +31,6 @@
     "RequireDeviceApproval": true,
     "RequireMfaForSensitiveOperations": true,
     "RequireStepUpForSensitiveOperations": true,
-    "AllowLegacyCameraStart": false,
     "AuthRateLimitPermitCount": 20,
     "DeviceAuthRateLimitPermitCount": 60,
     "AuthRateLimitWindowSeconds": 60

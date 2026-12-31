@@ -386,7 +386,9 @@ public sealed record InvitationLifecycleReportDto(
     string Token,
     InvitationLifecycleState State,
     string? Reason = null,
-    string? HostName = null);
+    string? HostName = null,
+    string? MachineHardwareId = null,
+    string? SupersededToken = null);
 
 public sealed record HostInvitationHandoffFileDto(
     Guid InvitationId,

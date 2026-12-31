@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -359,7 +360,7 @@ public sealed class WasapiLoopbackCaptureSource : IAudioCaptureSource
             onDiagnostics?.Invoke(GetDiagnostics());
 
             var clock = Stopwatch.StartNew();
-            var accumulator = new List<short>(AudioFormatSpec.SamplesPerFrame * 2);
+            var accumulator = new Pcm16FrameAccumulator();
 
             while (!cancellationToken.IsCancellationRequested && Volatile.Read(ref _disposed) == 0)
             {
@@ -391,17 +392,32 @@ public sealed class WasapiLoopbackCaptureSource : IAudioCaptureSource
                             {
                                 Interlocked.Add(ref _silentFrames, numFrames);
                                 var targetCount = Math.Max(1, (int)Math.Round(numFrames * ((double)AudioFormatSpec.SampleRate / devRate)));
-                                for (var i = 0; i < targetCount; i++)
-                                    accumulator.Add(0);
+                                accumulator.WriteSilence(targetCount);
                             }
                             else
                             {
                                 Interlocked.Add(ref _nonSilentFrames, numFrames);
                                 var byteCount = checked((int)numFrames * blockAlign);
-                                var tmp = new byte[byteCount];
-                                Marshal.Copy(dataPtr, tmp, 0, byteCount);
-                                var converted = OpusAudioCodecAdapter.DownmixAndResampleToMonoPcm16(tmp, devRate, devChannels, bitsPerSample, isFloat);
-                                accumulator.AddRange(converted);
+                                var maxOutput = Math.Max(1, (int)Math.Ceiling(numFrames * ((double)AudioFormatSpec.SampleRate / devRate))) + 2;
+                                var packetBuffer = ArrayPool<byte>.Shared.Rent(byteCount);
+                                var convertedBuffer = ArrayPool<short>.Shared.Rent(maxOutput);
+                                try
+                                {
+                                    Marshal.Copy(dataPtr, packetBuffer, 0, byteCount);
+                                    var convertedCount = OpusAudioCodecAdapter.DownmixAndResampleToMonoPcm16(
+                                        packetBuffer.AsSpan(0, byteCount),
+                                        devRate,
+                                        devChannels,
+                                        bitsPerSample,
+                                        isFloat,
+                                        convertedBuffer.AsSpan(0, maxOutput));
+                                    accumulator.Write(convertedBuffer.AsSpan(0, convertedCount));
+                                }
+                                finally
+                                {
+                                    ArrayPool<byte>.Shared.Return(packetBuffer);
+                                    ArrayPool<short>.Shared.Return(convertedBuffer);
+                                }
                             }
                         }
                     }
@@ -410,16 +426,14 @@ public sealed class WasapiLoopbackCaptureSource : IAudioCaptureSource
                         captureClient.ReleaseBuffer(numFrames);
                     }
 
-                    while (accumulator.Count >= AudioFormatSpec.SamplesPerFrame)
+                    var frameSamples = new short[AudioFormatSpec.SamplesPerFrame];
+                    while (accumulator.TryReadFrame(frameSamples))
                     {
-                        var frameSamples = new short[AudioFormatSpec.SamplesPerFrame];
-                        accumulator.CopyTo(0, frameSamples, 0, AudioFormatSpec.SamplesPerFrame);
-                        accumulator.RemoveRange(0, AudioFormatSpec.SamplesPerFrame);
-
                         var seq = Interlocked.Increment(ref _framesCaptured);
                         await onFrame(
                             new PcmAudioFrame(seq, clock.ElapsedMilliseconds, AudioFormatSpec.SampleRate, AudioFormatSpec.Channels, frameSamples),
                             cancellationToken).ConfigureAwait(false);
+                        frameSamples = new short[AudioFormatSpec.SamplesPerFrame];
                     }
 
                     hr = captureClient.GetNextPacketSize(out packetFrames);
@@ -561,7 +575,7 @@ public sealed class WasapiMicrophoneCaptureSource : IAudioCaptureSource
             onDiagnostics?.Invoke(GetDiagnostics());
 
             var clock = Stopwatch.StartNew();
-            var accumulator = new List<short>(AudioFormatSpec.SamplesPerFrame * 2);
+            var accumulator = new Pcm16FrameAccumulator();
 
             while (!cancellationToken.IsCancellationRequested && Volatile.Read(ref _disposed) == 0)
             {
@@ -593,17 +607,32 @@ public sealed class WasapiMicrophoneCaptureSource : IAudioCaptureSource
                             {
                                 Interlocked.Add(ref _silentFrames, numFrames);
                                 var targetCount = Math.Max(1, (int)Math.Round(numFrames * ((double)AudioFormatSpec.SampleRate / devRate)));
-                                for (var i = 0; i < targetCount; i++)
-                                    accumulator.Add(0);
+                                accumulator.WriteSilence(targetCount);
                             }
                             else
                             {
                                 Interlocked.Add(ref _nonSilentFrames, numFrames);
                                 var byteCount = checked((int)numFrames * blockAlign);
-                                var tmp = new byte[byteCount];
-                                Marshal.Copy(dataPtr, tmp, 0, byteCount);
-                                var converted = OpusAudioCodecAdapter.DownmixAndResampleToMonoPcm16(tmp, devRate, devChannels, bitsPerSample, isFloat);
-                                accumulator.AddRange(converted);
+                                var maxOutput = Math.Max(1, (int)Math.Ceiling(numFrames * ((double)AudioFormatSpec.SampleRate / devRate))) + 2;
+                                var packetBuffer = ArrayPool<byte>.Shared.Rent(byteCount);
+                                var convertedBuffer = ArrayPool<short>.Shared.Rent(maxOutput);
+                                try
+                                {
+                                    Marshal.Copy(dataPtr, packetBuffer, 0, byteCount);
+                                    var convertedCount = OpusAudioCodecAdapter.DownmixAndResampleToMonoPcm16(
+                                        packetBuffer.AsSpan(0, byteCount),
+                                        devRate,
+                                        devChannels,
+                                        bitsPerSample,
+                                        isFloat,
+                                        convertedBuffer.AsSpan(0, maxOutput));
+                                    accumulator.Write(convertedBuffer.AsSpan(0, convertedCount));
+                                }
+                                finally
+                                {
+                                    ArrayPool<byte>.Shared.Return(packetBuffer);
+                                    ArrayPool<short>.Shared.Return(convertedBuffer);
+                                }
                             }
                         }
                     }
@@ -612,16 +641,14 @@ public sealed class WasapiMicrophoneCaptureSource : IAudioCaptureSource
                         captureClient.ReleaseBuffer(numFrames);
                     }
 
-                    while (accumulator.Count >= AudioFormatSpec.SamplesPerFrame)
+                    var frameSamples = new short[AudioFormatSpec.SamplesPerFrame];
+                    while (accumulator.TryReadFrame(frameSamples))
                     {
-                        var frameSamples = new short[AudioFormatSpec.SamplesPerFrame];
-                        accumulator.CopyTo(0, frameSamples, 0, AudioFormatSpec.SamplesPerFrame);
-                        accumulator.RemoveRange(0, AudioFormatSpec.SamplesPerFrame);
-
                         var seq = Interlocked.Increment(ref _framesCaptured);
                         await onFrame(
                             new PcmAudioFrame(seq, clock.ElapsedMilliseconds, AudioFormatSpec.SampleRate, AudioFormatSpec.Channels, frameSamples),
                             cancellationToken).ConfigureAwait(false);
+                        frameSamples = new short[AudioFormatSpec.SamplesPerFrame];
                     }
 
                     hr = captureClient.GetNextPacketSize(out packetFrames);
@@ -929,5 +956,91 @@ public sealed class WasapiAudioPlaybackSink : IAudioPlaybackSink
         }
 
         return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>
+/// Fixed-size circular PCM16 buffer that assembles 20 ms frames without List growth
+/// or RemoveRange compaction on every WASAPI packet. When the consumer falls behind,
+/// the oldest samples are dropped so capture stays real-time.
+/// </summary>
+internal sealed class Pcm16FrameAccumulator
+{
+    private readonly short[] _buffer;
+    private int _head;
+    private int _tail;
+    private int _count;
+
+    public Pcm16FrameAccumulator(int capacitySamples = AudioFormatSpec.SamplesPerFrame * 8)
+    {
+        _buffer = new short[Math.Max(AudioFormatSpec.SamplesPerFrame * 2, capacitySamples)];
+    }
+
+    public int Count => _count;
+
+    public void Write(ReadOnlySpan<short> samples)
+    {
+        if (samples.IsEmpty)
+            return;
+        if (samples.Length > _buffer.Length)
+            samples = samples[^_buffer.Length..];
+
+        EnsureCapacity(samples.Length);
+        var remaining = samples;
+        while (!remaining.IsEmpty)
+        {
+            var contiguous = Math.Min(remaining.Length, _buffer.Length - _tail);
+            remaining[..contiguous].CopyTo(_buffer.AsSpan(_tail, contiguous));
+            _tail = (_tail + contiguous) % _buffer.Length;
+            _count += contiguous;
+            remaining = remaining[contiguous..];
+        }
+    }
+
+    public void WriteSilence(int count)
+    {
+        if (count <= 0)
+            return;
+        if (count > _buffer.Length)
+            count = _buffer.Length;
+
+        EnsureCapacity(count);
+        var remaining = count;
+        while (remaining > 0)
+        {
+            var contiguous = Math.Min(remaining, _buffer.Length - _tail);
+            Array.Clear(_buffer, _tail, contiguous);
+            _tail = (_tail + contiguous) % _buffer.Length;
+            _count += contiguous;
+            remaining -= contiguous;
+        }
+    }
+
+    public bool TryReadFrame(Span<short> destination)
+    {
+        if (destination.Length == 0 || _count < destination.Length)
+            return false;
+
+        var first = Math.Min(destination.Length, _buffer.Length - _head);
+        _buffer.AsSpan(_head, first).CopyTo(destination);
+        if (first < destination.Length)
+        {
+            _buffer.AsSpan(0, destination.Length - first)
+                .CopyTo(destination[first..]);
+        }
+
+        _head = (_head + destination.Length) % _buffer.Length;
+        _count -= destination.Length;
+        return true;
+    }
+
+    private void EnsureCapacity(int required)
+    {
+        var overflow = _count + required - _buffer.Length;
+        if (overflow <= 0)
+            return;
+
+        _head = (_head + overflow) % _buffer.Length;
+        _count -= overflow;
     }
 }

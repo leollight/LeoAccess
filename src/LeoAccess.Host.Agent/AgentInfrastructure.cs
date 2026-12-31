@@ -65,6 +65,8 @@ public sealed class AgentConfigStore
     public const string LegacyAgentExecutableName = "LeoAccess.Host.Agent.exe";
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private const string ConfigMutexName = @"Local\LeoAccess.Host.AgentConfig";
+    private const string IdentityMutexName = @"Local\LeoAccess.Host.DeviceIdentity";
 
     public string RootDir { get; }
     public string ProgramDir { get; }
@@ -101,6 +103,46 @@ public sealed class AgentConfigStore
 
     public AgentConfig Load()
     {
+        return WithMutex(LoadUnlocked);
+    }
+
+    public AgentConfig Update(Action<AgentConfig> mutate)
+    {
+        ArgumentNullException.ThrowIfNull(mutate);
+        return WithMutex(() =>
+        {
+            var config = LoadUnlocked();
+            mutate(config);
+            SaveUnlocked(config);
+            return config;
+        });
+    }
+
+    public byte[] ReadIdentity(string? path = null)
+    {
+        var target = string.IsNullOrWhiteSpace(path) ? IdentityPath : path;
+        return ReadIdentityFile(target);
+    }
+
+    public static byte[] ReadIdentityFile(string path) =>
+        WithMutex(() => File.ReadAllBytes(path), IdentityMutexName);
+
+    public void WriteIdentity(byte[] protectedPrivateKey, string? path = null)
+    {
+        ArgumentNullException.ThrowIfNull(protectedPrivateKey);
+        var target = string.IsNullOrWhiteSpace(path) ? IdentityPath : path;
+        WithMutex(() =>
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            var temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllBytes(temp, protectedPrivateKey);
+            File.Move(temp, target, overwrite: true);
+            return true;
+        }, IdentityMutexName);
+    }
+
+    private AgentConfig LoadUnlocked()
+    {
         try
         {
             if (File.Exists(ConfigPath))
@@ -120,7 +162,25 @@ public sealed class AgentConfigStore
 
     public void Save(AgentConfig config)
     {
-        using var configMutex = new Mutex(false, @"Local\LeoAccess.Host.AgentConfig");
+        ArgumentNullException.ThrowIfNull(config);
+        WithMutex(() =>
+        {
+            SaveUnlocked(config);
+            return true;
+        });
+    }
+
+    private void SaveUnlocked(AgentConfig config)
+    {
+        Directory.CreateDirectory(RootDir);
+        var temp = ConfigPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(config, Json));
+        File.Move(temp, ConfigPath, overwrite: true);
+    }
+
+    private static T WithMutex<T>(Func<T> action, string mutexName = ConfigMutexName)
+    {
+        using var configMutex = new Mutex(false, mutexName);
         var ownsMutex = false;
         try
         {
@@ -133,10 +193,10 @@ public sealed class AgentConfigStore
                 ownsMutex = true;
             }
 
-            Directory.CreateDirectory(RootDir);
-            var temp = ConfigPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(config, Json));
-            File.Move(temp, ConfigPath, overwrite: true);
+            if (!ownsMutex)
+                throw new TimeoutException($"Timed out acquiring cross-process mutex '{mutexName}'.");
+
+            return action();
         }
         finally
         {

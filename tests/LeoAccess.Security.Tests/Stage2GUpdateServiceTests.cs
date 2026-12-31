@@ -358,6 +358,32 @@ public sealed class Stage2GUpdateServiceTests
         }
     }
 
+    [Fact]
+    [Trait("Category", "Stage2G")]
+    public async Task ReleaseUpdateService_CheckHonoursCallerCancellation()
+    {
+        using var handler = new CancellationHttpMessageHandler();
+        using var client = new HttpClient(handler);
+        var service = new ReleaseUpdateService(
+            client,
+            new FakeAuthenticodeVerifier(new AuthenticodeVerificationResult(false, null, "Not signed")));
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.CheckForUpdateAsync("https://updates.example.com/manifest.json", "1.0.0", cts.Token));
+    }
+
+    private sealed class CancellationHttpMessageHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
+    }
+
     private static string CreateTestUpdateZip(string rootDir, string zipName, string exeName, string exeContent)
     {
         var staging = Path.Combine(rootDir, $"zip-src-{Guid.NewGuid():N}");

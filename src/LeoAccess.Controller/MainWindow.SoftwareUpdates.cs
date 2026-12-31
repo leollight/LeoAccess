@@ -42,6 +42,13 @@ namespace LeoAccess.Controller;
 
 public partial class MainWindow
 {
+    private static readonly HttpClient SharedUpdateHttpClient = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+    })
+    {
+        Timeout = Timeout.InfiniteTimeSpan
+    };
     private ReleaseUpdateService.StagedUpdateResult? _stagedUpdate;
 
     private void StartPeriodicUpdateChecks()
@@ -224,14 +231,15 @@ public partial class MainWindow
 
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            var http = SharedUpdateHttpClient;
             var service = new ReleaseUpdateService(http, allowInsecureLoopbackForTesting: IsLoopbackUrl(feedUrl));
-            var check = await service.CheckForUpdateAsync(feedUrl, GetCurrentAppVersion(), CancellationToken.None);
+            using var checkCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var check = await service.CheckForUpdateAsync(feedUrl, GetCurrentAppVersion(), checkCts.Token);
             await HandleDiscoveredReleaseUpdateAsync(check, isBackgroundCheck: true);
         }
         catch
         {
-            // Startup and background checks are best-effort; Settings → Check for Updates reports precise errors.
+            // Startup and background checks are best-effort; Settings -> Check for Updates reports precise errors.
         }
     }
 
@@ -260,9 +268,10 @@ public partial class MainWindow
 
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            var http = SharedUpdateHttpClient;
             var service = new ReleaseUpdateService(http, allowInsecureLoopbackForTesting: IsLoopbackUrl(url));
-            var check = await service.CheckForUpdateAsync(url, GetCurrentAppVersion(), CancellationToken.None);
+            using var checkCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var check = await service.CheckForUpdateAsync(url, GetCurrentAppVersion(), checkCts.Token);
             var currentVersion = GetCurrentAppVersion();
 
             if (!check.UpdateAvailable)
@@ -349,7 +358,7 @@ public partial class MainWindow
         try
         {
             var allowLoopback = IsLoopbackUrl(_pendingUpdateManifest.DownloadUrl);
-            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(15) };
+            var http = SharedUpdateHttpClient;
             var service = new ReleaseUpdateService(http, allowInsecureLoopbackForTesting: allowLoopback);
             var progress = new Progress<UpdateProgressInfo>(p =>
             {
@@ -358,11 +367,12 @@ public partial class MainWindow
             });
 
             var targetDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            using var downloadCts = new CancellationTokenSource(TimeSpan.FromMinutes(15));
             var staged = await service.DownloadAndStageUpdateAsync(
                 _pendingUpdateManifest,
                 "LeoAccess.Controller.exe",
                 progress,
-                CancellationToken.None);
+                downloadCts.Token);
 
             if (!staged.Success || string.IsNullOrWhiteSpace(staged.PayloadDirectory) || string.IsNullOrWhiteSpace(staged.StagingRoot))
             {

@@ -300,20 +300,60 @@ public sealed class OpusAudioCodecAdapter : IDisposable
         int inputBitsPerSample,
         bool isIeeeFloat)
     {
-        if (rawBytes.IsEmpty || inputSampleRate <= 0 || inputChannels <= 0)
-            return Array.Empty<short>();
-
-        var bytesPerSample = inputBitsPerSample / 8;
-        if (bytesPerSample <= 0 || (isIeeeFloat && inputBitsPerSample != 32)
-            || (!isIeeeFloat && inputBitsPerSample is not (16 or 24 or 32)))
+        if (!TryGetPcm16FrameCounts(
+                rawBytes,
+                inputSampleRate,
+                inputChannels,
+                inputBitsPerSample,
+                isIeeeFloat,
+                out _,
+                out _,
+                out _,
+                out var outputFrames))
         {
             return Array.Empty<short>();
         }
 
-        var frameStride = bytesPerSample * inputChannels;
-        var inputFrames = rawBytes.Length / frameStride;
-        if (inputFrames <= 0)
-            return Array.Empty<short>();
+        var resampled = new short[outputFrames];
+        DownmixAndResampleToMonoPcm16(
+            rawBytes,
+            inputSampleRate,
+            inputChannels,
+            inputBitsPerSample,
+            isIeeeFloat,
+            resampled);
+        return resampled;
+    }
+
+    /// <summary>
+    /// Span-based variant used by the live capture loop so packet buffers and the
+    /// resampled output can be reused instead of allocating on every WASAPI packet.
+    /// Returns the number of PCM16 samples written.
+    /// </summary>
+    public static int DownmixAndResampleToMonoPcm16(
+        ReadOnlySpan<byte> rawBytes,
+        int inputSampleRate,
+        int inputChannels,
+        int inputBitsPerSample,
+        bool isIeeeFloat,
+        Span<short> destination)
+    {
+        if (!TryGetPcm16FrameCounts(
+                rawBytes,
+                inputSampleRate,
+                inputChannels,
+                inputBitsPerSample,
+                isIeeeFloat,
+                out var bytesPerSample,
+                out var frameStride,
+                out var inputFrames,
+                out var outputFrames))
+        {
+            return 0;
+        }
+
+        if (destination.Length < outputFrames)
+            throw new ArgumentException("Destination is too small for the resampled PCM16 output.", nameof(destination));
 
         Span<float> mono = inputFrames <= 4096 ? stackalloc float[inputFrames] : new float[inputFrames];
         if (isIeeeFloat)
@@ -373,14 +413,11 @@ public sealed class OpusAudioCodecAdapter : IDisposable
 
         if (inputSampleRate == AudioFormatSpec.SampleRate)
         {
-            var direct = new short[inputFrames];
             for (var i = 0; i < inputFrames; i++)
-                direct[i] = FloatToPcm16(mono[i]);
-            return direct;
+                destination[i] = FloatToPcm16(mono[i]);
+            return outputFrames;
         }
 
-        var outputFrames = Math.Max(1, (int)Math.Round(inputFrames * ((double)AudioFormatSpec.SampleRate / inputSampleRate)));
-        var resampled = new short[outputFrames];
         var ratio = (double)(inputFrames - 1) / Math.Max(1, outputFrames - 1);
         for (var i = 0; i < outputFrames; i++)
         {
@@ -389,10 +426,42 @@ public sealed class OpusAudioCodecAdapter : IDisposable
             var idx1 = Math.Clamp(idx0 + 1, 0, inputFrames - 1);
             var frac = srcPos - idx0;
             var interpolated = mono[idx0] + ((mono[idx1] - mono[idx0]) * (float)frac);
-            resampled[i] = FloatToPcm16(interpolated);
+            destination[i] = FloatToPcm16(interpolated);
         }
 
-        return resampled;
+        return outputFrames;
+    }
+
+    private static bool TryGetPcm16FrameCounts(
+        ReadOnlySpan<byte> rawBytes,
+        int inputSampleRate,
+        int inputChannels,
+        int inputBitsPerSample,
+        bool isIeeeFloat,
+        out int bytesPerSample,
+        out int frameStride,
+        out int inputFrames,
+        out int outputFrames)
+    {
+        bytesPerSample = inputBitsPerSample / 8;
+        frameStride = bytesPerSample * Math.Max(0, inputChannels);
+        inputFrames = frameStride > 0 ? rawBytes.Length / frameStride : 0;
+        outputFrames = 0;
+
+        if (rawBytes.IsEmpty || inputSampleRate <= 0 || inputChannels <= 0)
+            return false;
+        if (bytesPerSample <= 0 || (isIeeeFloat && inputBitsPerSample != 32)
+            || (!isIeeeFloat && inputBitsPerSample is not (16 or 24 or 32)))
+        {
+            return false;
+        }
+        if (inputFrames <= 0)
+            return false;
+
+        outputFrames = inputSampleRate == AudioFormatSpec.SampleRate
+            ? inputFrames
+            : Math.Max(1, (int)Math.Round(inputFrames * ((double)AudioFormatSpec.SampleRate / inputSampleRate)));
+        return true;
     }
 
     private static short FloatToPcm16(float sample)

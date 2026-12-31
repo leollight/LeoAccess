@@ -1365,11 +1365,32 @@ public sealed class DevicesController : ControllerBase
                 device.MachineHardwareId = req.RequestedHardwareId;
 
             device.EnrolmentMode = req.ProposedEnrolmentMode;
+            var previousEnrolledTokenId = device.EnrolledViaTokenId;
             device.EnrolledViaTokenId = req.EnrolmentTokenId;
             device.IsRevoked = false;
             device.IsApproved = true;
             device.UnattendedAccessEnabled = req.ProposedUnattendedAccess;
             device.ConsentedUnattendedAccess = req.ProposedUnattendedAccess;
+
+            if (token is not null)
+            {
+                await InvitationSupersessionService.SupersedeIncompleteAsync(
+                    _db,
+                    token,
+                    device.Id,
+                    device.MachineHardwareId,
+                    explicitSupersededTokenHash: null,
+                    hostName: device.DisplayName,
+                    now,
+                    cancellationToken);
+                await InvitationSupersessionService.SupersedeConnectedAfterEnrolAsync(
+                    _db,
+                    token,
+                    device,
+                    previousEnrolledTokenId,
+                    now,
+                    cancellationToken);
+            }
 
             var targetPerms = DevicePermissionGroups.Normalize(req.ProposedPermissions);
             var targetOwnerId = req.ProposedOwnerUserId ?? device.OwnerUserId;
@@ -3097,6 +3118,7 @@ public sealed class DevicesController : ControllerBase
             if (string.IsNullOrWhiteSpace(device.OwnerEmail))
                 device.OwnerEmail = effectiveOwnerEmail;
             device.EnrolmentMode = tokenEntity.PackageId.HasValue ? "UnattendedPackage" : "Manual";
+            var previousEnrolledTokenId = device.EnrolledViaTokenId;
             device.EnrolledViaTokenId = tokenEntity.Id;
             device.IsRevoked = false;
             device.IsApproved = autoApprove;
@@ -3107,11 +3129,11 @@ public sealed class DevicesController : ControllerBase
             device.FailedAuthCount = 0;
             device.AuthLockoutEnd = null;
             device.LastOnlineAt = null;
-            await InvitationSupersessionService.SupersedeEarlierAsync(
+            await InvitationSupersessionService.SupersedeConnectedAfterEnrolAsync(
                 _db,
-                tokenEntity.Id,
-                device.Id,
-                device.DisplayName,
+                tokenEntity,
+                device,
+                previousEnrolledTokenId,
                 now,
                 cancellationToken);
         }
@@ -3145,6 +3167,16 @@ public sealed class DevicesController : ControllerBase
             };
             _db.Devices.Add(device);
         }
+
+        await InvitationSupersessionService.SupersedeIncompleteAsync(
+            _db,
+            tokenEntity,
+            device.Id,
+            boundedHardwareId,
+            explicitSupersededTokenHash: null,
+            hostName: device.DisplayName,
+            now,
+            cancellationToken);
 
         _db.DeviceKeys.Add(new DeviceKeyEntity
         {

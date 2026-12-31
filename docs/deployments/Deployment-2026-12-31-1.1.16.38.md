@@ -1,0 +1,74 @@
+# Deployment Record - 31 December 2026 (1.1.16.38 / Host Agent 1.3.103)
+
+## Release
+
+- Backend: `1.1.16.38`
+- Controller: `1.1.16.38`
+- Host Agent feed: `1.3.103`
+- No database migration was added.
+
+## Fixes
+
+- Invitation supersession is owner-scoped and hardware/token-scoped. `Failed` and
+  `AwaitingHostConsent` reports no longer disable an earlier invitation; connected
+  tokens are only revoked after the newer invitation enrols the same device. Superseded
+  incomplete tokens are marked `Failed` and `RevokedAt`/`system: superseded` so they are
+  hard-stopped and directly deletable.
+- Secure-desktop helper installer creates the service on fresh machines, rolls back the
+  previous binPath and folder if the new helper fails to start, prunes all but the active
+  and one previous version, and self-cleans its elevated task/VBS.
+- Linux cleanup protects the newest legacy `packages-*` backup via mtime fallback.
+- Host config and device identity use separate cross-process mutexes; identity writes are
+  atomic and `Update(...)` provides read-modify-write transitions.
+- WASAPI capture uses pooled packet buffers and a fixed circular PCM accumulator; both
+  loopback and microphone paths no longer allocate per packet or shift a List.
+- Controller update checks/downloads share one pooled `HttpClient` with per-call 15s /
+  15min cancellation.
+- Legacy `StartCameraStream` hub method and `AllowLegacyCameraStart` configuration are
+  removed.
+- Server Storage KPI tiles are equal-width, compact and vertically centred; the pie
+  chart has a thin white used/free divider and animated hover slices with GB/% tooltips.
+
+## Cutovers
+
+- `Security__RequireStepUpForSensitiveOperations=true` is live; `/api/health` reports
+  `stepUpEnforced=true`.
+- Legacy `StartCameraStream` was removed and `Security__AllowLegacyCameraStart` was
+  deleted from the production environment.
+- Fail-closed `SecureDesktopClientTrust` remains pending until every elevated Host is
+  confirmed on `1.3.103+` with `secure-desktop-clients.json` present.
+
+## Backup and rollback
+
+- Previous application tree: `/opt/leoaccess/app-pre-1.1.16.38-20261231T014507Z`
+- Previous package directories: `/opt/leoaccess/backups/packages-1.1.16.38-20261231T014507Z`
+- Previous environment file: `/etc/leoaccess/leoaccess.env.pre-1.1.16.38`
+- Database dump: `/var/backups/leoaccess/leoaccess_prod-post-1.1.16.38-20261231T014922Z.dump`
+- Binary rollback tree: `/opt/leoaccess/app-bak-1.1.16.37-20261231T014507Z`
+
+## Package hashes
+
+- Controller update ZIP: `84,645,901` bytes,
+  SHA-256 `9c33a668f811b7dbf3f6649cb8f2b67bec7044c335ae9cbb6d3c1dd1c99f8335`
+- Controller setup ZIP: `152,047,210` bytes,
+  SHA-256 `124e0b8723308fb85e9633cb6509fe60e12f6ca4124ecdebf9a28159f5a173f2`
+- Host Agent ZIP: `150,667,935` bytes,
+  SHA-256 `e50c93e50f0005dd4130360828548558a385349ca18dfd08f282561a81110e26`
+- Host setup EXE: `232,529,332` bytes,
+  SHA-256 `06f17b70812ed468d073a99e6136dbd8cb92c99d3441f62123a32b2df6bd605d`
+
+## Verification
+
+- `dotnet build LeoAccess.sln -c Release`: 0 warnings, 0 errors.
+- Clean full run: Backend 200 passed / 4 opt-in skipped; Windows integration 272 passed /
+  3 opt-in skipped; Security 95 passed; Contracts 52 passed.
+- Final post-fix rerun: Backend 200 passed / 4 skipped; Windows 271 passed / 3 skipped;
+  Security 94 passed / 1 transient VP8 failure; Contracts 52 passed. Both transient
+  failures passed immediately in isolation; focused `.38` tests passed 7/7 and 17/17.
+- Storage helper shell harness: passed (legacy package fallback and 30-minute guard).
+- Production release gate: passed
+  (`backend=1.1.16.38 controller=1.1.16.38 host=1.3.103`); health confirms
+  `stepUpEnforced=true`.
+- Public downloads verified byte-for-byte: Host Agent ZIP `150,667,935` bytes
+  SHA-256 `e50c93e5…110e26`; Controller update ZIP `84,645,901` bytes
+  SHA-256 `9c33a668…9f8335`.

@@ -1,6 +1,7 @@
 using System.Net.Http;
 using System.Net.Http.Json;
 using LeoAccess.Contracts.Devices;
+using LeoAccess.Windows;
 
 namespace LeoAccess.Host.Agent;
 
@@ -21,7 +22,8 @@ public static class InvitationLifecycleReporter
         string? reason,
         CancellationToken ct = default,
         int maxAttempts = 2,
-        TimeSpan? attemptTimeout = null)
+        TimeSpan? attemptTimeout = null,
+        string? supersededToken = null)
     {
         if (string.IsNullOrWhiteSpace(token))
             return false;
@@ -55,7 +57,9 @@ public static class InvitationLifecycleReporter
                 token.Trim(),
                 state,
                 reason,
-                Environment.MachineName);
+                Environment.MachineName,
+                TryGetMachineHardwareId(),
+                supersededToken?.Trim());
             for (var attempt = 1; attempt <= maxAttempts; attempt++)
             {
                 try
@@ -95,7 +99,8 @@ public static class InvitationLifecycleReporter
         string? serverUrl,
         string? token,
         InvitationLifecycleState state,
-        string? reason)
+        string? reason,
+        string? supersededToken = null)
     {
         if (string.IsNullOrWhiteSpace(serverUrl) || string.IsNullOrWhiteSpace(token))
             return;
@@ -111,13 +116,27 @@ public static class InvitationLifecycleReporter
                 reason,
                 cts.Token,
                 maxAttempts: 1,
-                attemptTimeout: TimeSpan.FromSeconds(4))
+                attemptTimeout: TimeSpan.FromSeconds(4),
+                supersededToken: supersededToken)
                 .GetAwaiter()
                 .GetResult();
         }
         catch
         {
             // Never block or crash installation if telemetry cannot be delivered.
+        }
+    }
+
+    private static string? TryGetMachineHardwareId()
+    {
+        try
+        {
+            var hardwareId = WindowsAclSecurity.GetHashedMachineHardwareId();
+            return string.IsNullOrWhiteSpace(hardwareId) ? null : hardwareId;
+        }
+        catch
+        {
+            return null;
         }
     }
 }

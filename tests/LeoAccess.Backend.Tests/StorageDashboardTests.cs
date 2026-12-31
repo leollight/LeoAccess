@@ -157,7 +157,8 @@ public sealed class StorageDashboardTests
             await File.WriteAllBytesAsync(Path.Combine(oldBak, "old.bin"), new byte[64]);
             await File.WriteAllBytesAsync(Path.Combine(siblingBak, "old.bin"), new byte[64]);
             await File.WriteAllBytesAsync(Path.Combine(oldApp, "old.dll"), new byte[64]);
-            Directory.SetLastWriteTimeUtc(oldApp, DateTime.UtcNow.AddHours(-2));
+            // Deliberately fresh mtime: the folder-name timestamp must still trigger deletion.
+            Directory.SetLastWriteTimeUtc(oldApp, DateTime.UtcNow);
 
             var oldDump = Path.Combine(backups, "leoaccess_prod-old.dump");
             var newDump = Path.Combine(backups, "leoaccess_prod-new.dump");

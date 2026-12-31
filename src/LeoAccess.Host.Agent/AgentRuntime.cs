@@ -360,7 +360,7 @@ public sealed class AgentRuntime
                     $"Host registration rejected ({(int)httpEx.StatusCode!.Value}).",
                     CancellationToken.None);
                 _config.PendingEnrolmentToken = null;
-                _store.Save(_config);
+                _store.Update(c => c.PendingEnrolmentToken = null);
                 return false;
             }
             catch (Exception ex)
@@ -440,7 +440,7 @@ public sealed class AgentRuntime
         {
             // Keep the old key operational while the repeat request awaits approval. The
             // backend activates the proposed key only on approval.
-            await File.WriteAllBytesAsync(_store.StagedIdentityPath, protectedPrivateKey, ct);
+            await Task.Run(() => _store.WriteIdentity(protectedPrivateKey, _store.StagedIdentityPath), ct);
             _config.StagedIdentityFilePath = _store.StagedIdentityPath;
             _config.StagedKeyFingerprint = fingerprint;
             _config.PendingEnrolmentToken = null;
@@ -451,7 +451,7 @@ public sealed class AgentRuntime
             return;
         }
 
-        await File.WriteAllBytesAsync(existingIdentityPath, protectedPrivateKey, ct);
+        await Task.Run(() => _store.WriteIdentity(protectedPrivateKey, existingIdentityPath), ct);
         _config.PublicKeyFingerprint = string.IsNullOrWhiteSpace(device.PublicKeyFingerprint) ? fingerprint : device.PublicKeyFingerprint;
         _config.IdentityFilePath = existingIdentityPath;
         _config.StagedIdentityFilePath = null;
@@ -497,7 +497,7 @@ public sealed class AgentRuntime
                     $"Repeat invitation rejected ({(int)httpEx.StatusCode!.Value}).",
                     CancellationToken.None);
                 _config.PendingEnrolmentToken = null;
-                _store.Save(_config);
+                _store.Update(c => c.PendingEnrolmentToken = null);
                 return;
             }
             catch (Exception ex)
@@ -554,7 +554,7 @@ public sealed class AgentRuntime
         if (dto is not null && !dto.IsRepeatInvitationApproval && dto.IsApproved)
         {
             // Device was re-activated immediately (not a pending repeat request); switch key immediately.
-            await File.WriteAllBytesAsync(_store.IdentityPath, protectedPrivateKey, ct);
+            await Task.Run(() => _store.WriteIdentity(protectedPrivateKey, _store.IdentityPath), ct);
             _config.DeviceId = dto.Id;
             _config.DeviceDisplayName = dto.DisplayName;
             _config.PublicKeyFingerprint = string.IsNullOrWhiteSpace(dto.PublicKeyFingerprint) ? fingerprint : dto.PublicKeyFingerprint;
@@ -567,7 +567,7 @@ public sealed class AgentRuntime
         }
 
         // Preserve existing DeviceId and device-identity.dat while awaiting approval!
-        await File.WriteAllBytesAsync(_store.StagedIdentityPath, protectedPrivateKey, ct);
+        await Task.Run(() => _store.WriteIdentity(protectedPrivateKey, _store.StagedIdentityPath), ct);
         _config.StagedIdentityFilePath = _store.StagedIdentityPath;
         _config.StagedKeyFingerprint = fingerprint;
         _config.PendingEnrolmentToken = null;
@@ -591,7 +591,7 @@ public sealed class AgentRuntime
             }
 
             Directory.CreateDirectory(_store.SecretsDir);
-            File.Copy(stagedPath, _store.IdentityPath, overwrite: true);
+            _store.WriteIdentity(_store.ReadIdentity(stagedPath), _store.IdentityPath);
             File.Delete(stagedPath);
             _config.IdentityFilePath = _store.IdentityPath;
             if (!string.IsNullOrWhiteSpace(_config.StagedKeyFingerprint))
@@ -696,7 +696,7 @@ public sealed class AgentRuntime
         string nonceBase64,
         CancellationToken ct)
     {
-        var protectedKey = await File.ReadAllBytesAsync(identityFilePath, ct);
+        var protectedKey = await Task.Run(() => _store.ReadIdentity(identityFilePath), ct);
         var signature = _identity.SignChallenge(protectedKey, Convert.FromBase64String(nonceBase64));
 
         using var authRes = await _http.PostAsJsonAsync(
@@ -2142,7 +2142,7 @@ public sealed class AgentRuntime
                 return;
 
             var identity = new AgentIdentityService();
-            var protectedKey = await File.ReadAllBytesAsync(config.IdentityFilePath);
+            var protectedKey = AgentConfigStore.ReadIdentityFile(config.IdentityFilePath);
             var signature = identity.SignChallenge(protectedKey, Convert.FromBase64String(challenge.NonceBase64));
 
             using var authRes = await http.PostAsJsonAsync(

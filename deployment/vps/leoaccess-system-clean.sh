@@ -105,12 +105,23 @@ timestamp_epoch() {
 }
 
 newest_package_backup() {
-    local candidate stamp
+    local candidate stamp epoch best="" best_epoch=-1
     for candidate in "$BACKUP_ROOT"/packages-*; do
         [ -d "$candidate" ] || continue
         stamp="$(path_timestamp "$candidate")"
-        [ -n "$stamp" ] && printf '%s %s\n' "$stamp" "$candidate"
-    done | sort -r | head -n 1 | cut -d' ' -f2-
+        if [ -n "$stamp" ]; then
+            epoch="$(timestamp_epoch "$stamp")"
+        else
+            # Legacy package backups predate the timestamp suffix. Fall back to the
+            # directory mtime so the newest one is still protected from deletion.
+            epoch="$(stat -c %Y "$candidate" 2>/dev/null || echo 0)"
+        fi
+        if [ "$epoch" -gt "$best_epoch" ]; then
+            best_epoch="$epoch"
+            best="$candidate"
+        fi
+    done
+    [ -n "$best" ] && printf '%s\n' "$best"
 }
 
 delete_app_backup() {

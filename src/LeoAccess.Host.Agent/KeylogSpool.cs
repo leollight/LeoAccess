@@ -120,9 +120,11 @@ internal sealed class KeylogSpool
             magic.CopyTo(payload, 0);
             protectedBytes.CopyTo(payload, magic.Length);
         }
-        catch
+        catch when (!OperatingSystem.IsWindows())
         {
-            // Non-Windows or a DPAPI failure: keep the spool functional as plain JSONL.
+            // Non-Windows test hosts have no DPAPI; plain JSONL is acceptable there.
+            // On Windows a DPAPI failure must fail closed: never persist plaintext
+            // credentials just because encryption failed.
             payload = plain;
         }
 

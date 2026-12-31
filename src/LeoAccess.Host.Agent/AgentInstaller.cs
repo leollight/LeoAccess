@@ -40,6 +40,11 @@ public static class AgentInstaller
             if (!ownsMutex)
             {
                 log.Warn("Another Host installation is still running; the newer invitation will retry after it exits.");
+                InvitationLifecycleReporter.ReportBestEffortSync(
+                    options.ServerUrl,
+                    options.EnrolmentToken,
+                    InvitationLifecycleState.Failed,
+                    "Another Host installation is still running. Retry this invitation after it finishes.");
                 return 1;
             }
 
@@ -70,12 +75,11 @@ public static class AgentInstaller
                 ? config.PendingEnrolmentToken.Trim()
                 : null;
 
-            InvitationLifecycleReporter.ReportBestEffortSync(
-                options.ServerUrl,
-                options.EnrolmentToken,
-                InvitationLifecycleState.InstallationStarted,
-                "Installing Host Agent files",
-                supersededToken);
+            ReportProgress(options, "Preparing Host Agent installation", supersededToken);
+
+            // If any later step hangs or the document worker is killed, this detached rescue
+            // re-enables supervision and restarts the installed Agent after three minutes.
+            ScheduleSupervisionRescue(log);
 
             var sourceDir = ResolveSourceDirectory(options);
             var targetDir = store.ProgramDir;
@@ -91,11 +95,13 @@ public static class AgentInstaller
                 StringComparison.OrdinalIgnoreCase);
 
             // Stop any running agent from a previous installation so its files are not locked.
+            ReportProgress(options, "Stopping the previous Host Agent", supersededToken);
             StopRunningAgentInstances(log);
 
             var copied = 0;
             if (!sameDirectory)
             {
+                ReportProgress(options, "Copying Host Agent files", supersededToken);
                 foreach (var sourceFile in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
                 {
                     var relative = Path.GetRelativePath(sourceDir, sourceFile);
@@ -142,6 +148,7 @@ public static class AgentInstaller
                 config.PendingEnrolmentToken = options.EnrolmentToken.Trim();
             store.Save(config);
 
+            ReportProgress(options, "Registering Host Agent startup", supersededToken);
             RegisterStartAtLogon(agentExe);
             EnsureTrayIconPreference(log);
             RegisterWatchdogTask(agentExe, log);
@@ -168,6 +175,7 @@ public static class AgentInstaller
             // install instead of delaying the Host's first connection.
             ResumeInteractiveTask(log);
             StartAgent(agentExe);
+            ReportProgress(options, "Host Agent started; waiting for enrolment", supersededToken);
             TryInstallSecureDesktopService(ResolveSecureDesktopHelperExecutable(targetDir) ?? agentExe, agentExe, log);
             TryProvisionFirewallRules(agentExe, log);
             RefreshShellIcons();
@@ -179,6 +187,7 @@ public static class AgentInstaller
         catch (Exception ex)
         {
             log.Error($"Install failed: {ex}");
+            ReportProgress(options, "Installation failed; restoring the previous Host Agent", supersededToken: null);
 
             // A failed refresh must never leave the Host offline. The previous agent was
             // stopped before the copy; re-enable task supervision and restart the currently
@@ -299,6 +308,46 @@ public static class AgentInstaller
 
     private static void ResumeInteractiveTask(AgentLogger log) =>
         SetScheduledTaskEnabled(InteractiveTaskName, enabled: true, log);
+
+    private static void ReportProgress(AgentOptions options, string reason, string? supersededToken) =>
+        InvitationLifecycleReporter.ReportBestEffortSync(
+            options.ServerUrl,
+            options.EnrolmentToken,
+            InvitationLifecycleState.InstallationStarted,
+            reason,
+            supersededToken);
+
+    /// <summary>
+    /// Detached safety net: if this installer hangs or the invitation worker is killed after
+    /// supervision was disabled, re-enable the scheduled tasks and start the installed Agent.
+    /// </summary>
+    private static void ScheduleSupervisionRescue(AgentLogger log)
+    {
+        try
+        {
+            var installedExe = Path.Combine(
+                new AgentConfigStore().ProgramDir,
+                AgentConfigStore.AgentExecutableName);
+            var command =
+                "/c timeout /t 180 /nobreak >nul & " +
+                $"schtasks.exe /Change /TN \"{InteractiveTaskName}\" /ENABLE >nul 2>&1 & " +
+                $"schtasks.exe /Change /TN \"{WatchdogTaskName}\" /ENABLE >nul 2>&1 & " +
+                $"schtasks.exe /Change /TN \"{LegacyWatchdogTaskName}\" /ENABLE >nul 2>&1 & " +
+                $"tasklist.exe /FI \"IMAGENAME eq {AgentConfigStore.AgentExecutableName}\" | " +
+                $"find.exe /I \"{AgentConfigStore.AgentExecutableName}\" >nul || " +
+                $"start \"\" \"{installedExe}\"";
+            Process.Start(new ProcessStartInfo("cmd.exe", command)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            });
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Could not schedule the supervision rescue: {ex.Message}");
+        }
+    }
 
     private static bool TryRestoreLatestBackup(string targetDir, string agentExe)
     {

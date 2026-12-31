@@ -712,6 +712,10 @@ public sealed class WasapiAudioPlaybackSink : IAudioPlaybackSink
     private string _status = "Idle";
     private string? _lastError;
     private int _disposed;
+    private int _requestedSampleRate = AudioFormatSpec.SampleRate;
+    private int _requestedChannels = AudioFormatSpec.Channels;
+    private long _lastReinitAttemptTicks;
+    private int _reinitInFlight;
 
     public bool IsSupported() =>
         Volatile.Read(ref _disposed) == 0 && CoreAudioInterop.ProbeDefaultRenderEndpoint();
@@ -722,6 +726,8 @@ public sealed class WasapiAudioPlaybackSink : IAudioPlaybackSink
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+            _requestedSampleRate = sampleRate;
+            _requestedChannels = channels;
             CleanupComUnlocked();
 
             IntPtr mixFormatPtr = IntPtr.Zero;
@@ -813,8 +819,16 @@ public sealed class WasapiAudioPlaybackSink : IAudioPlaybackSink
             if (hr != 0)
             {
                 _lastError = $"WASAPI GetCurrentPadding failed (0x{hr:X8}).";
-                _status = "DeviceError";
                 Interlocked.Increment(ref _framesDropped);
+                if (hr == CoreAudioInterop.AudclntEAudioDeviceInvalidated)
+                {
+                    _status = "DeviceChanged";
+                    ScheduleReinitializeUnlocked();
+                }
+                else
+                {
+                    _status = "DeviceError";
+                }
                 return;
             }
 
@@ -829,6 +843,12 @@ public sealed class WasapiAudioPlaybackSink : IAudioPlaybackSink
             if (hr != 0 || renderPtr == IntPtr.Zero)
             {
                 Interlocked.Increment(ref _framesDropped);
+                if (hr == CoreAudioInterop.AudclntEAudioDeviceInvalidated)
+                {
+                    _lastError = $"WASAPI GetBuffer failed (0x{hr:X8}).";
+                    _status = "DeviceChanged";
+                    ScheduleReinitializeUnlocked();
+                }
                 return;
             }
 
@@ -900,6 +920,50 @@ public sealed class WasapiAudioPlaybackSink : IAudioPlaybackSink
                 Interlocked.Increment(ref _framesDropped);
             }
         }
+    }
+
+    /// <summary>
+    /// Rebuilds the playback client on the current default render endpoint after the
+    /// previous device disappeared (headphones unplugged, output switched). Rate-limited
+    /// so a failing endpoint cannot spin, and safe to call while SubmitPcm16 holds _sync
+    /// because the actual re-initialization runs on the thread pool.
+    /// </summary>
+    private void ScheduleReinitializeUnlocked()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            return;
+
+        var now = Environment.TickCount64;
+        if (now - Interlocked.Read(ref _lastReinitAttemptTicks) < 2_000)
+            return;
+        if (Interlocked.CompareExchange(ref _reinitInFlight, 1, 0) != 0)
+            return;
+        Interlocked.Exchange(ref _lastReinitAttemptTicks, now);
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                InitializeAsync(_requestedSampleRate, _requestedChannels, CancellationToken.None)
+                    .GetAwaiter().GetResult();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Sink disposed while re-initializing.
+            }
+            catch (Exception ex)
+            {
+                lock (_sync)
+                {
+                    _lastError = ex.Message;
+                    _status = "DeviceError";
+                }
+            }
+            finally
+            {
+                Volatile.Write(ref _reinitInFlight, 0);
+            }
+        });
     }
 
     private static float SampleResampledNormalized(ReadOnlySpan<short> src, int idx, double ratio, int outLen)

@@ -1107,8 +1107,17 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
 
     private async Task TryReportStateAsync(string phase, string? selectedCandidateType, bool mediaVerified, string? detail)
     {
-        if (IsDisposed || _sessionCts.IsCancellationRequested)
+        CancellationToken token;
+        try
+        {
+            if (IsDisposed || _sessionCts.IsCancellationRequested)
+                return;
+            token = _sessionCts.Token;
+        }
+        catch (ObjectDisposedException)
+        {
             return;
+        }
 
         try
         {
@@ -1122,7 +1131,7 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
                     mediaVerified,
                     detail,
                     DateTimeOffset.UtcNow),
-                _sessionCts.Token).ConfigureAwait(false);
+                token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {

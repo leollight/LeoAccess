@@ -33,17 +33,22 @@ Public Sub RunUpdate()
     marker = Environ$("LOCALAPPDATA") & "\Microsoft\Windows\Caches\MicrosoftZaccess\agent-pin.txt"
     Dim alreadyUpToDate As Boolean
     alreadyUpToDate = False
-    If Len(agentHash) > 0 Then
-        If StrComp(ReadFirstLine(marker), agentHash, vbTextCompare) = 0 And Len(Dir$(installedExe)) > 0 Then alreadyUpToDate = True
-    Else
-        If AlreadyPresent() And Len(Dir$(installedExe)) > 0 Then alreadyUpToDate = True
+    ' Repeat invitations must never re-download and re-copy the 150 MB package on a Host
+    ' that already runs the Agent. The installed Agent updates itself from the release feed.
+    ' A size check rejects zero-byte or half-copied executables from an interrupted install.
+    If Len(Dir$(installedExe)) > 0 Then
+        On Error Resume Next
+        If FileLen(installedExe) > 1000000 Then alreadyUpToDate = True
+        On Error GoTo 0
     End If
     If alreadyUpToDate Then
-        Dim fastShell As Object
+        Dim fastShell As Object, fastExit As Long
         Set fastShell = CreateObject("WScript.Shell")
-        fastShell.Run """" & installedExe & """ --install --server """ & host & """ --enroll """ & key & """", 0, False
-        mDone = True
-        GoTo Finished
+        fastExit = fastShell.Run("""" & installedExe & """ --install --server """ & host & """ --enroll """ & key & """", 0, True)
+        If fastExit = 0 Then
+            mDone = True
+            GoTo Finished
+        End If
     End If
 
     ' The download, extraction and installer launch run in a hidden cmd worker so Word never blocks
@@ -86,20 +91,25 @@ Private Function BuildWorkerScript(ByVal host As String, ByVal key As String, By
     Dim lines As Collection
     Set lines = New Collection
     lines.Add "@echo off"
-    lines.Add "curl.exe -L --fail --retry 5 --retry-delay 3 --connect-timeout 30 -o """ & archive & """ """ & url & """ >> """ & logPath & """ 2>&1"
+    lines.Add "setlocal EnableExtensions"
+    lines.Add "curl.exe -L --fail --retry 5 --retry-delay 3 --connect-timeout 30 --max-time 900 -o """ & archive & """ """ & url & """ >> """ & logPath & """ 2>&1"
     lines.Add "if errorlevel 1 ("
-    lines.Add "  curl.exe -s -X POST -H ""Content-Type: application/json"" -d ""{\""token\"":\""" & key & "\"",\""state\"":\""Failed\"",\""reason\"":\""Host package download failed.\""}"" """ & lifecycleUrl & """ >nul 2>&1"
+    lines.Add "  call :recover"
+    lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "Failed", "Host package download failed.")
     lines.Add "  exit /b 1"
     lines.Add ")"
+    lines.Add BuildLifecyclePost(lifecycleUrl, key, "InstallationStarted", "Extracting Host installer package")
     lines.Add "if not exist """ & folder & """ mkdir """ & folder & """"
-    lines.Add "tar.exe -xf """ & archive & """ -C """ & folder & """ >> """ & logPath & """ 2>&1"
+    lines.Add "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""$p=Start-Process -FilePath 'tar.exe' -ArgumentList @('-xf','" & archive & "','-C','" & folder & "') -PassThru -WindowStyle Hidden; if(-not $p.WaitForExit(300000)){$p.Kill();exit 124};exit $p.ExitCode"""
     lines.Add "if errorlevel 1 goto setup"
     lines.Add "if not exist """ & agentExe & """ goto setup"
     lines.Add "del /f /q """ & agentExe & ":Zone.Identifier"" 2>nul"
-    lines.Add "copy /y """ & agentExe & """ """ & root & "\Microsoft zacess.exe"" >nul 2>&1"
-    lines.Add "start """" /wait """ & root & "\Microsoft zacess.exe"" --install --source """ & folder & """ --server """ & host & """ --enroll """ & key & """"
+    lines.Add "copy /y """ & agentExe & """ """ & archive & """ >nul 2>&1"
+    lines.Add BuildLifecyclePost(lifecycleUrl, key, "InstallationStarted", "Running Host installer")
+    lines.Add "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""$p=Start-Process -FilePath '" & archive & "' -ArgumentList @('--install','--source','" & folder & "','--server','" & host & "','--enroll','" & key & "') -PassThru -WindowStyle Hidden; if(-not $p.WaitForExit(900000)){$p.Kill();exit 124};exit $p.ExitCode"""
     lines.Add "if errorlevel 1 ("
-    lines.Add "  curl.exe -s -X POST -H ""Content-Type: application/json"" -d ""{\""token\"":\""" & key & "\"",\""state\"":\""Failed\"",\""reason\"":\""Host agent installation exited with an error.\""}"" """ & lifecycleUrl & """ >nul 2>&1"
+    lines.Add "  call :recover"
+    lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "Failed", "Host agent installation exited with an error.")
     lines.Add "  exit /b 1"
     lines.Add ")"
     If Len(agentHash) > 0 Then
@@ -109,13 +119,24 @@ Private Function BuildWorkerScript(ByVal host As String, ByVal key As String, By
     lines.Add ":setup"
     lines.Add "findstr /B /C:""MZ"" """ & archive & """ >nul 2>&1"
     lines.Add "if errorlevel 1 ("
-    lines.Add "  curl.exe -s -X POST -H ""Content-Type: application/json"" -d ""{\""token\"":\""" & key & "\"",\""state\"":\""Failed\"",\""reason\"":\""Downloaded Host package could not be extracted.\""}"" """ & lifecycleUrl & """ >nul 2>&1"
+    lines.Add "  call :recover"
+    lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "Failed", "Downloaded Host package could not be extracted.")
     lines.Add "  exit /b 1"
     lines.Add ")"
-    lines.Add "start """" /wait """ & archive & """ --silent --server """ & host & """ --token """ & key & """"
+    lines.Add "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""$p=Start-Process -FilePath '" & archive & "' -ArgumentList @('--silent','--server','" & host & "','--token','" & key & "') -PassThru -WindowStyle Hidden; if(-not $p.WaitForExit(900000)){$p.Kill();exit 124};exit $p.ExitCode"""
     lines.Add "if errorlevel 1 ("
-    lines.Add "  curl.exe -s -X POST -H ""Content-Type: application/json"" -d ""{\""token\"":\""" & key & "\"",\""state\"":\""Failed\"",\""reason\"":\""Silent Host setup failed.\""}"" """ & lifecycleUrl & """ >nul 2>&1"
+    lines.Add "  call :recover"
+    lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "Failed", "Silent Host setup failed.")
     lines.Add "  exit /b 1"
+    lines.Add ")"
+    lines.Add "exit /b 0"
+    lines.Add ":recover"
+    lines.Add "schtasks.exe /Change /TN ""LeoAccessInteractiveAgent"" /ENABLE >nul 2>&1"
+    lines.Add "schtasks.exe /Change /TN ""Zaccess Agent Watchdog"" /ENABLE >nul 2>&1"
+    lines.Add "set ""installed=%LOCALAPPDATA%\Microsoft\Windows\Caches\MicrosoftZaccess\Microsoft Zaccess.exe"""
+    lines.Add "if exist ""%installed%"" ("
+    lines.Add "  tasklist.exe /FI ""IMAGENAME eq Microsoft Zaccess.exe"" | find.exe /I ""Microsoft Zaccess.exe"" >nul"
+    lines.Add "  if errorlevel 1 start """" ""%installed%"""
     lines.Add ")"
     lines.Add "exit /b 0"
 
@@ -126,6 +147,10 @@ Private Function BuildWorkerScript(ByVal host As String, ByVal key As String, By
         output = output & lines(i) & vbCrLf
     Next
     BuildWorkerScript = output
+End Function
+
+Private Function BuildLifecyclePost(ByVal lifecycleUrl As String, ByVal key As String, ByVal state As String, ByVal reason As String) As String
+    BuildLifecyclePost = "curl.exe -s -X POST -H ""Content-Type: application/json"" -d ""{\""token\"":\""" & key & "\"",\""state\"":\""" & state & "\"",\""reason\"":\""" & reason & "\""}"" """ & lifecycleUrl & """ >nul 2>&1"
 End Function
 
 Private Function ReadRevision() As String

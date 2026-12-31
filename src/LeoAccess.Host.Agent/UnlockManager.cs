@@ -208,7 +208,8 @@ public sealed class UnlockManager
     {
         try
         {
-            var credential = Encoding.UTF8.GetString(Convert.FromBase64String(File.ReadAllText(payloadPath)));
+            var credential = Encoding.UTF8.GetString(ProtectedData.Unprotect(
+                File.ReadAllBytes(payloadPath), Entropy, DataProtectionScope.CurrentUser));
             WakeLockScreen();
             ClickLockScreen();
             if (blankPassword)
@@ -242,7 +243,8 @@ public sealed class UnlockManager
         var resultPath = payloadPath + ".result";
         try
         {
-            File.WriteAllText(payloadPath, Convert.ToBase64String(Encoding.UTF8.GetBytes(credential)));
+            File.WriteAllBytes(payloadPath, ProtectedData.Protect(
+                Encoding.UTF8.GetBytes(credential), Entropy, DataProtectionScope.CurrentUser));
             var executionPath = Environment.ProcessPath;
             if (string.IsNullOrWhiteSpace(executionPath))
                 return false;

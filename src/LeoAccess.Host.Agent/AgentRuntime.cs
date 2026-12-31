@@ -1109,13 +1109,7 @@ public sealed class AgentRuntime
 
         hub.On<OfferDto>("CameraOffer", offer =>
         {
-            var generation = Volatile.Read(ref _cameraGeneration);
-            EnqueueCameraMedia(async () =>
-            {
-                if (generation != Volatile.Read(ref _cameraGeneration))
-                    return;
-                await HandleCameraOfferAsync(hub, offer);
-            }, "camera offer");
+            EnqueueCameraMedia(() => HandleCameraOfferAsync(hub, offer), "camera offer");
             return Task.CompletedTask;
         });
 
@@ -1135,14 +1129,10 @@ public sealed class AgentRuntime
 
         hub.On<IceCandidateDto>("ReceiveIceCandidate", candidate =>
         {
-            var epoch = Volatile.Read(ref _sessionGrantEpoch);
             EnqueueDesktopMedia(async () =>
             {
-                if (epoch != Volatile.Read(ref _sessionGrantEpoch)
-                    || candidate.SessionId != _activeSessionId)
-                {
+                if (candidate.SessionId != _activeSessionId)
                     return;
-                }
                 if (_media is not null)
                     await _media.AddIceCandidateAsync(candidate);
             }, "desktop ICE");

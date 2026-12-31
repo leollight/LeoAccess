@@ -2959,6 +2959,17 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private InvitationViewItem MapInvitationSummary(InvitationSummaryDto summary) =>
         MapInvitationSummary(summary, DateTimeOffset.UtcNow);
 
+    private static string FormatAge(TimeSpan age)
+    {
+        if (age < TimeSpan.Zero)
+            age = TimeSpan.Zero;
+        if (age.TotalSeconds < 60)
+            return $"{Math.Max(0, (int)age.TotalSeconds)}s";
+        if (age.TotalMinutes < 60)
+            return $"{(int)age.TotalMinutes}m {(int)(age.TotalSeconds % 60):00}s";
+        return $"{(int)age.TotalHours}h {(int)(age.TotalMinutes % 60):00}m";
+    }
+
     internal static InvitationViewItem MapInvitationSummary(InvitationSummaryDto summary, DateTimeOffset now)
     {
         var isRevoked = summary.RevokedAt is not null
@@ -3036,30 +3047,34 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         }
         else if (summary.LifecycleState == InvitationLifecycleState.InstallationStarted)
         {
+            // Always keep the last concrete install stage visible, even after the
+            // no-response threshold. Hiding it made a stalled install look like a
+            // generic "no response" with no clue where it stopped.
+            var progressWithAge = !string.IsNullOrWhiteSpace(progressDetail)
+                ? $"{progressDetail} (last update {FormatAge(sinceLastUpdate)} ago)"
+                : null;
+
             if (isConnectionLostNote || sinceLastUpdate >= InstallationNoResponseThreshold)
             {
                 status = "Installation Started (No Response)";
                 lifecycleText = isConnectionLostNote
                     ? lastError!
-                    : "No installation update received recently — connection may have been lost; waiting for Host.";
+                    : progressWithAge ?? $"No installation update for {FormatAge(sinceLastUpdate)} — waiting for Host.";
                 hostStatusText = "No response — waiting for Host";
             }
             else if (installStartedElapsed >= InstallationProcessingIndicatorDelay)
             {
-                status = !string.IsNullOrWhiteSpace(progressDetail)
+                status = progressWithAge is not null
                     ? $"Installation Started — {progressDetail}"
                     : "Installation Started (Still Processing)";
-                lifecycleText = !string.IsNullOrWhiteSpace(progressDetail)
-                    ? progressDetail!
-                    : "Installation is still processing on the Host";
+                lifecycleText = progressWithAge ?? "Installation is still processing on the Host";
                 hostStatusText = "Installing...";
             }
             else
             {
                 status = "Installation Started";
-                lifecycleText = !string.IsNullOrWhiteSpace(progressDetail)
-                    ? progressDetail!
-                    : InvitationLifecycleTransitions.FormatFriendlyState(summary.LifecycleState);
+                lifecycleText = progressWithAge
+                    ?? InvitationLifecycleTransitions.FormatFriendlyState(summary.LifecycleState);
                 hostStatusText = "Installing...";
             }
         }

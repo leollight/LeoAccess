@@ -32,7 +32,7 @@ public sealed class GalleryItem
     public string AudioDisplay => MediaType == "Video" ? (HasAudio ? "Audio" : "No audio") : "—";
 }
 
-public sealed record GalleryDeleteResult(bool Success, bool FileExisted, string? Error);
+public sealed record GalleryDeleteResult(bool Success, bool FileExisted, string? Error, string? RenamedPath = null);
 
 /// <summary>
 /// Persistent local media store. Files live under the user's "Leo Access Files" folder
@@ -658,7 +658,7 @@ public sealed class LocalGalleryService
                 SaveIndex();
             }
             WriteDeletionLog(targetPath, record?.HostName, "Renamed", $"from {Path.GetFileName(fullPath)}");
-            return new GalleryDeleteResult(true, true, null);
+            return new GalleryDeleteResult(true, true, null, targetPath);
         }
     }
 

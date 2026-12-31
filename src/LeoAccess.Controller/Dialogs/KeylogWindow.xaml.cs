@@ -80,11 +80,48 @@ public partial class KeylogWindow : Window
             : $"{KeylogGrid.SelectedItems.Count} key-log record(s) selected.";
     }
 
+    private void Window_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is not DependencyObject source)
+            return;
+        if (FindVisualParent<System.Windows.Controls.Primitives.DataGridColumnHeader>(source) is not null
+            || FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
+            || FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source) is not null
+            || FindVisualParent<TextBox>(source) is not null)
+        {
+            return;
+        }
+        if (FindVisualParent<DataGridRow>(source) is null)
+            KeylogGrid.UnselectAll();
+    }
+
+    private static T? FindVisualParent<T>(DependencyObject? child) where T : DependencyObject
+    {
+        for (var current = child; current is not null; current = GetParent(current))
+        {
+            if (current is T match)
+                return match;
+        }
+        return null;
+    }
+
+    private static DependencyObject? GetParent(DependencyObject current)
+    {
+        if (current is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D)
+            return System.Windows.Media.VisualTreeHelper.GetParent(current);
+        return System.Windows.LogicalTreeHelper.GetParent(current)
+            ?? (current is System.Windows.ContentElement content ? System.Windows.ContentOperations.GetParent(content) : null);
+    }
+
     private void KeylogGrid_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
         var row = ItemsControl.ContainerFromElement(KeylogGrid, e.OriginalSource as DependencyObject) as DataGridRow;
         if (row is null)
+        {
+            KeylogGrid.UnselectAll();
+            _contextMenuRows.Clear();
             return;
+        }
         if (!row.IsSelected)
         {
             KeylogGrid.SelectedItems.Clear();

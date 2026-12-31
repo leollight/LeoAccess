@@ -75,9 +75,20 @@ public partial class FundingHistoryWindow : Window
     {
         if (e.OriginalSource is not DependencyObject source)
             return;
-        if (FindVisualParent<DataGridRow>(source) is not null
-            || FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
-            || FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source) is not null
+
+        if (FindVisualParent<DataGridRow>(source) is { } creditsRow && IsWithin(creditsRow, CreditsGrid))
+        {
+            DebitsGrid.UnselectAll();
+            return;
+        }
+        if (FindVisualParent<DataGridRow>(source) is { } debitsRow && IsWithin(debitsRow, DebitsGrid))
+        {
+            CreditsGrid.UnselectAll();
+            return;
+        }
+        var button = FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source);
+        if (FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
+            || (button is not null && button is not System.Windows.Controls.Primitives.DataGridColumnHeader)
             || FindVisualParent<TextBox>(source) is not null)
         {
             return;
@@ -88,14 +99,32 @@ public partial class FundingHistoryWindow : Window
         QueryPopup.IsOpen = false;
     }
 
+    private static bool IsWithin(DependencyObject child, DependencyObject ancestor)
+    {
+        for (var current = child; current is not null; current = GetParent(current))
+        {
+            if (ReferenceEquals(current, ancestor))
+                return true;
+        }
+        return false;
+    }
+
     private static T? FindVisualParent<T>(DependencyObject? child) where T : DependencyObject
     {
-        for (var current = child; current is not null; current = System.Windows.Media.VisualTreeHelper.GetParent(current))
+        for (var current = child; current is not null; current = GetParent(current))
         {
             if (current is T match)
                 return match;
         }
         return null;
+    }
+
+    private static DependencyObject? GetParent(DependencyObject current)
+    {
+        if (current is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D)
+            return System.Windows.Media.VisualTreeHelper.GetParent(current);
+        return System.Windows.LogicalTreeHelper.GetParent(current)
+            ?? (current is System.Windows.ContentElement content ? System.Windows.ContentOperations.GetParent(content) : null);
     }
 
     private void QueryDisplay_Click(object sender, MouseButtonEventArgs e)
@@ -110,6 +139,5 @@ public partial class FundingHistoryWindow : Window
             $"Date: {LeoAccess.Controller.Services.DisplayTime.Format(row.CreatedAt)}";
         QueryPopup.PlacementTarget = sender as UIElement;
         QueryPopup.IsOpen = true;
-        e.Handled = true;
     }
 }

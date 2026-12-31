@@ -192,10 +192,10 @@ public sealed class InvitationLifecycleRecoveryTests
         // Verify non-admin owner received real-time InvitationUpdated broadcasts!
         Assert.True(await ownerUpdateSignal.WaitAsync(TimeSpan.FromSeconds(5)), "Non-admin owner must receive real-time InvitationUpdated broadcasts.");
 
-        // Simulate communication loss past the configured 10-minute stall timeout via
-        // StaleSessionCleanupService (the default is Invitations:InstallationStallTimeoutSeconds=600).
+        // Simulate communication loss past the configured 30-minute stall timeout via
+        // StaleSessionCleanupService (the default is Invitations:InstallationStallTimeoutSeconds=1800).
         var cleanup = services.GetRequiredService<IStaleSessionCleanupService>();
-        await cleanup.RunSweepAsync(nowOverride: DateTimeOffset.UtcNow.AddMinutes(11));
+        await cleanup.RunSweepAsync(nowOverride: DateTimeOffset.UtcNow.AddMinutes(31));
 
         var stalledList = await ownerClient.GetFromJsonAsync<List<InvitationSummaryDto>>("/api/invitations", WebJson);
         var stalledInv1 = Assert.Single(stalledList!, x => x.Id == inv1.Invitation.Id);

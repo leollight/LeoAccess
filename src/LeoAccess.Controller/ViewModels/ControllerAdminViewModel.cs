@@ -2954,7 +2954,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             || item.HostStatusText.Contains("reject", StringComparison.OrdinalIgnoreCase));
 
     internal static readonly TimeSpan InstallationProcessingIndicatorDelay = TimeSpan.FromSeconds(45);
-    internal static readonly TimeSpan InstallationNoResponseThreshold = TimeSpan.FromMinutes(3);
+    internal static readonly TimeSpan InstallationNoResponseThreshold = TimeSpan.FromMinutes(10);
 
     private InvitationViewItem MapInvitationSummary(InvitationSummaryDto summary) =>
         MapInvitationSummary(summary, DateTimeOffset.UtcNow);

@@ -134,7 +134,7 @@ public sealed class BackendTestFactory : WebApplicationFactory<Program>
 
         builder.ConfigureServices(services =>
         {
-            services.AddDbContext<ApplicationDbContext>(opt => opt.UseInMemoryDatabase(_dbName));
+            services.AddDbContextPool<ApplicationDbContext>(opt => opt.UseInMemoryDatabase(_dbName));
             services.AddSingleton<IEmailSender>(EmailCapture);
         });
     }

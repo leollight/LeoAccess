@@ -522,7 +522,7 @@ public sealed class WebRtcHostMediaIntegrationTests
                 var bmp1 = renderer.CurrentBitmap;
                 Assert.NotNull(bmp1);
                 Assert.Same(bmp1, lastSource);
-                Assert.Equal(PixelFormats.Bgr24, bmp1!.Format);
+                Assert.Equal(PixelFormats.Bgra32, bmp1!.Format);
                 Assert.Equal(320, bmp1.PixelWidth);
                 Assert.Equal(240, bmp1.PixelHeight);
 

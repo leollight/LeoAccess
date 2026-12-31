@@ -316,7 +316,7 @@ internal sealed class IsolatedKestrelBackend : IAsyncDisposable
 
             builder.ConfigureServices(services =>
             {
-                services.AddDbContext<ApplicationDbContext>(opt =>
+                services.AddDbContextPool<ApplicationDbContext>(opt =>
                     opt.UseInMemoryDatabase(_dbName, _dbRoot));
             });
         }

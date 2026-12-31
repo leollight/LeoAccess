@@ -57,7 +57,7 @@ public sealed class SystemDiagnosticsAndLiveStatusTests
             {
                 services.RemoveAll(typeof(DbContextOptions<ApplicationDbContext>));
                 services.RemoveAll(typeof(ApplicationDbContext));
-                services.AddDbContext<ApplicationDbContext>(opt => opt.UseInMemoryDatabase(dbName));
+                services.AddDbContextPool<ApplicationDbContext>(opt => opt.UseInMemoryDatabase(dbName));
             });
         });
     }

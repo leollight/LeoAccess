@@ -230,6 +230,9 @@ public sealed class Vp8VideoDecoderAdapter : IDisposable
     private readonly IsolatedVp8VideoDecoder? _isolated = UseProcessIsolation ? new IsolatedVp8VideoDecoder() : null;
     private int _disposed;
 
+    /// <summary>Number of actual codec resets (in-process decoder only).</summary>
+    public int DecoderResetCount => _core?.ResetCount ?? 0;
+
     public IReadOnlyList<DecodedVideoFrame> DecodeFrame(
         byte[] encodedVp8Frame,
         VideoPixelFormatsEnum outputFormat = VideoPixelFormatsEnum.Bgr,

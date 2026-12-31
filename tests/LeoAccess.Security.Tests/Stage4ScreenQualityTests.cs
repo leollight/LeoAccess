@@ -120,6 +120,31 @@ public sealed class Stage4ScreenQualityTests
     }
 
     [Fact]
+    public void Vp8Decoder_RepeatedPeriodicKeyFrameAtSameResolution_ReusesCodec()
+    {
+        using var encoder = new Vp8VideoEncoderAdapter();
+        using var decoder = new Vp8DecoderCore();
+
+        var bgra = Enumerable.Repeat((byte)80, 64 * 48 * 4).ToArray();
+        encoder.ForceKeyFrame();
+        var first = encoder.EncodeFrame(new VideoFrame(64, 48, 1000, bgra, 64 * 4, 0), 2000, 64, 48);
+        Assert.Single(decoder.Decode(first, VideoPixelFormatsEnum.Bgr, reset: true));
+        Assert.Equal(1, decoder.ResetCount);
+
+        // Periodic keyframe, same resolution: VP8 is self-contained and must not
+        // destroy the reference buffers every two seconds.
+        encoder.ForceKeyFrame();
+        var periodic = encoder.EncodeFrame(new VideoFrame(64, 48, 2500, bgra, 64 * 4, 0), 2000, 64, 48);
+        Assert.Single(decoder.Decode(periodic, VideoPixelFormatsEnum.Bgr, reset: true));
+        Assert.Equal(1, decoder.ResetCount);
+
+        var inter = encoder.EncodeFrame(new VideoFrame(64, 48, 2600, bgra, 64 * 4, 0), 2000, 64, 48);
+        Assert.False(Vp8FrameInspector.IsKeyFrame(inter));
+        Assert.Single(decoder.Decode(inter, VideoPixelFormatsEnum.Bgr, reset: false));
+        Assert.Equal(1, decoder.ResetCount);
+    }
+
+    [Fact]
     public void AreaFilteredDownscale_PreservesThinWhiteLinesAndTextStems_AtFastEncodeSpeed()
     {
         // Build a 1920x1080 dark canvas with thin 1px white vertical & horizontal text/hairlines

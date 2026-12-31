@@ -80,6 +80,7 @@ public partial class MainWindow : Window
     private double _pendingMoveY;
     private long _lastMoveSentSeq;
     private int _movesInFlight;
+    private DevicePermission _invitePermissionBaseCeiling = DevicePermissionBundles.FullStealth;
     private DevicePermission _invitePermissionCeiling = DevicePermissionBundles.FullStealth;
     private bool _hudVisible;
     private bool _remoteControlActive;
@@ -1708,10 +1709,11 @@ public partial class MainWindow : Window
         var selfUser = _sessionClient.SignedInUserId is Guid selfId
             ? _adminVm.AllUsers.FirstOrDefault(u => u.Id == selfId)
             : null;
-        _invitePermissionCeiling = selfUser is null
+        _invitePermissionBaseCeiling = selfUser is null
             ? DevicePermissionBundles.All
             : UserPermissionPolicy.Effective(selfUser.PermissionCeiling, selfUser.PermissionSelection);
-        ApplyInvitePermissionCeiling(_invitePermissionCeiling);
+        _invitePermissionCeiling = _invitePermissionBaseCeiling;
+        ApplyInvitePermissionCeiling(_invitePermissionBaseCeiling);
 
         var galleryAccountChanged = _galleryService.SetAccount(
             isSignedIn ? _sessionClient.SignedInAccountId : null,
@@ -6772,7 +6774,7 @@ public partial class MainWindow : Window
         InvitePermCameraAudioCheck.IsChecked = DevicePermissionGroups.AllowsCameraAudio(perms);
         InvitePermKeylogCheck.IsChecked = perms.HasFlag(DevicePermission.KeylogAccess);
         InvitePermUnlockCheck.IsChecked = perms.HasFlag(DevicePermission.RemoteUnlock);
-        ApplyInvitePermissionCeiling(_invitePermissionCeiling);
+        ApplyInvitePermissionCeiling(_invitePermissionBaseCeiling);
         UpdateSelectedInvitationDirtyState();
     }
 

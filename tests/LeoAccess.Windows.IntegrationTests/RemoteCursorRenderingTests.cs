@@ -733,6 +733,45 @@ public sealed class RemoteCursorRenderingTests
         });
     }
 
+    [Fact]
+    public async Task InvitePermissionDropdown_UpgradesFromViewOnlyWithoutShrinkingTheCeiling()
+    {
+        await RunOnStaAsync(() =>
+        {
+            var temp = Path.Combine(Path.GetTempPath(), $"leoaccess-invite-ceiling-{Guid.NewGuid():N}.json");
+            var store = new ControllerConfigStore(temp);
+            var client = new SessionClient(store);
+            var window = new MainWindow(client, store, new NoopClipboard(), new AlwaysConfirm(), new StubStepUp());
+            try
+            {
+                var adminVm = (ControllerAdminViewModel)GetField(window, "_adminVm")!;
+                adminVm.GetType().GetProperty("HostCreditBalance")!
+                    .SetValue(adminVm, ConnectionAccessPolicy.FullAccessCost);
+                SetField(window, "_invitePermissionBaseCeiling", DevicePermissionBundles.FullStealth);
+                SetField(window, "_invitePermissionCeiling", DevicePermission.ViewScreen);
+
+                var bundle = (System.Windows.Controls.ComboBox)GetField(window, "InviteBundleCombo")!;
+                bundle.SelectedIndex = 2;
+                bundle.SelectedIndex = 0;
+
+                Assert.Equal(0, bundle.SelectedIndex);
+                Assert.True(((System.Windows.Controls.CheckBox)GetField(window, "InvitePermViewScreenCheck")!).IsChecked);
+                Assert.True(((System.Windows.Controls.CheckBox)GetField(window, "InvitePermKeyboardMouseCheck")!).IsChecked);
+                Assert.True(((System.Windows.Controls.CheckBox)GetField(window, "InvitePermCameraAudioCheck")!).IsChecked);
+                Assert.True(((System.Windows.Controls.CheckBox)GetField(window, "InvitePermKeylogCheck")!).IsChecked);
+                Assert.True(((System.Windows.Controls.CheckBox)GetField(window, "InvitePermUnlockCheck")!).IsChecked);
+            }
+            finally
+            {
+                window.Close();
+                try { File.Delete(temp); } catch { }
+                try { File.Delete(temp + ".key.dat"); } catch { }
+            }
+
+            return Task.CompletedTask;
+        });
+    }
+
     private static object? GetField(object instance, string name) =>
         instance.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)?.GetValue(instance);
 

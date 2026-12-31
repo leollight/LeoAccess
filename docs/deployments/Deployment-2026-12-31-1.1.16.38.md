@@ -28,6 +28,8 @@
   removed.
 - Server Storage KPI tiles are equal-width, compact and vertically centred; the pie
   chart has a thin white used/free divider and animated hover slices with GB/% tooltips.
+- Link permission editing no longer shrinks the account ceiling when a View Only bundle
+  is selected; upgrading a link back to Full Access preserves every permission checkbox.
 
 ## Cutovers
 
@@ -45,13 +47,14 @@
 - Previous environment file: `/etc/leoaccess/leoaccess.env.pre-1.1.16.38`
 - Database dump: `/var/backups/leoaccess/leoaccess_prod-post-1.1.16.38-20261231T014922Z.dump`
 - Binary rollback tree: `/opt/leoaccess/app-bak-1.1.16.37-20261231T014507Z`
+- Controller package hotfix backup: `/opt/leoaccess/backups/packages-1.1.16.38-controllerhotfix-20261231T020749Z`
 
 ## Package hashes
 
-- Controller update ZIP: `84,645,901` bytes,
-  SHA-256 `9c33a668f811b7dbf3f6649cb8f2b67bec7044c335ae9cbb6d3c1dd1c99f8335`
-- Controller setup ZIP: `152,047,210` bytes,
-  SHA-256 `124e0b8723308fb85e9633cb6509fe60e12f6ca4124ecdebf9a28159f5a173f2`
+- Controller update ZIP: `84,645,954` bytes,
+  SHA-256 `050c6e022e31f4725402d0921f7f462a3d67c680a210dee9a9cb282fa862ced9`
+- Controller setup ZIP: `152,047,212` bytes,
+  SHA-256 `4c9270137e74daf1f04c5b80747813a3bf936aa10d0501d63602d7ea7c571916`
 - Host Agent ZIP: `150,667,935` bytes,
   SHA-256 `e50c93e50f0005dd4130360828548558a385349ca18dfd08f282561a81110e26`
 - Host setup EXE: `232,529,332` bytes,
@@ -70,8 +73,8 @@
   (`backend=1.1.16.38 controller=1.1.16.38 host=1.3.103`); health confirms
   `stepUpEnforced=true`.
 - Public downloads verified byte-for-byte: Host Agent ZIP `150,667,935` bytes
-  SHA-256 `e50c93e5…110e26`; Controller update ZIP `84,645,901` bytes
-  SHA-256 `9c33a668…9f8335`.
+  SHA-256 `e50c93e5…110e26`; Controller update ZIP `84,645,954` bytes
+  SHA-256 `050c6e02…62ced9`.
 - Live Host rollout: `DESKTOP-619J3PN` was offline at deploy time
   (`AppVersion 1.3.101`, last online `2026-12-30 21:25Z`); real Host
   update/secure-desktop unlock verification is pending its next online connection

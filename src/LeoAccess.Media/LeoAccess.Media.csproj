@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="LeoAccess.Windows.IntegrationTests" />
+    <InternalsVisibleTo Include="LeoAccess.Security.Tests" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="SIPSorcery">

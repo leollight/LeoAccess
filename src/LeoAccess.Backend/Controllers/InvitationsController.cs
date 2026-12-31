@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using LeoAccess.Backend.Configuration;
+using LeoAccess.Backend.Diagnostics;
 using LeoAccess.Backend.Services;
 using LeoAccess.Contracts.Authentication;
 using LeoAccess.Contracts.Devices;
@@ -81,6 +82,7 @@ public sealed class InvitationsController : ControllerBase
         [FromQuery] string? scope = null,
         CancellationToken cancellationToken = default)
     {
+        var started = Stopwatch.GetTimestamp();
         var userIdStr = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
         Guid.TryParse(userIdStr, out var callerUserId);
         var isAdmin = User.IsInRole(AppRoles.Administrator);
@@ -154,30 +156,12 @@ public sealed class InvitationsController : ControllerBase
                 })
                 .ToDictionaryAsync(t => t.Id, t => t.Size, cancellationToken);
 
-        var deviceIds = entities
-            .Where(e => e.UsedByDeviceId.HasValue)
-            .Select(e => e.UsedByDeviceId!.Value)
-            .Distinct()
-            .ToList();
-        var tokenIdsWithoutDevice = entities
-            .Where(e => !e.UsedByDeviceId.HasValue)
-            .Select(e => e.Id)
-            .ToList();
-
-        var devicesById = deviceIds.Count > 0
-            ? await _db.Devices.AsNoTracking().Where(d => deviceIds.Contains(d.Id)).ToDictionaryAsync(d => d.Id, cancellationToken)
-            : new Dictionary<Guid, DeviceEntity>();
-        var devicesByTokenId = tokenIdsWithoutDevice.Count > 0
-            ? (await _db.Devices.AsNoTracking()
-                .Where(d => d.EnrolledViaTokenId.HasValue && tokenIdsWithoutDevice.Contains(d.EnrolledViaTokenId.Value))
-                .ToListAsync(cancellationToken))
-                .GroupBy(d => d.EnrolledViaTokenId!.Value)
-                .ToDictionary(g => g.Key, g => g.OrderByDescending(d => d.LastSeenAt ?? d.RegisteredAt).First())
-            : new Dictionary<Guid, DeviceEntity>();
+        var allTokenIds = entities.Select(e => e.Id).ToList();
 
         // Every Host that ever enrolled through any listed invitation. A reusable
         // invitation has many devices on one token; each gets its own visible cycle.
-        var allTokenIds = entities.Select(e => e.Id).ToList();
+        // This single query also serves the "used by" and simultaneous-session
+        // lookups below; the previous code queried the same Devices rows three times.
         var devicesByToken = allTokenIds.Count > 0
             ? (await _db.Devices.AsNoTracking()
                 .Where(d => d.EnrolledViaTokenId.HasValue && allTokenIds.Contains(d.EnrolledViaTokenId.Value))
@@ -187,6 +171,15 @@ public sealed class InvitationsController : ControllerBase
                     g => g.Key,
                     g => (IReadOnlyList<DeviceEntity>)g.OrderBy(d => d.RegisteredAt).ToList())
             : new Dictionary<Guid, IReadOnlyList<DeviceEntity>>();
+
+        var deviceIds = entities
+            .Where(e => e.UsedByDeviceId.HasValue)
+            .Select(e => e.UsedByDeviceId!.Value)
+            .Distinct()
+            .ToList();
+        var devicesById = deviceIds.Count > 0
+            ? await _db.Devices.AsNoTracking().Where(d => deviceIds.Contains(d.Id)).ToDictionaryAsync(d => d.Id, cancellationToken)
+            : new Dictionary<Guid, DeviceEntity>();
 
         var persistedCyclesByToken = allTokenIds.Count > 0
             ? (await _db.InvitationHostCycles.AsNoTracking()
@@ -214,10 +207,11 @@ public sealed class InvitationsController : ControllerBase
         var activeSimByToken = new Dictionary<Guid, int>();
         if (simTokenIds.Count > 0)
         {
-            var simDevices = await _db.Devices.AsNoTracking()
-                .Where(d => d.EnrolledViaTokenId.HasValue && simTokenIds.Contains(d.EnrolledViaTokenId.Value))
-                .Select(d => new { d.Id, TokenId = d.EnrolledViaTokenId!.Value })
-                .ToListAsync(cancellationToken);
+            var simDevices = simTokenIds
+                .SelectMany(tokenId => devicesByToken.TryGetValue(tokenId, out var tokenDevices)
+                    ? tokenDevices.Select(d => (Id: d.Id, TokenId: tokenId))
+                    : Enumerable.Empty<(Guid Id, Guid TokenId)>())
+                .ToList();
             if (simDevices.Count > 0)
             {
                 var simDevIds = simDevices.Select(x => x.Id).ToList();
@@ -246,8 +240,8 @@ public sealed class InvitationsController : ControllerBase
             DeviceEntity? dev = null;
             if (e.UsedByDeviceId is Guid devId)
                 devicesById.TryGetValue(devId, out dev);
-            else
-                devicesByTokenId.TryGetValue(e.Id, out dev);
+            else if (devicesByToken.TryGetValue(e.Id, out var fallbackDevices) && fallbackDevices.Count > 0)
+                dev = fallbackDevices.OrderByDescending(d => d.LastSeenAt ?? d.RegisteredAt).First();
             issuerNamesById.TryGetValue(e.IssuedByUserId, out var fallbackName);
             var activeSim = activeSimByToken.GetValueOrDefault(e.Id);
             var cycleDevices = devicesByToken.TryGetValue(e.Id, out var tokenDevices)
@@ -269,6 +263,11 @@ public sealed class InvitationsController : ControllerBase
                 documentSizes.GetValueOrDefault(e.Id));
         }).ToList();
 
+        if (BackendMetrics.InvitationListMilliseconds.Enabled)
+        {
+            BackendMetrics.InvitationListMilliseconds.Record(
+                Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        }
         return Ok(result);
     }
 

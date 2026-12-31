@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
+using LeoAccess.Backend.Diagnostics;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
@@ -814,6 +816,10 @@ public sealed class SignallingHub : Hub
 
     public async Task ForwardRemoteInput(RemoteInputEventDto input)
     {
+        var started = Stopwatch.GetTimestamp();
+        BackendMetrics.RemoteInputEvents.Add(1);
+        try
+        {
         if (!RemoteInputSessionGuard.TryValidatePayload(input, out var payloadError))
         {
             throw new HubException($"Remote input rejected: {payloadError}");
@@ -854,6 +860,15 @@ public sealed class SignallingHub : Hub
 
         await Clients.OthersInGroup(SessionGroupName(input.SessionId))
             .SendAsync("ReceiveRemoteInput", input);
+        }
+        finally
+        {
+            if (BackendMetrics.RemoteInputMilliseconds.Enabled)
+            {
+                BackendMetrics.RemoteInputMilliseconds.Record(
+                    Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            }
+        }
     }
 
     /// <summary>Forwards text clipboard content between the Host and Controller only.</summary>

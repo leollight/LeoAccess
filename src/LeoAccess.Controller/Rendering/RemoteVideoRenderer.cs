@@ -1,8 +1,11 @@
+using System.Buffers;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using LeoAccess.Media.Diagnostics;
 using LeoAccess.Media.WebRtc;
 
 namespace LeoAccess.Controller.Rendering;
@@ -19,9 +22,14 @@ public sealed class RemoteVideoRenderer : IDisposable
     private readonly Action<Guid>? _onFrameDropped;
     private readonly object _sessionSync = new();
 
+    private sealed record PendingFrame(
+        DecodedBgr24Frame Frame,
+        byte[]? Bgra32Pixels,
+        int Bgra32Stride);
+
     private Guid _activeSessionId;
     private WriteableBitmap? _bitmap;
-    private DecodedBgr24Frame? _pendingFrame;
+    private PendingFrame? _pendingFrame;
     private int _renderScheduled;
     private int _disposed;
     private long _renderedFrames;
@@ -110,7 +118,7 @@ public sealed class RemoteVideoRenderer : IDisposable
         lock (_sessionSync)
         {
             _activeSessionId = sessionId;
-            Interlocked.Exchange(ref _pendingFrame, null);
+            ReturnFrameBuffer(Interlocked.Exchange(ref _pendingFrame, null));
         }
 
         ScheduleClearBitmapOnDispatcher();
@@ -121,7 +129,7 @@ public sealed class RemoteVideoRenderer : IDisposable
         lock (_sessionSync)
         {
             _activeSessionId = Guid.Empty;
-            Interlocked.Exchange(ref _pendingFrame, null);
+            ReturnFrameBuffer(Interlocked.Exchange(ref _pendingFrame, null));
         }
 
         ScheduleClearBitmapOnDispatcher();
@@ -138,7 +146,7 @@ public sealed class RemoteVideoRenderer : IDisposable
 
         lock (_sessionSync)
         {
-            Interlocked.Exchange(ref _pendingFrame, null);
+            ReturnFrameBuffer(Interlocked.Exchange(ref _pendingFrame, null));
         }
 
         if (_dispatcher.CheckAccess())
@@ -179,14 +187,64 @@ public sealed class RemoteVideoRenderer : IDisposable
                 return;
         }
 
-        var overwritten = Interlocked.Exchange(ref _pendingFrame, frame);
+        var pending = CreatePendingFrame(frame);
+        var overwritten = Interlocked.Exchange(ref _pendingFrame, pending);
         if (overwritten is not null)
         {
+            ReturnFrameBuffer(overwritten);
             Interlocked.Increment(ref _droppedPendingFrames);
-            _onFrameDropped?.Invoke(overwritten.SessionId);
+            _onFrameDropped?.Invoke(overwritten.Frame.SessionId);
         }
 
         ScheduleRender();
+    }
+
+    private static PendingFrame CreatePendingFrame(DecodedBgr24Frame frame)
+    {
+        if (!MediaFeatureFlags.RenderBgra32
+            || frame.Width <= 0
+            || frame.Height <= 0
+            || frame.Stride < frame.Width * 3
+            || frame.Bgr24Pixels.Length < frame.Stride * frame.Height)
+        {
+            return new PendingFrame(frame, null, 0);
+        }
+
+        var stride = frame.Width * 4;
+        var length = stride * frame.Height;
+        var buffer = ArrayPool<byte>.Shared.Rent(length);
+        ConvertBgr24ToBgra32(frame.Bgr24Pixels, frame.Stride, buffer, stride, frame.Width, frame.Height);
+        return new PendingFrame(frame, buffer, stride);
+    }
+
+    private static void ConvertBgr24ToBgra32(
+        byte[] source,
+        int sourceStride,
+        byte[] destination,
+        int destinationStride,
+        int width,
+        int height)
+    {
+        for (var y = 0; y < height; y++)
+        {
+            var sourceRow = y * sourceStride;
+            var destinationRow = y * destinationStride;
+            for (var x = 0; x < width; x++)
+            {
+                var s = sourceRow + (x * 3);
+                var d = destinationRow + (x * 4);
+                destination[d] = source[s];
+                destination[d + 1] = source[s + 1];
+                destination[d + 2] = source[s + 2];
+                destination[d + 3] = 255;
+            }
+        }
+    }
+
+    private static void ReturnFrameBuffer(PendingFrame? frame)
+    {
+        if (frame?.Bgra32Pixels is { } buffer)
+            ArrayPool<byte>.Shared.Return(buffer);
     }
 
     private void ScheduleRender()
@@ -209,45 +267,63 @@ public sealed class RemoteVideoRenderer : IDisposable
 
     private void RenderLatestPendingFrame()
     {
+        PendingFrame? pending = null;
         try
         {
             if (Volatile.Read(ref _disposed) != 0)
                 return;
 
-            var frame = Interlocked.Exchange(ref _pendingFrame, null);
-            if (frame is null)
+            pending = Interlocked.Exchange(ref _pendingFrame, null);
+            if (pending is null)
                 return;
 
+            var frame = pending.Frame;
             lock (_sessionSync)
             {
                 if (_activeSessionId == Guid.Empty || frame.SessionId != _activeSessionId)
                     return;
             }
 
-            if (frame.Width <= 0 || frame.Height <= 0 || frame.Stride < frame.Width * 3 ||
-                frame.Bgr24Pixels.Length < frame.Stride * frame.Height)
+            var useBgra32 = pending.Bgra32Pixels is not null;
+            var pixels = useBgra32 ? pending.Bgra32Pixels! : frame.Bgr24Pixels;
+            var stride = useBgra32 ? pending.Bgra32Stride : frame.Stride;
+            var format = useBgra32 ? PixelFormats.Bgra32 : PixelFormats.Bgr24;
+            if (frame.Width <= 0 || frame.Height <= 0 || stride < frame.Width * (useBgra32 ? 4 : 3) ||
+                pixels.Length < stride * frame.Height)
             {
                 return;
             }
 
-            if (_bitmap is null || _bitmap.PixelWidth != frame.Width || _bitmap.PixelHeight != frame.Height)
+            if (_bitmap is null
+                || _bitmap.PixelWidth != frame.Width
+                || _bitmap.PixelHeight != frame.Height
+                || _bitmap.Format != format)
             {
-                _bitmap = new WriteableBitmap(frame.Width, frame.Height, 96, 96, PixelFormats.Bgr24, null);
+                _bitmap = new WriteableBitmap(frame.Width, frame.Height, 96, 96, format, null);
                 _applyImageSource(_bitmap);
                 BitmapChanged?.Invoke(_bitmap);
             }
 
+            var renderStarted = Stopwatch.GetTimestamp();
             _bitmap.WritePixels(
                 new Int32Rect(0, 0, frame.Width, frame.Height),
-                frame.Bgr24Pixels,
-                frame.Stride,
+                pixels,
+                stride,
                 0);
+
+            if (MediaMetrics.RenderMilliseconds.Enabled)
+            {
+                MediaMetrics.RenderMilliseconds.Record(
+                    Stopwatch.GetElapsedTime(renderStarted).TotalMilliseconds);
+            }
+            MediaMetrics.RenderBytes.Add(stride * frame.Height);
 
             Interlocked.Increment(ref _renderedFrames);
             _onFrameRendered(frame.SessionId, frame.FrameSequence, frame.Width, frame.Height);
         }
         finally
         {
+            ReturnFrameBuffer(pending);
             Interlocked.Exchange(ref _renderScheduled, 0);
             if (Volatile.Read(ref _pendingFrame) is not null && Volatile.Read(ref _disposed) == 0)
                 ScheduleRender();

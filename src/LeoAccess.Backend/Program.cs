@@ -251,7 +251,7 @@ builder.Services.AddSingleton<ITurnCredentialProvider>(sp =>
     return new TurnCredentialProvider(relayOptions.SharedSecret, relayOptions.BuildTurnUris(), relayOptions.RelayOnly);
 });
 
-builder.Services.AddDbContext<ApplicationDbContext>((sp, opt) =>
+builder.Services.AddDbContextPool<ApplicationDbContext>((sp, opt) =>
 {
     var config = sp.GetRequiredService<IConfiguration>();
     if (config.GetValue("Testing:UseInMemoryDatabase", false))
@@ -264,7 +264,7 @@ builder.Services.AddDbContext<ApplicationDbContext>((sp, opt) =>
     var connectionString = DatabaseDiagnosticsHelper.ResolveConnectionString(config)
         ?? throw new InvalidOperationException("Database connection string is required.");
     opt.UseNpgsql(connectionString);
-});
+}, poolSize: 128);
 
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using LeoAccess.Media.Diagnostics;
 using SIPSorceryMedia.Abstractions;
 using Vpx.Net;
 
@@ -16,6 +17,12 @@ internal sealed class Vp8DecoderCore : IDisposable
     private readonly object _sync = new();
     private VP8Codec _codec = new();
     private int _disposed;
+    private bool _hasReference;
+    private int _lastWidth;
+    private int _lastHeight;
+    private int _resetCount;
+
+    internal int ResetCount => Volatile.Read(ref _resetCount);
 
     public IReadOnlyList<DecodedVideoFrame> Decode(
         byte[] encodedVp8Frame,
@@ -33,15 +40,38 @@ internal sealed class Vp8DecoderCore : IDisposable
             IEnumerable<VideoSample> samples;
             lock (Vp8VideoEncoderAdapter.CodecStaticSync)
             {
-                if (reset)
+                // A VP8 keyframe is self-contained. Recreating the codec on every
+                // periodic keyframe threw away all reference buffers and caused a
+                // decode spike every ~2 seconds. Reset only when the stream starts,
+                // the resolution changes, or the previous decode failed.
+                var dimensionsKnown = Vp8FrameInspector.TryReadKeyFrameDimensions(
+                    encodedVp8Frame, out var keyWidth, out var keyHeight);
+                var shouldReset = reset
+                    && (MediaFeatureFlags.Vp8ResetOnEveryKeyFrame
+                        || !_hasReference
+                        || !dimensionsKnown
+                        || keyWidth != _lastWidth
+                        || keyHeight != _lastHeight);
+
+                if (shouldReset)
                 {
                     _codec.Dispose();
                     _codec = new VP8Codec();
+                    _hasReference = false;
+                    Interlocked.Increment(ref _resetCount);
                 }
 
-                samples = _codec
-                    .DecodeVideo(encodedVp8Frame, outputFormat, VideoCodecsEnum.VP8)
-                    .ToList();
+                try
+                {
+                    samples = _codec
+                        .DecodeVideo(encodedVp8Frame, outputFormat, VideoCodecsEnum.VP8)
+                        .ToList();
+                }
+                catch
+                {
+                    _hasReference = false;
+                    throw;
+                }
             }
 
             foreach (var sample in samples)
@@ -54,6 +84,9 @@ internal sealed class Vp8DecoderCore : IDisposable
                         ? VideoPixelFormatsEnum.Bgr
                         : sample.PixelFormat;
 
+                    _lastWidth = width;
+                    _lastHeight = height;
+                    _hasReference = true;
                     decoded.Add(new DecodedVideoFrame(
                         width,
                         height,
@@ -168,6 +201,7 @@ internal sealed class IsolatedVp8VideoDecoder : IDisposable
             if (!EnsureStartedUnlocked())
                 return Array.Empty<DecodedVideoFrame>();
 
+            var decodeStarted = Stopwatch.GetTimestamp();
             try
             {
                 _writer!.Write(encodedVp8Frame.Length);
@@ -189,7 +223,15 @@ internal sealed class IsolatedVp8VideoDecoder : IDisposable
                     throw new TimeoutException("VP8 decoder child did not respond within 5 seconds.");
                 }
 
-                return responseTask.GetAwaiter().GetResult();
+                var decodedFrames = responseTask.GetAwaiter().GetResult();
+                if (reset)
+                    MediaMetrics.DecoderResets.Add(1);
+                if (MediaMetrics.DecoderMilliseconds.Enabled)
+                {
+                    MediaMetrics.DecoderMilliseconds.Record(
+                        Stopwatch.GetElapsedTime(decodeStarted).TotalMilliseconds);
+                }
+                return decodedFrames;
             }
             catch (AggregateException ex) when (ex.InnerException is not null)
             {

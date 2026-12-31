@@ -796,7 +796,7 @@ public sealed class EffectiveRelayService : IEffectiveRelayService
 
     public async Task<RelayOptions> GetEffectiveOptionsAsync(CancellationToken cancellationToken)
     {
-        var stored = await _db.DeploymentSettings.FirstOrDefaultAsync(x => x.Id == 1, cancellationToken);
+        var stored = await _db.DeploymentSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Id == 1, cancellationToken);
         if (stored is null)
             return _baseOptions;
 

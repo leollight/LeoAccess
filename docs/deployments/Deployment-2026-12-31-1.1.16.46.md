@@ -47,15 +47,32 @@ static serving/caching are intentionally unchanged.
 - Contracts: 52 passed.
 - Security: 96 passed.
 - Backend: 200 passed, 4 skipped.
-- Windows integration: see run log; one CLR/WPF teardown abort observed on the
-  first run and rerun recorded below.
+- Windows integration: 274 passed, 3 skipped on the clean rerun. The first run
+  hit the known CLR/WPF teardown assertion after 237 tests; the rerun completed
+  all 277.
 - Production indexes applied successfully with `psql` and
   `CREATE INDEX CONCURRENTLY`.
 - Live API gzip verified: `/api/health` returns `Content-Encoding: gzip`.
 
+## Live verification
+
+- Deployed at `20261231T171631Z`; release gate passed:
+  `backend=1.1.16.46 controller=1.1.16.46 host=1.3.108`.
+- Production now has 18 Phase 1 indexes; creation used
+  `CREATE INDEX CONCURRENTLY IF NOT EXISTS` and completed without downtime.
+- `/api/health` returns `Content-Encoding: gzip`; the landing page still
+  returns the unchanged 4,300-byte document.
+- First Windows integration run hit the known CLR/WPF teardown assertion after
+  237 tests; the clean full rerun passed 274/277 (3 skipped).
+- Disk-space failure during the first `.46` deploy was corrected by pruning the
+  obsolete `.37`/`.38` rollback sets and the failed partial copies. `.40` and
+  later rollback sets remain.
+- A fresh two-hour repair invitation (`INV_i4js…`) was created after this
+  deploy for the offline Host.
+
 ## Rollback
 
-- `/opt/leoaccess/app-pre-1.1.16.46-<stamp>`
-- `/opt/leoaccess/backups/packages-1.1.16.46-<stamp>`
+- `/opt/leoaccess/app-pre-1.1.16.46-20261231T171631Z`
+- `/opt/leoaccess/backups/packages-1.1.16.46-20261231T171631Z`
 - `/etc/leoaccess/leoaccess.env.pre-1.1.16.46`
 - Nginx config backup: `/etc/nginx/sites-enabled/zz-leoaccess.bak-phase1-<stamp>`

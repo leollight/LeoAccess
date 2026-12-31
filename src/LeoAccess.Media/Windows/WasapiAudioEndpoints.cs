@@ -716,6 +716,7 @@ public sealed class WasapiAudioPlaybackSink : IAudioPlaybackSink
     private int _requestedChannels = AudioFormatSpec.Channels;
     private long _lastReinitAttemptTicks;
     private int _reinitInFlight;
+    private int _reinitNeeded;
 
     public bool IsSupported() =>
         Volatile.Read(ref _disposed) == 0 && CoreAudioInterop.ProbeDefaultRenderEndpoint();
@@ -783,6 +784,7 @@ public sealed class WasapiAudioPlaybackSink : IAudioPlaybackSink
 
                 _status = $"Playing ({_devSampleRate}Hz/{_devChannels}ch)";
                 _lastError = null;
+                Volatile.Write(ref _reinitNeeded, 0);
             }
             catch (Exception ex)
             {
@@ -809,7 +811,14 @@ public sealed class WasapiAudioPlaybackSink : IAudioPlaybackSink
         lock (_sync)
         {
             if (_audioClient is null || _renderClient is null)
+            {
+                // The previous endpoint disappeared and the re-init attempt found no
+                // default device (e.g. the only headset was unplugged). Keep retrying
+                // whenever the user plugs a device back in; the schedule is rate-limited.
+                if (Volatile.Read(ref _reinitNeeded) != 0)
+                    ScheduleReinitializeUnlocked();
                 return;
+            }
 
             var outputFrameCount = _devSampleRate == AudioFormatSpec.SampleRate
                 ? pcm16Samples.Length
@@ -823,6 +832,7 @@ public sealed class WasapiAudioPlaybackSink : IAudioPlaybackSink
                 if (hr == CoreAudioInterop.AudclntEAudioDeviceInvalidated)
                 {
                     _status = "DeviceChanged";
+                    Volatile.Write(ref _reinitNeeded, 1);
                     ScheduleReinitializeUnlocked();
                 }
                 else
@@ -847,6 +857,7 @@ public sealed class WasapiAudioPlaybackSink : IAudioPlaybackSink
                 {
                     _lastError = $"WASAPI GetBuffer failed (0x{hr:X8}).";
                     _status = "DeviceChanged";
+                    Volatile.Write(ref _reinitNeeded, 1);
                     ScheduleReinitializeUnlocked();
                 }
                 return;

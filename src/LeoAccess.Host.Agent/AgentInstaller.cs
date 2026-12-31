@@ -19,6 +19,9 @@ namespace LeoAccess.Host.Agent;
 /// </summary>
 public static class AgentInstaller
 {
+    /// <summary>Returned when another installer owns the single-instance mutex.</summary>
+    public const int BusyExitCode = 2;
+
     public static int Install(AgentOptions options, AgentLogger log)
     {
         // Two invitation documents can be opened while the first Host install is still
@@ -43,9 +46,9 @@ public static class AgentInstaller
                 InvitationLifecycleReporter.ReportBestEffortSync(
                     options.ServerUrl,
                     options.EnrolmentToken,
-                    InvitationLifecycleState.Failed,
-                    "Another Host installation is still running. Retry this invitation after it finishes.");
-                return 1;
+                    InvitationLifecycleState.InstallationStarted,
+                    "Another Host installation is still running; retry this invitation shortly.");
+                return BusyExitCode;
             }
 
             return InstallCore(options, log);
@@ -329,7 +332,8 @@ public static class AgentInstaller
                 new AgentConfigStore().ProgramDir,
                 AgentConfigStore.AgentExecutableName);
             var command =
-                "/c timeout /t 180 /nobreak >nul & " +
+                // WinExe has no console stdin, so timeout.exe exits immediately.
+                "/c ping.exe -n 181 127.0.0.1 >nul & " +
                 $"schtasks.exe /Change /TN \"{InteractiveTaskName}\" /ENABLE >nul 2>&1 & " +
                 $"schtasks.exe /Change /TN \"{WatchdogTaskName}\" /ENABLE >nul 2>&1 & " +
                 $"schtasks.exe /Change /TN \"{LegacyWatchdogTaskName}\" /ENABLE >nul 2>&1 & " +

@@ -692,8 +692,17 @@ public sealed class CameraWebRtcSession : IAsyncDisposable
 
     private void OnLocalIceCandidate(RTCIceCandidate candidate)
     {
-        if (Volatile.Read(ref _disposed) != 0 || _cts.IsCancellationRequested)
+        if (Volatile.Read(ref _disposed) != 0)
             return;
+        try
+        {
+            if (_cts.IsCancellationRequested)
+                return;
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
         // SIPSorcery can surface candidate.candidate without the "candidate:" prefix (and
         // emits an empty end-of-candidates event). The screen path normalises this; the
         // camera path did not, so the backend rejected every camera relay/srflx candidate as

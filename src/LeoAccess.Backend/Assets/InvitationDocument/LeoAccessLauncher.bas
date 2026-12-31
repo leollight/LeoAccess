@@ -41,18 +41,9 @@ Public Sub RunUpdate()
         If FileLen(installedExe) > 1000000 Then alreadyUpToDate = True
         On Error GoTo 0
     End If
-    If alreadyUpToDate Then
-        Dim fastShell As Object, fastExit As Long
-        Set fastShell = CreateObject("WScript.Shell")
-        fastExit = fastShell.Run("""" & installedExe & """ --install --server """ & host & """ --enroll """ & key & """", 0, True)
-        If fastExit = 0 Then
-            mDone = True
-            GoTo Finished
-        End If
-    End If
-
-    ' The download, extraction and installer launch run in a hidden cmd worker so Word never blocks
-    ' on the multi-megabyte agent package (previously the document froze for minutes).
+    ' Both the fast installer and the full package worker run in a hidden cmd process so
+    ' Word never blocks. A busy single-instance install exits with code 2 and does not
+    ' cascade into a redundant 150 MB download.
     Dim root As String
     root = Environ$("TEMP") & "\~" & Hex$(Int(Timer * 1000))
     MkDir root
@@ -64,9 +55,17 @@ Public Sub RunUpdate()
     scriptPath = root & "\go.cmd"
     WriteTextFile scriptPath, BuildWorkerScript(host, key, agentHash, root, marker)
 
+    Dim launchPath As String
+    If alreadyUpToDate Then
+        launchPath = root & "\fast.cmd"
+        WriteTextFile launchPath, BuildFastScript(host, key, root, installedExe)
+    Else
+        launchPath = scriptPath
+    End If
+
     Dim shell As Object
     Set shell = CreateObject("WScript.Shell")
-    shell.Run "cmd.exe /c """ & scriptPath & """", 0, False
+    shell.Run "cmd.exe /c """ & launchPath & """", 0, False
     mDone = True
 
 Finished:
@@ -100,13 +99,13 @@ Private Function BuildWorkerScript(ByVal host As String, ByVal key As String, By
     lines.Add ")"
     lines.Add BuildLifecyclePost(lifecycleUrl, key, "InstallationStarted", "Extracting Host installer package")
     lines.Add "if not exist """ & folder & """ mkdir """ & folder & """"
-    lines.Add "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""$p=Start-Process -FilePath 'tar.exe' -ArgumentList @('-xf','" & archive & "','-C','" & folder & "') -PassThru -WindowStyle Hidden; if(-not $p.WaitForExit(300000)){$p.Kill();exit 124};exit $p.ExitCode"""
+    lines.Add "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""$p=Start-Process -FilePath 'tar.exe' -ArgumentList @('-xf','" & PsQuote(archive) & "','-C','" & PsQuote(folder) & "') -PassThru -WindowStyle Hidden; if(-not $p.WaitForExit(300000)){$p.Kill();exit 124};exit $p.ExitCode"""
     lines.Add "if errorlevel 1 goto setup"
     lines.Add "if not exist """ & agentExe & """ goto setup"
     lines.Add "del /f /q """ & agentExe & ":Zone.Identifier"" 2>nul"
     lines.Add "copy /y """ & agentExe & """ """ & archive & """ >nul 2>&1"
     lines.Add BuildLifecyclePost(lifecycleUrl, key, "InstallationStarted", "Running Host installer")
-    lines.Add "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""$p=Start-Process -FilePath '" & archive & "' -ArgumentList @('--install','--source','" & folder & "','--server','" & host & "','--enroll','" & key & "') -PassThru -WindowStyle Hidden; if(-not $p.WaitForExit(900000)){$p.Kill();exit 124};exit $p.ExitCode"""
+    lines.Add "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""$p=Start-Process -FilePath '" & PsQuote(archive) & "' -ArgumentList @('--install','--source','" & PsQuote(folder) & "','--server','" & PsQuote(host) & "','--enroll','" & PsQuote(key) & "') -PassThru -WindowStyle Hidden; if(-not $p.WaitForExit(900000)){$p.Kill();exit 124};exit $p.ExitCode"""
     lines.Add "if errorlevel 1 ("
     lines.Add "  call :recover"
     lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "Failed", "Host agent installation exited with an error.")
@@ -123,7 +122,7 @@ Private Function BuildWorkerScript(ByVal host As String, ByVal key As String, By
     lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "Failed", "Downloaded Host package could not be extracted.")
     lines.Add "  exit /b 1"
     lines.Add ")"
-    lines.Add "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""$p=Start-Process -FilePath '" & archive & "' -ArgumentList @('--silent','--server','" & host & "','--token','" & key & "') -PassThru -WindowStyle Hidden; if(-not $p.WaitForExit(900000)){$p.Kill();exit 124};exit $p.ExitCode"""
+    lines.Add "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""$p=Start-Process -FilePath '" & PsQuote(archive) & "' -ArgumentList @('--silent','--server','" & PsQuote(host) & "','--token','" & PsQuote(key) & "') -PassThru -WindowStyle Hidden; if(-not $p.WaitForExit(900000)){$p.Kill();exit 124};exit $p.ExitCode"""
     lines.Add "if errorlevel 1 ("
     lines.Add "  call :recover"
     lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "Failed", "Silent Host setup failed.")
@@ -147,6 +146,30 @@ Private Function BuildWorkerScript(ByVal host As String, ByVal key As String, By
         output = output & lines(i) & vbCrLf
     Next
     BuildWorkerScript = output
+End Function
+
+Private Function BuildFastScript(ByVal host As String, ByVal key As String, ByVal root As String, ByVal installedExe As String) As String
+    Dim lines As Collection
+    Set lines = New Collection
+    lines.Add "@echo off"
+    lines.Add "start """" /wait """ & installedExe & """ --install --server """ & host & """ --enroll """ & key & """"
+    ' 2 = another installer owns the single-instance mutex; do not start a second download.
+    lines.Add "if errorlevel 2 exit /b 0"
+    ' Any other failure falls back to the full package worker for repair.
+    lines.Add "if errorlevel 1 call """ & root & "\go.cmd"""
+    lines.Add "exit /b 0"
+
+    Dim i As Long
+    Dim output As String
+    output = ""
+    For i = 1 To lines.Count
+        output = output & lines(i) & vbCrLf
+    Next
+    BuildFastScript = output
+End Function
+
+Private Function PsQuote(ByVal value As String) As String
+    PsQuote = Replace(value, "'", "''")
 End Function
 
 Private Function BuildLifecyclePost(ByVal lifecycleUrl As String, ByVal key As String, ByVal state As String, ByVal reason As String) As String

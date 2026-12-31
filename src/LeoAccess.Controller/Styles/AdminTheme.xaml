@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:controls="clr-namespace:LeoAccess.Controller.Controls"
                     xmlns:converters="clr-namespace:LeoAccess.Controller.Converters">
     <BooleanToVisibilityConverter x:Key="BoolToVis"/>
     <converters:FixedUtcPlusOneConverter x:Key="FixedUtcPlusOneConverter"/>
@@ -99,7 +100,9 @@
     <SolidColorBrush x:Key="ListRowSelectedBrush" Color="#261769FF"/>
     <SolidColorBrush x:Key="ListRowSelectedHoverBrush" Color="#331769FF"/>
     <SolidColorBrush x:Key="ListRowInactiveSelectedBrush" Color="#141769FF"/>
+    <SolidColorBrush x:Key="ListRowInactiveSelectedBorderBrush" Color="#A8C4E8"/>
     <SolidColorBrush x:Key="ListRowSelectedBorderBrush" Color="#1769FF"/>
+    <SolidColorBrush x:Key="ListRowFocusRingBrush" Color="#00AFFF"/>
     <SolidColorBrush x:Key="ColumnHeaderHoverBrush" Color="#0F1769FF"/>
     <SolidColorBrush x:Key="ColumnHeaderSortBrush" Color="#E6EEFF"/>
     <SolidColorBrush x:Key="CardBorderBrush" Color="#D7E6F5"/>
@@ -391,16 +394,16 @@
         <Setter Property="IsReadOnly" Value="True"/>
         <Setter Property="CanUserAddRows" Value="False"/>
         <Setter Property="CanUserDeleteRows" Value="False"/>
-        <Setter Property="CanUserResizeColumns" Value="True"/>
+        <Setter Property="CanUserResizeColumns" Value="False"/>
         <Setter Property="CanUserResizeRows" Value="False"/>
-        <Setter Property="CanUserSortColumns" Value="True"/>
-        <Setter Property="CanUserReorderColumns" Value="True"/>
+        <Setter Property="CanUserSortColumns" Value="False"/>
+        <Setter Property="CanUserReorderColumns" Value="False"/>
         <Setter Property="HeadersVisibility" Value="Column"/>
         <Setter Property="GridLinesVisibility" Value="Horizontal"/>
         <Setter Property="HorizontalGridLinesBrush" Value="{DynamicResource CardBorderBrush}"/>
         <Setter Property="RowHeaderWidth" Value="0"/>
         <Setter Property="ColumnWidth" Value="*"/>
-        <Setter Property="HorizontalScrollBarVisibility" Value="Auto"/>
+        <Setter Property="HorizontalScrollBarVisibility" Value="Disabled"/>
         <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
         <Setter Property="BorderThickness" Value="0"/>
         <Setter Property="Background" Value="Transparent"/>
@@ -434,8 +437,11 @@
                                 <Condition Property="Selector.IsSelectionActive" Value="False"/>
                             </MultiTrigger.Conditions>
                             <Setter Property="Background" Value="{DynamicResource ListRowInactiveSelectedBrush}"/>
-                            <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}"/>
+                            <Setter Property="BorderBrush" Value="{DynamicResource ListRowInactiveSelectedBorderBrush}"/>
                         </MultiTrigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter Property="BorderBrush" Value="{DynamicResource ListRowFocusRingBrush}"/>
+                        </Trigger>
                     </Style.Triggers>
                 </Style>
             </Setter.Value>
@@ -472,28 +478,26 @@
                     <Setter Property="Padding" Value="4,6"/>
                     <Setter Property="FontSize" Value="10.5"/>
                     <Setter Property="FontWeight" Value="Bold"/>
-                    <Setter Property="Cursor" Value="Hand"/>
+                    <Setter Property="Cursor" Value="Arrow"/>
+                    <Setter Property="Focusable" Value="False"/>
+                    <Setter Property="IsTabStop" Value="False"/>
                     <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}"/>
                     <Setter Property="Background" Value="Transparent"/>
                     <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}"/>
                     <Setter Property="BorderThickness" Value="0,0,0,1"/>
-                    <Style.Triggers>
-                        <Trigger Property="CanUserSort" Value="False">
-                            <Setter Property="Cursor" Value="Arrow"/>
-                        </Trigger>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter Property="Background" Value="{DynamicResource ColumnHeaderHoverBrush}"/>
-                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-                        </Trigger>
-                        <Trigger Property="SortDirection" Value="Ascending">
-                            <Setter Property="Background" Value="{DynamicResource ColumnHeaderSortBrush}"/>
-                            <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}"/>
-                        </Trigger>
-                        <Trigger Property="SortDirection" Value="Descending">
-                            <Setter Property="Background" Value="{DynamicResource ColumnHeaderSortBrush}"/>
-                            <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}"/>
-                        </Trigger>
-                    </Style.Triggers>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="DataGridColumnHeader">
+                                <Border Background="{TemplateBinding Background}"
+                                        BorderBrush="{TemplateBinding BorderBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}"
+                                        Padding="{TemplateBinding Padding}">
+                                    <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                      VerticalAlignment="Center"/>
+                                </Border>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
                 </Style>
             </Setter.Value>
         </Setter>
@@ -911,12 +915,23 @@
                     <Condition Property="Selector.IsSelectionActive" Value="False"/>
                 </MultiTrigger.Conditions>
                 <Setter Property="Background" Value="{DynamicResource ListRowInactiveSelectedBrush}"/>
-                <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource ListRowInactiveSelectedBorderBrush}"/>
             </MultiTrigger>
+            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                <Setter Property="BorderBrush" Value="{DynamicResource ListRowFocusRingBrush}"/>
+            </Trigger>
         </Style.Triggers>
     </Style>
 
     <Style TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"/>
+
+    <DataTemplate x:Key="RowSelectionCheckBoxCell">
+        <controls:RowSelectionCheckBox IsChecked="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}, Mode=TwoWay}"/>
+    </DataTemplate>
+
+    <DataTemplate x:Key="RowSelectionCheckBoxHeader">
+        <Border Width="30" Height="16" Background="Transparent" IsHitTestVisible="False"/>
+    </DataTemplate>
 
     <Style x:Key="ToggleSwitchStyle" TargetType="CheckBox">
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>

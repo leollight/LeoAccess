@@ -52,6 +52,8 @@ public partial class MainWindow : Window
     private Guid? _activeSessionId;
     private Guid? _selectedUserId;
     private int _selectedUserIndex = -1;
+    private DataGrid? _activeSelectionGrid;
+    private ListBox? _activeSelectionList;
     private int _userSelectionVersion;
     private bool _suppressUserSelectionPrompt;
     private Guid? _selectedDeviceId;
@@ -850,6 +852,9 @@ public partial class MainWindow : Window
 
     internal void NavigateToSection(AdminNavSection section, bool fromHistory = false)
     {
+        if (!ConfirmDiscardPermissionEdits())
+            return;
+
         if (section == AdminNavSection.Invitations && !_adminVm.CanManageInvitations)
             section = AdminNavSection.Overview;
         else if (section == AdminNavSection.Help && _adminVm.IsAdmin)
@@ -1951,28 +1956,55 @@ public partial class MainWindow : Window
         var clickedHeader = FindVisualParent<System.Windows.Controls.Primitives.DataGridColumnHeader>(source);
         var clickedGrid = FindVisualParent<DataGrid>(source);
         var clickedList = FindVisualParent<ListBox>(source);
+        if (clickedGrid is not null)
+        {
+            _activeSelectionGrid = clickedGrid;
+            _activeSelectionList = null;
+        }
+        else if (clickedList is not null)
+        {
+            _activeSelectionList = clickedList;
+            _activeSelectionGrid = null;
+        }
 
         if (clickedHeader is not null)
         {
-            // Let the DataGrid sort when the column is sortable; the old handler
-            // returned for every header because DataGridColumnHeader is a ButtonBase.
-            if (clickedGrid?.CanUserSortColumns == true && clickedHeader.Column?.CanUserSort != false)
-                return;
-        }
-        else if (FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source) is not null)
-        {
+            // Headers are intentionally stiff: no sort, resize, selection, or preview
+            // change. Return before the ButtonBase branch so the header never swallows
+            // or clears an unrelated selection.
             return;
         }
+
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control)
+            && clickedGrid?.SelectionMode == DataGridSelectionMode.Single
+            && FindVisualParent<DataGridRow>(source) is { IsSelected: true })
+        {
+            if (!ConfirmDiscardPermissionEdits(
+                    checkHost: ReferenceEquals(clickedGrid, DevicesList),
+                    checkAccount: ReferenceEquals(clickedGrid, UsersList)))
+            {
+                return;
+            }
+
+            // CenteredDataGrid clears the row; drop its restore key first so the
+            // SelectionChanged handler cannot immediately re-select it.
+            ClearSingleSelectionState(clickedGrid);
+            return;
+        }
+
+        if (FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source) is not null)
+            return;
 
         if (clickedGrid is null && clickedList is null && IsInsideProtectedDetailPanel(source))
             return;
 
-        // A host row inside the account pane must not steal the UsersList highlight,
-        // and clicking its empty space should clear only that host row.
-        if (ReferenceEquals(clickedList, SelectedUserHostsList))
+        // Child master/detail surfaces keep the parent row highlighted (inactive
+        // focus) and clear only themselves when their empty space is clicked.
+        if (ReferenceEquals(clickedGrid, SelectedUserHostsList)
+            || ReferenceEquals(clickedGrid, HostLifecycleGrid))
         {
-            if (FindVisualParent<ListBoxItem>(source) is null)
-                SelectedUserHostsList.UnselectAll();
+            if (FindVisualParent<DataGridRow>(source) is null)
+                clickedGrid.UnselectAll();
             return;
         }
 
@@ -2022,20 +2054,18 @@ public partial class MainWindow : Window
         var header = FindVisualParent<System.Windows.Controls.Primitives.DataGridColumnHeader>(source);
         var clickedGrid = FindVisualParent<DataGrid>(source);
         var clickedList = FindVisualParent<ListBox>(source);
-        if (header is not null && clickedGrid?.CanUserSortColumns == true)
+        if (header is not null)
             return;
-        if (header is null
-            && FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source) is not null)
-        {
+        if (FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source) is not null)
             return;
-        }
         if (clickedGrid is null && clickedList is null && IsInsideProtectedDetailPanel(source))
             return;
 
-        if (ReferenceEquals(clickedList, SelectedUserHostsList))
+        if (ReferenceEquals(clickedGrid, SelectedUserHostsList)
+            || ReferenceEquals(clickedGrid, HostLifecycleGrid))
         {
-            if (FindVisualParent<ListBoxItem>(source) is null)
-                SelectedUserHostsList.UnselectAll();
+            if (FindVisualParent<DataGridRow>(source) is null)
+                clickedGrid.UnselectAll();
             return;
         }
         if (ReferenceEquals(clickedList, EmailTemplateVariablesList))
@@ -2057,6 +2087,109 @@ public partial class MainWindow : Window
             return;
         }
         ClearSelectionsExcept(null, null);
+    }
+
+    private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            if (NotificationPopup?.IsOpen == true)
+            {
+                NotificationPopup.IsOpen = false;
+                e.Handled = true;
+                return;
+            }
+            if (NotificationDetailPopup?.IsOpen == true)
+            {
+                NotificationDetailPopup.IsOpen = false;
+                e.Handled = true;
+                return;
+            }
+            if (IsTextInputFocused() || RemoteVideoSurface?.IsKeyboardFocusWithin == true)
+                return;
+
+            ClearSelectionsExcept(null, null);
+            e.Handled = true;
+            return;
+        }
+
+        if (IsTextInputFocused() || RemoteVideoSurface?.IsKeyboardFocusWithin == true)
+            return;
+
+        var focused = Keyboard.FocusedElement as DependencyObject;
+        var grid = FindVisualParent<DataGrid>(focused) ?? _activeSelectionGrid;
+        if (grid is not null)
+        {
+            _activeSelectionGrid = grid;
+            _activeSelectionList = null;
+        }
+
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && e.Key == Key.A && grid is not null)
+        {
+            if (grid.SelectionMode == DataGridSelectionMode.Extended)
+            {
+                grid.SelectAll();
+                e.Handled = true;
+            }
+            return;
+        }
+
+        if (e.Key == Key.Enter && grid is not null)
+        {
+            if (ReferenceEquals(grid, DevicesList) && grid.SelectedItem is DeviceDto device)
+            {
+                OpenPermissionsForDevice(device.Id);
+                e.Handled = true;
+            }
+            else if (ReferenceEquals(grid, GalleryItemsList) && grid.SelectedItem is GalleryItem item)
+            {
+                try
+                {
+                    var path = _galleryService.PrepareForOpen(item);
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+                }
+                catch (Exception ex)
+                {
+                    GalleryStatusText.Text = $"Could not open '{item.FileName}': {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
+                }
+                e.Handled = true;
+            }
+            else if (ReferenceEquals(grid, OverviewOnlineDevicesList) && grid.SelectedItems.Count == 1)
+            {
+                OverviewConnectButton_Click(OverviewConnectButton, new RoutedEventArgs());
+                e.Handled = true;
+            }
+            return;
+        }
+
+        if (e.Key == Key.Delete && grid is not null)
+        {
+            if (ReferenceEquals(grid, GalleryItemsList))
+                GalleryDeleteButton_Click(this, new RoutedEventArgs());
+            else if (ReferenceEquals(grid, KeylogGrid))
+                DeleteLoginEventsButton_Click(this, new RoutedEventArgs());
+            else if (ReferenceEquals(grid, InvitationsList))
+                SentDeleteInviteButton_Click(this, new RoutedEventArgs());
+            else if (ReferenceEquals(grid, OverviewInvitationsList))
+                OverviewDeleteInviteButton_Click(this, new RoutedEventArgs());
+            else if (ReferenceEquals(grid, InvitationLinksGrid))
+                DeleteInvitationLinkButton_Click(this, new RoutedEventArgs());
+            else
+                return;
+            e.Handled = true;
+        }
+    }
+
+    private static bool IsTextInputFocused()
+    {
+        if (Keyboard.FocusedElement is not DependencyObject focused)
+            return false;
+        return focused is System.Windows.Controls.Primitives.TextBoxBase
+            or System.Windows.Controls.PasswordBox
+            or ComboBox
+            || FindVisualParent<System.Windows.Controls.Primitives.TextBoxBase>(focused) is not null
+            || FindVisualParent<System.Windows.Controls.PasswordBox>(focused) is not null
+            || FindVisualParent<ComboBox>(focused) is not null;
     }
 
     private bool IsInsideProtectedDetailPanel(DependencyObject source) =>
@@ -2084,10 +2217,24 @@ public partial class MainWindow : Window
             ?? (current is ContentElement content ? ContentOperations.GetParent(content) : null);
     }
 
-    private void ClearSelectionsExcept(DataGrid? keepGrid, ListBox? keepList, ListBox? keepList2 = null)
+    private void ClearSingleSelectionState(DataGrid grid)
     {
-        // Empty-space clicks used to bypass both permission editors' dirty guards.
-        if (!ReferenceEquals(keepGrid, DevicesList)
+        if (ReferenceEquals(grid, UsersList))
+        {
+            _selectedUserId = null;
+            _selectedUserIndex = -1;
+            _userSelectionVersion++;
+        }
+        else if (ReferenceEquals(grid, DevicesList))
+        {
+            _selectedDeviceId = null;
+            _selectedDeviceIndex = -1;
+        }
+    }
+
+    private bool ConfirmDiscardPermissionEdits(bool checkHost = true, bool checkAccount = true)
+    {
+        if (checkHost
             && DevicesList?.SelectedItem is DeviceDto dirtyDevice
             && HostPermissionEditor.HasTarget
             && HostPermissionEditor.HasUnsavedChanges)
@@ -2098,10 +2245,10 @@ public partial class MainWindow : Window
                 "Click OK to discard them, or Cancel to keep editing.",
                 isDestructive: true);
             if (!discard)
-                return;
+                return false;
         }
 
-        if (!ReferenceEquals(keepGrid, UsersList)
+        if (checkAccount
             && UsersList?.SelectedItem is UserDto dirtyUser
             && AccountPermissionEditor.HasTarget
             && AccountPermissionEditor.HasUnsavedChanges)
@@ -2112,7 +2259,20 @@ public partial class MainWindow : Window
                 "Click OK to discard them, or Cancel to keep editing.",
                 isDestructive: true);
             if (!discard)
-                return;
+                return false;
+        }
+
+        return true;
+    }
+
+    private void ClearSelectionsExcept(DataGrid? keepGrid, ListBox? keepList, ListBox? keepList2 = null)
+    {
+        // Empty-space clicks used to bypass both permission editors' dirty guards.
+        if (!ConfirmDiscardPermissionEdits(
+                checkHost: !ReferenceEquals(keepGrid, DevicesList),
+                checkAccount: !ReferenceEquals(keepGrid, UsersList)))
+        {
+            return;
         }
 
         var keepInvitationSelection = ReferenceEquals(keepGrid, InvitationsList)
@@ -7816,8 +7976,9 @@ public partial class MainWindow : Window
             return;
         var source = e.OriginalSource as DependencyObject;
         var header = FindVisualParent<System.Windows.Controls.Primitives.DataGridColumnHeader>(source);
-        if (FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
-            || (header is null && FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source) is not null)
+        if (header is not null
+            || FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
+            || FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source) is not null
             || FindVisualParent<CheckBox>(source) is not null)
         {
             return;
@@ -13641,6 +13802,13 @@ public partial class MainWindow : Window
             return;
         if (NotificationsList.SelectedItem is UserNotificationDto notification)
             await OpenNotificationDetailAsync(notification);
+    }
+
+    private void NotificationPopup_Closed(object? sender, EventArgs e)
+    {
+        NotificationsList?.UnselectAll();
+        _selectedNotificationKey = null;
+        _selectedNotificationIndex = -1;
     }
 
     private void NotificationsList_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)

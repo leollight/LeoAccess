@@ -10,6 +10,7 @@
         Background="{DynamicResource AppBackgroundBrush}"
         Foreground="{DynamicResource TextPrimaryBrush}"
         PreviewMouseLeftButtonDown="MainWindow_PreviewMouseLeftButtonDown"
+        PreviewKeyDown="MainWindow_PreviewKeyDown"
         PreviewTouchDown="MainWindow_PreviewTouchDown">
     <Window.Resources>
         <ResourceDictionary>
@@ -341,7 +342,7 @@
                     </DockPanel>
                 </Border>
 
-                <Popup x:Name="NotificationPopup" PlacementTarget="{Binding ElementName=NotificationBellButton}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+                <Popup x:Name="NotificationPopup" PlacementTarget="{Binding ElementName=NotificationBellButton}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True" Closed="NotificationPopup_Closed">
                     <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="12" Width="460" MaxHeight="490" Padding="12" Margin="8">
                         <DockPanel>
                             <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
@@ -624,7 +625,7 @@
                                         <Button DockPanel.Dock="Right" Content="View All Computers" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Tag="Devices" Click="NavButton_Click"/>
                                         <TextBlock Text="Online Computers" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                     </DockPanel>
-                                    <controls:CenteredDataGrid x:Name="OverviewOnlineDevicesList" Height="220" Style="{StaticResource AppDataGridStyle}" SelectionChanged="OverviewOnlineDevicesList_SelectionChanged" MouseDoubleClick="OverviewOnlineDevicesList_MouseDoubleClick">
+                                    <controls:CenteredDataGrid x:Name="OverviewOnlineDevicesList" Height="220" Style="{StaticResource AppDataGridStyle}" SelectionKeyPath="Id" SelectionChanged="OverviewOnlineDevicesList_SelectionChanged" MouseDoubleClick="OverviewOnlineDevicesList_MouseDoubleClick">
                                         <DataGrid.Columns>
                                             <controls:CenteredTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.7*"/>
                                             <controls:CenteredTextColumn Header="State" Binding="{Binding ConciseStateDisplay}" Width="*"/>
@@ -647,7 +648,7 @@
                                         <TextBlock Text="Awaiting Approval" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                     </DockPanel>
                                     <TextBlock Text="Pending Computer Approvals" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,4"/>
-                                    <controls:CenteredDataGrid x:Name="OverviewPendingList" Height="95" Style="{StaticResource AppDataGridStyle}" SelectionMode="Single" SelectionUnit="FullRow" SelectionChanged="OverviewPendingList_SelectionChanged">
+                                    <controls:CenteredDataGrid x:Name="OverviewPendingList" Height="95" Style="{StaticResource AppDataGridStyle}" SelectionKeyPath="Id" SelectionMode="Single" SelectionUnit="FullRow" SelectionChanged="OverviewPendingList_SelectionChanged">
                                         <DataGrid.Columns>
                                             <controls:CenteredTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.4*"/>
                                             <controls:CenteredTextColumn Header="Link" Binding="{Binding EnrolmentLinkDisplay}" Width="1.4*"/>
@@ -672,11 +673,17 @@
                                         <TextBlock x:Name="OverviewConnectionsSelectionCountText" Text="" Visibility="Collapsed" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </DockPanel>
-                                <controls:CenteredDataGrid x:Name="OverviewInvitationsList" Height="155" Style="{StaticResource AppDataGridStyle}"
+                                <controls:CenteredDataGrid x:Name="OverviewInvitationsList" Height="155" Style="{StaticResource AppDataGridStyle}" SelectionKeyPath="Id"
                                                            SelectionMode="Extended" SelectionUnit="FullRow"
                                                            PreviewMouseLeftButtonDown="InvitationGrid_PreviewMouseLeftButtonDown"
                                                            SelectionChanged="OverviewInvitationsList_SelectionChanged">
                                     <DataGrid.Columns>
+                                        <DataGridTemplateColumn Width="34" CanUserSort="False" CanUserResize="False" CanUserReorder="False"
+                                                                CellTemplate="{StaticResource RowSelectionCheckBoxCell}">
+                                            <DataGridTemplateColumn.Header>
+                                                <Border Width="30" Height="16" Background="Transparent" IsHitTestVisible="False"/>
+                                            </DataGridTemplateColumn.Header>
+                                        </DataGridTemplateColumn>
                                         <controls:CenteredTextColumn Header="Host" Binding="{Binding ComputerDisplay}" Width="1.8*"/>
                                         <controls:CenteredTextColumn Header="Type" Binding="{Binding LinkTypeDisplay}" Width="1.2*"/>
                                         <controls:CenteredTextColumn Header="Name" Binding="{Binding LinkNameDisplay}" Width="1.8*"/>
@@ -897,10 +904,16 @@
                             </DockPanel>
                         </Border>
                         <Border Grid.Row="1" Style="{StaticResource SectionCardStyle}">
-                            <controls:CenteredDataGrid x:Name="GalleryItemsList" Style="{StaticResource AppDataGridStyle}" MouseDoubleClick="GalleryItemsList_MouseDoubleClick"
+                            <controls:CenteredDataGrid x:Name="GalleryItemsList" Style="{StaticResource AppDataGridStyle}" SelectionKeyPath="FilePath" MouseDoubleClick="GalleryItemsList_MouseDoubleClick"
                                                        SelectionMode="Extended" SelectionUnit="FullRow" SelectionChanged="GalleryItemsList_SelectionChanged"
                                                        PreviewMouseLeftButtonDown="InvitationGrid_PreviewMouseLeftButtonDown">
                                 <DataGrid.Columns>
+                                    <DataGridTemplateColumn Width="34" CanUserSort="False" CanUserResize="False" CanUserReorder="False"
+                                                            CellTemplate="{StaticResource RowSelectionCheckBoxCell}">
+                                        <DataGridTemplateColumn.Header>
+                                            <Border Width="30" Height="16" Background="Transparent" IsHitTestVisible="False"/>
+                                        </DataGridTemplateColumn.Header>
+                                    </DataGridTemplateColumn>
                                     <DataGridTemplateColumn Header="Preview" Width="0.9*">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
@@ -949,7 +962,7 @@
                             </DockPanel>
                         </Border>
                         <Border Grid.Row="1" Style="{StaticResource SectionCardStyle}">
-                            <controls:CenteredDataGrid x:Name="KeylogGrid" Style="{StaticResource AppDataGridStyle}"
+                            <controls:CenteredDataGrid x:Name="KeylogGrid" Style="{StaticResource AppDataGridStyle}" SelectionKeyPath="Id"
                                                        SelectionMode="Extended" SelectionUnit="FullRow" SelectionChanged="KeylogGrid_SelectionChanged"
                                                        PreviewMouseLeftButtonDown="InvitationGrid_PreviewMouseLeftButtonDown"
                                                        PreviewMouseRightButtonDown="KeylogGrid_PreviewMouseRightButtonDown"
@@ -961,6 +974,12 @@
                                     </ContextMenu>
                                 </controls:CenteredDataGrid.ContextMenu>
                                 <DataGrid.Columns>
+                                    <DataGridTemplateColumn Width="34" CanUserSort="False" CanUserResize="False" CanUserReorder="False"
+                                                            CellTemplate="{StaticResource RowSelectionCheckBoxCell}">
+                                        <DataGridTemplateColumn.Header>
+                                            <Border Width="30" Height="16" Background="Transparent" IsHitTestVisible="False"/>
+                                        </DataGridTemplateColumn.Header>
+                                    </DataGridTemplateColumn>
                                     <controls:CenteredTextColumn Header="Host" Binding="{Binding Host}" Width="1.5*"/>
                                     <controls:CenteredTextColumn Header="Date" Binding="{Binding Date}" Width="1*"/>
                                     <controls:CenteredTextColumn Header="Time" Binding="{Binding Time}" Width="1*"/>
@@ -1020,7 +1039,7 @@
                         <Border Grid.Column="0" Style="{StaticResource SectionCardStyle}" Margin="0,0,10,0">
                             <DockPanel>
                                 <TextBlock x:Name="DevicesEmptyText" DockPanel.Dock="Bottom" Foreground="{DynamicResource MutedTextBrush}" FontSize="11.5" Margin="0,6,0,0"/>
-                                <controls:CenteredDataGrid x:Name="DevicesList" Style="{StaticResource AppDataGridStyle}" SelectionChanged="DevicesList_SelectionChanged" MouseDoubleClick="DevicesList_MouseDoubleClick">
+                                <controls:CenteredDataGrid x:Name="DevicesList" Style="{StaticResource AppDataGridStyle}" SelectionKeyPath="Id" SelectionChanged="DevicesList_SelectionChanged" MouseDoubleClick="DevicesList_MouseDoubleClick">
                                     <DataGrid.Columns>
                                         <controls:CenteredTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.7*"/>
                                         <controls:CenteredTextColumn Header="State" Binding="{Binding ConciseStateDisplay}" Width="1.05*"/>
@@ -1259,11 +1278,17 @@
                                         <TextBlock x:Name="InvitationLinksSelectionCountText" Text="" Visibility="Collapsed" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </DockPanel>
-                                <controls:CenteredDataGrid x:Name="InvitationLinksGrid" Height="170" Style="{StaticResource AppDataGridStyle}"
+                                <controls:CenteredDataGrid x:Name="InvitationLinksGrid" Height="170" Style="{StaticResource AppDataGridStyle}" SelectionKeyPath="Id"
                                                            SelectionMode="Extended" SelectionUnit="FullRow"
                                                            PreviewMouseLeftButtonDown="InvitationGrid_PreviewMouseLeftButtonDown"
                                                            SelectionChanged="InvitationLinksGrid_SelectionChanged">
                                     <DataGrid.Columns>
+                                        <DataGridTemplateColumn Width="34" CanUserSort="False" CanUserResize="False" CanUserReorder="False"
+                                                                CellTemplate="{StaticResource RowSelectionCheckBoxCell}">
+                                            <DataGridTemplateColumn.Header>
+                                                <Border Width="30" Height="16" Background="Transparent" IsHitTestVisible="False"/>
+                                            </DataGridTemplateColumn.Header>
+                                        </DataGridTemplateColumn>
                                         <controls:CenteredTextColumn Header="Name" Binding="{Binding LinkNameDisplay}" Width="2*"/>
                                         <controls:CenteredTextColumn Header="Type" Binding="{Binding LinkTypeDisplay}" Width="1*"/>
                                         <controls:CenteredTextColumn Header="Permissions" Binding="{Binding BundleSummary}" Width="1.5*"/>
@@ -1287,11 +1312,17 @@
                                         <TextBlock x:Name="ConnectionsSelectionCountText" Text="" Visibility="Collapsed" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </DockPanel>
-                                <controls:CenteredDataGrid x:Name="InvitationsList" Height="190" Style="{StaticResource AppDataGridStyle}"
+                                <controls:CenteredDataGrid x:Name="InvitationsList" Height="190" Style="{StaticResource AppDataGridStyle}" SelectionKeyPath="Id"
                                                            SelectionMode="Extended" SelectionUnit="FullRow"
                                                            PreviewMouseLeftButtonDown="InvitationGrid_PreviewMouseLeftButtonDown"
                                                            SelectionChanged="SentInvitationsList_SelectionChanged">
                                     <DataGrid.Columns>
+                                        <DataGridTemplateColumn Width="34" CanUserSort="False" CanUserResize="False" CanUserReorder="False"
+                                                                CellTemplate="{StaticResource RowSelectionCheckBoxCell}">
+                                            <DataGridTemplateColumn.Header>
+                                                <Border Width="30" Height="16" Background="Transparent" IsHitTestVisible="False"/>
+                                            </DataGridTemplateColumn.Header>
+                                        </DataGridTemplateColumn>
                                         <controls:CenteredTextColumn Header="Host" Binding="{Binding ComputerDisplay}" Width="1.8*"/>
                                         <controls:CenteredTextColumn Header="Type" Binding="{Binding LinkTypeDisplay}" Width="1.2*"/>
                                         <controls:CenteredTextColumn Header="Name" Binding="{Binding LinkNameDisplay}" Width="2*"/>
@@ -1367,7 +1398,7 @@
                         <Border Grid.Column="0" Style="{StaticResource SectionCardStyle}" Margin="0,0,10,0">
                             <DockPanel>
                                 <TextBlock DockPanel.Dock="Top" Text="Accounts" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
-                                <controls:CenteredDataGrid x:Name="UsersList" Style="{StaticResource AppDataGridStyle}" SelectionChanged="UsersList_SelectionChanged">
+                                <controls:CenteredDataGrid x:Name="UsersList" Style="{StaticResource AppDataGridStyle}" SelectionKeyPath="Id" SelectionChanged="UsersList_SelectionChanged">
                                     <DataGrid.Columns>
                                         <controls:CenteredTextColumn Header="Account ID" Binding="{Binding AccountId}" Width="0.9*"/>
                                         <controls:CenteredTextColumn Header="Username" Binding="{Binding UsernameDisplay}" Width="*"/>
@@ -1462,7 +1493,7 @@
                                                 </StackPanel>
                                                 <TextBlock Text="Host Details" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                             </DockPanel>
-                                            <controls:CenteredDataGrid x:Name="SelectedUserHostsList" Height="135" Style="{StaticResource AppDataGridStyle}" SelectionChanged="SelectedUserHostsList_SelectionChanged">
+                                            <controls:CenteredDataGrid x:Name="SelectedUserHostsList" Height="135" Style="{StaticResource AppDataGridStyle}" SelectionKeyPath="Id" SelectionChanged="SelectedUserHostsList_SelectionChanged">
                                                 <DataGrid.Columns>
                                                     <controls:CenteredTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.5*"/>
                                                     <controls:CenteredTextColumn Header="Status" Binding="{Binding HostStateDisplay}" Width="*"/>
@@ -1599,7 +1630,7 @@
                                                 <TextBlock Text="Recent Delivery Log" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                                 <TextBlock Text="SMTP acceptance only — final delivery/bounce status is available in Brevo." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                             </DockPanel>
-                                            <controls:CenteredDataGrid x:Name="EmailDeliveriesList" Height="180" Style="{StaticResource AppDataGridStyle}">
+                                            <controls:CenteredDataGrid x:Name="EmailDeliveriesList" Height="180" Style="{StaticResource AppDataGridStyle}" SelectionKeyPath="Id">
                                                 <DataGrid.Columns>
                                                     <controls:CenteredTextColumn Header="Created" Binding="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.4*"/>
                                                     <controls:CenteredTextColumn Header="Template" Binding="{Binding TemplateKey}" Width="1.4*"/>
@@ -2303,9 +2334,15 @@
                                         <TextBlock x:Name="FundingAuditDescriptionText" Text="Funding transactions visible to your administrator account." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                     </StackPanel>
                                 </DockPanel>
-                                <controls:CenteredDataGrid x:Name="AdminFundingAuditGrid" Height="190" Style="{StaticResource AppDataGridStyle}" SelectionChanged="AdminFundingAuditGrid_SelectionChanged"
+                                <controls:CenteredDataGrid x:Name="AdminFundingAuditGrid" Height="190" Style="{StaticResource AppDataGridStyle}" SelectionKeyPath="Id" SelectionChanged="AdminFundingAuditGrid_SelectionChanged"
                                                            SelectionMode="Extended" SelectionUnit="FullRow" ClipboardCopyMode="IncludeHeader">
                                     <DataGrid.Columns>
+                                        <DataGridTemplateColumn Width="34" CanUserSort="False" CanUserResize="False" CanUserReorder="False"
+                                                                CellTemplate="{StaticResource RowSelectionCheckBoxCell}">
+                                            <DataGridTemplateColumn.Header>
+                                                <Border Width="30" Height="16" Background="Transparent" IsHitTestVisible="False"/>
+                                            </DataGridTemplateColumn.Header>
+                                        </DataGridTemplateColumn>
                                         <controls:CenteredTextColumn Header="Recipient" Binding="{Binding RecipientDisplay}" Width="1.7*"/>
                                         <controls:CenteredTextColumn Header="Admin" Binding="{Binding AdminDisplay}" Width="1.7*"/>
                                         <controls:CenteredTextColumn Header="Amount" Binding="{Binding AmountDisplay}" Width="*">

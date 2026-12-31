@@ -86,8 +86,10 @@ public partial class FundingHistoryWindow : Window
             CreditsGrid.UnselectAll();
             return;
         }
+        var header = FindVisualParent<System.Windows.Controls.Primitives.DataGridColumnHeader>(source);
         var button = FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source);
-        if (FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
+        if (header is not null
+            || FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
             || (button is not null && button is not System.Windows.Controls.Primitives.DataGridColumnHeader)
             || FindVisualParent<TextBox>(source) is not null)
         {

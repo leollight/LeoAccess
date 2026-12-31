@@ -50,6 +50,7 @@
         <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="0">
             <controls:CenteredDataGrid x:Name="KeylogGrid"
                       Style="{StaticResource AppDataGridStyle}"
+                      SelectionKeyPath="Id"
                       EnableRowVirtualization="True"
                       EnableColumnVirtualization="True"
                       SelectionMode="Extended" SelectionChanged="KeylogGrid_SelectionChanged"
@@ -62,6 +63,12 @@
                     </ContextMenu>
                 </controls:CenteredDataGrid.ContextMenu>
                 <DataGrid.Columns>
+                    <DataGridTemplateColumn Width="34" CanUserSort="False" CanUserResize="False" CanUserReorder="False"
+                                            CellTemplate="{StaticResource RowSelectionCheckBoxCell}">
+                        <DataGridTemplateColumn.Header>
+                            <Border Width="30" Height="16" Background="Transparent" IsHitTestVisible="False"/>
+                        </DataGridTemplateColumn.Header>
+                    </DataGridTemplateColumn>
                     <controls:CenteredTextColumn Header="Host" Binding="{Binding Host}" Width="160"/>
                     <controls:CenteredTextColumn Header="Date" Binding="{Binding Date}" Width="110"/>
                     <controls:CenteredTextColumn Header="Time" Binding="{Binding Time}" Width="100"/>

@@ -54,7 +54,9 @@
     <SolidColorBrush x:Key="ListRowSelectedBrush" Color="#3D00C8FF"/>
     <SolidColorBrush x:Key="ListRowSelectedHoverBrush" Color="#4D00C8FF"/>
     <SolidColorBrush x:Key="ListRowInactiveSelectedBrush" Color="#2600C8FF"/>
+    <SolidColorBrush x:Key="ListRowInactiveSelectedBorderBrush" Color="#4F82B8"/>
     <SolidColorBrush x:Key="ListRowSelectedBorderBrush" Color="#00C8FF"/>
+    <SolidColorBrush x:Key="ListRowFocusRingBrush" Color="#00E5FF"/>
     <SolidColorBrush x:Key="ColumnHeaderHoverBrush" Color="#1A00C8FF"/>
     <SolidColorBrush x:Key="ColumnHeaderSortBrush" Color="#0B2F5C"/>
     <SolidColorBrush x:Key="CardBorderBrush" Color="#3D4F82B8"/>

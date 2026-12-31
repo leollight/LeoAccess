@@ -533,11 +533,13 @@ public sealed class RemoteCursorRenderingTests
                 var sent = (System.Windows.Controls.DataGrid)GetField(window, "InvitationsList")!;
                 Assert.Equal(
                     ["Host", "Type", "Name", "Status"],
-                    sent.Columns.Select(c => c.Header?.ToString()).Where(h => !string.IsNullOrWhiteSpace(h)));
+                    sent.Columns.Select(c => c.Header?.ToString())
+                        .Where(h => !string.IsNullOrWhiteSpace(h) && h != "System.Windows.Controls.Border"));
                 var recent = (System.Windows.Controls.DataGrid)GetField(window, "OverviewInvitationsList")!;
                 Assert.Equal(
                     ["Host", "Type", "Name", "Status"],
-                    recent.Columns.Select(c => c.Header?.ToString()).Where(h => !string.IsNullOrWhiteSpace(h)));
+                    recent.Columns.Select(c => c.Header?.ToString())
+                        .Where(h => !string.IsNullOrWhiteSpace(h) && h != "System.Windows.Controls.Border"));
                 var accounts = (System.Windows.Controls.DataGrid)GetField(window, "UsersList")!;
                 Assert.DoesNotContain(accounts.Columns, column => string.Equals(column.Header?.ToString(), "Last Seen", StringComparison.Ordinal));
 

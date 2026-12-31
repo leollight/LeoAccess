@@ -38,8 +38,14 @@
                         <TextBlock Text="Credits" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                     </DockPanel>
                     <TextBlock x:Name="CreditsEmptyText" DockPanel.Dock="Top" Visibility="Collapsed" Text="No credit transactions yet." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,6"/>
-                    <controls:CenteredDataGrid x:Name="CreditsGrid" Style="{StaticResource AppDataGridStyle}" IsReadOnly="True" SelectionMode="Extended" SelectionUnit="FullRow" ClipboardCopyMode="IncludeHeader">
+                    <controls:CenteredDataGrid x:Name="CreditsGrid" Style="{StaticResource AppDataGridStyle}" SelectionKeyPath="Id" IsReadOnly="True" SelectionMode="Extended" SelectionUnit="FullRow" ClipboardCopyMode="IncludeHeader">
                         <DataGrid.Columns>
+                            <DataGridTemplateColumn Width="34" CanUserSort="False" CanUserResize="False" CanUserReorder="False"
+                                                    CellTemplate="{StaticResource RowSelectionCheckBoxCell}">
+                                <DataGridTemplateColumn.Header>
+                                    <Border Width="30" Height="16" Background="Transparent" IsHitTestVisible="False"/>
+                                </DataGridTemplateColumn.Header>
+                            </DataGridTemplateColumn>
                             <controls:CenteredTextColumn Header="Time" Binding="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.25*"/>
                             <controls:CenteredTextColumn Header="Amount" Binding="{Binding AmountDisplay}" Width="*"/>
                             <controls:CenteredTextColumn Header="Balance" Binding="{Binding BalanceDisplay}" Width="*"/>
@@ -59,8 +65,14 @@
                         <TextBlock Text="Debits" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                     </DockPanel>
                     <TextBlock x:Name="DebitsEmptyText" DockPanel.Dock="Top" Visibility="Collapsed" Text="No debit transactions yet." FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,6"/>
-                    <controls:CenteredDataGrid x:Name="DebitsGrid" Style="{StaticResource AppDataGridStyle}" IsReadOnly="True" SelectionMode="Extended" SelectionUnit="FullRow" ClipboardCopyMode="IncludeHeader">
+                    <controls:CenteredDataGrid x:Name="DebitsGrid" Style="{StaticResource AppDataGridStyle}" SelectionKeyPath="Id" IsReadOnly="True" SelectionMode="Extended" SelectionUnit="FullRow" ClipboardCopyMode="IncludeHeader">
                         <DataGrid.Columns>
+                            <DataGridTemplateColumn Width="34" CanUserSort="False" CanUserResize="False" CanUserReorder="False"
+                                                    CellTemplate="{StaticResource RowSelectionCheckBoxCell}">
+                                <DataGridTemplateColumn.Header>
+                                    <Border Width="30" Height="16" Background="Transparent" IsHitTestVisible="False"/>
+                                </DataGridTemplateColumn.Header>
+                            </DataGridTemplateColumn>
                             <controls:CenteredTextColumn Header="Time" Binding="{Binding CreatedAt, Converter={StaticResource FixedUtcPlusOneConverter}}" Width="1.25*"/>
                             <controls:CenteredTextColumn Header="Amount" Binding="{Binding AmountDisplay}" Width="*"/>
                             <controls:CenteredTextColumn Header="Balance" Binding="{Binding BalanceDisplay}" Width="*"/>

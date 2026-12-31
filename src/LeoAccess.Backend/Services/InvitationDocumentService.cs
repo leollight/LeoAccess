@@ -54,6 +54,8 @@ public sealed class InvitationDocumentService
             throw new InvalidOperationException("A valid HTTPS backend base URL is required to generate an invitation document (http://localhost is allowed for development).");
 
         var packageHash = NormalizeSha256(agentPackageSha256);
+        if (packageHash is null)
+            throw new InvalidOperationException("The staged Host agent package SHA-256 is required before an invitation document can be generated.");
         var fileName = NormalizeFileName(token.DocumentFileName, token.DocumentFormat);
         var content = token.DocumentFormat == InvitationDocumentFormat.DocmAutoRun
             ? BuildDocm(token, serverUrl, rawToken, packageHash)

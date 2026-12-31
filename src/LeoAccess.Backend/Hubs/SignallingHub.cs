@@ -1143,6 +1143,11 @@ public sealed class SignallingHub : Hub
         var removedMemberships = _tracker.RemoveConnectionWithMemberships(Context.ConnectionId);
         ValidatedDeviceConnections.TryRemove(Context.ConnectionId, out _);
         RemovePendingDeviceCommandsForConnection(Context.ConnectionId);
+        foreach (var answerOwner in SessionAnswerOwners)
+        {
+            if (string.Equals(answerOwner.Value, Context.ConnectionId, StringComparison.Ordinal))
+                SessionAnswerOwners.TryRemove(answerOwner.Key, out _);
+        }
         foreach (var key in SessionVerifications.Keys)
         {
             if (string.Equals(key.ConnectionId, Context.ConnectionId, StringComparison.Ordinal))

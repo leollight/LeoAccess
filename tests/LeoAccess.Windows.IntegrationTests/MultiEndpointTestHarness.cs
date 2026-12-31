@@ -7,6 +7,7 @@ using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Hosting;
@@ -96,6 +97,21 @@ internal sealed class IsolatedKestrelBackend : IAsyncDisposable
         _requireEmailVerification = requireEmailVerification;
         _contentRoot = Path.Combine(Path.GetTempPath(), $"rd-kestrel-root-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_contentRoot);
+
+        // Invitation documents require a staged agent hash. Give the isolated test
+        // backend a manifest by default without shipping a fake executable, so document
+        // generation tests exercise the production integrity rule.
+        if (string.IsNullOrWhiteSpace(_hostPackageDirectory))
+        {
+            var staging = Path.Combine(_contentRoot, "App_Data", "HostInstaller");
+            Directory.CreateDirectory(staging);
+            var dummy = Encoding.UTF8.GetBytes("isolated-test-agent-package");
+            var hash = Convert.ToHexString(SHA256.HashData(dummy)).ToLowerInvariant();
+            File.WriteAllText(
+                Path.Combine(staging, "host-agent-manifest.json"),
+                $$"""{"fileName":"LeoAccess.Host.Agent.zip","runtime":"win-x64","sizeBytes":{{dummy.Length}},"sha256":"{{hash}}","generatedAtUtc":"2026-12-10 00:00:00Z"}""");
+            _hostPackageDirectory = staging;
+        }
     }
 
     public async Task StartAsync(int? fixedPort = null)

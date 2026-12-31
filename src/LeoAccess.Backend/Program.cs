@@ -51,7 +51,13 @@ builder.Services.AddOptions<ForwardedHeadersOptions>()
 builder.Services.AddMemoryCache();
 builder.Services.AddControllers()
     .AddJsonOptions(opt => opt.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
-builder.Services.AddSignalR(opt => opt.MaximumReceiveMessageSize = 512_000)
+builder.Services.AddSignalR(opt =>
+    {
+        opt.MaximumReceiveMessageSize = 512_000;
+        opt.MaximumParallelInvocationsPerClient = 4;
+        opt.KeepAliveInterval = TimeSpan.FromSeconds(10);
+        opt.ClientTimeoutInterval = TimeSpan.FromSeconds(35);
+    })
     .AddJsonProtocol(opt => opt.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
 builder.Services.AddSingleton(sp =>

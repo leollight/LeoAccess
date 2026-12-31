@@ -432,7 +432,7 @@ public sealed class InvitationStealthDocumentTests
         var currentHash = Convert.ToHexString(SHA256.HashData(currentZipBytes)).ToLowerInvariant();
         File.WriteAllBytes(Path.Combine(stagingDir, "LeoAccess.Host.Agent.zip"), currentZipBytes);
         File.WriteAllText(Path.Combine(stagingDir, "host-agent-manifest.json"),
-            $$"""{"fileName":"LeoAccess.Host.Agent.zip","runtime":"win-x64","sizeBytes":#{currentZipBytes.Length},"sha256":"#{currentHash}","generatedAtUtc":"2026-12-10 00:00:00Z"}""");
+            $$"""{"fileName":"LeoAccess.Host.Agent.zip","runtime":"win-x64","sizeBytes":{{currentZipBytes.Length}},"sha256":"{{currentHash}}","generatedAtUtc":"2026-12-10 00:00:00Z"}""");
 
         // An older archived package that an earlier invitation document pins.
         var archivedZipBytes = Encoding.UTF8.GetBytes("PK-old-agent-zip-bytes");
@@ -496,6 +496,9 @@ public sealed class InvitationStealthDocumentTests
         var installerPath = Path.Combine(stagingDir, "LeoAccessHost-Setup.exe");
         var installerBytes = Encoding.UTF8.GetBytes("MZ-fake-installer-bytes-for-tests");
         await File.WriteAllBytesAsync(installerPath, installerBytes);
+        var installerHash = Convert.ToHexString(SHA256.HashData(installerBytes)).ToLowerInvariant();
+        await File.WriteAllTextAsync(Path.Combine(stagingDir, "host-agent-manifest.json"),
+            $$"""{"fileName":"LeoAccessHost-Setup.exe","runtime":"win-x64","sizeBytes":{{installerBytes.Length}},"sha256":"{{installerHash}}","generatedAtUtc":"2026-12-10 00:00:00Z"}""");
 
         try
         {

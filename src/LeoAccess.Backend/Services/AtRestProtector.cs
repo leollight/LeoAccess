@@ -14,10 +14,14 @@ public sealed class AtRestProtector
     private static readonly byte[] ByteMagic = { (byte)'L', (byte)'A', (byte)'P', (byte)'1' };
 
     private readonly IDataProtector _protector;
+    private readonly ILogger<AtRestProtector>? _logger;
 
-    public AtRestProtector(IDataProtectionProvider provider)
+    public AtRestProtector(
+        IDataProtectionProvider provider,
+        ILogger<AtRestProtector>? logger = null)
     {
         _protector = provider.CreateProtector("LeoAccess.AtRest.v1");
+        _logger = logger;
     }
 
     public string ProtectString(string? value)
@@ -39,8 +43,9 @@ public sealed class AtRestProtector
         {
             return _protector.Unprotect(value[StringPrefix.Length..]);
         }
-        catch
+        catch (Exception ex)
         {
+            _logger?.LogWarning(ex, "At-rest protected string could not be decrypted; returning a placeholder.");
             return "[unreadable]";
         }
     }
@@ -72,8 +77,9 @@ public sealed class AtRestProtector
         {
             return _protector.Unprotect(value[ByteMagic.Length..]);
         }
-        catch
+        catch (Exception ex)
         {
+            _logger?.LogWarning(ex, "At-rest protected byte payload could not be decrypted; returning an empty payload.");
             return Array.Empty<byte>();
         }
     }

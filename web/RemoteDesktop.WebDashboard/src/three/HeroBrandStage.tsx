@@ -192,10 +192,58 @@ export function HeroBrandStage({
     pivot.add(fullAssembly.root);
     pivot.add(emblemAssembly.root);
 
+    const measureSpinBounds = (rootObj: THREE.Object3D) => {
+      rootObj.updateWorldMatrix(true, true);
+      const box = new THREE.Box3().setFromObject(rootObj);
+      const maxX = Math.max(Math.abs(box.min.x), Math.abs(box.max.x), 1);
+      const maxY = Math.max(Math.abs(box.min.y), Math.abs(box.max.y), 1);
+      const maxZ = Math.max(Math.abs(box.min.z), Math.abs(box.max.z), 0.25);
+      return {
+        // Full 360-degree horizontal sweep radius around Y spin axis
+        spinRadiusXZ: Math.hypot(maxX, maxZ),
+        halfY: maxY,
+      };
+    };
+
+    const fullBounds = measureSpinBounds(fullAssembly.root);
+    const emblemBounds = measureSpinBounds(emblemAssembly.root);
+
+    let stageWidth = width;
+    let stageHeight = height;
+
+    // Exact perspective framing for 360° rotation + bobbing + pitch tilt so nothing ever clips at canvas borders
+    const updateCameraFraming = (w: number, h: number) => {
+      stageWidth = Math.max(1, w);
+      stageHeight = Math.max(1, h);
+      const aspect = stageWidth / stageHeight;
+      camera.aspect = aspect;
+
+      const bounds =
+        stateRef.current.mode === 'emblem' ? emblemBounds : fullBounds;
+      const vFovRad = THREE.MathUtils.degToRad(camera.fov);
+      const halfVFov = vFovRad * 0.5;
+      const halfHFov = Math.atan(Math.tan(halfVFov) * aspect);
+
+      // Account for perspective foreshortening when the wordmark wings swing closest to the camera (+Z)
+      // plus generous transparent breathing room so edges blend seamlessly into the page background
+      const margin = 1.16;
+      const rH = bounds.spinRadiusXZ * margin;
+      const distHoriz = rH / Math.sin(Math.min(halfHFov, Math.PI * 0.45));
+
+      const rV = (bounds.halfY + 0.14) * margin;
+      const distVert =
+        rV / Math.tan(halfVFov) + bounds.spinRadiusXZ * 0.52;
+
+      camera.position.set(0, 0.08, Math.max(distHoriz, distVert));
+      camera.lookAt(0, 0, 0);
+      camera.updateProjectionMatrix();
+      pivot.scale.setScalar(1);
+    };
+
     const applyMode = (m: 'full' | 'emblem') => {
       fullAssembly.root.visible = m === 'full';
       emblemAssembly.root.visible = m === 'emblem';
-      camera.position.z = m === 'full' ? 7.5 : 6.1;
+      updateCameraFraming(stageWidth, stageHeight);
     };
 
     const applyBack = (b: BackFinishMode) => {
@@ -232,13 +280,7 @@ export function HeroBrandStage({
       renderer.compile(scene, camera);
     }
 
-    // Smooth responsive framing
-    const updateResponsiveScale = (w: number, h: number) => {
-      const minDim = Math.min(w, h);
-      const s = THREE.MathUtils.clamp(minDim / 480, 0.76, 1.06);
-      pivot.scale.setScalar(s);
-    };
-    updateResponsiveScale(width, height);
+    updateCameraFraming(width, height);
 
     // Pointer-drag rotation with smooth inertia (preserves vertical touch scrolling)
     const drag = {
@@ -304,10 +346,8 @@ export function HeroBrandStage({
       if (!entry) return;
       const rw = Math.max(1, Math.round(entry.contentRect.width));
       const rh = Math.max(1, Math.round(entry.contentRect.height));
-      camera.aspect = rw / rh;
-      camera.updateProjectionMatrix();
-      renderer.setSize(rw, rh);
-      updateResponsiveScale(rw, rh);
+      renderer.setSize(rw, rh, false);
+      updateCameraFraming(rw, rh);
     });
     resizeObserver.observe(container);
 

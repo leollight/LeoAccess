@@ -748,18 +748,22 @@ a {
   position: relative;
   min-height: clamp(440px, 51vw, 560px);
   background: transparent;
+  overflow: visible;
   touch-action: pan-y;
 }
 
-.brand-canvas,
-.brand-canvas-layer {
+.brand-canvas {
   position: absolute;
   inset: 0;
+  background: transparent;
 }
 
 .brand-canvas-layer {
+  position: absolute;
+  inset: -28px -42px;
   z-index: 3;
   opacity: 0;
+  background: transparent;
   transition: opacity 0.75s var(--ease);
 }
 
@@ -771,6 +775,9 @@ a {
   width: 100% !important;
   height: 100% !important;
   display: block;
+  background: transparent;
+  border: 0;
+  outline: none;
 }
 
 .brand-fallback {
@@ -2826,6 +2833,10 @@ a {
   .brand-stage {
     order: 1;
     min-height: 460px;
+  }
+
+  .brand-canvas-layer {
+    inset: -16px -12px;
   }
 
   .hero h1 {

@@ -19,8 +19,16 @@ version stamp, and release manifest only.
 - Release gate: backend/controller `1.1.16.47`, host `1.3.108`.
 - Landing page untouched.
 
+## Live verification
+
+- Deployed at `20261231T173007Z`; release gate passed:
+  `backend=1.1.16.47 controller=1.1.16.47 host=1.3.108`.
+- `/api/health` returns `Content-Encoding: gzip`.
+- Landing page remains the unchanged 4,300-byte document.
+- Local Controller updated to `1.1.16.47`.
+
 ## Rollback
 
-- `/opt/leoaccess/app-pre-1.1.16.47-<stamp>`
-- `/opt/leoaccess/backups/packages-1.1.16.47-<stamp>`
+- `/opt/leoaccess/app-pre-1.1.16.47-20261231T173007Z`
+- `/opt/leoaccess/backups/packages-1.1.16.47-20261231T173007Z`
 - `/etc/leoaccess/leoaccess.env.pre-1.1.16.47`

@@ -838,15 +838,29 @@ public sealed class ControlPlaneNotifier
         _tracker = tracker;
     }
 
-    public Task NotifyDeviceUpdatedAsync(DeviceDto device, CancellationToken ct) =>
-        _hubContext.Clients.Group(SignallingHub.ControlPlaneGroup).SendAsync("DeviceUpdated", device, ct);
+    public async Task NotifyDeviceUpdatedAsync(DeviceDto device, CancellationToken ct)
+    {
+        await _hubContext.Clients.Group(SignallingHub.ControlPlaneGroup)
+            .SendAsync("DeviceUpdated", device, ct);
+        if (device.OwnerUserId is Guid ownerId && ownerId != Guid.Empty)
+        {
+            await _hubContext.Clients.Group(SignallingHub.UserGroupName(ownerId))
+                .SendAsync("DeviceUpdated", device, ct);
+        }
+    }
 
-    public Task NotifySessionUpdatedAsync(SessionDto session, CancellationToken ct)
+    public async Task NotifySessionUpdatedAsync(SessionDto session, CancellationToken ct)
     {
         if (SessionStateTransitions.IsTerminal(session.State))
             SignallingHub.InvalidateSessionVerifications(sessionId: session.Id);
 
-        return _hubContext.Clients.Group(SignallingHub.ControlPlaneGroup).SendAsync("SessionUpdated", session, ct);
+        await _hubContext.Clients.Group(SignallingHub.ControlPlaneGroup)
+            .SendAsync("SessionUpdated", session, ct);
+        if (session.ControllerUserId != Guid.Empty)
+        {
+            await _hubContext.Clients.Group(SignallingHub.UserGroupName(session.ControllerUserId))
+                .SendAsync("SessionUpdated", session, ct);
+        }
     }
 
     public Task NotifyPermissionUpdatedAsync(PermissionDto permission, CancellationToken ct) =>

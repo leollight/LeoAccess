@@ -424,6 +424,16 @@ public sealed class SignallingHub : Hub
 
         await Clients.Group(ControlPlaneGroup)
             .SendAsync("WakeOnLanRelayResult", result, Context.ConnectionAborted);
+
+        var targetOwnerId = await _db.Devices.AsNoTracking()
+            .Where(d => d.Id == result.TargetDeviceId)
+            .Select(d => d.OwnerUserId)
+            .FirstOrDefaultAsync(Context.ConnectionAborted);
+        if (targetOwnerId is Guid ownerId && ownerId != Guid.Empty)
+        {
+            await Clients.Group(UserGroupName(ownerId))
+                .SendAsync("WakeOnLanRelayResult", result, Context.ConnectionAborted);
+        }
     }
 
     public async Task JoinSessionChannel(Guid sessionId)

@@ -75,9 +75,15 @@ public sealed partial class SessionClient : IAsyncDisposable
         Converters = { new JsonStringEnumConverter() }
     };
 
-    private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(20) };
+    private readonly HttpClient _httpClient = CreateHttpClient(TimeSpan.FromSeconds(20));
     // Media downloads (20 MB MP4 clips) need a much longer timeout than JSON control calls.
-    private readonly HttpClient _mediaHttpClient = new() { Timeout = TimeSpan.FromMinutes(10) };
+    private readonly HttpClient _mediaHttpClient = CreateHttpClient(TimeSpan.FromMinutes(10));
+
+    private static HttpClient CreateHttpClient(TimeSpan timeout) =>
+        new(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
+        {
+            Timeout = timeout
+        };
     private readonly ControllerConfigStore _configStore;
     private readonly TimeSpan[]? _hubReconnectDelays;
     private readonly ReconnectBackoffPolicy _recoveryBackoff;

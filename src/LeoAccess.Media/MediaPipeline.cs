@@ -322,7 +322,8 @@ public sealed class CaptureManager
         CaptureOptions options,
         Func<VideoFrame, CaptureDiagnostics, CancellationToken, Task> onFrame,
         Action<CaptureDiagnostics>? onDiagnostics,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<bool>? isPaused = null)
     {
         var minIntervalMs = 1000.0 / options.NormalizedFps;
         var sw = Stopwatch.StartNew();
@@ -352,6 +353,9 @@ public sealed class CaptureManager
 
                 while (!cancellationToken.IsCancellationRequested)
                 {
+                    while (isPaused?.Invoke() == true && !cancellationToken.IsCancellationRequested)
+                        await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+
                     var frameStartMs = sw.ElapsedMilliseconds;
                     VideoFrame? frame;
                     try

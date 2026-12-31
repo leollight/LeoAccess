@@ -54,7 +54,7 @@ builder.Services.AddControllers()
 builder.Services.AddSignalR(opt =>
     {
         opt.MaximumReceiveMessageSize = 512_000;
-        opt.MaximumParallelInvocationsPerClient = 4;
+        opt.MaximumParallelInvocationsPerClient = 1;
         opt.KeepAliveInterval = TimeSpan.FromSeconds(10);
         opt.ClientTimeoutInterval = TimeSpan.FromSeconds(35);
     })

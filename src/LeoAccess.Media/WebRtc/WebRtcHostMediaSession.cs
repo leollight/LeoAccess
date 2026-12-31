@@ -366,8 +366,17 @@ public sealed class WebRtcHostMediaSession : IAsyncDisposable
             return string.Empty;
 
         var value = url.Trim();
-        if (value.StartsWith("turns:", StringComparison.OrdinalIgnoreCase))
-            value = "turn:" + value["turns:".Length..];
+
+        // SIPSorcery's TURN client only speaks UDP TURN. Advertising turns: or
+        // ?transport=tcp makes it send plaintext UDP Allocate packets to a TLS/TCP-only
+        // port, which produces ICE gathering delays and false fallback. Skip those URLs
+        // entirely until the media stack supports TURN over TCP/TLS.
+        if (value.StartsWith("turns:", StringComparison.OrdinalIgnoreCase)
+            || value.Contains("transport=tcp", StringComparison.OrdinalIgnoreCase)
+            || value.Contains("transport=tls", StringComparison.OrdinalIgnoreCase))
+        {
+            return string.Empty;
+        }
 
         var query = value.IndexOf('?', StringComparison.Ordinal);
         if (query >= 0)

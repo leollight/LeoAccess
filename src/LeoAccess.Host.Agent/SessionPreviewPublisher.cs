@@ -158,7 +158,8 @@ internal sealed class SessionPreviewPublisher : IAsyncDisposable
                     lastDiagnosticStatus = status;
                     _log.Info($"Preview capture status for session {sessionId}: {diag.ProviderName} {diag.Status} {diag.LastError}");
                 },
-                ct).ConfigureAwait(false);
+                ct,
+                () => _paused).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {

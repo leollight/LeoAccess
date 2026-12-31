@@ -82,19 +82,17 @@ public sealed class AgentRuntime
     private LeoAccess.Windows.WindowsSystemTrayIcon? _trayIcon;
     private System.Windows.Threading.Dispatcher? _trayDispatcher;
     private LeoAccess.Windows.ClipboardSyncService? _clipboardSync;
-    private readonly Channel<Func<Task>> _desktopMediaQueue = Channel.CreateBounded<Func<Task>>(
-        new BoundedChannelOptions(64)
+    private readonly Channel<Func<Task>> _desktopMediaQueue = Channel.CreateUnbounded<Func<Task>>(
+        new UnboundedChannelOptions
         {
             SingleReader = true,
-            SingleWriter = false,
-            FullMode = BoundedChannelFullMode.DropOldest
+            SingleWriter = false
         });
-    private readonly Channel<Func<Task>> _cameraMediaQueue = Channel.CreateBounded<Func<Task>>(
-        new BoundedChannelOptions(32)
+    private readonly Channel<Func<Task>> _cameraMediaQueue = Channel.CreateUnbounded<Func<Task>>(
+        new UnboundedChannelOptions
         {
             SingleReader = true,
-            SingleWriter = false,
-            FullMode = BoundedChannelFullMode.DropOldest
+            SingleWriter = false
         });
     private int _mediaQueuesStarted;
     private long _sessionGrantEpoch;
@@ -103,9 +101,15 @@ public sealed class AgentRuntime
     {
         _options = options;
         _log = log;
-        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-        _updateHttp = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
+        _http = CreatePooledHttpClient(TimeSpan.FromSeconds(30));
+        _updateHttp = CreatePooledHttpClient(TimeSpan.FromMinutes(30));
     }
+
+    private static HttpClient CreatePooledHttpClient(TimeSpan timeout) =>
+        new(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
+        {
+            Timeout = timeout
+        };
 
     public async Task RunAsync()
     {
@@ -1002,7 +1006,11 @@ public sealed class AgentRuntime
             },
             _log);
 
-        hub.On<SessionGrantPayload>("SessionAuthorised", grant => ApplySessionGrantAsync(hub, grant));
+        hub.On<SessionGrantPayload>("SessionAuthorised", grant =>
+        {
+            EnqueueDesktopMedia(() => ApplySessionGrantAsync(hub, grant), "session grant");
+            return Task.CompletedTask;
+        });
 
         hub.On<SessionTerminationDto>("CameraRevoked", termination =>
         {
@@ -1017,14 +1025,10 @@ public sealed class AgentRuntime
 
         hub.On<OfferDto>("ReceiveOffer", offer =>
         {
-            var epoch = Volatile.Read(ref _sessionGrantEpoch);
             EnqueueDesktopMedia(async () =>
             {
-                if (epoch != Volatile.Read(ref _sessionGrantEpoch)
-                    || _activeSessionId != offer.SessionId)
-                {
+                if (_activeSessionId != offer.SessionId)
                     return;
-                }
 
                 if (_preview is null || _preview.SessionId != offer.SessionId)
                 {
@@ -1108,7 +1112,7 @@ public sealed class AgentRuntime
             var generation = Volatile.Read(ref _cameraGeneration);
             EnqueueCameraMedia(async () =>
             {
-                if (generation > Volatile.Read(ref _cameraGeneration))
+                if (generation != Volatile.Read(ref _cameraGeneration))
                     return;
                 await HandleCameraOfferAsync(hub, offer);
             }, "camera offer");
@@ -1535,11 +1539,9 @@ public sealed class AgentRuntime
 
         StartClipboardSync(hub, grant.SessionId, grant.GrantedPermissions);
 
-        // Start the live preview first with a fresh publisher. The previous session's
-        // capture is fully stopped and disposed before this one starts, so the
-        // Windows Graphics Capture duplicator cannot stay stuck across sessions.
-        await StartPreviewForSessionAsync(hub, grant.SessionId, grant.GrantedPermissions);
-
+        // Authorise the media session before starting preview capture. The Controller can
+        // send its offer immediately after SessionAuthorised; the offer queue must never
+        // observe a preview publisher with no authorised media session.
         if (_media is not null)
         {
             try
@@ -1551,6 +1553,11 @@ public sealed class AgentRuntime
                 _log.Warn($"Media authorise failed for {grant.SessionId}: {ex.Message}");
             }
         }
+
+        // Start the live preview first with a fresh publisher. The previous session's
+        // capture is fully stopped and disposed before this one starts, so the
+        // Windows Graphics Capture duplicator cannot stay stuck across sessions.
+        await StartPreviewForSessionAsync(hub, grant.SessionId, grant.GrantedPermissions);
 
         try
         {
@@ -2323,7 +2330,7 @@ public sealed class AgentRuntime
             _cameraStartCts = new CancellationTokenSource();
             startToken = _cameraStartCts.Token;
 
-            gen = ++_cameraGeneration;
+            gen = Interlocked.Increment(ref _cameraGeneration);
             _activeCameraSessionId = command.SessionId;
             await DisposeCurrentCameraLockedAsync();
 
@@ -2483,7 +2490,7 @@ public sealed class AgentRuntime
 
             if (sessionId == Guid.Empty || _activeCameraSessionId == sessionId || _cameraSession?.SessionId == sessionId)
             {
-                ++_cameraGeneration;
+                Interlocked.Increment(ref _cameraGeneration);
                 try { _cameraStartCts?.Cancel(); } catch { }
                 _activeCameraSessionId = Guid.Empty;
                 await DisposeCurrentCameraLockedAsync();

@@ -21,6 +21,17 @@ public partial class KeylogWindow : Window
     public KeylogWindow(ControllerAdminViewModel adminVm, Guid deviceId, string deviceName)
     {
         InitializeComponent();
+        try
+        {
+            var config = new Services.ControllerConfigStore().Load();
+            Services.ThemeManager.ApplyTheme(
+                Services.ThemeManager.ParseTheme(config.Theme),
+                Resources);
+        }
+        catch
+        {
+            // Keep the merged light theme if the per-user config is unavailable.
+        }
         _adminVm = adminVm;
         _deviceId = deviceId;
         DeviceNameText.Text = $"{deviceName} · {deviceId}";

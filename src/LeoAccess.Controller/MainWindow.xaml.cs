@@ -4855,9 +4855,11 @@ public partial class MainWindow : Window
         {
             GalleryItemsList.SelectedItem = restored;
         }
-        else if (preferredGalleryIndex is int fallbackIndex && items.Count > 0)
+        else if (preferredGalleryIndex is not null)
         {
-            GalleryItemsList.SelectedIndex = Math.Clamp(fallbackIndex, 0, items.Count - 1);
+            // The renamed/selected file no longer exists. Clear instead of jumping
+            // to an unrelated neighbour by index.
+            GalleryItemsList.SelectedItem = null;
         }
 
         var protectionNote = string.Empty;

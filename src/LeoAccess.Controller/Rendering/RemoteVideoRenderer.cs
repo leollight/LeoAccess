@@ -284,11 +284,13 @@ public sealed class RemoteVideoRenderer : IDisposable
                     return;
             }
 
-            var useBgra32 = pending.Bgra32Pixels is not null;
-            var pixels = useBgra32 ? pending.Bgra32Pixels! : frame.Bgr24Pixels;
-            var stride = useBgra32 ? pending.Bgra32Stride : frame.Stride;
-            var format = useBgra32 ? PixelFormats.Bgra32 : PixelFormats.Bgr24;
-            if (frame.Width <= 0 || frame.Height <= 0 || stride < frame.Width * (useBgra32 ? 4 : 3) ||
+            var use32Bit = pending.Bgra32Pixels is not null;
+            var pixels = use32Bit ? pending.Bgra32Pixels! : frame.Bgr24Pixels;
+            var stride = use32Bit ? pending.Bgra32Stride : frame.Stride;
+            // Bgr32 keeps the 32-bit upload fast path while ignoring cursor alpha
+            // written by DrawIconEx (Bgra32 would make legacy cursors transparent).
+            var format = use32Bit ? PixelFormats.Bgr32 : PixelFormats.Bgr24;
+            if (frame.Width <= 0 || frame.Height <= 0 || stride < frame.Width * (use32Bit ? 4 : 3) ||
                 pixels.Length < stride * frame.Height)
             {
                 return;

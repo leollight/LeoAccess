@@ -49,6 +49,15 @@ Landing page and Host feed are unchanged (`1.3.108`).
 - Full Windows integration suite: 274 passed, 3 skipped on rerun.
 - Host feed remains `1.3.108`.
 
+## Live verification
+
+- Deployed at `20261231T184300Z`; release gate passed:
+  `backend=1.1.16.48 controller=1.1.16.48 host=1.3.108`.
+- Local Controller updated to `1.1.16.48`.
+- Landing page remains the unchanged 4,300-byte document.
+- Full Windows integration suite: 274 passed, 3 skipped.
+- 18 Phase 1 indexes remain present.
+
 ## Still deferred
 
 - Full multi-select restoration via key sets for all Extended grids.

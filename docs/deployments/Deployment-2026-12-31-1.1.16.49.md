@@ -45,8 +45,16 @@ are unchanged.
 - Full Windows integration suite: 274 passed, 3 skipped.
 - Host feed remains `1.3.108`.
 
+## Live verification
+
+- Deployed at `20261231T230956Z`; release gate passed:
+  `backend=1.1.16.49 controller=1.1.16.49 host=1.3.108`.
+- Local Controller updated to `1.1.16.49`.
+- Landing page remains the unchanged 4,300-byte document.
+- API health remains gzip-compressed.
+
 ## Rollback
 
-- `/opt/leoaccess/app-pre-1.1.16.49-<stamp>`
-- `/opt/leoaccess/backups/packages-1.1.16.49-<stamp>`
+- `/opt/leoaccess/app-pre-1.1.16.49-20261231T230956Z`
+- `/opt/leoaccess/backups/packages-1.1.16.49-20261231T230956Z`
 - `/etc/leoaccess/leoaccess.env.pre-1.1.16.49`

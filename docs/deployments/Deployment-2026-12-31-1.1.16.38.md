@@ -3,7 +3,7 @@
 ## Release
 
 - Backend: `1.1.16.38`
-- Controller: `1.1.16.38`
+- Controller: `1.1.16.39` (permission-editor hotfix)
 - Host Agent feed: `1.3.103`
 - No database migration was added.
 
@@ -48,13 +48,14 @@
 - Database dump: `/var/backups/leoaccess/leoaccess_prod-post-1.1.16.38-20261231T014922Z.dump`
 - Binary rollback tree: `/opt/leoaccess/app-bak-1.1.16.37-20261231T014507Z`
 - Controller package hotfix backup: `/opt/leoaccess/backups/packages-1.1.16.38-controllerhotfix-20261231T020749Z`
+- Controller `.39` hotfix backup: `/opt/leoaccess/backups/packages-1.1.16.39-controllerhotfix-20261231T022544Z`
 
 ## Package hashes
 
-- Controller update ZIP: `84,645,954` bytes,
-  SHA-256 `050c6e022e31f4725402d0921f7f462a3d67c680a210dee9a9cb282fa862ced9`
-- Controller setup ZIP: `152,047,212` bytes,
-  SHA-256 `4c9270137e74daf1f04c5b80747813a3bf936aa10d0501d63602d7ea7c571916`
+- Controller update ZIP: `84,645,941` bytes,
+  SHA-256 `67518b5f7c0e3f75a8fc82766545e3f8ff1ae04264ab1812a0f122439eeac4f3`
+- Controller setup ZIP: `152,047,276` bytes,
+  SHA-256 `92506e55e7f975771918e0272ecaa1be3035e11c580b0affb22771aa409600ba`
 - Host Agent ZIP: `150,667,935` bytes,
   SHA-256 `e50c93e50f0005dd4130360828548558a385349ca18dfd08f282561a81110e26`
 - Host setup EXE: `232,529,332` bytes,
@@ -70,11 +71,11 @@
   failures passed immediately in isolation; focused `.38` tests passed 7/7 and 17/17.
 - Storage helper shell harness: passed (legacy package fallback and 30-minute guard).
 - Production release gate: passed
-  (`backend=1.1.16.38 controller=1.1.16.38 host=1.3.103`); health confirms
+  (`backend=1.1.16.38 controller=1.1.16.39 host=1.3.103`); health confirms
   `stepUpEnforced=true`.
 - Public downloads verified byte-for-byte: Host Agent ZIP `150,667,935` bytes
-  SHA-256 `e50c93e5…110e26`; Controller update ZIP `84,645,954` bytes
-  SHA-256 `050c6e02…62ced9`.
+  SHA-256 `e50c93e5…110e26`; Controller update ZIP `84,645,941` bytes
+  SHA-256 `67518b5f…eac4f3`.
 - Live Host rollout: `DESKTOP-619J3PN` was offline at deploy time
   (`AppVersion 1.3.101`, last online `2026-12-30 21:25Z`); real Host
   update/secure-desktop unlock verification is pending its next online connection

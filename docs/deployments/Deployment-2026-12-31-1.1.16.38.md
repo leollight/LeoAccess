@@ -72,3 +72,7 @@
 - Public downloads verified byte-for-byte: Host Agent ZIP `150,667,935` bytes
   SHA-256 `e50c93e5…110e26`; Controller update ZIP `84,645,901` bytes
   SHA-256 `9c33a668…9f8335`.
+- Live Host rollout: `DESKTOP-619J3PN` was offline at deploy time
+  (`AppVersion 1.3.101`, last online `2026-12-30 21:25Z`); real Host
+  update/secure-desktop unlock verification is pending its next online connection
+  with a `1.1.16.38` Controller.

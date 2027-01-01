@@ -1068,7 +1068,20 @@ public static class EntityMappers
 
         var status = device.Status;
         if (hasActiveConnection == true)
-            return status is DeviceStatus.InSession or DeviceStatus.Sleeping or DeviceStatus.Offline ? status : DeviceStatus.Online;
+        {
+            // A live SignalR connection is stronger evidence than a stale database status.
+            // Before this, an Offline row left behind by a disconnect/server restart stayed
+            // Offline even though the Host had reconnected and was heartbeating normally.
+            if (status == DeviceStatus.InSession)
+                return DeviceStatus.InSession;
+            if (status == DeviceStatus.Sleeping
+                || string.Equals(presence?.PowerState, "Suspend", StringComparison.OrdinalIgnoreCase))
+            {
+                return DeviceStatus.Sleeping;
+            }
+
+            return DeviceStatus.Online;
+        }
 
         if (hasActiveConnection == false
             && status is DeviceStatus.Online or DeviceStatus.InSession or DeviceStatus.Reconnecting or DeviceStatus.Unreachable)

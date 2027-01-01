@@ -2916,7 +2916,10 @@ public sealed class DevicesController : ControllerBase
         device.LastSeenAt = now;
         await _db.SaveChangesAsync(cancellationToken);
 
-        var dto = EntityMappers.ToDto(device);
+        var dto = EntityMappers.ToDto(
+            device,
+            presence: _tracker.GetDevicePresence(device.Id),
+            hasActiveConnection: _tracker.HasActiveDeviceConnection(device.Id));
         await _notifier.NotifyDeviceUpdatedAsync(dto, cancellationToken);
         return Ok(dto);
     }

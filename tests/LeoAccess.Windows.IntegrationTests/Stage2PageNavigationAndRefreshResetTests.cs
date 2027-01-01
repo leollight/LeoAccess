@@ -196,15 +196,15 @@ public sealed class Stage2PageNavigationAndRefreshResetTests
                 // Invitations selection clears on navigation away
                 win.NavigateToSection(AdminNavSection.Invitations);
                 await MultiEndpointTestHelpers.WaitUntilAsync(
-                    () => win.InvitationsList.Items.Count > 0,
+                    () => win.InvitationLinksGrid.Items.Count > 0,
                     TimeSpan.FromSeconds(5),
                     "Invitations list did not populate.");
-                win.InvitationsList.SelectedIndex = 0;
-                Assert.NotNull(win.InvitationsList.SelectedItem);
+                win.InvitationLinksGrid.SelectedIndex = 0;
+                Assert.NotNull(win.InvitationLinksGrid.SelectedItem);
 
                 win.NavigateToSection(AdminNavSection.Gallery);
                 win.NavigateToSection(AdminNavSection.Invitations);
-                Assert.Null(win.InvitationsList.SelectedItem);
+                Assert.Null(win.InvitationLinksGrid.SelectedItem);
 
                 // Overview selection also clears on navigation
                 win.NavigateToSection(AdminNavSection.Overview);

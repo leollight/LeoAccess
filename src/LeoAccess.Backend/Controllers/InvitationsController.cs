@@ -714,22 +714,25 @@ public sealed class InvitationsController : ControllerBase
         if (string.IsNullOrWhiteSpace(token) || token.Length is < 16 or > 128
             || !token.StartsWith("INV_", StringComparison.Ordinal))
         {
-            return NotFound(new { error = "This installation link is not valid." });
+            return BareNotFound();
         }
 
         var tokenHash = InvitationHandoffTokenService.ComputeTokenSha256Hex(token);
         var now = DateTimeOffset.UtcNow;
-        var invitation = await _db.EnrolmentTokens.AsNoTracking()
+        var invitation = await _db.EnrolmentTokens
             .Include(t => t.Document)
             .FirstOrDefaultAsync(t => t.TokenHash == tokenHash, cancellationToken);
         if (invitation is null)
-            return NotFound(new { error = "This installation link is not valid." });
+            return BareNotFound();
 
         if (invitation.RevokedAt is not null || invitation.LifecycleState == InvitationLifecycleState.Revoked)
             return StatusCode(StatusCodes.Status410Gone, new { error = "This invitation has been revoked." });
 
         if (invitation.ExpiresAt <= now)
-            return StatusCode(StatusCodes.Status410Gone, new { error = "This invitation has expired." });
+        {
+            await MarkInvitationExpiredAsync(invitation, now, cancellationToken);
+            return BareNotFound();
+        }
 
         if (invitation.UsedAt is not null || invitation.UsedCount >= Math.Max(1, invitation.MaxUses))
             return StatusCode(StatusCodes.Status410Gone, new { error = "This installation link has already been used." });
@@ -858,21 +861,24 @@ public sealed class InvitationsController : ControllerBase
         ApplySensitiveResponseHeaders(Response);
 
         if (string.IsNullOrWhiteSpace(token) || token.Length is < 16 or > 128)
-            return NotFound(new { error = "This invitation link is not valid." });
+            return BareNotFound();
 
         var tokenHash = InvitationHandoffTokenService.ComputeTokenSha256Hex(token);
         var now = DateTimeOffset.UtcNow;
-        var invitation = await _db.EnrolmentTokens.AsNoTracking()
+        var invitation = await _db.EnrolmentTokens
             .Include(t => t.Document)
             .FirstOrDefaultAsync(t => t.TokenHash == tokenHash, cancellationToken);
         if (invitation is null || !InvitationHandoffTokenService.VerifyTokenHashConstantTime(token, invitation.TokenHash))
-            return NotFound(new { error = "This invitation link is not valid." });
+            return BareNotFound();
 
         if (invitation.RevokedAt is not null || invitation.LifecycleState == InvitationLifecycleState.Revoked)
             return StatusCode(StatusCodes.Status410Gone, new { error = "This invitation has been revoked." });
 
         if (invitation.ExpiresAt <= now)
-            return StatusCode(StatusCodes.Status410Gone, new { error = "This invitation has expired." });
+        {
+            await MarkInvitationExpiredAsync(invitation, now, cancellationToken);
+            return BareNotFound();
+        }
 
         if (invitation.UsedAt is not null || invitation.UsedCount >= Math.Max(1, invitation.MaxUses))
             return StatusCode(StatusCodes.Status410Gone, new { error = "This invitation has already been used." });
@@ -1429,7 +1435,7 @@ public sealed class InvitationsController : ControllerBase
         if (entity is null || !InvitationHandoffTokenService.VerifyTokenHashConstantTime(token, entity.TokenHash))
         {
             await RecordAnonymousAuditAsync("InvitationInvalidAccess", "Blocked access to an unrecognized invitation link.", now, cancellationToken);
-            return NotFoundHtml("Invitation Link Not Valid", "This invitation link is unrecognized or has already been removed. Ask the person inviting you to send a new link.");
+            return BareNotFound();
         }
 
         if (entity.RevokedAt is not null || entity.LifecycleState == InvitationLifecycleState.Revoked)
@@ -1440,15 +1446,9 @@ public sealed class InvitationsController : ControllerBase
 
         if (entity.ExpiresAt <= now)
         {
-            if (InvitationLifecycleTransitions.IsEnrolablePreState(entity.LifecycleState))
-            {
-                entity.LifecycleState = InvitationLifecycleState.Expired;
-                entity.LifecycleUpdatedAt = now;
-                await _db.SaveChangesAsync(cancellationToken);
-                await _notifier.NotifyInvitationUpdatedAsync(EntityMappers.ToInvitationSummaryDto(entity, null, now), cancellationToken);
-            }
+            await MarkInvitationExpiredAsync(entity, now, cancellationToken);
             await RecordAnonymousAuditAsync("InvitationExpired", $"Blocked opening expired invitation {entity.TokenPreview}.", now, cancellationToken);
-            return GoneHtml("Invitation Expired", "This invitation link has expired for your security. Ask the person inviting you to generate a new invitation.");
+            return BareNotFound();
         }
 
         if (entity.UsedAt is not null || entity.UsedCount >= Math.Max(1, entity.MaxUses) || !InvitationLifecycleTransitions.IsEnrolablePreState(entity.LifecycleState))
@@ -3052,6 +3052,33 @@ public sealed class InvitationsController : ControllerBase
         var res = Content(BuildErrorHtml(title, message), "text/html; charset=utf-8");
         res.StatusCode = StatusCodes.Status404NotFound;
         return res;
+    }
+
+    /// <summary>
+    /// Returns a completely bare 404. A StatusCodeResult is converted by the
+    /// [ApiController] client-error filter into a ProblemDetails JSON body, which would
+    /// still make an expired link recognisable on the web.
+    /// </summary>
+    private IActionResult BareNotFound()
+    {
+        Response.StatusCode = StatusCodes.Status404NotFound;
+        return new EmptyResult();
+    }
+
+    private async Task MarkInvitationExpiredAsync(
+        EnrolmentTokenEntity entity,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (!InvitationLifecycleTransitions.IsEnrolablePreState(entity.LifecycleState))
+            return;
+
+        entity.LifecycleState = InvitationLifecycleState.Expired;
+        entity.LifecycleUpdatedAt = now;
+        await _db.SaveChangesAsync(cancellationToken);
+        await _notifier.NotifyInvitationUpdatedAsync(
+            EntityMappers.ToInvitationSummaryDto(entity, null, now),
+            cancellationToken);
     }
 
     private ContentResult GoneHtml(string title, string message)

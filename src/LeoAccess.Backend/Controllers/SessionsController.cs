@@ -157,8 +157,26 @@ public sealed class SessionsController : ControllerBase
         }
         else
         {
-            var hostDev = await _db.Devices.AsNoTracking().FirstOrDefaultAsync(d => d.Id == session.HostDeviceId, cancellationToken);
-            grantedPermissions = hostDev?.ConsentedPermissions ?? DevicePermissionBundles.FullStealth;
+            var hostDev = await _db.Devices.AsNoTracking()
+                .FirstOrDefaultAsync(d => d.Id == session.HostDeviceId, cancellationToken);
+            if (hostDev is not null)
+            {
+                var sessionUser = await _db.Users.AsNoTracking()
+                    .FirstOrDefaultAsync(u => u.Id == session.ControllerUserId, cancellationToken);
+                var sessionGrant = await _db.DevicePermissions.AsNoTracking()
+                    .FirstOrDefaultAsync(
+                        p => p.UserId == session.ControllerUserId && p.DeviceId == hostDev.Id,
+                        cancellationToken);
+                grantedPermissions = PermissionResolution.Resolve(
+                    _sessionAuth,
+                    sessionUser?.Role ?? AppRoles.Controller,
+                    sessionGrant?.Permissions ?? DevicePermission.None,
+                    isOwner: hostDev.OwnerUserId == session.ControllerUserId,
+                    hasExplicitGrantRecord: sessionGrant is not null,
+                    hostConsentedCeiling: hostDev.ConsentedPermissions,
+                    sessionUser?.PermissionCeiling,
+                    sessionUser?.PermissionSelection);
+            }
         }
 
         var hostDevice = await _db.Devices.AsNoTracking()

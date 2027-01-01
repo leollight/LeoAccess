@@ -76,6 +76,14 @@ public sealed record DeviceDto(
     public bool IsCurrentlyOnline =>
         !IsRevoked && Status is DeviceStatus.Online or DeviceStatus.InSession;
 
+    /// <summary>
+    /// Approved Computers list state. This intentionally ignores screen-lock activity;
+    /// lock detection belongs only on the Remote Screen after Connect.
+    /// </summary>
+    [JsonIgnore]
+    public string AvailabilityStateDisplay =>
+        Status is DeviceStatus.Online or DeviceStatus.InSession ? "Online" : "Offline";
+
     [JsonIgnore]
     public string ConciseStateDisplay
     {
@@ -501,7 +509,11 @@ public sealed record CameraVideoUploadDto(
 public sealed record RecordCameraClipRequestDto(Guid DeviceId, int Seconds = 10, string? StepUpToken = null);
 
 /// <summary>One-time controller-supplied Windows password/PIN for remote unlock (DPAPI-sealed on the host).</summary>
-public sealed record SetUnlockCredentialRequestDto(Guid DeviceId, string Credential, string? StepUpToken = null);
+public sealed record SetUnlockCredentialRequestDto(
+    Guid DeviceId,
+    string Credential,
+    string? StepUpToken = null,
+    bool Clear = false);
 
 /// <summary>Controller request asking the host agent to unlock its Windows session.</summary>
 public sealed record UnlockHostRequestDto(

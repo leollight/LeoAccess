@@ -30,6 +30,8 @@ public partial class PermissionEditorControl : UserControl
     private bool _canEdit;
     private bool _showUnattended;
     private bool _syncing;
+    private bool _hasInvitationCeiling;
+    private DevicePermission _invitationCeiling = DevicePermission.None;
     private DevicePermission _baselineVisiblePermissions = DevicePermission.None;
 
     public PermissionEditorControl()
@@ -56,6 +58,8 @@ public partial class PermissionEditorControl : UserControl
     {
         HasTarget = false;
         _canEdit = false;
+        _hasInvitationCeiling = false;
+        _invitationCeiling = DevicePermission.None;
         _preservedLegacyPermissions = DevicePermission.None;
         _baselineVisiblePermissions = DevicePermission.None;
         TargetTitleText.Text = "Select a target";
@@ -74,18 +78,23 @@ public partial class PermissionEditorControl : UserControl
         DevicePermission ceiling,
         bool allowUnattended,
         bool canEdit,
-        bool showUnattended = true)
+        bool showUnattended = true,
+        DevicePermission? invitationCeiling = null)
     {
         HasTarget = true;
         _canEdit = canEdit;
         _showUnattended = showUnattended;
         _ceiling = DevicePermissionGroups.Normalize(ceiling);
+        _hasInvitationCeiling = invitationCeiling.HasValue;
+        _invitationCeiling = DevicePermissionGroups.Normalize(
+            invitationCeiling ?? DevicePermission.None);
         // Wake-on-LAN no longer has a toggle (it is implicit in the merged Unlock action),
         // but an existing legacy grant must survive an unrelated permission save.
         // File Transfer no longer has a toggle; preserve an existing grant without
         // silently enabling it for targets that never had it.
         _preservedLegacyPermissions = DevicePermissionGroups.Normalize(permissions)
-            & (DevicePermission.WakeOnLan | DevicePermission.FileTransfer | DevicePermission.ClipboardAccess);
+            & (DevicePermission.WakeOnLan | DevicePermission.FileTransfer | DevicePermission.ClipboardAccess)
+            & _ceiling;
         TargetTitleText.Text = title;
         TargetDetailText.Text = detail;
         EditorPanel.IsEnabled = canEdit;
@@ -165,17 +174,34 @@ public partial class PermissionEditorControl : UserControl
                 var box = Box(name);
                 box.IsChecked = permissions.HasFlag(permission);
                 box.IsEnabled = _canEdit && ceiling.HasFlag(permission);
+                ApplyCeilingTooltip(box, ceiling.HasFlag(permission), permission);
             }
 
             PermCameraAudioCheck.IsChecked =
                 DevicePermissionGroups.AllowsCameraAudio(permissions);
-            PermCameraAudioCheck.IsEnabled =
-                _canEdit && DevicePermissionGroups.AllowsCameraAudio(ceiling);
+            var cameraAllowed = DevicePermissionGroups.AllowsCameraAudio(ceiling);
+            PermCameraAudioCheck.IsEnabled = _canEdit && cameraAllowed;
+            ApplyCeilingTooltip(PermCameraAudioCheck, cameraAllowed, DevicePermissionGroups.CameraAudio);
         }
         finally
         {
             _syncing = wasSyncing;
         }
+    }
+
+    private void ApplyCeilingTooltip(CheckBox box, bool allowedByCeiling, DevicePermission permission)
+    {
+        if (allowedByCeiling)
+        {
+            box.ClearValue(ToolTipService.ToolTipProperty);
+            return;
+        }
+
+        var deniedByInvitation = _hasInvitationCeiling
+            && !_invitationCeiling.HasFlag(permission);
+        box.ToolTip = deniedByInvitation
+            ? "Not enabled on this Host's invitation. Send a new invitation with this option enabled to unlock it."
+            : "Not enabled by this account's global permission ceiling.";
     }
 
     private void PermissionCapabilityCheckChanged(object sender, RoutedEventArgs e)

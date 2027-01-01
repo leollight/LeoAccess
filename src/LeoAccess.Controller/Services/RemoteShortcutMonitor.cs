@@ -48,8 +48,14 @@ public sealed class RemoteShortcutMonitor : IDisposable
     private readonly ManualResetEventSlim _ready = new(false);
     private volatile string _modeShortcutText;
     private volatile string _disconnectShortcutText = "Alt+D";
+    private volatile string _privacyModeShortcutText = "Alt+P";
+    private volatile string _audioToggleShortcutText = "Alt+A";
+    private volatile string _microphoneToggleShortcutText = "Alt+V";
+    private volatile string _cameraToggleShortcutText = "Alt+C";
     private volatile bool _remoteScreenActive;
     private volatile bool _shortcutRecordingActive;
+    private volatile bool _minimizedMode;
+    private IntPtr[] _floatingWindowHandles = [];
     private Thread? _thread;
     private IntPtr _hook;
     private int _threadId;
@@ -91,6 +97,11 @@ public sealed class RemoteShortcutMonitor : IDisposable
 
     /// <summary>Fired globally while a remote session is active when Alt+D is pressed.</summary>
     public event Action? DisconnectRequested;
+
+    public event Action? PrivacyToggleRequested;
+    public event Action? AudioToggleRequested;
+    public event Action? MicrophoneToggleRequested;
+    public event Action? CameraToggleRequested;
 
     /// <summary>
     /// Fired for physical Windows-key combinations (and Alt+Tab / Alt+F4) while remote keyboard
@@ -143,6 +154,52 @@ public sealed class RemoteShortcutMonitor : IDisposable
     {
         _disconnectShortcutText = NormalizeShortcut(disconnectShortcut, "Alt+D");
         PostSyncHotKeys();
+    }
+
+    public void UpdateRemoteShortcuts(
+        string privacyShortcut,
+        string audioShortcut,
+        string microphoneShortcut,
+        string cameraShortcut)
+    {
+        _privacyModeShortcutText = NormalizeShortcut(privacyShortcut, "Alt+P");
+        _audioToggleShortcutText = NormalizeShortcut(audioShortcut, "Alt+A");
+        _microphoneToggleShortcutText = NormalizeShortcut(microphoneShortcut, "Alt+V");
+        _cameraToggleShortcutText = NormalizeShortcut(cameraShortcut, "Alt+C");
+        PostSyncHotKeys();
+    }
+
+    /// <summary>
+    /// While the Controller is minimised, every non-emergency shortcut is scoped to the
+    /// floating remote viewer and camera window under the physical cursor. Moving the
+    /// mouse away restores those keys to the foreground application.
+    /// </summary>
+    public void SetMinimizedMode(bool isMinimized, params IntPtr[] floatingWindowHandles)
+    {
+        _minimizedMode = isMinimized;
+        _floatingWindowHandles = isMinimized
+            ? (floatingWindowHandles ?? []).Where(handle => handle != IntPtr.Zero).Distinct().ToArray()
+            : [];
+    }
+
+    internal static bool PointInsideBounds(int left, int top, int right, int bottom, int x, int y) =>
+        x >= left && x < right && y >= top && y < bottom;
+
+    private bool IsCursorOverFloatingWindows()
+    {
+        if (!_minimizedMode)
+            return true;
+        if (_floatingWindowHandles.Length == 0 || !GetCursorPos(out var point))
+            return false;
+
+        foreach (var handle in _floatingWindowHandles)
+        {
+            if (!IsWindowVisible(handle) || !GetWindowRect(handle, out var rect))
+                continue;
+            if (PointInsideBounds(rect.Left, rect.Top, rect.Right, rect.Bottom, point.X, point.Y))
+                return true;
+        }
+        return false;
     }
 
     public static bool TryValidateShortcut(string? shortcut, out string normalized, out string error) =>
@@ -424,13 +481,22 @@ public sealed class RemoteShortcutMonitor : IDisposable
         if (!_enabled && !_exclusiveModeActive)
             return false;
 
+        // In minimised mode the cursor must be physically over one of our floating
+        // windows. Outside those bounds every normal shortcut belongs to the app below.
+        var minimizedHover = IsCursorOverFloatingWindows();
+        if (_minimizedMode && !minimizedHover && !_exclusiveModeActive)
+            return false;
+
         var alt = _physAltLeft || _physAltRight || (flags & LLKHF_ALTDOWN) != 0 || IsDown(ControlShortcutParser.VkMenu);
         var ctrl = _physCtrlLeft || _physCtrlRight || IsDown(ControlShortcutParser.VkControl);
         var shift = _physShiftLeft || _physShiftRight || IsDown(ControlShortcutParser.VkShift);
 
+        var disconnectScope = _minimizedMode
+            ? minimizedHover
+            : (_remoteScreenActive && IsForegroundLeoAccess()) || _exclusiveModeActive;
         if (!_shortcutRecordingActive
-            && ControlShortcutParser.Matches(_disconnectShortcutText, vk, alt, ctrl, shift)
-            && ((_remoteScreenActive && IsForegroundLeoAccess()) || _exclusiveModeActive))
+            && disconnectScope
+            && ControlShortcutParser.Matches(_disconnectShortcutText, vk, alt, ctrl, shift))
         {
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -461,11 +527,41 @@ public sealed class RemoteShortcutMonitor : IDisposable
             return false;
         }
 
-        // Normal Shared -> Exclusive toggle requires Leo Access in foreground and respects
-        // post-emergency anti-bounce cooldown so a release can never double-toggle back to Exclusive.
+        // Normal shortcuts require Leo Access in the foreground. While minimised the
+        // floating viewer under the cursor replaces the foreground requirement.
         var isForeground = isForegroundOverride ?? IsForegroundLeoAccess();
-        if (!_enabled || !isForeground || !_remoteScreenActive || _shortcutRecordingActive)
+        var interactionAllowed = _minimizedMode ? minimizedHover : isForeground;
+        if (!_enabled || !interactionAllowed || !_remoteScreenActive || _shortcutRecordingActive)
             return false;
+
+        void QueueShortcut(Action? handler)
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try { handler?.Invoke(); } catch { }
+            });
+        }
+
+        if (ControlShortcutParser.Matches(_privacyModeShortcutText, vk, alt, ctrl, shift))
+        {
+            QueueShortcut(PrivacyToggleRequested);
+            return true;
+        }
+        if (ControlShortcutParser.Matches(_audioToggleShortcutText, vk, alt, ctrl, shift))
+        {
+            QueueShortcut(AudioToggleRequested);
+            return true;
+        }
+        if (ControlShortcutParser.Matches(_microphoneToggleShortcutText, vk, alt, ctrl, shift))
+        {
+            QueueShortcut(MicrophoneToggleRequested);
+            return true;
+        }
+        if (ControlShortcutParser.Matches(_cameraToggleShortcutText, vk, alt, ctrl, shift))
+        {
+            QueueShortcut(CameraToggleRequested);
+            return true;
+        }
 
         if (!ControlShortcutParser.Matches(_modeShortcutText, vk, alt, ctrl, shift))
             return false;
@@ -632,6 +728,31 @@ public sealed class RemoteShortcutMonitor : IDisposable
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int virtualKey);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out POINT point);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
 
     [DllImport("user32.dll")]
     private static extern int GetMessage(out MSG message, IntPtr hWnd, uint min, uint max);

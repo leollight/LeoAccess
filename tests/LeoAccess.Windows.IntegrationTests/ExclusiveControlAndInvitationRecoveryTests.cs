@@ -26,6 +26,7 @@ using Xunit;
 namespace LeoAccess.Windows.IntegrationTests;
 
 [SupportedOSPlatform("windows")]
+[Collection("HostInputMonitor")]
 public sealed class ExclusiveControlAndInvitationRecoveryTests
 {
     private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web)

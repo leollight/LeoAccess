@@ -10,6 +10,7 @@ using Microsoft.Web.WebView2.Core;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
@@ -305,6 +306,14 @@ public partial class MainWindow : Window
         _shortcutMonitor.EmergencyReleaseRequested += HandleEmergencyReleaseOffUi;
         _shortcutMonitor.DisconnectRequested += () =>
             BeginUi(() => _ = DisconnectActiveSessionAsync());
+        _shortcutMonitor.PrivacyToggleRequested += () =>
+            BeginUi(() => _ = ApplyPrivacyAsync(!_privacyScreenEnabled));
+        _shortcutMonitor.AudioToggleRequested += () =>
+            BeginUi(() => _ = ToggleRemoteAudioAsync());
+        _shortcutMonitor.MicrophoneToggleRequested += () =>
+            BeginUi(() => _ = ToggleRemoteMicrophoneAsync());
+        _shortcutMonitor.CameraToggleRequested += () =>
+            BeginUi(() => _ = ToggleRemoteCameraAsync());
         _shortcutMonitor.RemoteKeyCaptured += (vk, down) =>
             BeginUi(() => _ = SendOverlayKeyAsync(KeyInterop.KeyFromVirtualKey(vk), down));
         _adminVm = new ControllerAdminViewModel(_sessionClient, _clipboardService, _confirmationService, _stepUpPrompt, BeginUi);
@@ -545,7 +554,6 @@ public partial class MainWindow : Window
         OverviewPendingList.ItemsSource = _adminVm.PendingApprovalDevices;
         HostDetailsScroll.Visibility = Visibility.Collapsed;
         HostDetailsEmptyHint.Visibility = Visibility.Visible;
-        InvitationsList.ItemsSource = _adminVm.SentInvitations;
         InvitationLinksGrid.ItemsSource = _adminVm.InvitationLinks;
         UsersList.ItemsSource = _adminVm.FilteredUsers;
         OverviewInvitationsList.ItemsSource = _adminVm.OverviewRecentInvitations;
@@ -1077,7 +1085,6 @@ public partial class MainWindow : Window
                     _selectedInvitationKey = null;
                     _selectedInvitationLinkKey = null;
                     _selectedInvitationIsConnection = false;
-                    InvitationsList?.UnselectAll();
                     InvitationLinksGrid?.UnselectAll();
                     ClearInlineFeedback(InvitationLinkStatusText);
                     if (InviteBuildSuccessText is not null)
@@ -1946,7 +1953,32 @@ public partial class MainWindow : Window
             : $"Signed in as {AccountIdentity.DisplayEmail(_sessionClient.SignedInEmail)} ({_sessionClient.SignedInRole}).";
         NavSignOutButton.IsEnabled = isSignedIn;
 
-        if (_selectedInvitationId is null && !_suppressInvitationLinkFill)
+        // A row selected in either invitation grid owns the preview. Do not let a
+        // background ViewModel refresh replace it with the latest-created invitation
+        // while the async selection payload is still loading.
+        if (InvitationLinksGrid is not null
+            && InvitationLinksGrid.SelectedItem is null
+            && _selectedInvitationLinkKey is not null)
+        {
+            var restoredLink = _adminVm.InvitationLinks.FirstOrDefault(item =>
+                string.Equals(
+                    item.Id.ToString("N"),
+                    _selectedInvitationLinkKey,
+                    StringComparison.OrdinalIgnoreCase));
+            if (restoredLink is not null)
+                InvitationLinksGrid.SelectedItem = restoredLink;
+        }
+
+        if (InvitationLinksGrid?.SelectedItem is InvitationViewItem selectedLink)
+        {
+            _selectedInvitationId = selectedLink.Id;
+            _selectedInvitationLinkKey = selectedLink.Id.ToString("N");
+            _selectedInvitationIsConnection = false;
+            ApplyInvitationLinkSummary(selectedLink);
+        }
+        var invitationRowSelected = InvitationLinksGrid?.SelectedItem is not null
+            || OverviewInvitationsList?.SelectedItem is not null;
+        if (_selectedInvitationId is null && !invitationRowSelected && !_suppressInvitationLinkFill)
         {
             GeneratedInviteLinkBox.Text = _adminVm.LatestInvitationLink;
             GeneratedInviteMetaText.Text = _adminVm.LatestInvitationExpiresAt is DateTimeOffset exp
@@ -2043,8 +2075,7 @@ public partial class MainWindow : Window
 
         // Child master/detail surfaces keep the parent row highlighted (inactive
         // focus) and clear only themselves when their empty space is clicked.
-        if (ReferenceEquals(clickedGrid, SelectedUserHostsList)
-            || ReferenceEquals(clickedGrid, HostLifecycleGrid))
+        if (ReferenceEquals(clickedGrid, SelectedUserHostsList))
         {
             if (FindVisualParent<DataGridRow>(source) is null)
                 clickedGrid.UnselectAll();
@@ -2104,8 +2135,7 @@ public partial class MainWindow : Window
         if (clickedGrid is null && clickedList is null && IsInsideProtectedDetailPanel(source))
             return;
 
-        if (ReferenceEquals(clickedGrid, SelectedUserHostsList)
-            || ReferenceEquals(clickedGrid, HostLifecycleGrid))
+        if (ReferenceEquals(clickedGrid, SelectedUserHostsList))
         {
             if (FindVisualParent<DataGridRow>(source) is null)
                 clickedGrid.UnselectAll();
@@ -2211,8 +2241,6 @@ public partial class MainWindow : Window
                 GalleryDeleteButton_Click(this, new RoutedEventArgs());
             else if (ReferenceEquals(grid, KeylogGrid))
                 DeleteLoginEventsButton_Click(this, new RoutedEventArgs());
-            else if (ReferenceEquals(grid, InvitationsList))
-                SentDeleteInviteButton_Click(this, new RoutedEventArgs());
             else if (ReferenceEquals(grid, OverviewInvitationsList))
                 OverviewDeleteInviteButton_Click(this, new RoutedEventArgs());
             else if (ReferenceEquals(grid, InvitationLinksGrid))
@@ -2318,11 +2346,12 @@ public partial class MainWindow : Window
             return;
         }
 
-        var keepInvitationSelection = ReferenceEquals(keepGrid, InvitationsList)
-            || ReferenceEquals(keepGrid, InvitationLinksGrid);
+        var keepInvitationSelection = ReferenceEquals(keepGrid, InvitationLinksGrid)
+            || ReferenceEquals(keepGrid, OverviewInvitationsList);
         var hadInvitationSelection = _selectedInvitationId is not null
             || _selectedInvitationKey is not null
-            || _selectedInvitationLinkKey is not null;
+            || _selectedInvitationLinkKey is not null
+            || _selectedOverviewInvitationKey is not null;
 
         // Reset restore-state before clearing so selection-changed handlers do not
         // immediately re-select the row that the user just clicked away from.
@@ -2336,7 +2365,8 @@ public partial class MainWindow : Window
             _selectedDeviceId = null;
             _selectedDeviceIndex = -1;
         }
-        if (!ReferenceEquals(keepGrid, InvitationsList))
+        if (!ReferenceEquals(keepGrid, InvitationLinksGrid)
+            && !ReferenceEquals(keepGrid, OverviewInvitationsList))
         {
             _selectedInvitationKey = null;
             _selectedInvitationIndex = -1;
@@ -2362,9 +2392,9 @@ public partial class MainWindow : Window
         foreach (var grid in new[]
                  {
                      DevicesList, OverviewPendingList, OverviewOnlineDevicesList,
-                     OverviewInvitationsList, InvitationsList, InvitationLinksGrid,
+                     OverviewInvitationsList, InvitationLinksGrid,
                      UsersList, SelectedUserHostsList, GalleryItemsList, KeylogGrid,
-                     AdminFundingAuditGrid, EmailDeliveriesList, HostLifecycleGrid
+                     AdminFundingAuditGrid, EmailDeliveriesList
                  })
         {
             if (grid is not null && !ReferenceEquals(grid, keepGrid))
@@ -2384,7 +2414,6 @@ public partial class MainWindow : Window
         if (hadInvitationSelection && !keepInvitationSelection)
         {
             _invitationEditorLoadVersion++;
-            UpdateHostLifecyclePanel(null);
             ClearInvitationComposerFields();
             ClearInvitationPreview();
             UpdateAllInvitationSelectionIndicators();
@@ -2407,16 +2436,6 @@ public partial class MainWindow : Window
             }
         }
 
-        if (!RestoreSelectorSelection(InvitationsList, _adminVm.SentInvitations,
-                item => item.Id.ToString("N"), _selectedInvitationKey, _selectedInvitationIndex))
-        {
-            _selectedInvitationKey = null;
-            _selectedInvitationIndex = -1;
-            // A selected meeting/document link also owns _selectedInvitationId. Do not
-            // clear it merely because the separate Sent Invitations grid has no row.
-            if (_selectedInvitationLinkKey is null)
-                _selectedInvitationId = null;
-        }
         if (!RestoreSelectorSelection(InvitationLinksGrid, _adminVm.InvitationLinks,
                 item => item.Id.ToString("N"), _selectedInvitationLinkKey, _selectedInvitationLinkIndex))
         {
@@ -3931,6 +3950,7 @@ public partial class MainWindow : Window
         };
         _remoteFullScreenWindow?.SetShortcuts(args[0], args[1], args[2], args[3], args[4]);
         _remoteFloatingWindow?.SetShortcuts(args[0], args[1], args[2], args[3], args[4]);
+        _shortcutMonitor?.UpdateRemoteShortcuts(args[1], args[2], args[3], args[4]);
     }
 
     private void LaunchSetupWizardButton_Click(object sender, RoutedEventArgs e) => OpenFirstRunWizardIfNeeded();
@@ -4078,8 +4098,8 @@ public partial class MainWindow : Window
         NavigateToSection(AdminNavSection.Invitations);
         Dispatcher.BeginInvoke(() =>
         {
-            SentInvitationsSection.BringIntoView();
-            InvitationsList.Focus();
+            InvitationLinksSection.BringIntoView();
+            InvitationLinksGrid.Focus();
         }, DispatcherPriority.Background);
     }
 
@@ -6935,16 +6955,35 @@ public partial class MainWindow : Window
             }
 
             var result = await _adminVm.UnlockHostAsync(host.Id);
-            if (!result.Success
-                && result.Message.Contains("No unlock credential", StringComparison.OrdinalIgnoreCase)
-                && await PromptAndStoreUnlockCredentialAsync(host))
+            if (!IsUnlockConfirmed(result))
             {
-                SetActivityStatus($"Credential sealed on {host.DisplayName}. Unlocking Windows...");
-                result = await _adminVm.UnlockHostAsync(host.Id);
+                var noStoredCredential = result.Message.Contains(
+                    "No unlock credential",
+                    StringComparison.OrdinalIgnoreCase);
+
+                if (!noStoredCredential)
+                {
+                    // A saved password that no longer works must not be retried forever.
+                    try { await _adminVm.ClearUnlockCredentialAsync(host.Id); }
+                    catch { /* Best effort; the popup can still replace it. */ }
+                }
+
+                var initialError = noStoredCredential
+                    ? null
+                    : "Incorrect password. Please enter the current PC PIN/Password.";
+                if (await PromptAndStoreUnlockCredentialAsync(host, initialError))
+                {
+                    result = new DeviceCommandResultDto(
+                        host.Id,
+                        Guid.Empty,
+                        "UnlockHost",
+                        Success: true,
+                        "Host unlocked successfully.",
+                        DateTimeOffset.UtcNow);
+                }
             }
 
-            if (result.Success
-                || result.Message.Contains("Host is not locked", StringComparison.OrdinalIgnoreCase))
+            if (IsUnlockConfirmed(result))
             {
                 // The Host already confirmed the unlock. Clear the badge and disable
                 // the Unlock button now instead of waiting for the next device poll,
@@ -6974,29 +7013,51 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task<bool> PromptAndStoreUnlockCredentialAsync(DeviceDto host)
+    private static bool IsUnlockConfirmed(DeviceCommandResultDto result) =>
+        result.Success
+        || result.Message.Contains("Host is not locked", StringComparison.OrdinalIgnoreCase);
+
+    private async Task<bool> PromptAndStoreUnlockCredentialAsync(DeviceDto host, string? initialError = null)
     {
         var dialog = new UnlockCredentialDialog { Owner = this };
+        if (!string.IsNullOrWhiteSpace(initialError))
+            dialog.ShowError(initialError);
+
+        dialog.TrySaveAsync = async (credential, _) =>
+        {
+            try
+            {
+                await _adminVm.SetUnlockCredentialAsync(host.Id, credential);
+                var result = await _adminVm.UnlockHostAsync(host.Id);
+                if (IsUnlockConfirmed(result))
+                    return null;
+
+                // Never keep a password that did not unlock the PC. The next Save
+                // replaces it; Cancel leaves the Host with no stale credential.
+                try { await _adminVm.ClearUnlockCredentialAsync(host.Id); }
+                catch { /* Best effort. */ }
+                return "Incorrect password. Please try again.";
+            }
+            catch (OperationCanceledException)
+            {
+                return "Unlock cancelled.";
+            }
+            catch (Exception ex)
+            {
+                return UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+            }
+        };
+
         try
         {
             if (dialog.ShowDialog() != true)
             {
-                SetActivityStatus("Unlock cancelled: no Windows credential is stored on the Host.");
+                SetActivityStatus("Unlock cancelled.");
                 return false;
             }
 
-            await _adminVm.SetUnlockCredentialAsync(host.Id, dialog.Credential);
+            SetActivityStatus($"Unlock confirmed on {host.DisplayName}.");
             return true;
-        }
-        catch (OperationCanceledException)
-        {
-            SetActivityStatus("Unlock credential update cancelled.");
-            return false;
-        }
-        catch (Exception ex)
-        {
-            SetActivityStatus(UserFriendlyErrorMapper.ToFriendlyMessage(ex));
-            return false;
         }
         finally
         {
@@ -7686,7 +7747,6 @@ public partial class MainWindow : Window
         _selectedInvitationLinkKey = null;
         _selectedInvitationIndex = -1;
         _selectedInvitationLinkIndex = -1;
-        InvitationsList?.UnselectAll();
         InvitationLinksGrid?.UnselectAll();
         ClearInvitationComposerFields();
         ClearInvitationPreview();
@@ -8054,7 +8114,6 @@ public partial class MainWindow : Window
         DownloadDocmPanel.Visibility = Visibility.Collapsed;
         DownloadDocmFileNameText.Text = string.Empty;
         DownloadDocmMetaText.Text = string.Empty;
-        InvitationsList.SelectedItem = null;
         ClearInlineFeedback(InviteDocUploadStatusText);
     }
 
@@ -8206,15 +8265,13 @@ public partial class MainWindow : Window
             return;
 
         if (header is not null
-            && !ReferenceEquals(grid, InvitationsList)
             && !ReferenceEquals(grid, InvitationLinksGrid))
         {
             // Non-invitation grids keep their selection while the header sorts.
             return;
         }
 
-        if (ReferenceEquals(grid, InvitationsList)
-            || ReferenceEquals(grid, InvitationLinksGrid))
+        if (ReferenceEquals(grid, InvitationLinksGrid))
         {
             // Headers and empty space clear the Invitations selection and close the preview.
             _selectedInvitationId = null;
@@ -8278,14 +8335,6 @@ public partial class MainWindow : Window
             OverviewConnectInviteButton);
 
         UpdateSingleGridSelectionIndicator(
-            InvitationsList,
-            selectAllCheck: null,
-            ConnectionsSelectionCountText,
-            SentRevokeInviteButton,
-            SentDeleteInviteButton,
-            SentConnectInviteButton);
-
-        UpdateSingleGridSelectionIndicator(
             InvitationLinksGrid,
             selectAllCheck: null,
             InvitationLinksSelectionCountText,
@@ -8347,88 +8396,67 @@ public partial class MainWindow : Window
         }
     }
 
-    private void SentInvitationsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        => _ = RunUiActionAsync(() => SentInvitationsList_SelectionChangedCoreAsync(sender, e), "SentInvitationsList_SelectionChanged");
-
-    private async Task SentInvitationsList_SelectionChangedCoreAsync(object sender, SelectionChangedEventArgs e)
-    {
-        UpdateAllInvitationSelectionIndicators();
-        if (InvitationsList.SelectedItems.Count == 1 && InvitationsList.SelectedItem is InvitationViewItem inv)
-        {
-            // A live refresh raises SelectionChanged again for the already selected row.
-            // Re-populating it cleared and rebuilt the editor and preview, which made the
-            // page flicker while the user was reading or clicking.
-            var alreadyPopulated = _selectedInvitationIsConnection
-                && _selectedInvitationId == inv.Id;
-            _selectedInvitationId = inv.Id;
-            _selectedInvitationIsConnection = true;
-            _selectedInvitationKey = inv.Id.ToString("N");
-            _selectedInvitationIndex = InvitationsList.SelectedIndex;
-            UpdateHostLifecyclePanel(inv);
-            if (!alreadyPopulated)
-                await PopulateInvitationEditorAsync(inv, isConnection: true);
-        }
-        else if (InvitationsList.SelectedItems.Count > 1)
-        {
-            // Clear once when the selection grows beyond one row. Repeating the clear on
-            // every added row caused the composer and preview to blink.
-            var hadSingleSelection = _selectedInvitationId is not null || _selectedInvitationIsConnection;
-            _selectedInvitationIsConnection = false;
-            _selectedInvitationId = null;
-            _selectedInvitationKey = null;
-            _selectedInvitationIndex = -1;
-            _invitationEditorLoadVersion++;
-            UpdateHostLifecyclePanel(null);
-            if (hadSingleSelection)
-            {
-                ClearInvitationComposerFields();
-                ClearInvitationPreview();
-            }
-        }
-        else
-        {
-            // A DataGrid rebuild (live refresh) or a click on empty space can produce a
-            // transient empty selection. Keep the selected invitation and preview alive;
-            // only an explicit selection change, multi-select or navigation clears it.
-            if (_selectedInvitationKey is not null)
-                _ = Dispatcher.BeginInvoke(RestoreSelections, DispatcherPriority.Background);
-        }
-    }
-
-    private void UpdateHostLifecyclePanel(InvitationViewItem? invitation)
-    {
-        var cycles = invitation?.HostCycleRows ?? Array.Empty<InvitationHostCycleViewItem>();
-        HostLifecycleGrid.ItemsSource = cycles;
-        if (cycles.Count == 0)
-        {
-            HostLifecycleGrid.Visibility = Visibility.Collapsed;
-            HostLifecycleHintText.Visibility = Visibility.Visible;
-            HostLifecycleSummaryText.Text = string.Empty;
-            return;
-        }
-
-        HostLifecycleGrid.Visibility = Visibility.Visible;
-        HostLifecycleHintText.Visibility = Visibility.Collapsed;
-        HostLifecycleSummaryText.Text = cycles.Count == 1
-            ? "1 Host cycle"
-            : $"{cycles.Count} Host cycles on this reusable invitation";
-    }
-
     private void InvitationLinksGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        => _ = RunUiActionAsync(() => InvitationLinksGrid_SelectionChangedCoreAsync(sender, e), "InvitationLinksGrid_SelectionChanged");
+    {
+        // Apply the selected row's summary synchronously. The async payload fills the
+        // provider URL, but a background chrome refresh must not briefly show the
+        // latest-created invitation instead of the row the user just selected.
+        if (InvitationLinksGrid.SelectedItems.Count == 1
+            && InvitationLinksGrid.SelectedItem is InvitationViewItem link)
+        {
+            _selectedInvitationId = link.Id;
+            _selectedInvitationLinkKey = link.Id.ToString("N");
+            _selectedInvitationIsConnection = false;
+            ApplyInvitationLinkSummary(link);
+        }
+
+        _ = RunUiActionAsync(() => InvitationLinksGrid_SelectionChangedCoreAsync(sender, e), "InvitationLinksGrid_SelectionChanged");
+    }
+
+    private void ApplyInvitationLinkSummary(InvitationViewItem link)
+    {
+        GeneratedInviteMetaText.Text =
+            string.Equals(link.Status, "Revoked", StringComparison.OrdinalIgnoreCase)
+                ? "Invitation has been revoked."
+                : link.IsExpired
+                    ? "Invitation has expired."
+                    : $"{InvitationLinkKinds.DisplayName(link.LinkKind)} link '{link.LinkNameDisplay}' expires {DisplayTime.Format(link.ExpiresAt)} - {link.BundleSummary}";
+    }
+
+    private void InvitationLinksGrid_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (InvitationsView is null)
+            return;
+        InvitationsView.ScrollToVerticalOffset(
+            Math.Max(0, InvitationsView.VerticalOffset - (e.Delta / 120.0 * 48.0)));
+        e.Handled = true;
+    }
 
     private async Task InvitationLinksGrid_SelectionChangedCoreAsync(object sender, SelectionChangedEventArgs e)
     {
         UpdateAllInvitationSelectionIndicators();
         if (InvitationLinksGrid.SelectedItems.Count == 1 && InvitationLinksGrid.SelectedItem is InvitationViewItem link)
         {
-            var alreadyPopulated = !_selectedInvitationIsConnection
-                && _selectedInvitationLinkKey == link.Id.ToString("N");
             _selectedInvitationIsConnection = false;
             _selectedInvitationLinkKey = link.Id.ToString("N");
             _selectedInvitationLinkIndex = InvitationLinksGrid.SelectedIndex;
-            if (!alreadyPopulated)
+            // Repopulate even when the same row is re-selected: a background chrome
+            // refresh can replace the preview with the latest-created invitation, and
+            // the selected row must always win.
+            var outerOffset = InvitationsView.VerticalOffset;
+            RequestBringIntoViewEventHandler suppressBringIntoView = (_, args) => args.Handled = true;
+            InvitationsView.AddHandler(ScrollViewer.RequestBringIntoViewEvent, suppressBringIntoView, handledEventsToo: true);
+            try
+            {
                 await PopulateInvitationEditorAsync(link, isConnection: false);
+            }
+            finally
+            {
+                InvitationsView.RemoveHandler(ScrollViewer.RequestBringIntoViewEvent, suppressBringIntoView);
+                _ = Dispatcher.BeginInvoke(
+                    () => InvitationsView.ScrollToVerticalOffset(outerOffset),
+                    DispatcherPriority.Background);
+            }
         }
         else if (InvitationLinksGrid.SelectedItems.Count > 1)
         {
@@ -8855,18 +8883,6 @@ public partial class MainWindow : Window
         await ConnectInvitationAsync(OverviewInvitationsList.SelectedItem as InvitationViewItem);
     }
 
-    private void SentConnectInviteButton_Click(object sender, RoutedEventArgs e)
-        => _ = RunUiActionAsync(() => SentConnectInviteButton_ClickCoreAsync(sender, e), "SentConnectInviteButton_Click");
-
-    private async Task SentConnectInviteButton_ClickCoreAsync(object sender, RoutedEventArgs e)
-    {
-        using var lease = _connectGuard.TryEnter();
-        if (lease is null)
-            return;
-
-        await ConnectInvitationAsync(InvitationsList.SelectedItem as InvitationViewItem);
-    }
-
     private async Task ConnectInvitationAsync(InvitationViewItem? invitation)
     {
         if (invitation is null)
@@ -8912,10 +8928,6 @@ public partial class MainWindow : Window
 
     private void OverviewRevokeInviteButton_Click(object sender, RoutedEventArgs e)
         => _ = RunUiActionAsync(async () => await RevokeSelectedConnectionsAsync(OverviewInvitationsList.SelectedItems.OfType<InvitationViewItem>().ToList()), "OverviewRevokeInviteButton_Click");
-
-
-    private void SentRevokeInviteButton_Click(object sender, RoutedEventArgs e)
-        => _ = RunUiActionAsync(async () => await RevokeSelectedConnectionsAsync(InvitationsList.SelectedItems.OfType<InvitationViewItem>().ToList()), "SentRevokeInviteButton_Click");
 
 
     private async Task RevokeSelectedConnectionsAsync(IReadOnlyList<InvitationViewItem> selected)
@@ -8973,12 +8985,6 @@ public partial class MainWindow : Window
         => _ = RunUiActionAsync(async () => await DeleteSelectedConnectionsAsync(
             OverviewInvitationsList.SelectedItems.OfType<InvitationViewItem>().ToList(),
             OverviewInvitationsList), "OverviewDeleteInviteButton_Click");
-
-
-    private void SentDeleteInviteButton_Click(object sender, RoutedEventArgs e)
-        => _ = RunUiActionAsync(async () => await DeleteSelectedConnectionsAsync(
-            InvitationsList.SelectedItems.OfType<InvitationViewItem>().ToList(),
-            InvitationsList), "SentDeleteInviteButton_Click");
 
 
     private async Task DeleteSelectedConnectionsAsync(IReadOnlyList<InvitationViewItem> selected, DataGrid sourceGrid)
@@ -9766,6 +9772,11 @@ public partial class MainWindow : Window
         var globalCeiling = owner is null
             ? DevicePermissionBundles.All
             : UserPermissionPolicy.Effective(owner.PermissionCeiling, owner.PermissionSelection);
+        // Two-layer ceiling: the invitation consent captured at enrolment is a hard
+        // upper bound for this Host. A feature that was OFF in the invitation can never
+        // be enabled later from Host Devices, even by an administrator.
+        var effectiveCeiling = DevicePermissionGroups.Normalize(
+            globalCeiling & device.ConsentedPermissions);
         var permissions = grant?.Permissions
             ?? (device.EffectivePermissions != DevicePermission.None
                 ? device.EffectivePermissions
@@ -9774,12 +9785,15 @@ public partial class MainWindow : Window
 
         HostPermissionEditor.ShowTarget(
             device.DisplayName,
-            "Changes to these permissions apply to this Host only.",
+            effectiveCeiling == globalCeiling
+                ? "Changes to these permissions apply to this Host only."
+                : "Limited by this Host's invitation consent. Features not enabled on the invitation are locked.",
             permissions,
-            globalCeiling,
+            effectiveCeiling,
             allowUnattended: grant?.AllowUnattendedAccess ?? device.ConsentedUnattendedAccess,
             canEdit: canEdit,
-            showUnattended: true);
+            showUnattended: true,
+            invitationCeiling: device.ConsentedPermissions);
     }
 
     private void SyncSelectedUserAccount(Guid userId)
@@ -10330,6 +10344,9 @@ public partial class MainWindow : Window
 
         if (WindowState == WindowState.Minimized)
         {
+            if (_activeSessionId is not null)
+                _ = MuteRemoteAudioAndMicrophoneForMinimizeAsync();
+
             if (_activeCameraWindow is not null)
             {
                 _activeCameraWindow.SetFloating(true);
@@ -10337,6 +10354,8 @@ public partial class MainWindow : Window
                 if (_activeCameraWindow.Owner is not null)
                     _activeCameraWindow.Owner = null;
             }
+
+            ApplyMinimizedShortcutScope();
             if (_activeSessionId is null || _remoteFullScreenWindow is not null)
                 return;
             if (_remoteFloatingWindow is null || !_remoteFloatingWindow.IsVisible)
@@ -10350,9 +10369,15 @@ public partial class MainWindow : Window
                 };
                 floating.ToolbarOffsetChanged += offset => _overlayToolbarOffset = offset;
                 ApplyOverlayShortcuts();
-                floating.Closed += (_, _) => UpdateRemoteShortcutScope();
+                floating.Closed += (_, _) =>
+                {
+                    UpdateRemoteShortcutScope();
+                    ApplyMinimizedShortcutScope();
+                };
             WireRemoteOverlayInput(floating);
                 floating.Show();
+                floating.SetMinimizedMode(true);
+                ApplyMinimizedShortcutScope();
                 UpdateRemoteShortcutScope();
                 UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
                 floating.FocusContent();
@@ -10360,6 +10385,8 @@ public partial class MainWindow : Window
         }
         else if (_remoteFloatingWindow is not null)
         {
+            _shortcutMonitor?.SetMinimizedMode(false);
+            _remoteFloatingWindow.SetMinimizedMode(false);
             _remoteFloatingWindow.Close();
             _remoteFloatingWindow = null;
             if (_activeCameraWindow is not null)
@@ -10371,8 +10398,85 @@ public partial class MainWindow : Window
                 _activeCameraWindow.Topmost = true;
             }
         }
+        else
+        {
+            _shortcutMonitor?.SetMinimizedMode(false);
+        }
     }
 
+
+    private async Task MuteRemoteAudioAndMicrophoneForMinimizeAsync()
+    {
+        if (_activeSessionId is not Guid sid)
+            return;
+
+        try
+        {
+            if (_sessionClient.RemoteMicrophoneEnabled)
+                await _sessionClient.SetRemoteMicrophoneEnabledAsync(false);
+        }
+        catch
+        {
+            // Best-effort: the button state below still reflects the forced mute.
+        }
+        UpdateMicrophoneButton(false);
+
+        try
+        {
+            await _sessionClient.SetRemoteAudioPlaybackAsync(false);
+        }
+        catch
+        {
+        }
+        _remoteAudioEnabled = false;
+        if (_loopbackSession)
+            _loopbackAudioPlaybackMuted = true;
+
+        try
+        {
+            await _sessionClient.SetRemoteAudioEnabledAsync(
+                sid,
+                enabled: false,
+                _remoteControlActive,
+                _controlMode,
+                _privacyScreenEnabled);
+        }
+        catch
+        {
+        }
+
+        UpdateSessionControlButtons(_activeSessionId is not null, _sessionClient.ActiveSessionPermissions);
+    }
+
+    private static IntPtr WindowHandle(Window? window)
+    {
+        if (window is null)
+            return IntPtr.Zero;
+        try
+        {
+            return new WindowInteropHelper(window).Handle;
+        }
+        catch
+        {
+            return IntPtr.Zero;
+        }
+    }
+
+    private void ApplyMinimizedShortcutScope()
+    {
+        if (WindowState != WindowState.Minimized)
+        {
+            _shortcutMonitor?.SetMinimizedMode(false);
+            return;
+        }
+
+        var handles = new List<IntPtr>();
+        if (_remoteFloatingWindow is { IsVisible: true })
+            handles.Add(WindowHandle(_remoteFloatingWindow));
+        if (_activeCameraWindow is { IsVisible: true })
+            handles.Add(WindowHandle(_activeCameraWindow));
+        _shortcutMonitor?.SetMinimizedMode(true, handles.ToArray());
+    }
 
     private void ViewportMinimizeButton_Click(object sender, RoutedEventArgs e)
     {
@@ -10951,10 +11055,14 @@ public partial class MainWindow : Window
                     _activeCameraWindow = null;
                     _activeCameraCleanupTask = camera.CloseCleanupTask;
                     UpdateCameraButtonState();
+                    if (WindowState == WindowState.Minimized)
+                        ApplyMinimizedShortcutScope();
                 }
             };
             camera.Show();
             UpdateCameraButtonState();
+            if (WindowState == WindowState.Minimized)
+                ApplyMinimizedShortcutScope();
         }
         finally
         {

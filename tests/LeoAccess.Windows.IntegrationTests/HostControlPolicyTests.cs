@@ -5,6 +5,7 @@ using Xunit;
 
 namespace LeoAccess.Windows.IntegrationTests;
 
+[Collection("HostInputMonitor")]
 public sealed class HostControlPolicyTests
 {
     [Fact]

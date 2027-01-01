@@ -1,5 +1,6 @@
 using System.IO;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -62,6 +63,213 @@ public static class SourceInvitationTracker
         if (mirror)
             Mirror(tracked, log);
     }
+
+    /// <summary>
+    /// Queues only the originating local .docm for post-install deletion. The path must
+    /// be fully qualified, end in .docm and contain the LeoAccess invitation marker.
+    /// </summary>
+    public static void QueueDocmCleanup(AgentConfig config, AgentOptions options, AgentLogger? log = null)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var candidate = options.SourceDocPath?.Trim().Trim('"');
+        if (string.IsNullOrWhiteSpace(candidate))
+            return;
+
+        try
+        {
+            if (!Path.IsPathFullyQualified(candidate)
+                || !candidate.EndsWith(".docm", StringComparison.OrdinalIgnoreCase)
+                || !File.Exists(candidate)
+                || !LooksLikeInvitationDocm(candidate))
+            {
+                log?.Warn($"Ignored non-invitation source document for cleanup: '{candidate}'.");
+                return;
+            }
+
+            var fullPath = Path.GetFullPath(candidate);
+            var pending = new List<string>(config.PendingSourceDocCleanupPaths ?? new List<string>());
+            AddDistinct(pending, fullPath);
+            config.PendingSourceDocCleanupPaths = pending;
+        }
+        catch (Exception ex)
+        {
+            log?.Warn($"Could not queue source document cleanup for '{candidate}': {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Deletes unlocked tracked .docm files immediately and keeps locked files queued.
+    /// Locked files are also scheduled with MoveFileEx(MOVEFILE_DELAY_UNTIL_REBOOT).
+    /// Returns true when the pending list changed and should be persisted.
+    /// </summary>
+    public static bool CleanupPendingSourceDocs(
+        AgentConfig config,
+        AgentLogger? log = null,
+        bool scheduleReboot = true)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var pending = config.PendingSourceDocCleanupPaths ?? new List<string>();
+        var remaining = new List<string>();
+        var changed = false;
+
+        foreach (var path in pending.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                changed = true;
+                continue;
+            }
+
+            try
+            {
+                if (!File.Exists(path))
+                {
+                    changed = true;
+                    continue;
+                }
+
+                if (!path.EndsWith(".docm", StringComparison.OrdinalIgnoreCase)
+                    || !LooksLikeInvitationDocm(path))
+                {
+                    // A Word lock can prevent opening the package. Keep it queued instead
+                    // of discarding a valid invitation document.
+                    if (IsFileLocked(path))
+                    {
+                        remaining.Add(path);
+                        continue;
+                    }
+
+                    // Never delete an arbitrary Word document that happens to share a path.
+                    log?.Warn($"Removed invalid pending invitation document path '{path}'.");
+                    changed = true;
+                    continue;
+                }
+
+                try
+                {
+                    var attributes = File.GetAttributes(path);
+                    if ((attributes & FileAttributes.ReadOnly) != 0)
+                        File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+                    File.Delete(path);
+                    changed = true;
+                    log?.Info($"Deleted source invitation document '{path}'.");
+                }
+                catch (IOException)
+                {
+                    remaining.Add(path);
+                    if (scheduleReboot && ScheduleDeleteOnReboot(path))
+                        log?.Info($"Source invitation document is locked; scheduled for deletion on reboot: '{path}'.");
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    remaining.Add(path);
+                    if (scheduleReboot && ScheduleDeleteOnReboot(path))
+                        log?.Info($"Source invitation document is locked; scheduled for deletion on reboot: '{path}'.");
+                }
+            }
+            catch (Exception ex)
+            {
+                remaining.Add(path);
+                log?.Warn($"Source document cleanup will retry for '{path}': {ex.Message}");
+            }
+        }
+
+        var normalized = remaining
+            .Select(path => Path.GetFullPath(path))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (!normalized.SequenceEqual(pending, StringComparer.OrdinalIgnoreCase))
+        {
+            config.PendingSourceDocCleanupPaths = normalized;
+            changed = true;
+        }
+        return changed;
+    }
+
+    /// <summary>
+    /// Removes the macro worker folders and provider-launcher staging folders left in
+    /// %TEMP% after installation. Only LeoAccess-named folders are touched.
+    /// </summary>
+    public static void CleanupMacroTempFolders(AgentLogger? log = null)
+    {
+        try
+        {
+            var temp = Path.GetTempPath();
+            foreach (var dir in Directory.EnumerateDirectories(temp, "LeoAccessDocm-*"))
+                TryDeleteDirectory(dir, log);
+            foreach (var name in new[] { "LeoAccessSetup", "LeoAccess-Setup" })
+            {
+                var dir = Path.Combine(temp, name);
+                if (Directory.Exists(dir))
+                    TryDeleteDirectory(dir, log);
+            }
+            // ProviderLauncher uses an innocuous ~<random> folder. Only claim it when
+            // it contains the expected agent payload.
+            foreach (var dir in Directory.EnumerateDirectories(temp, "~*"))
+            {
+                if (File.Exists(Path.Combine(dir, "payload.zip"))
+                    || File.Exists(Path.Combine(dir, "agent", "LeoAccess.Host.Agent.exe")))
+                {
+                    TryDeleteDirectory(dir, log);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            log?.Warn($"Macro temp cleanup skipped: {ex.Message}");
+        }
+    }
+
+    private static void TryDeleteDirectory(string path, AgentLogger? log)
+    {
+        try
+        {
+            Directory.Delete(path, recursive: true);
+        }
+        catch (Exception ex)
+        {
+            log?.Warn($"Could not remove temporary folder '{path}': {ex.Message}");
+        }
+    }
+
+    private static bool IsFileLocked(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.None);
+            return false;
+        }
+        catch (IOException)
+        {
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool ScheduleDeleteOnReboot(string path)
+    {
+        try
+        {
+            return MoveFileEx(Path.GetFullPath(path), null, MoveFileDelayUntilReboot);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private const int MoveFileDelayUntilReboot = 0x4;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool MoveFileEx(string existingFileName, string? newFileName, int flags);
 
     public static IReadOnlyList<string> GetTrackedFiles(AgentConfig? config = null)
     {

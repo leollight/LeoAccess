@@ -100,6 +100,53 @@ public sealed record InvitationViewItem(
         ? EnrolledDeviceName
         : (!string.IsNullOrWhiteSpace(TargetDeviceName) ? TargetDeviceName : "Unknown computer");
 
+    /// <summary>
+    /// Overview -> Connections uses only the approved compact status vocabulary.
+    /// Detailed progress/errors remain in LifecycleStatusText and the tooltip.
+    /// </summary>
+    public string OverviewStatus
+    {
+        get
+        {
+            var meeting = LinkKind is not InvitationLinkKind.Document;
+            if (!meeting)
+            {
+                return LifecycleState switch
+                {
+                    InvitationLifecycleState.InstallationFailed or InvitationLifecycleState.Failed
+                        or InvitationLifecycleState.DownloadFailed => "Installation Failed",
+                    InvitationLifecycleState.InstallationCompleted or InvitationLifecycleState.Consumed =>
+                        "Installation Completed",
+                    InvitationLifecycleState.Available or InvitationLifecycleState.Active => "Available",
+                    _ => "Installation Started"
+                };
+            }
+
+            return LifecycleState switch
+            {
+                InvitationLifecycleState.DownloadStarted or InvitationLifecycleState.DownloadingHostAgent =>
+                    "Download Started",
+                InvitationLifecycleState.DownloadPaused => "Download Paused",
+                InvitationLifecycleState.DownloadFailed => "Download Failed",
+                InvitationLifecycleState.DownloadCompleted => "Download Completed",
+                InvitationLifecycleState.InstallationFailed or InvitationLifecycleState.Failed =>
+                    "Installation Failed",
+                InvitationLifecycleState.InstallationCompleted or InvitationLifecycleState.Consumed =>
+                    "Installation Completed",
+                InvitationLifecycleState.Available or InvitationLifecycleState.Active => "Available",
+                _ => "Installation Started"
+            };
+        }
+    }
+
+    public string OverviewStatusTone => OverviewStatus switch
+    {
+        "Download Paused" => "Warning",
+        "Download Completed" or "Installation Completed" or "Available" => "Success",
+        "Download Failed" or "Installation Failed" => "Danger",
+        _ => "Info"
+    };
+
     public string ExpiryDisplay => string.Equals(Status, "Revoked", StringComparison.OrdinalIgnoreCase)
         ? "Revoked"
         : ExpiresAt <= DateTimeOffset.UtcNow
@@ -1438,6 +1485,13 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
         await _sessionClient.SetUnlockCredentialAsync(deviceId, credential, ct);
         StatusBannerText = "Unlock credential sealed on the Host.";
+    }
+
+    /// <summary>Removes a saved Host credential after a failed unlock attempt.</summary>
+    public async Task ClearUnlockCredentialAsync(Guid deviceId, CancellationToken ct = default)
+    {
+        await _sessionClient.ClearUnlockCredentialAsync(deviceId, ct);
+        StatusBannerText = "Stored unlock credential cleared; enter the current PC PIN/password.";
     }
 
     /// <summary>Injects the stored credential into the Host lock screen and reports the real result.</summary>

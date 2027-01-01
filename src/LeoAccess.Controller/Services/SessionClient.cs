@@ -1055,6 +1055,13 @@ public sealed partial class SessionClient : IAsyncDisposable
             new SetUnlockCredentialRequestDto(deviceId, credential ?? string.Empty, ValidStepUpToken),
             ct);
 
+    /// <summary>Forgets a stored Host unlock credential that no longer works.</summary>
+    public Task ClearUnlockCredentialAsync(Guid deviceId, CancellationToken ct = default) =>
+        InvokeDeviceCommandAsync(
+            "SetUnlockCredential",
+            new SetUnlockCredentialRequestDto(deviceId, string.Empty, ValidStepUpToken, Clear: true),
+            ct);
+
     /// <summary>Injects the previously stored credential and waits for the Host's real result.</summary>
     public async Task<DeviceCommandResultDto> UnlockHostAsync(Guid deviceId, CancellationToken ct = default)
     {

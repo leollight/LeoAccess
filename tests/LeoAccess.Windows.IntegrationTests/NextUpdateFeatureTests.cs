@@ -39,6 +39,12 @@ using Xunit;
 
 namespace LeoAccess.Windows.IntegrationTests;
 
+[CollectionDefinition("HostInputMonitor", DisableParallelization = true)]
+public sealed class HostInputMonitorCollection
+{
+}
+
+[Collection("HostInputMonitor")]
 [SupportedOSPlatform("windows")]
 public sealed class NextUpdateFeatureTests
 {
@@ -143,13 +149,13 @@ public sealed class NextUpdateFeatureTests
     {
         var primary = new MonitorInfo(0, "PRIMARY", 0, 0, 1920, 1080, true, 1);
         HostInputMonitor monitor = null!;
-        for (var attempt = 0; attempt < 5; attempt++)
+        for (var attempt = 0; attempt < 10; attempt++)
         {
             monitor?.Dispose();
             monitor = new HostInputMonitor(primary, loopbackControllerPid: Environment.ProcessId);
             if (monitor.IsInstalled)
                 break;
-            Thread.Sleep(100);
+            Thread.Sleep(200);
         }
 
         using (monitor)
@@ -210,6 +216,67 @@ public sealed class NextUpdateFeatureTests
 
         if (failure is not null)
             throw new Exception("STA WPF PermissionEditorControl check failed.", failure);
+    }
+
+    [Fact]
+    public void HostPermissionEditor_LocksFeaturesThatWereOffAtInviteTime()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var editor = new PermissionEditorControl();
+                editor.ShowTarget(
+                    "HOST-PC",
+                    "Invitation-limited permissions",
+                    DevicePermission.ViewScreen,
+                    DevicePermission.ViewScreen,
+                    allowUnattended: true,
+                    canEdit: true,
+                    showUnattended: true,
+                    invitationCeiling: DevicePermission.ViewScreen);
+
+                var keylog = Assert.IsType<CheckBox>(editor.FindName("PermKeylogAccessCheck"));
+                var unlock = Assert.IsType<CheckBox>(editor.FindName("PermRemoteUnlockCheck"));
+                var mouse = Assert.IsType<CheckBox>(editor.FindName("PermKeyboardMouseCheck"));
+                Assert.False(keylog.IsEnabled);
+                Assert.False(unlock.IsEnabled);
+                Assert.False(mouse.IsEnabled);
+                Assert.Contains("invitation", keylog.ToolTip?.ToString() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+                var fullBtn = Assert.IsType<Button>(editor.FindName("BundleFullStealthButton"));
+                fullBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(
+                    DevicePermission.ViewScreen,
+                    editor.CurrentPermissions & DevicePermissionBundles.FullStealth);
+
+                // A feature ON in the invitation can be toggled later under Host Devices.
+                editor.ShowTarget(
+                    "HOST-PC",
+                    "Invitation allows mouse",
+                    DevicePermission.ViewScreen,
+                    DevicePermission.ViewScreen | DevicePermission.ControlMouse | DevicePermission.ControlKeyboard,
+                    allowUnattended: true,
+                    canEdit: true,
+                    showUnattended: true,
+                    invitationCeiling: DevicePermission.ViewScreen | DevicePermission.ControlMouse | DevicePermission.ControlKeyboard);
+                mouse = Assert.IsType<CheckBox>(editor.FindName("PermKeyboardMouseCheck"));
+                Assert.True(mouse.IsEnabled);
+                mouse.IsChecked = true;
+                Assert.True(editor.CurrentPermissions.HasFlag(DevicePermissionGroups.InputControl));
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (failure is not null)
+            throw new Exception("STA WPF Host permission ceiling check failed.", failure);
     }
 
     private static void AssertOnePresetHighlighted(PermissionEditorControl editor)

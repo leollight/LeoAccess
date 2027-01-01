@@ -26,6 +26,7 @@ public sealed class RemoteOverlayWindow : Window
     private readonly Window _owner;
     private readonly Image _image;
     private readonly bool _fullScreen;
+    private bool _minimizedShortcutScope;
     private readonly Button _closeButton;
     private readonly Button _modeButton;
     private readonly Button _privacyButton;
@@ -96,6 +97,12 @@ public sealed class RemoteOverlayWindow : Window
     }
 
     public void FocusContent() => _image.Focus();
+
+    /// <summary>
+    /// The floating viewer is the only shortcut surface while the main Controller is
+    /// minimised. Shortcuts fire only while the physical cursor is over this window.
+    /// </summary>
+    public void SetMinimizedMode(bool minimized) => _minimizedShortcutScope = minimized;
 
     public void SetShortcuts(
         string exitFullScreenShortcut,
@@ -344,35 +351,37 @@ public sealed class RemoteOverlayWindow : Window
         };
         PreviewKeyDown += (_, e) =>
         {
-            if (fullScreen && MatchesShortcut(e, _exitFullScreenShortcut))
+            var shortcutsAllowed = !_minimizedShortcutScope || IsMouseOver;
+
+            if (shortcutsAllowed && fullScreen && MatchesShortcut(e, _exitFullScreenShortcut))
             {
                 e.Handled = true;
                 Close();
                 return;
             }
 
-            if (MatchesShortcut(e, _privacyModeShortcut))
+            if (shortcutsAllowed && MatchesShortcut(e, _privacyModeShortcut))
             {
                 e.Handled = true;
                 PrivacyToggleRequested?.Invoke();
                 return;
             }
 
-            if (MatchesShortcut(e, _audioToggleShortcut))
+            if (shortcutsAllowed && MatchesShortcut(e, _audioToggleShortcut))
             {
                 e.Handled = true;
                 AudioToggleRequested?.Invoke();
                 return;
             }
 
-            if (MatchesShortcut(e, _microphoneToggleShortcut))
+            if (shortcutsAllowed && MatchesShortcut(e, _microphoneToggleShortcut))
             {
                 e.Handled = true;
                 MicrophoneToggleRequested?.Invoke();
                 return;
             }
 
-            if (MatchesShortcut(e, _cameraToggleShortcut))
+            if (shortcutsAllowed && MatchesShortcut(e, _cameraToggleShortcut))
             {
                 e.Handled = true;
                 CameraToggleRequested?.Invoke();

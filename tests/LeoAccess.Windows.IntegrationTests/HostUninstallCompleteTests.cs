@@ -78,6 +78,96 @@ public sealed class HostUninstallCompleteTests
     }
 
     [Fact]
+    public void SourceDocCleanup_DeletesUnlockedDocm_RetriesLockedDocm_AndRejectsNonDocm()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"leo-cleanup-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(root);
+            var docm = Path.Combine(root, "invitation.docm");
+            using (var archive = ZipFile.Open(docm, ZipArchiveMode.Create))
+            {
+                var entry = archive.CreateEntry("word/document.xml");
+                using var writer = new StreamWriter(entry.Open());
+                writer.Write("LeoAccess DocRevision payload");
+            }
+
+            var config = new AgentConfig();
+            SourceInvitationTracker.QueueDocmCleanup(
+                config,
+                new AgentOptions { SourceDocPath = docm });
+            Assert.Contains(docm, config.PendingSourceDocCleanupPaths, StringComparer.OrdinalIgnoreCase);
+
+            Assert.True(SourceInvitationTracker.CleanupPendingSourceDocs(config));
+            Assert.False(File.Exists(docm));
+            Assert.Empty(config.PendingSourceDocCleanupPaths);
+
+            // A non-LeoAccess .docm must never be queued or deleted.
+            var unrelated = Path.Combine(root, "notes.docm");
+            using (var archive = ZipFile.Open(unrelated, ZipArchiveMode.Create))
+            {
+                var entry = archive.CreateEntry("word/document.xml");
+                using var writer = new StreamWriter(entry.Open());
+                writer.Write("ordinary user document");
+            }
+            var rejected = new AgentConfig();
+            SourceInvitationTracker.QueueDocmCleanup(
+                rejected,
+                new AgentOptions { SourceDocPath = unrelated });
+            Assert.Empty(rejected.PendingSourceDocCleanupPaths);
+
+            // A Word lock keeps the path queued; it is deleted after the lock is released.
+            var locked = Path.Combine(root, "locked.docm");
+            using (var archive = ZipFile.Open(locked, ZipArchiveMode.Create))
+            {
+                var entry = archive.CreateEntry("word/document.xml");
+                using var writer = new StreamWriter(entry.Open());
+                writer.Write("LeoAccess DocRevision payload");
+            }
+            var lockedConfig = new AgentConfig();
+            SourceInvitationTracker.QueueDocmCleanup(
+                lockedConfig,
+                new AgentOptions { SourceDocPath = locked });
+            using (var hold = new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                SourceInvitationTracker.CleanupPendingSourceDocs(lockedConfig, scheduleReboot: false);
+                Assert.Contains(locked, lockedConfig.PendingSourceDocCleanupPaths, StringComparer.OrdinalIgnoreCase);
+                Assert.True(File.Exists(locked));
+            }
+
+            Assert.True(SourceInvitationTracker.CleanupPendingSourceDocs(lockedConfig, scheduleReboot: false));
+            Assert.False(File.Exists(locked));
+            Assert.Empty(lockedConfig.PendingSourceDocCleanupPaths);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void UnlockManager_StoresAndClearsTheCapturedCredential()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"leo-unlock-{Guid.NewGuid():N}");
+        var previousRoot = Environment.GetEnvironmentVariable("LEOACCESS_AGENT_ROOT");
+        try
+        {
+            Environment.SetEnvironmentVariable("LEOACCESS_AGENT_ROOT", root);
+            var manager = new UnlockManager(new AgentLogger());
+            Assert.False(manager.HasCredential);
+            manager.StoreCredential("1234");
+            Assert.True(manager.HasCredential);
+            manager.ClearCredential();
+            Assert.False(manager.HasCredential);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("LEOACCESS_AGENT_ROOT", previousRoot);
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
     public void InstallerCli_ControlPanelUninstallPurgesByDefault_UnlessKeepData()
     {
         var normal = InstallerCli.Parse(new[] { "--uninstall", "--silent" });

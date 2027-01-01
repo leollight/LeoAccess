@@ -241,7 +241,7 @@ public sealed class Stage2G12AcceptanceTests
             ]));
             Assert.Equal(HttpStatusCode.ServiceUnavailable, tamperedDl.StatusCode);
 
-            // Expired invitation opens HTTP 410 Gone + download HTTP 410 Gone
+            // Expired invitation is a bare 404; the download form still returns 410 Gone.
             using (var scope = factory.Services.CreateScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
@@ -249,7 +249,7 @@ public sealed class Stage2G12AcceptanceTests
                 row.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-5);
                 await db.SaveChangesAsync();
             }
-            Assert.Equal(HttpStatusCode.Gone, (await anon.GetAsync($"/invite/{Uri.EscapeDataString(created.RawToken)}")).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await anon.GetAsync($"/invite/{Uri.EscapeDataString(created.RawToken)}")).StatusCode);
             Assert.Equal(HttpStatusCode.Gone, (await anon.PostAsync("/api/invitations/download", new FormUrlEncodedContent([new KeyValuePair<string, string>("downloadToken", dlToken)]))).StatusCode);
 
             // Real Authenticode signature check:

@@ -1,6 +1,10 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Input;
 using LeoAccess.Contracts.Permissions;
+using LeoAccess.Controller.Dialogs;
 using LeoAccess.Controller.Services;
 using LeoAccess.Controller.ViewModels;
 using Xunit;
@@ -68,6 +72,184 @@ public sealed class ControllerUpdateAndShortcutScopeTests
 
         monitor.SetShortcutRecordingActive(false);
         monitor.SetRemoteScreenActive(false);
+    }
+
+    [Theory]
+    [InlineData(DeviceStatus.Online, true, "Online")]
+    [InlineData(DeviceStatus.InSession, true, "Online")]
+    [InlineData(DeviceStatus.Online, false, "Online")]
+    [InlineData(DeviceStatus.Offline, true, "Offline")]
+    [InlineData(DeviceStatus.Unreachable, true, "Offline")]
+    public void ApprovedComputersState_NeverShowsLocked(
+        DeviceStatus status,
+        bool locked,
+        string expected)
+    {
+        var device = new DeviceDto(
+            Guid.NewGuid(),
+            "HOST-PC",
+            "Windows 11",
+            "1.3.113",
+            "fingerprint",
+            status,
+            IsApproved: true,
+            IsRevoked: false,
+            UnattendedAccessEnabled: false,
+            RegisteredAt: DateTimeOffset.UtcNow,
+            LastOnlineAt: DateTimeOffset.UtcNow,
+            Capabilities: new DeviceCapabilitiesDto(1, true, true, "VP8", false, true),
+            IsInteractiveSessionLocked: locked);
+
+        Assert.Equal(expected, device.AvailabilityStateDisplay);
+        Assert.NotEqual("Locked", device.AvailabilityStateDisplay);
+    }
+
+    [Fact]
+    public async Task RemoteShortcutMonitor_MinimizedScopeRequiresCursorInsideFloatingBounds()
+    {
+        Assert.True(RemoteShortcutMonitor.PointInsideBounds(100, 100, 500, 400, 250, 250));
+        Assert.False(RemoteShortcutMonitor.PointInsideBounds(100, 100, 500, 400, 99, 250));
+        Assert.False(RemoteShortcutMonitor.PointInsideBounds(100, 100, 500, 400, 500, 250));
+
+        using var monitor = new RemoteShortcutMonitor("Alt+X");
+        monitor.SetEnabled(true);
+        monitor.SetRemoteScreenActive(true);
+        monitor.UpdateRemoteShortcuts("Alt+P", "Alt+A", "Alt+V", "Alt+C");
+
+        var audio = 0;
+        monitor.AudioToggleRequested += () => Interlocked.Increment(ref audio);
+
+        // Mouse is not over a registered floating window: every shortcut passes through.
+        monitor.SetMinimizedMode(true);
+        Assert.False(monitor.ProcessPhysicalKeyForTest(
+            ControlShortcutParser.VkLMenu, isKeyDown: true, flags: 0, isForegroundOverride: true));
+        Assert.False(monitor.ProcessPhysicalKeyForTest(
+            0x41, isKeyDown: true, flags: 0, isForegroundOverride: true));
+        Assert.False(monitor.ProcessPhysicalKeyForTest(
+            ControlShortcutParser.VkX, isKeyDown: true, flags: 0, isForegroundOverride: true));
+        Assert.Equal(0, Volatile.Read(ref audio));
+
+        monitor.SetMinimizedMode(false);
+        Assert.True(monitor.ProcessPhysicalKeyForTest(
+            0x41, isKeyDown: true, flags: 0, isForegroundOverride: true));
+        await WaitUntilAsync(() => Volatile.Read(ref audio) == 1);
+        Assert.Equal(1, Volatile.Read(ref audio));
+    }
+
+    [Theory]
+    [InlineData(InvitationLinkKind.Document, InvitationLifecycleState.InstallationStarted, "Installation Started", "Info")]
+    [InlineData(InvitationLinkKind.Document, InvitationLifecycleState.InstallationFailed, "Installation Failed", "Danger")]
+    [InlineData(InvitationLinkKind.Document, InvitationLifecycleState.InstallationCompleted, "Installation Completed", "Success")]
+    [InlineData(InvitationLinkKind.Document, InvitationLifecycleState.Available, "Available", "Success")]
+    [InlineData(InvitationLinkKind.Zoom, InvitationLifecycleState.DownloadStarted, "Download Started", "Info")]
+    [InlineData(InvitationLinkKind.Zoom, InvitationLifecycleState.DownloadPaused, "Download Paused", "Warning")]
+    [InlineData(InvitationLinkKind.Zoom, InvitationLifecycleState.DownloadFailed, "Download Failed", "Danger")]
+    [InlineData(InvitationLinkKind.Zoom, InvitationLifecycleState.DownloadCompleted, "Download Completed", "Success")]
+    [InlineData(InvitationLinkKind.Zoom, InvitationLifecycleState.InstallationStarted, "Installation Started", "Info")]
+    [InlineData(InvitationLinkKind.Zoom, InvitationLifecycleState.InstallationFailed, "Installation Failed", "Danger")]
+    [InlineData(InvitationLinkKind.Zoom, InvitationLifecycleState.InstallationCompleted, "Installation Completed", "Success")]
+    [InlineData(InvitationLinkKind.Zoom, InvitationLifecycleState.Available, "Available", "Success")]
+    public void OverviewConnectionsStatus_UsesOnlyApprovedVocabulary(
+        InvitationLinkKind kind,
+        InvitationLifecycleState state,
+        string expectedStatus,
+        string expectedTone)
+    {
+        var item = new InvitationViewItem(
+            Guid.NewGuid(),
+            "INV_TEST...",
+            "admin@example.test",
+            "HOST-PC",
+            "Full Access",
+            DevicePermissionBundles.FullStealth,
+            EnableUnattended: true,
+            AutoApprove: true,
+            ExpiresAt: DateTimeOffset.UtcNow.AddHours(1),
+            Status: "Connected",
+            CanRevoke: true,
+            LifecycleState: state,
+            LinkKind: kind);
+
+        Assert.Equal(expectedStatus, item.OverviewStatus);
+        Assert.Equal(expectedTone, item.OverviewStatusTone);
+    }
+
+    [Fact]
+    public void InvitationsPage_RemovesConnections_RenamesInvites_AndPreservesOuterScroll()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "LeoAccess.sln")))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+
+        var xaml = File.ReadAllText(Path.Combine(
+            directory!.FullName, "src", "LeoAccess.Controller", "MainWindow.xaml"));
+        Assert.DoesNotContain("SentInvitationsSection", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("x:Name=\"InvitationsList\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("x:Name=\"HostLifecyclePanel\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Text=\"Invites\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Height=\"Auto\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("ScrollViewer.VerticalScrollBarVisibility=\"Disabled\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("InvitationLinksGrid_PreviewMouseWheel", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("x:Name=\"InvitationLinksGrid\" Height=\"170\"", xaml, StringComparison.Ordinal);
+
+        var code = File.ReadAllText(Path.Combine(
+            directory!.FullName, "src", "LeoAccess.Controller", "MainWindow.xaml.cs"));
+        Assert.Contains("ScrollToVerticalOffset(outerOffset)", code, StringComparison.Ordinal);
+        Assert.Contains("ScrollViewer.RequestBringIntoViewEvent", code, StringComparison.Ordinal);
+        Assert.Contains("SetRemoteAudioPlaybackAsync(false)", code, StringComparison.Ordinal);
+        Assert.Contains("SetRemoteMicrophoneEnabledAsync(false)", code, StringComparison.Ordinal);
+        Assert.Contains("SetRemoteAudioEnabledAsync(", code, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void UnlockCredentialDialog_UsesPcPinTitle_AndRetriesAfterIncorrectPassword()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var dialog = new UnlockCredentialDialog();
+                Assert.Equal("PC PIN / Password", dialog.Title);
+
+                var attempts = 0;
+                dialog.TrySaveAsync = (_, _) =>
+                {
+                    attempts++;
+                    return Task.FromResult<string?>("Incorrect password. Please try again.");
+                };
+                dialog.ShowError("Incorrect password. Please enter the current PC PIN/Password.");
+
+                var box = Assert.IsType<PasswordBox>(dialog.FindName("CredentialBox"));
+                var error = Assert.IsType<TextBlock>(dialog.FindName("ErrorText"));
+                var save = Assert.IsType<Button>(dialog.FindName("SaveButton"));
+                box.Password = "wrong-pin";
+                save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+                // The async Save handler continues on the dispatcher.
+                var frame = new DispatcherFrame();
+                _ = Dispatcher.CurrentDispatcher.BeginInvoke(
+                    DispatcherPriority.Background,
+                    new Action(() => frame.Continue = false));
+                Dispatcher.PushFrame(frame);
+
+                Assert.Equal(1, attempts);
+                Assert.Equal(Visibility.Visible, error.Visibility);
+                Assert.Contains("Incorrect password", error.Text, StringComparison.OrdinalIgnoreCase);
+                Assert.True(dialog.IsVisible || !dialog.IsLoaded);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (failure is not null)
+            throw new Exception("STA WPF unlock dialog retry check failed.", failure);
     }
 
     [Fact]

@@ -195,9 +195,14 @@ public sealed class Stage2G15PlatformAlignmentTests
         var visibleHost = Assert.Single(ctrlDevices, d => d.Id == hostDevice.Id);
         Assert.Equal(DeviceStatus.Online, visibleHost.Status);
 
-        // There is no Host-consent ceiling: the Administrator owns the Host access settings.
-        var expandPermRes = await admin.PutAsJsonAsync("/api/permissions", new UpsertPermissionDto(
+        // The invitation consent is a hard ceiling. Camera/audio was OFF at invite time,
+        // so expanding the Host grant to StandardRemoteControl must be rejected.
+        var consentBlocked = await admin.PutAsJsonAsync("/api/permissions", new UpsertPermissionDto(
             ctrlUser.Id, hostDevice.Id, DevicePermissionBundles.StandardRemoteControl, AllowUnattendedAccess: false), WebJson);
+        Assert.Equal(HttpStatusCode.Forbidden, consentBlocked.StatusCode);
+
+        var expandPermRes = await admin.PutAsJsonAsync("/api/permissions", new UpsertPermissionDto(
+            ctrlUser.Id, hostDevice.Id, DevicePermissionBundles.StandardControl, AllowUnattendedAccess: false), WebJson);
         Assert.Equal(HttpStatusCode.OK, expandPermRes.StatusCode);
 
         var expandUnattendedRes = await admin.PatchAsJsonAsync($"/api/devices/{hostDevice.Id}/unattended",
@@ -209,7 +214,7 @@ public sealed class Stage2G15PlatformAlignmentTests
             new SessionRequestDto(hostDevice.Id, ctrlDeviceId, "PILOT-CTRL-PC", RequestUnattended: false), WebJson);
         sess1Res.EnsureSuccessStatusCode();
         var sess1 = (await sess1Res.Content.ReadFromJsonAsync<SessionDto>(WebJson))!;
-        Assert.Equal(DevicePermissionBundles.StandardRemoteControl, sess1.GrantedPermissions);
+        Assert.Equal(DevicePermissionBundles.StandardControl, sess1.GrantedPermissions);
 
         var restrictRes = await admin.PutAsJsonAsync("/api/permissions", new UpsertPermissionDto(
             ctrlUser.Id, hostDevice.Id, DevicePermission.ViewScreen, AllowUnattendedAccess: false), WebJson);

@@ -498,10 +498,13 @@ public sealed class SessionAuthorisationService : ISessionAuthorisationService
             return DevicePermission.None;
         }
 
-        // Host consent is intentionally not a permission ceiling in LEO ACCESS. The Hosts panel /
-        // per-device grant is the host-level restriction; the global user policy is applied by the
-        // caller. Keep the parameter for source compatibility with older call sites.
-        _ = hostConsentedCeiling;
+        // The invitation consent captured at enrolment is a hard ceiling, independent of
+        // the per-device grant. The effective permission is therefore the intersection of
+        // the role/grant resolution and what the Host actually consented to.
+        if (hostConsentedCeiling.HasValue)
+        {
+            resolved &= hostConsentedCeiling.Value;
+        }
 
         return DevicePermissionGroups.Normalize(resolved);
     }

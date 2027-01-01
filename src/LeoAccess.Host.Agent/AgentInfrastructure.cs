@@ -87,6 +87,13 @@ public sealed class AgentConfig
     /// complete Host wipe.
     /// </summary>
     public List<string> SourceInvitationFiles { get; set; } = new();
+
+    /// <summary>
+    /// Originating .docm files that must be silently removed after a successful Host
+    /// install. Word may still hold a lock, so entries survive until the retry loop or
+    /// the next reboot can delete them.
+    /// </summary>
+    public List<string> PendingSourceDocCleanupPaths { get; set; } = new();
 }
 
 /// <summary>Per-user agent configuration and secrets (no machine-wide state, no admin rights).</summary>

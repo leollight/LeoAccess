@@ -458,7 +458,9 @@ public sealed class LeoAccessWpfRedesignTests
                     var count = win.AdminViewModel.InvitationLinks.Count;
                     win.InvitationLinksGrid.SelectedItem = null;
                     win.GeneratedInviteLinkBox.Text = string.Empty;
-                    win.InvitationLinksGrid.SelectedItem = item;
+                    var gridItem = win.AdminViewModel.InvitationLinks
+                        .Single(i => i.Id == item.Id);
+                    win.InvitationLinksGrid.SelectedItem = gridItem;
 
                     deadline = DateTime.UtcNow.AddSeconds(15);
                     while (!win.GeneratedInviteLinkBox.Text.EndsWith("/meet/google", StringComparison.Ordinal)

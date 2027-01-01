@@ -362,7 +362,7 @@ public sealed class Stage2G1OneLinkInvitationTests
             }
 
             var expOpen = await anon.GetAsync($"/invite/{Uri.EscapeDataString(dlInv.RawToken)}");
-            Assert.Equal(HttpStatusCode.Gone, expOpen.StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, expOpen.StatusCode);
             var expDl = await anon.PostAsync("/api/invitations/download", new FormUrlEncodedContent(
             [
                 new KeyValuePair<string, string>("downloadToken", dlToken)

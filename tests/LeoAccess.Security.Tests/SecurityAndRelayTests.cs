@@ -122,14 +122,15 @@ public sealed class SecurityAndRelayTests
             hasExplicitGrantRecord: false);
         Assert.Equal(DevicePermissionBundles.FullStealth, ownerWithoutRecord);
 
-        // No Host-consent ceiling: the per-device grant is the Host-level restriction.
+        // The invitation consent captured at enrolment is a hard ceiling even for the
+        // Host owner and an explicit per-device grant.
         var clampedPerms = auth.ResolveEffectivePermissions(
             AppRoles.Controller,
             DevicePermissionBundles.StandardRemoteControl,
             isDeviceOwner: true,
             hasExplicitGrantRecord: true,
             hostConsentedCeiling: DevicePermission.ViewScreen);
-        Assert.Equal(DevicePermissionBundles.StandardRemoteControl, clampedPerms);
+        Assert.Equal(DevicePermission.ViewScreen, clampedPerms);
 
         // Explicit DevicePermission.None grant overrides implicit owner and admin permissions
         var explicitDenyOwner = auth.ResolveEffectivePermissions(

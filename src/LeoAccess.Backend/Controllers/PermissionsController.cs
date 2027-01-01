@@ -81,15 +81,20 @@ public sealed class PermissionsController : ControllerBase
         // The Hosts panel is account-owned in the UI. The Administrator API may still manage any
         // Host grant for support, but ordinary users never reach this endpoint.
 
-        // The target user can never be granted more than the administrator's global ceiling.
-        // Camera and microphone are normalized as one capability.
-        var targetCeiling = DevicePermissionGroups.Normalize((DevicePermission)user.PermissionCeiling);
+        // Two-layer ceiling: the target user's effective global policy AND the
+        // invitation consent captured when this Host enrolled. Host Devices can only
+        // toggle a subset of what the invitation granted.
+        var userEffective = UserPermissionPolicy.Effective(
+            user.PermissionCeiling,
+            user.PermissionSelection);
+        var targetCeiling = DevicePermissionGroups.Normalize(
+            userEffective & device.ConsentedPermissions);
         var requestedPermissions = DevicePermissionGroups.Normalize(request.Permissions);
         if ((requestedPermissions & ~targetCeiling) != DevicePermission.None)
         {
             return StatusCode(StatusCodes.Status403Forbidden, new
             {
-                error = $"Cannot grant permissions beyond the user's global Administrator ceiling ({targetCeiling})."
+                error = $"Cannot grant permissions beyond this Host's invitation consent and the user's effective Administrator ceiling ({targetCeiling})."
             });
         }
 

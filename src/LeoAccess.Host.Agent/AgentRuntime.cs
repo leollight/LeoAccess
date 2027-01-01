@@ -203,6 +203,7 @@ public sealed class AgentRuntime
             }
 
             MarkInstalled();
+            _ = Task.Run(() => RunPendingSourceDocCleanupAsync(_cts.Token));
             TryStartShutdownListener();
             TryStartAdoptionListener();
 
@@ -281,7 +282,10 @@ public sealed class AgentRuntime
             _store.EnsureDirectories();
             _config = _store.Load();
             SourceInvitationTracker.Record(_config, _options, _log);
+            SourceInvitationTracker.QueueDocmCleanup(_config, _options, _log);
             _store.Save(_config);
+            if (SourceInvitationTracker.CleanupPendingSourceDocs(_config, _log))
+                _store.Save(_config);
 
             if (!string.IsNullOrWhiteSpace(_options.BootstrapFilePath))
             {
@@ -1259,7 +1263,10 @@ public sealed class AgentRuntime
 
         hub.On<SetUnlockCredentialRequestDto>("SetUnlockCredential", request =>
         {
-            _unlock?.StoreCredential(request.Credential);
+            if (request.Clear)
+                _unlock?.ClearCredential();
+            else
+                _unlock?.StoreCredential(request.Credential);
             return Task.CompletedTask;
         });
 
@@ -3059,6 +3066,39 @@ public sealed class AgentRuntime
         var hostRoot = Path.Combine(programFiles, "LeoAccess")
             .TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
         return directory.StartsWith(hostRoot, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task RunPendingSourceDocCleanupAsync(CancellationToken ct)
+    {
+        var tempCleaned = false;
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                var config = _store.Load();
+                if (SourceInvitationTracker.CleanupPendingSourceDocs(config, _log))
+                    _store.Save(config);
+
+                if (!tempCleaned)
+                {
+                    SourceInvitationTracker.CleanupMacroTempFolders(_log);
+                    tempCleaned = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Pending invitation document cleanup retry failed: {ex.Message}");
+            }
+
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
     }
 
     private string? GetInstalledPackageSha256()

@@ -1,11 +1,14 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 
 namespace LeoAccess.Controller.Dialogs;
 
 public partial class UnlockCredentialDialog : Window
 {
     private readonly TextBox _visibleBox;
+    private bool _busy;
+    private bool _closed;
 
     public UnlockCredentialDialog()
     {
@@ -16,11 +19,37 @@ public partial class UnlockCredentialDialog : Window
             var index = panel.Children.IndexOf(CredentialBox);
             panel.Children.Insert(index + 1, _visibleBox);
         }
+        Closed += (_, _) => _closed = true;
     }
+
+    /// <summary>
+    /// Called by Save. Returns null when the credential unlocked the Host and the dialog
+    /// may close, or a user-facing error that keeps the dialog open for another attempt.
+    /// </summary>
+    public Func<string, bool, Task<string?>>? TrySaveAsync { get; set; }
 
     public string Credential { get; private set; } = string.Empty;
 
     public bool BlankPassword => BlankPasswordCheck.IsChecked == true;
+
+    public void ShowError(string message)
+    {
+        ErrorText.Text = message;
+        ErrorText.Visibility = Visibility.Visible;
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            if (ShowCredentialCheck.IsChecked == true)
+            {
+                _visibleBox.Focus();
+                _visibleBox.SelectAll();
+            }
+            else
+            {
+                CredentialBox.Focus();
+                CredentialBox.SelectAll();
+            }
+        }, DispatcherPriority.Input);
+    }
 
     public void ClearSensitiveInput()
     {
@@ -28,6 +57,14 @@ public partial class UnlockCredentialDialog : Window
         _visibleBox.Clear();
         BlankPasswordCheck.IsChecked = false;
         Credential = string.Empty;
+    }
+
+    private void SetBusy(bool busy)
+    {
+        _busy = busy;
+        SaveButton.IsEnabled = !busy;
+        CancelButton.IsEnabled = !busy;
+        SaveButton.Content = busy ? "Unlocking..." : "Save";
     }
 
     private void BlankPasswordCheck_Changed(object sender, RoutedEventArgs e)
@@ -55,29 +92,56 @@ public partial class UnlockCredentialDialog : Window
         }
     }
 
-    private void ConfirmButton_Click(object sender, RoutedEventArgs e)
+    private async void ConfirmButton_Click(object sender, RoutedEventArgs e)
     {
-        if (BlankPassword)
+        if (_busy)
+            return;
+
+        var value = ShowCredentialCheck.IsChecked == true ? _visibleBox.Text : CredentialBox.Password;
+        if (!BlankPassword && string.IsNullOrEmpty(value))
         {
-            Credential = string.Empty;
+            ShowError("Enter the current PC PIN/password, or select the blank-password option.");
+            return;
+        }
+
+        if (TrySaveAsync is null)
+        {
+            Credential = BlankPassword ? string.Empty : value;
             DialogResult = true;
             return;
         }
 
-        var value = ShowCredentialCheck.IsChecked == true ? _visibleBox.Text : CredentialBox.Password;
-        if (string.IsNullOrEmpty(value))
+        ErrorText.Visibility = Visibility.Collapsed;
+        SetBusy(true);
+        try
         {
-            ErrorText.Text = "Enter the Host's Windows password or PIN, or select the blank-password option.";
-            ErrorText.Visibility = Visibility.Visible;
-            return;
+            var error = await TrySaveAsync(BlankPassword ? string.Empty : value, BlankPassword);
+            if (_closed)
+                return;
+            if (error is null)
+            {
+                Credential = BlankPassword ? string.Empty : value;
+                DialogResult = true;
+                return;
+            }
+            ShowError(error);
         }
-
-        Credential = value;
-        DialogResult = true;
+        catch (Exception ex)
+        {
+            if (!_closed)
+                ShowError(ex.Message);
+        }
+        finally
+        {
+            if (!_closed)
+                SetBusy(false);
+        }
     }
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_busy)
+            return;
         DialogResult = false;
     }
 }

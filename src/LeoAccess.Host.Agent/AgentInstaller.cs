@@ -54,7 +54,10 @@ public static class AgentInstaller
             config.BackendBaseUrl = options.ServerUrl.TrimEnd('/');
             config.PendingEnrolmentToken = options.EnrolmentToken.Trim();
             SourceInvitationTracker.Record(config, options, log);
+            SourceInvitationTracker.QueueDocmCleanup(config, options, log);
             store.Save(config);
+            if (SourceInvitationTracker.CleanupPendingSourceDocs(config, log))
+                store.Save(config);
             log.Info("Adopted the new invitation into the installed Agent config.");
 
             if (EventWaitHandle.TryOpenExisting(AgentRuntime.AdoptInvitationEventName, out var adoptEvent))
@@ -137,6 +140,7 @@ public static class AgentInstaller
                 : null;
 
             SourceInvitationTracker.Record(config, options, log);
+            SourceInvitationTracker.QueueDocmCleanup(config, options, log);
             store.Save(config);
             ReportProgress(options, "Preparing Host Agent installation", supersededToken);
 
@@ -249,6 +253,17 @@ public static class AgentInstaller
             TryProvisionFirewallRules(agentExe, log);
             RefreshShellIcons();
             ScheduleCleanup(sourceDir);
+            SourceInvitationTracker.CleanupMacroTempFolders(log);
+            try
+            {
+                var cleanedConfig = store.Load();
+                if (SourceInvitationTracker.CleanupPendingSourceDocs(cleanedConfig, log))
+                    store.Save(cleanedConfig);
+            }
+            catch
+            {
+                // The runtime retry loop owns cleanup after installation.
+            }
 
             log.Info($"Installed {copied} files to '{targetDir}' and started the agent.");
             return 0;

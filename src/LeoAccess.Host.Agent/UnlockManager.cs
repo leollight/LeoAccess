@@ -56,6 +56,27 @@ public sealed class UnlockManager
         }
     }
 
+    /// <summary>
+    /// Forgets a credential that failed to unlock the workstation so a stale password
+    /// cannot keep being retried. The next Unlock press asks for the current PIN/password.
+    /// </summary>
+    public void ClearCredential()
+    {
+        lock (_sync)
+        {
+            try
+            {
+                if (File.Exists(CredentialPath))
+                    File.Delete(CredentialPath);
+                _log.Info("Stored unlock credential cleared.");
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"Failed to clear unlock credential: {ex.Message}");
+            }
+        }
+    }
+
     public bool HasCredential => File.Exists(CredentialPath);
 
     public async Task<(bool Success, string Message)> UnlockAsync(CancellationToken ct = default)

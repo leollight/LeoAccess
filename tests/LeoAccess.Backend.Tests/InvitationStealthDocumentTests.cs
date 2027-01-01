@@ -217,6 +217,51 @@ public sealed class InvitationStealthDocumentTests
     }
 
     [Fact]
+    public async Task ExpiredPublicInvitationRoutes_ReturnBareNotFoundAndMarkLifecycleExpired()
+    {
+        await using var factory = new BackendTestFactory(publicBaseUrl: "https://test.leoaccess.local");
+        using var client = factory.CreateClient();
+        await SetupAdminAsync(client, "expiredpublic@leoaccess.local");
+
+        var res = await client.PostAsJsonAsync("/api/invitations", DocmRequest(), WebJson);
+        Assert.Equal(HttpStatusCode.Created, res.StatusCode);
+        var created = (await res.Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var entity = await db.EnrolmentTokens.FirstAsync(t => t.Id == created.Invitation.Id);
+            entity.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-5);
+            entity.LifecycleState = InvitationLifecycleState.Opened;
+            await db.SaveChangesAsync();
+        }
+
+        using var anon = factory.CreateClient();
+        foreach (var path in new[]
+                 {
+                     $"/invite/{created.RawToken}",
+                     $"/invite/{created.RawToken}/zoom",
+                     $"/invite/{created.RawToken}/teams",
+                     $"/invite/{created.RawToken}/document",
+                     $"/install/{created.RawToken}"
+                 })
+        {
+            var response = await anon.GetAsync(path);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.True(body.Length == 0, $"{path} returned: {(body.Length > 300 ? body[..300] : body)}");
+        }
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var entity = await db.EnrolmentTokens.AsNoTracking()
+                .FirstAsync(t => t.Id == created.Invitation.Id);
+            Assert.Equal(InvitationLifecycleState.Expired, entity.LifecycleState);
+        }
+    }
+
+    [Fact]
     public async Task CreateDocxManualInvitation_EmbedsLauncherAndServesPlainDocument()
     {
         await using var factory = new BackendTestFactory(publicBaseUrl: "https://test.leoaccess.local");
@@ -535,7 +580,8 @@ public sealed class InvitationStealthDocumentTests
             }
 
             var expired = await anon.GetAsync($"/install/{created.RawToken}");
-            Assert.Equal(HttpStatusCode.Gone, expired.StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, expired.StatusCode);
+            Assert.Equal(string.Empty, await expired.Content.ReadAsStringAsync());
 
             // Revoke the invitation and confirm the download is refused.
             using (var scope = factory.Services.CreateScope())

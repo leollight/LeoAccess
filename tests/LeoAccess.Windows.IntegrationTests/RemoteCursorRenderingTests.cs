@@ -530,11 +530,7 @@ public sealed class RemoteCursorRenderingTests
                 var shortcutBox = (System.Windows.Controls.TextBox)GetField(window, "ControlModeShortcutBox")!;
                 Assert.True(shortcutBox.IsReadOnly);
 
-                var sent = (System.Windows.Controls.DataGrid)GetField(window, "InvitationsList")!;
-                Assert.Equal(
-                    ["Host", "Type", "Name", "Status"],
-                    sent.Columns.Select(c => c.Header?.ToString())
-                        .Where(h => !string.IsNullOrWhiteSpace(h) && h != "System.Windows.Controls.Border"));
+                Assert.Null(window.FindName("InvitationsList"));
                 var recent = (System.Windows.Controls.DataGrid)GetField(window, "OverviewInvitationsList")!;
                 Assert.Equal(
                     ["Host", "Type", "Name", "Status"],

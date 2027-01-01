@@ -623,12 +623,12 @@
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,10">
                                         <Button DockPanel.Dock="Right" Content="View All Computers" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Tag="Devices" Click="NavButton_Click"/>
-                                        <TextBlock Text="Online Computers" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Approved Computers" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                     </DockPanel>
                                     <controls:CenteredDataGrid x:Name="OverviewOnlineDevicesList" Height="220" Style="{StaticResource AppDataGridStyle}" SelectionKeyPath="Id" SelectionChanged="OverviewOnlineDevicesList_SelectionChanged" MouseDoubleClick="OverviewOnlineDevicesList_MouseDoubleClick">
                                         <DataGrid.Columns>
                                             <controls:CenteredTextColumn Header="Name" Binding="{Binding DisplayName}" Width="1.7*"/>
-                                            <controls:CenteredTextColumn Header="State" Binding="{Binding ConciseStateDisplay}" Width="*"/>
+                                            <controls:CenteredTextColumn Header="State" Binding="{Binding AvailabilityStateDisplay}" Width="*"/>
                                         </DataGrid.Columns>
                                     </controls:CenteredDataGrid>
                                     <StackPanel Margin="0,10,0,0" Orientation="Horizontal" VerticalAlignment="Center">
@@ -690,7 +690,7 @@
                                         <DataGridTemplateColumn Header="Status" Width="1.4*">
                                             <DataGridTemplateColumn.CellTemplate>
                                                 <DataTemplate>
-                                                    <TextBlock Text="{Binding Status}"
+                                                    <TextBlock Text="{Binding OverviewStatus}"
                                                                HorizontalAlignment="Center"
                                                                VerticalAlignment="Center"
                                                                TextAlignment="Center"
@@ -701,19 +701,19 @@
                                                             <Style TargetType="TextBlock">
                                                                 <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}"/>
                                                                 <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding StatusTone}" Value="Info">
+                                                                    <DataTrigger Binding="{Binding OverviewStatusTone}" Value="Info">
                                                                         <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}"/>
                                                                     </DataTrigger>
-                                                                    <DataTrigger Binding="{Binding StatusTone}" Value="Teal">
+                                                                    <DataTrigger Binding="{Binding OverviewStatusTone}" Value="Teal">
                                                                         <Setter Property="Foreground" Value="{DynamicResource CyanBrush}"/>
                                                                     </DataTrigger>
-                                                                    <DataTrigger Binding="{Binding StatusTone}" Value="Success">
+                                                                    <DataTrigger Binding="{Binding OverviewStatusTone}" Value="Success">
                                                                         <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}"/>
                                                                     </DataTrigger>
-                                                                    <DataTrigger Binding="{Binding StatusTone}" Value="Warning">
+                                                                    <DataTrigger Binding="{Binding OverviewStatusTone}" Value="Warning">
                                                                         <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
                                                                     </DataTrigger>
-                                                                    <DataTrigger Binding="{Binding StatusTone}" Value="Danger">
+                                                                    <DataTrigger Binding="{Binding OverviewStatusTone}" Value="Danger">
                                                                         <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
                                                                     </DataTrigger>
                                                                 </Style.Triggers>
@@ -1309,11 +1309,11 @@
                                         <Button x:Name="DeleteInvitationLinkButton" Content="Delete" Style="{StaticResource DangerButtonStyle}" Padding="10,4" Click="DeleteInvitationLinkButton_Click"/>
                                     </StackPanel>
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock Text="Links" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                                        <TextBlock Text="Invites" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0"/>
                                         <TextBlock x:Name="InvitationLinksSelectionCountText" Text="" Visibility="Collapsed" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </DockPanel>
-                                <controls:CenteredDataGrid x:Name="InvitationLinksGrid" Height="170" Style="{StaticResource AppDataGridStyle}" SelectionKeyPath="Id"
+                                <controls:CenteredDataGrid x:Name="InvitationLinksGrid" Height="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled" PreviewMouseWheel="InvitationLinksGrid_PreviewMouseWheel" Style="{StaticResource AppDataGridStyle}" SelectionKeyPath="Id"
                                                            SelectionMode="Extended" SelectionUnit="FullRow"
                                                            PreviewMouseLeftButtonDown="InvitationGrid_PreviewMouseLeftButtonDown"
                                                            SelectionChanged="InvitationLinksGrid_SelectionChanged">
@@ -1330,96 +1330,6 @@
                                         <controls:CenteredTextColumn Header="Expires" Binding="{Binding ExpiryDisplay}" Width="1.3*"/>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Invitation History & Revocation -->
-                        <Border x:Name="SentInvitationsSection" Style="{StaticResource SectionCardStyle}" Margin="0,0,0,12">
-                            <StackPanel>
-                                <DockPanel Margin="0,0,0,8">
-                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                        <Button x:Name="SentConnectInviteButton" Content="Connect" Style="{StaticResource SuccessButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="SentConnectInviteButton_Click"/>
-                                        <Button x:Name="SentRevokeInviteButton" Content="Revoke" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Margin="0,0,6,0" Click="SentRevokeInviteButton_Click"/>
-                                        <Button x:Name="SentDeleteInviteButton" Content="Delete" Style="{StaticResource DangerButtonStyle}" Padding="10,4" Click="SentDeleteInviteButton_Click"/>
-                                    </StackPanel>
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock Text="Connections" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                                        <TextBlock x:Name="ConnectionsSelectionCountText" Text="" Visibility="Collapsed" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center"/>
-                                    </StackPanel>
-                                </DockPanel>
-                                <controls:CenteredDataGrid x:Name="InvitationsList" Height="190" Style="{StaticResource AppDataGridStyle}" SelectionKeyPath="Id"
-                                                           SelectionMode="Extended" SelectionUnit="FullRow"
-                                                           PreviewMouseLeftButtonDown="InvitationGrid_PreviewMouseLeftButtonDown"
-                                                           SelectionChanged="SentInvitationsList_SelectionChanged">
-                                    <DataGrid.Columns>
-                                        <DataGridTemplateColumn Width="34" CanUserSort="False" CanUserResize="False" CanUserReorder="False"
-                                                                CellTemplate="{StaticResource RowSelectionCheckBoxCell}">
-                                            <DataGridTemplateColumn.Header>
-                                                <Border Width="30" Height="16" Background="Transparent" IsHitTestVisible="False"/>
-                                            </DataGridTemplateColumn.Header>
-                                        </DataGridTemplateColumn>
-                                        <controls:CenteredTextColumn Header="Host" Binding="{Binding ComputerDisplay}" Width="1.8*"/>
-                                        <controls:CenteredTextColumn Header="Type" Binding="{Binding LinkTypeDisplay}" Width="1.2*"/>
-                                        <controls:CenteredTextColumn Header="Name" Binding="{Binding LinkNameDisplay}" Width="2*"/>
-                                        <DataGridTemplateColumn Header="Status" Width="1.4*">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <TextBlock Text="{Binding Status}"
-                                                               HorizontalAlignment="Center"
-                                                               VerticalAlignment="Center"
-                                                               TextAlignment="Center"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               FontWeight="SemiBold"
-                                                               ToolTip="{Binding LifecycleStatusText}">
-                                                        <TextBlock.Style>
-                                                            <Style TargetType="TextBlock">
-                                                                <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}"/>
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding StatusTone}" Value="Info">
-                                                                        <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}"/>
-                                                                    </DataTrigger>
-                                                                    <DataTrigger Binding="{Binding StatusTone}" Value="Teal">
-                                                                        <Setter Property="Foreground" Value="{DynamicResource CyanBrush}"/>
-                                                                    </DataTrigger>
-                                                                    <DataTrigger Binding="{Binding StatusTone}" Value="Success">
-                                                                        <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}"/>
-                                                                    </DataTrigger>
-                                                                    <DataTrigger Binding="{Binding StatusTone}" Value="Warning">
-                                                                        <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
-                                                                    </DataTrigger>
-                                                                    <DataTrigger Binding="{Binding StatusTone}" Value="Danger">
-                                                                        <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
-                                                                    </DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </TextBlock.Style>
-                                                    </TextBlock>
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-                                    </DataGrid.Columns>
-                                </controls:CenteredDataGrid>
-
-                                <StackPanel x:Name="HostLifecyclePanel" Margin="0,10,0,0">
-                                    <DockPanel Margin="0,0,0,6">
-                                        <TextBlock Text="Host Lifecycle Cycles" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
-                                        <TextBlock x:Name="HostLifecycleSummaryText" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" Margin="12,0,0,0"/>
-                                    </DockPanel>
-                                    <TextBlock x:Name="HostLifecycleHintText" Text="Select a connection to see each Host's cycle from Installation Started through enrolment, approval and connection." FontSize="11" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"/>
-                                    <controls:CenteredDataGrid x:Name="HostLifecycleGrid" Height="150" Style="{StaticResource AppDataGridStyle}"
-                                                               SelectionMode="Single" SelectionUnit="FullRow" IsReadOnly="True"
-                                                               Visibility="Collapsed">
-                                        <DataGrid.Columns>
-                                            <controls:CenteredTextColumn Header="Host" Binding="{Binding HostName}" Width="1.6*"/>
-                                            <controls:CenteredTextColumn Header="Installation Started" Binding="{Binding StartedDisplay}" Width="1.35*"/>
-                                            <controls:CenteredTextColumn Header="Consent" Binding="{Binding ConsentDisplay}" Width="1.2*"/>
-                                            <controls:CenteredTextColumn Header="Enrolled" Binding="{Binding EnrolledDisplay}" Width="1.2*"/>
-                                            <controls:CenteredTextColumn Header="Approved" Binding="{Binding ApprovedDisplay}" Width="1.2*"/>
-                                            <controls:CenteredTextColumn Header="Last Active" Binding="{Binding LastActiveDisplay}" Width="1.2*"/>
-                                            <controls:CenteredTextColumn Header="Status" Binding="{Binding StatusText}" Width="1.5*"/>
-                                        </DataGrid.Columns>
-                                    </controls:CenteredDataGrid>
-                                </StackPanel>
                             </StackPanel>
                         </Border>
 

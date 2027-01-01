@@ -16,7 +16,10 @@ public sealed class AgentOptions
     public bool EnrolOnly { get; set; }
     public string? SourceDir { get; set; }
     public string? BootstrapFilePath { get; set; }
+    public string? SourceDocPath { get; set; }
+    public string? HandoffFilePath { get; set; }
     public bool AdoptInvite { get; set; }
+    public bool ElevatedAttempt { get; set; }
 
     public static AgentOptions Parse(string[] args)
     {
@@ -49,8 +52,17 @@ public sealed class AgentOptions
                 case "--source":
                     options.SourceDir = i + 1 < args.Length ? args[++i] : null;
                     break;
+                case "--source-doc":
+                    options.SourceDocPath = i + 1 < args.Length ? args[++i] : null;
+                    break;
+                case "--handoff-file":
+                    options.HandoffFilePath = i + 1 < args.Length ? args[++i] : null;
+                    break;
                 case "--adopt-invite":
                     options.AdoptInvite = true;
+                    break;
+                case "--elevated-attempt":
+                    options.ElevatedAttempt = true;
                     break;
             }
         }
@@ -69,6 +81,12 @@ public sealed class AgentConfig
     public string? PendingEnrolmentToken { get; set; }
     public string? StagedIdentityFilePath { get; set; }
     public string? StagedKeyFingerprint { get; set; }
+    /// <summary>
+    /// Originating local invitation artifacts (.docm/.rdinvite) and durable copies.
+    /// Used by Control Panel uninstall to remove the source document as part of the
+    /// complete Host wipe.
+    /// </summary>
+    public List<string> SourceInvitationFiles { get; set; } = new();
 }
 
 /// <summary>Per-user agent configuration and secrets (no machine-wide state, no admin rights).</summary>

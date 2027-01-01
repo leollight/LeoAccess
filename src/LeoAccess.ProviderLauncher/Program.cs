@@ -82,6 +82,8 @@ internal static class Program
                 arguments += " --server \"" + serverUrl.Trim().TrimEnd('/') + "\"";
             if (!string.IsNullOrWhiteSpace(enrolmentToken))
                 arguments += " --enroll \"" + enrolmentToken.Trim() + "\"";
+            if (File.Exists(handoffPath))
+                arguments += " --handoff-file \"" + handoffPath + "\"";
 
             using var process = Process.Start(new ProcessStartInfo(agentExe, arguments)
             {

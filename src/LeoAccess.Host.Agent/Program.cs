@@ -230,7 +230,7 @@ internal static class Program
 
         if (options.Uninstall)
         {
-            AgentRuntime.UninstallAsync(log).GetAwaiter().GetResult();
+            AgentRuntime.UninstallAsync(log, options.ElevatedAttempt).GetAwaiter().GetResult();
             return 0;
         }
 

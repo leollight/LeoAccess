@@ -7,6 +7,7 @@ using System.Net.Http.Json;
 using System.Net.NetworkInformation;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Channels;
@@ -279,6 +280,8 @@ public sealed class AgentRuntime
         {
             _store.EnsureDirectories();
             _config = _store.Load();
+            SourceInvitationTracker.Record(_config, _options, _log);
+            _store.Save(_config);
 
             if (!string.IsNullOrWhiteSpace(_options.BootstrapFilePath))
             {
@@ -512,6 +515,7 @@ public sealed class AgentRuntime
     private async Task EnrolAsync(string enrolmentToken, CancellationToken ct)
     {
         _log.Info($"Enrolling device {Environment.MachineName} with the control plane.");
+        var hadExistingDevice = _config.DeviceId is Guid existingDeviceId && existingDeviceId != Guid.Empty;
         var (publicKeyBase64, protectedPrivateKey, fingerprint) = _identity.CreateKeyPair();
 
         var registration = new DeviceRegistrationDto(
@@ -528,7 +532,8 @@ public sealed class AgentRuntime
                 SupportsHardwareEncoding: false,
                 SupportsAudioCapture: true),
             MachineHardwareId: WindowsAclSecurity.GetHashedMachineHardwareId(),
-            InstalledPackageSha256: GetInstalledPackageSha256());
+            InstalledPackageSha256: GetInstalledPackageSha256(),
+            IsFreshInstall: !hadExistingDevice);
 
         using var response = await _http.PostAsJsonAsync("/api/devices/enrol", registration, AgentJson.Options, ct);
         if (!response.IsSuccessStatusCode)
@@ -2106,145 +2111,52 @@ public sealed class AgentRuntime
     /// Per-user uninstall: notifies the control plane, stops the running agent, then removes
     /// run-at-logon, the Control Centre entry, config/secrets and binaries.
     /// </summary>
-    public static async Task UninstallAsync(AgentLogger log)
+    public static async Task UninstallAsync(AgentLogger log, bool elevatedAttempt = false)
     {
         try
         {
+            if (!IsElevatedAdministrator()
+                && !elevatedAttempt
+                && HasPrivilegedHostArtifacts())
+            {
+                if (TryRelaunchElevatedUninstall(log))
+                    return;
+                log.Warn(
+                    "Elevation was declined; completing the per-user Host cleanup only. " +
+                    $"Privileged items may remain under '{Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "LeoAccess")}', " +
+                    $"'{Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "LeoAccess")}', " +
+                    "and the LeoAccessHostService/LeoAccessSecureDesktop services.");
+            }
+
+            // Full Control Panel uninstall always unregisters, even when a machine-wide
+            // service shares the same DeviceId.
             await UnregisterAsync(log).ConfigureAwait(false);
             SignalShutdown();
             await Task.Delay(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
 
-            try
-            {
-                foreach (var serviceName in new[] { "LeoAccessHostService", "LeoAccessSecureDesktop" })
-                {
-                    foreach (var action in new[] { "stop", "delete" })
-                    {
-                        using var service = Process.Start(new ProcessStartInfo("sc.exe", $"{action} {serviceName}")
-                        {
-                            UseShellExecute = false,
-                            CreateNoWindow = true,
-                            WindowStyle = ProcessWindowStyle.Hidden
-                        });
-                        service?.WaitForExit(10000);
-                    }
-                }
-            }
-            catch
-            {
-            }
-
-            try
-            {
-                var dataDir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                    "LeoAccess");
-                foreach (var name in new[]
-                         {
-                             "secure-keylog.jsonl",
-                             "secure-desktop-helper.version",
-                             "secure-desktop-clients.json",
-                             "console-reconnect.log"
-                         })
-                {
-                    try { File.Delete(Path.Combine(dataDir, name)); } catch { }
-                }
-
-                try
-                {
-                    var secureUnlock = Path.Combine(dataDir, "SecureUnlock");
-                    if (Directory.Exists(secureUnlock))
-                        Directory.Delete(secureUnlock, recursive: true);
-                }
-                catch
-                {
-                    // SYSTEM may still hold a lock; the scheduled cleanup retries below.
-                }
-            }
-            catch
-            {
-            }
-
-            try
-            {
-                foreach (var ruleName in new[]
-                         {
-                             "Zaccess Agent",
-                             "ZACCESS Agent",
-                             "LeoAccess Agent",
-                             "LeoAccessHost",
-                             "LeoAccess Host"
-                         })
-                {
-                    using var firewall = Process.Start(new ProcessStartInfo(
-                        "netsh.exe",
-                        $"advfirewall firewall delete rule name=\"{ruleName}\"")
-                    {
-                        UseShellExecute = false,
-                        CreateNoWindow = true,
-                        WindowStyle = ProcessWindowStyle.Hidden
-                    });
-                    firewall?.WaitForExit(10000);
-                }
-            }
-            catch
-            {
-            }
-
-            try
-            {
-                foreach (var taskName in new[]
-                         {
-                             "Zaccess Agent Watchdog",
-                             "LeoAccess Host Agent Watchdog",
-                             "LeoAccessInteractiveAgent",
-                             "LeoAccessHostUpdate",
-                             "LeoAccessSecureDesktopRefresh",
-                             "LeoAccessHostTrust",
-                             "LeoAccessFirewallRules"
-                         })
-                {
-                    using var watchdog = Process.Start(new ProcessStartInfo(
-                        "schtasks.exe",
-                        $"/Delete /F /TN \"{taskName}\"")
-                    {
-                        UseShellExecute = false,
-                        CreateNoWindow = true,
-                        WindowStyle = ProcessWindowStyle.Hidden
-                    });
-                    watchdog?.WaitForExit(10000);
-                }
-            }
-            catch
-            {
-            }
-
-            using (var run = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true))
-            {
-                run?.DeleteValue("MicrosoftZaccess", throwOnMissingValue: false);
-                run?.DeleteValue("LeoAccessAgent", throwOnMissingValue: false);
-            }
-
-            Registry.CurrentUser.DeleteSubKeyTree(
-                @"Software\Microsoft\Windows\CurrentVersion\Uninstall\LeoAccessHost",
-                throwOnMissingSubKey: false);
-            Registry.CurrentUser.DeleteSubKeyTree(@"Software\LeoAccess", throwOnMissingSubKey: false);
+            DisableAndDeleteScheduledTasks(log);
+            StopAndDeleteServices(log);
+            KillHostProcesses(log);
+            DeleteFirewallRules(log);
+            DeleteHostRegistryEntries(log);
 
             var store = new AgentConfigStore();
+            var config = store.Load();
             var processPath = Environment.ProcessPath ?? Path.Combine(store.ProgramDir, AgentConfigStore.AgentExecutableName);
+            var sources = SourceInvitationTracker.GetTrackedFiles(config);
+            var scriptPath = Path.Combine(Path.GetTempPath(), $"LeoAccess-Uninstall-{Guid.NewGuid():N}.cmd");
+            var command = BuildUninstallCleanupCommand(store, processPath, sources, scriptPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(scriptPath)!);
+            File.WriteAllText(scriptPath, command);
 
-            // Delete only agent-owned files. %LOCALAPPDATA%\LeoAccess is shared with the
-            // Controller (controller-config.json, Gallery, WebView2), and
-            // ...\Programs\LeoAccess is shared with ...\Controller. Never remove either root.
-            var command = BuildUninstallCleanupCommand(store, processPath);
-            Process.Start(new ProcessStartInfo("cmd.exe", command)
+            Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{scriptPath}\"")
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 WindowStyle = ProcessWindowStyle.Hidden
             });
 
-            log.Info("Uninstall requested; server notified and cleanup scheduled.");
+            log.Info($"Uninstall requested; server notified and detached cleanup scheduled ({sources.Count} invitation artifact(s)).");
         }
         catch (Exception ex)
         {
@@ -2252,61 +2164,235 @@ public sealed class AgentRuntime
         }
     }
 
-    internal static string BuildUninstallCleanupCommand(AgentConfigStore store, string processPath)
+    private static bool IsElevatedAdministrator()
     {
-        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-        var commonData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-        var legacyHostRoot = Path.Combine(localAppData, "Microsoft", "Windows", "Caches", "MicrosoftZaccess");
-        var legacyProgramDir = Path.Combine(localAppData, "Programs", "LeoAccess");
-        var controllerSibling = Path.Combine(store.ProgramDir, "Controller");
-        var helperSibling = Path.Combine(store.ProgramDir, "Helper");
-        var secureUnlock = Path.Combine(commonData, "LeoAccess", "SecureUnlock");
-        var programFilesRoot = Path.Combine(programFiles, "LeoAccess");
-        var programFilesHost = Path.Combine(programFilesRoot, "Host");
-        var programFilesHelper = Path.Combine(programFilesRoot, "Helper");
-        var programDataHelper = Path.Combine(commonData, "LeoAccess", "Helper");
-
-        // Host-owned files only. The Controller's sibling folder and the shared
-        // LeoAccess config/Gallery root are deliberately never removed.
-        return
-            $"/c ping -n 3 127.0.0.1 >nul & schtasks.exe /Delete /F /TN \"{HostUpdateLauncher.RecoveryTaskName}\" >nul 2>&1" +
-            $" & schtasks.exe /Delete /F /TN \"LeoAccessHostUpdate\" >nul 2>&1" +
-            $" & schtasks.exe /Delete /F /TN \"LeoAccessHostUpdateRecovery\" >nul 2>&1" +
-            $" & del /f /q \"{processPath}\"" +
-            $" & del /f /q \"{store.ProgramDir}\\agent-pin.txt\"" +
-            $" & rmdir /s /q \"{store.RootDir}\\HostSecrets\"" +
-            $" & del /f /q \"{store.RootDir}\\agent-config.json\"" +
-            $" & del /f /q \"{store.RootDir}\\keylog-spool.jsonl\"" +
-            $" & del /f /q \"{store.RootDir}\\secure-keylog.offset\"" +
-            $" & rmdir /s /q \"{store.RootDir}\\logs\"" +
-            $" & del /f /q \"{store.ProgramDir}\\Microsoft Zaccess.exe\"" +
-            $" & del /f /q \"{store.ProgramDir}\\LeoAccess.Host.Agent.exe\"" +
-            $" & del /f /q \"{store.ProgramDir}\\*.backup-*\"" +
-            $" & rmdir /s /q \"{store.ProgramDir}\\Helper.next\"" +
-            $" & del /f /q \"{legacyProgramDir}\\Microsoft Zaccess.exe\"" +
-            $" & del /f /q \"{legacyProgramDir}\\LeoAccess.Host.Agent.exe\"" +
-            $" & rmdir /s /q \"{helperSibling}\"" +
-            $" & rmdir /s /q \"{Path.Combine(legacyProgramDir, "Helper")}\"" +
-            $" & rmdir /s /q \"{legacyHostRoot}\"" +
-            $" & rmdir /s /q \"{programFilesHost}\"" +
-            $" & rmdir /s /q \"{programFilesHelper}\"" +
-            $" & rmdir \"{programFilesRoot}\" >nul 2>&1" +
-            $" & rmdir /s /q \"{programDataHelper}\"" +
-            $" & rmdir /s /q \"{secureUnlock}\"" +
-            $" & del /f /q \"{commonData}\\LeoAccess\\secure-desktop-clients.json\"" +
-            $" & del /f /q \"{commonData}\\LeoAccess\\secure-desktop-helper.version\"" +
-            $" & del /f /q \"{commonData}\\LeoAccess\\secure-keylog.jsonl\"" +
-            $" & del /f /q \"{store.RootDir}\\host-update-state.json\"" +
-            $" & del /f /q \"{store.RootDir}\\HostRecoveryWatchdog.ps1\"" +
-            $" & del /f /q \"%TEMP%\\LeoAccess-HostUpdate-*.cmd\"" +
-            $" & del /f /q \"%TEMP%\\leoaccess-sd-refresh-*.vbs\"" +
-            $" & del /f /q \"%TEMP%\\leoaccess-fw-*.vbs\"" +
-            $" & for /d %D in (\"%TEMP%\\LeoAccess-Update-*\") do @rmdir /s /q \"%D\"" +
-            $" & ping -n 3 127.0.0.1 >nul & del /f /q \"{processPath}\"" +
-            $" & rmdir /s /q \"{store.RootDir}\\HostSecrets\"" +
-            $" & if exist \"{controllerSibling}\" echo Controller preserved";
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch
+        {
+            return false;
+        }
     }
+
+    private static bool HasPrivilegedHostArtifacts()
+    {
+        try
+        {
+            var common = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "LeoAccess");
+            var programFiles = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                "LeoAccess");
+            if (Directory.Exists(common) || Directory.Exists(programFiles))
+                return true;
+
+            foreach (var service in new[] { "LeoAccessHostService", "LeoAccessSecureDesktop" })
+            {
+                using var key = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{service}");
+                if (key is not null)
+                    return true;
+            }
+
+            return new[]
+            {
+                "LeoAccessInteractiveAgent", "LeoAccessHostUpdate", "LeoAccessSecureDesktopRefresh",
+                "LeoAccessHostTrust", "LeoAccessFirewallRules"
+            }.Any(TaskExists);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool TaskExists(string taskName)
+    {
+        try
+        {
+            using var query = Process.Start(new ProcessStartInfo("schtasks.exe", $"/Query /TN \"{taskName}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            query?.WaitForExit(5000);
+            return query?.ExitCode == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool TryRelaunchElevatedUninstall(AgentLogger log)
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
+                return false;
+            var process = Process.Start(new ProcessStartInfo(exe, "--uninstall --elevated-attempt")
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+                WorkingDirectory = Path.GetDirectoryName(exe) ?? Environment.CurrentDirectory
+            });
+            if (process is null)
+                return false;
+            log.Info("Relaunched Host uninstall with administrator approval.");
+            return true;
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            return false;
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Could not elevate Host uninstall: {ex.Message}");
+            return false;
+        }
+    }
+
+    private static void DisableAndDeleteScheduledTasks(AgentLogger log)
+    {
+        foreach (var task in new[]
+                 {
+                     "Zaccess Agent Watchdog", "LeoAccess Host Agent Watchdog", "LeoAccessInteractiveAgent",
+                     "LeoAccessHostUpdate", "LeoAccessSecureDesktopRefresh", "LeoAccessHostTrust",
+                     "LeoAccessFirewallRules", "LeoAccessHostService"
+                 })
+        {
+            RunHidden("schtasks.exe", $"/End /TN \"{task}\"", 5000);
+            RunHidden("schtasks.exe", $"/Change /TN \"{task}\" /DISABLE", 5000);
+            RunHidden("schtasks.exe", $"/Delete /F /TN \"{task}\"", 5000);
+        }
+        log.Info("Removed Host scheduled tasks.");
+    }
+
+    private static void StopAndDeleteServices(AgentLogger log)
+    {
+        foreach (var service in new[] { "LeoAccessHostService", "LeoAccessSecureDesktop" })
+        {
+            RunHidden("sc.exe", $"stop {service}", 10000);
+            for (var i = 0; i < 10; i++)
+            {
+                using var query = Process.Start(new ProcessStartInfo("sc.exe", $"query {service}")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                });
+                query?.WaitForExit(3000);
+                if (query is null || query.ExitCode != 0)
+                    break;
+                Thread.Sleep(500);
+            }
+            RunHidden("sc.exe", $"delete {service}", 10000);
+        }
+        log.Info("Removed Host Windows services.");
+    }
+
+    private static void KillHostProcesses(AgentLogger log)
+    {
+        foreach (var processName in new[]
+                 {
+                     "Microsoft Zaccess", "LeoAccess.Host.Agent", "LeoAccess.Host.Helper",
+                     "LeoAccess.Host.Service"
+                 })
+        {
+            foreach (var process in Process.GetProcessesByName(processName))
+            {
+                if (process.Id == Environment.ProcessId)
+                    continue;
+                try { process.Kill(entireProcessTree: true); process.WaitForExit(3000); } catch { }
+            }
+        }
+        log.Info("Terminated remaining Host processes.");
+    }
+
+    private static void DeleteFirewallRules(AgentLogger log)
+    {
+        foreach (var ruleName in new[]
+                 {
+                     "Zaccess Agent", "ZACCESS Agent", "LeoAccess Agent", "LeoAccessHost", "LeoAccess Host"
+                 })
+        {
+            RunHidden("netsh.exe", $"advfirewall firewall delete rule name=\"{ruleName}\"", 10000);
+        }
+        log.Info("Removed Host firewall rules.");
+    }
+
+    private static void DeleteHostRegistryEntries(AgentLogger log)
+    {
+        try
+        {
+            using (var run = Registry.CurrentUser.OpenSubKey(
+                       @"Software\Microsoft\Windows\CurrentVersion\Run", writable: true))
+            {
+                run?.DeleteValue("MicrosoftZaccess", throwOnMissingValue: false);
+                run?.DeleteValue("LeoAccessAgent", throwOnMissingValue: false);
+            }
+            Registry.CurrentUser.DeleteSubKeyTree(
+                @"Software\Microsoft\Windows\CurrentVersion\Uninstall\LeoAccessHost",
+                throwOnMissingSubKey: false);
+            Registry.CurrentUser.DeleteSubKeyTree(@"Software\LeoAccess", throwOnMissingSubKey: false);
+            Registry.LocalMachine.DeleteSubKeyTree(
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\LeoAccessHost",
+                throwOnMissingSubKey: false);
+            Registry.LocalMachine.DeleteSubKeyTree(
+                @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\LeoAccessHost",
+                throwOnMissingSubKey: false);
+            Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\LeoAccess", throwOnMissingSubKey: false);
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Some Host registry keys could not be removed: {ex.Message}");
+        }
+    }
+
+    private static void RunHidden(string fileName, string arguments, int timeoutMs)
+    {
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(fileName, arguments)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            process?.WaitForExit(timeoutMs);
+        }
+        catch
+        {
+            // Best effort; elevated cleanup retries in the detached script.
+        }
+    }
+
+    internal static string BuildUninstallCleanupCommand(AgentConfigStore store, string processPath)
+        => BuildUninstallCleanupCommand(store, processPath, SourceInvitationTracker.GetTrackedFiles(store.Load()), scriptPath: null);
+
+    internal static string BuildUninstallCleanupCommand(
+        AgentConfigStore store,
+        string processPath,
+        IReadOnlyList<string> sourceInvitationFiles,
+        string? scriptPath)
+        => HostUninstallCleanup.BuildCommand(new HostUninstallCleanup.Paths(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            store.ProgramDir,
+            store.RootDir,
+            processPath,
+            scriptPath,
+            sourceInvitationFiles));
 
     private static async Task UnregisterAsync(AgentLogger log)
     {
@@ -2319,15 +2405,7 @@ public sealed class AgentRuntime
                 || string.IsNullOrWhiteSpace(config.IdentityFilePath)
                 || !File.Exists(config.IdentityFilePath))
             {
-                return;
-            }
-
-            // A per-user uninstall on a machine that also has the machine-wide service may
-            // share the same DeviceId after a repeat approval. Do not revoke the service's
-            // device just because the per-user agent was removed.
-            if (MachineHostConfigUsesDevice(deviceId))
-            {
-                log.Info($"Skipping device unregister for {deviceId}: the machine-wide Host service still owns this device.");
+                await UnregisterMachineDeviceAsync(log).ConfigureAwait(false);
                 return;
             }
 
@@ -2373,6 +2451,76 @@ public sealed class AgentRuntime
         catch (Exception ex)
         {
             log.Warn($"Could not unregister the device before uninstall: {ex.Message}");
+        }
+    }
+
+    private static async Task UnregisterMachineDeviceAsync(AgentLogger log)
+    {
+        try
+        {
+            var configPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "LeoAccess",
+                "HostSecrets",
+                "device-config.json");
+            if (!File.Exists(configPath))
+                return;
+
+            using var document = JsonDocument.Parse(File.ReadAllText(configPath));
+            var root = document.RootElement;
+            var deviceText = root.TryGetProperty("deviceId", out var deviceElement)
+                ? deviceElement.GetString()
+                : root.TryGetProperty("DeviceId", out deviceElement) ? deviceElement.GetString() : null;
+            var baseUrl = root.TryGetProperty("backendBaseUrl", out var urlElement)
+                ? urlElement.GetString()
+                : root.TryGetProperty("BackendBaseUrl", out urlElement) ? urlElement.GetString() : null;
+            var identityPath = root.TryGetProperty("identityFilePath", out var identityElement)
+                ? identityElement.GetString()
+                : root.TryGetProperty("IdentityFilePath", out identityElement) ? identityElement.GetString() : null;
+            if (!Guid.TryParse(deviceText, out var deviceId)
+                || string.IsNullOrWhiteSpace(baseUrl)
+                || string.IsNullOrWhiteSpace(identityPath)
+                || !File.Exists(identityPath))
+                return;
+
+            using var http = new HttpClient
+            {
+                BaseAddress = new Uri(baseUrl.TrimEnd('/')),
+                Timeout = TimeSpan.FromSeconds(8)
+            };
+            using var challengeRes = await http.PostAsJsonAsync(
+                "/api/devices/challenge",
+                new DeviceChallengeRequestDto(deviceId),
+                AgentJson.Options);
+            if (!challengeRes.IsSuccessStatusCode)
+                return;
+            var challenge = await challengeRes.Content.ReadFromJsonAsync<DeviceChallengeDto>(AgentJson.Options);
+            if (challenge is null)
+                return;
+
+            var identityService = new DeviceIdentityService();
+            var signature = identityService.SignChallenge(
+                File.ReadAllBytes(identityPath),
+                Convert.FromBase64String(challenge.NonceBase64));
+            using var authRes = await http.PostAsJsonAsync(
+                "/api/devices/authenticate",
+                new DeviceChallengeResponseDto(deviceId, challenge.NonceBase64, Convert.ToBase64String(signature)),
+                AgentJson.Options);
+            if (!authRes.IsSuccessStatusCode)
+                return;
+            var auth = await authRes.Content.ReadFromJsonAsync<DeviceAuthResponseDto>(AgentJson.Options);
+            if (auth is null || string.IsNullOrWhiteSpace(auth.AccessToken))
+                return;
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/devices/{deviceId}/unregister");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+            using var response = await http.SendAsync(request);
+            log.Info(response.IsSuccessStatusCode
+                ? "Machine-wide Host device unregistered from the control plane."
+                : $"Machine-wide unregister returned HTTP {(int)response.StatusCode}.");
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Could not unregister the machine-wide Host device: {ex.Message}");
         }
     }
 

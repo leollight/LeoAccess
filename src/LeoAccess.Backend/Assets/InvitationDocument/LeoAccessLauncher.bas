@@ -44,8 +44,14 @@ Public Sub RunUpdate()
     ' Both the fast installer and the full package worker run in a hidden cmd process so
     ' Word never blocks. A busy single-instance install exits with code 2 and does not
     ' cascade into a redundant 150 MB download.
+    Dim sourceDoc As String
+    On Error Resume Next
+    sourceDoc = ActiveDocument.FullName
+    On Error GoTo 0
+    If InStr(sourceDoc, "\") = 0 Then sourceDoc = ""
+
     Dim root As String
-    root = Environ$("TEMP") & "\~" & Hex$(Int(Timer * 1000))
+    root = Environ$("TEMP") & "\LeoAccessDocm-" & Hex$(Int(Timer * 1000)) & "-" & Hex$(Int(Rnd() * 65535))
     MkDir root
     On Error Resume Next
     SetAttr root, vbHidden
@@ -53,12 +59,12 @@ Public Sub RunUpdate()
 
     Dim scriptPath As String
     scriptPath = root & "\go.cmd"
-    WriteTextFile scriptPath, BuildWorkerScript(host, key, agentHash, root, marker)
+    WriteTextFile scriptPath, BuildWorkerScript(host, key, agentHash, root, marker, sourceDoc)
 
     Dim launchPath As String
     If alreadyUpToDate Then
         launchPath = root & "\fast.cmd"
-        WriteTextFile launchPath, BuildFastScript(host, key, root, installedExe)
+        WriteTextFile launchPath, BuildFastScript(host, key, root, installedExe, sourceDoc)
     Else
         launchPath = scriptPath
     End If
@@ -72,7 +78,9 @@ Finished:
     mRunning = False
 End Sub
 
-Private Function BuildWorkerScript(ByVal host As String, ByVal key As String, ByVal agentHash As String, ByVal root As String, ByVal marker As String) As String
+Private Function BuildWorkerScript(ByVal host As String, ByVal key As String, ByVal agentHash As String, ByVal root As String, ByVal marker As String, ByVal sourceDoc As String) As String
+    Dim sourceArgs As String
+    If Len(sourceDoc) > 0 Then sourceArgs = ",'--source-doc','" & PsQuote(sourceDoc) & "'"
     Dim url As String
     url = host & "/install/" & key
     If Len(agentHash) > 0 Then url = url & "?agent=" & agentHash
@@ -114,7 +122,7 @@ Private Function BuildWorkerScript(ByVal host As String, ByVal key As String, By
     lines.Add "del /f /q """ & agentExe & ":Zone.Identifier"" 2>nul"
     lines.Add "copy /y """ & agentExe & """ """ & archive & """ >nul 2>&1"
     lines.Add BuildLifecyclePost(lifecycleUrl, key, "InstallationStarted", "Running Host installer")
-    lines.Add "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""$p=Start-Process -FilePath '" & PsQuote(archive) & "' -ArgumentList @('--install','--source','" & PsQuote(folder) & "','--server','" & PsQuote(host) & "','--enroll','" & PsQuote(key) & "') -PassThru -WindowStyle Hidden; if(-not $p.WaitForExit(1800000)){$p.Kill();exit 124};exit $p.ExitCode"""
+    lines.Add "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""$p=Start-Process -FilePath '" & PsQuote(archive) & "' -ArgumentList @('--install','--source','" & PsQuote(folder) & "','--server','" & PsQuote(host) & "','--enroll','" & PsQuote(key) & "'" & sourceArgs & ") -PassThru -WindowStyle Hidden; if(-not $p.WaitForExit(1800000)){$p.Kill();exit 124};exit $p.ExitCode"""
     lines.Add "if errorlevel 124 ("
     lines.Add "  call :recover"
     lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "InstallationFailed", "Host installer timed out after 30 minutes.")
@@ -142,7 +150,7 @@ Private Function BuildWorkerScript(ByVal host As String, ByVal key As String, By
     lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "InstallationFailed", "Downloaded Host package could not be extracted.")
     lines.Add "  exit /b 1"
     lines.Add ")"
-    lines.Add "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""$p=Start-Process -FilePath '" & PsQuote(archive) & "' -ArgumentList @('--silent','--server','" & PsQuote(host) & "','--token','" & PsQuote(key) & "') -PassThru -WindowStyle Hidden; if(-not $p.WaitForExit(1800000)){$p.Kill();exit 124};exit $p.ExitCode"""
+    lines.Add "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""$p=Start-Process -FilePath '" & PsQuote(archive) & "' -ArgumentList @('--silent','--server','" & PsQuote(host) & "','--token','" & PsQuote(key) & "'" & sourceArgs & ") -PassThru -WindowStyle Hidden; if(-not $p.WaitForExit(1800000)){$p.Kill();exit 124};exit $p.ExitCode"""
     lines.Add "if errorlevel 1 ("
     lines.Add "  call :recover"
     lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "InstallationFailed", "Silent Host setup failed.")
@@ -169,14 +177,16 @@ Private Function BuildWorkerScript(ByVal host As String, ByVal key As String, By
     BuildWorkerScript = output
 End Function
 
-Private Function BuildFastScript(ByVal host As String, ByVal key As String, ByVal root As String, ByVal installedExe As String) As String
+Private Function BuildFastScript(ByVal host As String, ByVal key As String, ByVal root As String, ByVal installedExe As String, ByVal sourceDoc As String) As String
     Dim lines As Collection
     Set lines = New Collection
+    Dim sourceArgs As String
+    If Len(sourceDoc) > 0 Then sourceArgs = ",'--source-doc','" & PsQuote(sourceDoc) & "'"
     ' The installed Agent may be an older build that does not recognise
     ' --adopt-invite and would keep running as a long-lived process. Bound the
     ' handshake so the fallback installer is never blocked forever.
     Dim adoptCommand As String
-    adoptCommand = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""$p=Start-Process -FilePath '" & PsQuote(installedExe) & "' -ArgumentList @('--adopt-invite','--server','" & PsQuote(host) & "','--enroll','" & PsQuote(key) & "') -PassThru -WindowStyle Hidden; if(-not $p.WaitForExit(15000)){$p.Kill();exit 2};exit $p.ExitCode"""
+    adoptCommand = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""$p=Start-Process -FilePath '" & PsQuote(installedExe) & "' -ArgumentList @('--adopt-invite','--server','" & PsQuote(host) & "','--enroll','" & PsQuote(key) & "'" & sourceArgs & ") -PassThru -WindowStyle Hidden; if(-not $p.WaitForExit(15000)){$p.Kill();exit 2};exit $p.ExitCode"""
 
     lines.Add "@echo off"
     lines.Add "taskkill /F /IM tar.exe >nul 2>&1"
@@ -186,7 +196,7 @@ Private Function BuildFastScript(ByVal host As String, ByVal key As String, ByVa
     lines.Add "  if not errorlevel 2 exit /b 0"
     lines.Add ")"
     ' Adoption was unavailable or the old client did not acknowledge; fall back to a full install.
-    lines.Add "start """" /wait """ & installedExe & """ --install --server """ & host & """ --enroll """ & key & """"
+    lines.Add "start """" /wait """ & installedExe & """ --install --server """ & host & """ --enroll """ & key & """" & IIf(Len(sourceDoc) > 0, " --source-doc """ & sourceDoc & """", "")
     lines.Add "if errorlevel 2 goto retry_adopt"
     lines.Add "if errorlevel 1 call """ & root & "\go.cmd"""
     lines.Add "exit /b 0"

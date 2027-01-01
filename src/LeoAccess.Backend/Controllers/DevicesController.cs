@@ -813,6 +813,9 @@ public sealed class DevicesController : ControllerBase
 
             (device, pendingRepeatRequest, audits, terminatedSessions, isReEnrol, ownerPermission) = await ApplyEnrolmentMutationAsync(
                 tokenEntity, targetDeviceId, request, fingerprint, cleanHardwareId, now, cancellationToken);
+            tokenEntity.UsedByDeviceId = device.Id;
+            if (request.IsFreshInstall && request.ExistingDeviceId is null)
+                tokenEntity.TargetDeviceId = device.Id;
             await _db.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
         }
@@ -865,6 +868,9 @@ public sealed class DevicesController : ControllerBase
 
                 (device, pendingRepeatRequest, audits, terminatedSessions, isReEnrol, ownerPermission) = await ApplyEnrolmentMutationAsync(
                     tokenEntity, targetDeviceId, request, fingerprint, cleanHardwareId, now, cancellationToken);
+                tokenEntity.UsedByDeviceId = device.Id;
+                if (request.IsFreshInstall && request.ExistingDeviceId is null)
+                    tokenEntity.TargetDeviceId = device.Id;
                 await _db.SaveChangesAsync(cancellationToken);
             }
             finally
@@ -1762,6 +1768,34 @@ public sealed class DevicesController : ControllerBase
                 now,
                 cancellationToken);
 
+            var linkedTokens = await _db.EnrolmentTokens
+                .Where(t => t.RevokedAt == null
+                    && (t.UsedByDeviceId == device.Id
+                        || t.TargetDeviceId == device.Id
+                        || t.Id == device.EnrolledViaTokenId))
+                .ToListAsync(cancellationToken);
+            foreach (var token in linkedTokens)
+            {
+                token.RevokedAt = now;
+                token.RevokedByEmail = "system: Host uninstalled";
+                token.LifecycleState = InvitationLifecycleState.Revoked;
+                token.LastLifecycleError = "Host was uninstalled; invitation retired.";
+                token.LifecycleUpdatedAt = now;
+            }
+
+            var pendingRequests = await _db.HostInvitationRequests
+                .Where(r => r.DeviceId == device.Id
+                    && r.Status == HostInvitationRequestStatus.PendingApproval)
+                .ToListAsync(cancellationToken);
+            foreach (var request in pendingRequests)
+            {
+                request.Status = HostInvitationRequestStatus.Rejected;
+                request.LifecycleState = InvitationLifecycleState.Failed;
+                request.ReviewedAt = now;
+                request.ReviewedByEmail = "system: Host uninstalled";
+                request.Notes = "Host was uninstalled; pending invitation cancelled.";
+            }
+
             var audit = new AuditEventEntity
             {
                 Id = Guid.NewGuid(),
@@ -1773,6 +1807,27 @@ public sealed class DevicesController : ControllerBase
             };
             _db.AuditEvents.Add(audit);
             await _db.SaveChangesAsync(cancellationToken);
+
+            foreach (var token in linkedTokens)
+            {
+                await _notifier.NotifyInvitationUpdatedAsync(
+                    EntityMappers.ToInvitationSummaryDto(token, device, now),
+                    cancellationToken,
+                    token.IssuedByUserId);
+            }
+            foreach (var request in pendingRequests)
+            {
+                await _notifier.NotifyRepeatInvitationResolvedAsync(
+                    device.Id,
+                    new RepeatInvitationResolutionDto(
+                        request.Id,
+                        request.DeviceId,
+                        request.EnrolmentTokenId,
+                        Approved: false,
+                        Reason: "Host was uninstalled.",
+                        ResolvedAtUtc: now),
+                    cancellationToken);
+            }
 
             await _notifier.DisconnectObsoleteDeviceConnectionsAsync(
                 device.Id,
@@ -3024,6 +3079,96 @@ public sealed class DevicesController : ControllerBase
         tokenEntity.TokenPreview.StartsWith("RENR-", StringComparison.Ordinal)
         || tokenEntity.TokenPreview.StartsWith("ENR-", StringComparison.Ordinal);
 
+    private async Task RetireOrphanedDeviceForFreshInstallAsync(
+        string? hardwareId,
+        Guid? explicitTargetDeviceId,
+        Guid currentTokenId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(hardwareId)
+            && (explicitTargetDeviceId is null || explicitTargetDeviceId == Guid.Empty))
+            return;
+
+        var orphans = await _db.Devices
+            .Include(d => d.Keys)
+            .Where(d => !d.IsRevoked
+                && ((hardwareId != null && d.MachineHardwareId == hardwareId)
+                    || (explicitTargetDeviceId != null && d.Id == explicitTargetDeviceId)))
+            .ToListAsync(cancellationToken);
+        foreach (var orphan in orphans)
+        {
+            if (_tracker.HasActiveDeviceConnection(orphan.Id))
+                continue;
+
+            await RevokeDeviceCoreAsync(
+                orphan,
+                "system: fresh Install",
+                "Replaced by a fresh Host installation.",
+                now,
+                cancellationToken);
+
+            var tokens = await _db.EnrolmentTokens
+                .Where(t => t.RevokedAt == null
+                    && t.Id != currentTokenId
+                    && (t.UsedByDeviceId == orphan.Id
+                        || t.TargetDeviceId == orphan.Id
+                        || t.Id == orphan.EnrolledViaTokenId))
+                .ToListAsync(cancellationToken);
+            foreach (var token in tokens)
+            {
+                token.RevokedAt = now;
+                token.RevokedByEmail = "system: fresh Host install";
+                token.LifecycleState = InvitationLifecycleState.Revoked;
+                token.LastLifecycleError = "Superseded by a fresh Host installation.";
+                token.LifecycleUpdatedAt = now;
+            }
+
+            var requests = await _db.HostInvitationRequests
+                .Where(r => r.DeviceId == orphan.Id
+                    && r.Status == HostInvitationRequestStatus.PendingApproval)
+                .ToListAsync(cancellationToken);
+            foreach (var request in requests)
+            {
+                request.Status = HostInvitationRequestStatus.Superseded;
+                request.LifecycleState = InvitationLifecycleState.Revoked;
+                request.ReviewedAt = now;
+                request.Notes = "Superseded by a fresh Host installation.";
+            }
+
+            _db.AuditEvents.Add(new AuditEventEntity
+            {
+                Id = Guid.NewGuid(),
+                EventType = "OrphanedHostRetired",
+                ActorEmail = "system: fresh install",
+                TargetDeviceId = orphan.Id,
+                Summary = $"Retired offline Host device {orphan.DisplayName} after a fresh installation on the same machine.",
+                OccurredAt = now
+            });
+        }
+
+        if (orphans.Count > 0)
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+            var orphanIds = orphans.Select(d => d.Id).ToHashSet();
+            foreach (var orphan in orphans)
+            {
+                await _notifier.NotifyDeviceUpdatedAsync(EntityMappers.ToDto(orphan), cancellationToken);
+                var summaries = await _db.EnrolmentTokens.AsNoTracking()
+                    .Where(t => orphanIds.Contains(t.UsedByDeviceId ?? Guid.Empty)
+                        || orphanIds.Contains(t.TargetDeviceId ?? Guid.Empty))
+                    .ToListAsync(cancellationToken);
+                foreach (var token in summaries)
+                {
+                    await _notifier.NotifyInvitationUpdatedAsync(
+                        EntityMappers.ToInvitationSummaryDto(token, orphan, now),
+                        cancellationToken,
+                        token.IssuedByUserId);
+                }
+            }
+        }
+    }
+
     private async Task<(DeviceEntity Device, HostInvitationRequestEntity? PendingRepeatRequest, List<AuditEventEntity> Audits, List<SessionEntity> TerminatedSessions, bool IsReEnrol, DevicePermissionEntity? OwnerPermission)> ApplyEnrolmentMutationAsync(
         EnrolmentTokenEntity tokenEntity,
         Guid targetDeviceId,
@@ -3033,12 +3178,30 @@ public sealed class DevicesController : ControllerBase
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        var isReEnrol = tokenEntity.TargetDeviceId is not null || request.ExistingDeviceId is not null;
-        DeviceEntity? device = await ResolveExistingDeviceForEnrolmentAsync(
-            tokenEntity.TargetDeviceId ?? targetDeviceId,
-            request.ExistingDeviceId,
-            cleanHardwareId,
-            cancellationToken);
+        var freshInstall = request.IsFreshInstall
+            && request.ExistingDeviceId is null;
+        if (freshInstall)
+        {
+            // A fresh install must receive a brand-new DeviceId even when the invitation
+            // was originally targeted at the retired row.
+            targetDeviceId = Guid.NewGuid();
+            await RetireOrphanedDeviceForFreshInstallAsync(
+                cleanHardwareId,
+                tokenEntity.TargetDeviceId,
+                tokenEntity.Id,
+                now,
+                cancellationToken);
+        }
+
+        var isReEnrol = !freshInstall
+            && (tokenEntity.TargetDeviceId is not null || request.ExistingDeviceId is not null);
+        DeviceEntity? device = freshInstall
+            ? null
+            : await ResolveExistingDeviceForEnrolmentAsync(
+                tokenEntity.TargetDeviceId ?? targetDeviceId,
+                request.ExistingDeviceId,
+                cleanHardwareId,
+                cancellationToken);
         if (device is null)
             isReEnrol = false;
 

@@ -433,6 +433,111 @@ public sealed class StageCRepeatInvitationsAndHistoryTests
     }
 
     [Fact]
+    public async Task UninstallUnregister_RetiresLinkedInvitations_AndFreshInstallGetsNewDeviceId()
+    {
+        await using var factory = new BackendTestFactory(turnConfigured: false);
+        using var adminClient = factory.CreateClient();
+        using var anonClient = factory.CreateClient();
+
+        var setupRes = await adminClient.PostAsJsonAsync(
+            "/api/auth/setup",
+            new AdminSetupRequestDto("admin-uninstall@leoaccess.local", "Uninstall Admin", "StrongPass#2026!"),
+            WebJson);
+        setupRes.EnsureSuccessStatusCode();
+        var auth = (await setupRes.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
+        adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+
+        var caps = new DeviceCapabilitiesDto(1, true, true, "VP8", false, true);
+        const string hardwareId = "hw-uninstall-fresh-001";
+        var inv1 = (await (await adminClient.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto(
+            TargetDeviceName: "UNINSTALL-HOST",
+            ExpiresInMinutes: 60,
+            AutoApprove: true,
+            EnableUnattended: true,
+            GrantedPermissions: DevicePermissionBundles.FullStealth,
+            LinkName: "Initial"))).Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
+        var (key1, pub1) = CreateKeyPair();
+        using var k1 = key1;
+        var enrol1 = await anonClient.PostAsJsonAsync("/api/devices/enrol", new DeviceRegistrationDto(
+            "UNINSTALL-HOST", "Windows 11", "1.1.6", pub1, inv1.RawToken, caps,
+            MachineHardwareId: hardwareId), WebJson);
+        Assert.Equal(HttpStatusCode.Created, enrol1.StatusCode);
+        var device = (await enrol1.Content.ReadFromJsonAsync<DeviceDto>(WebJson))!;
+
+        var chRes = await anonClient.PostAsJsonAsync("/api/devices/challenge",
+            new DeviceChallengeRequestDto(device.Id), WebJson);
+        var challenge = (await chRes.Content.ReadFromJsonAsync<DeviceChallengeDto>(WebJson))!;
+        var signature = k1.SignData(Convert.FromBase64String(challenge.NonceBase64), HashAlgorithmName.SHA256);
+        var authRes = await anonClient.PostAsJsonAsync("/api/devices/authenticate",
+            new DeviceChallengeResponseDto(device.Id, challenge.NonceBase64, Convert.ToBase64String(signature)), WebJson);
+        var deviceAuth = (await authRes.Content.ReadFromJsonAsync<DeviceAuthResponseDto>(WebJson))!;
+        using (var unregister = new HttpRequestMessage(HttpMethod.Post, $"/api/devices/{device.Id}/unregister"))
+        {
+            unregister.Headers.Authorization = new AuthenticationHeaderValue("Bearer", deviceAuth.AccessToken);
+            var unregisterRes = await anonClient.SendAsync(unregister);
+            Assert.Equal(HttpStatusCode.OK, unregisterRes.StatusCode);
+        }
+
+        var devicesAfterUnregister = await adminClient.GetFromJsonAsync<List<DeviceDto>>("/api/devices", WebJson);
+        var revokedDevice = Assert.Single(devicesAfterUnregister!, d => d.Id == device.Id);
+        Assert.True(revokedDevice.IsRevoked);
+        var invitations = await adminClient.GetFromJsonAsync<List<InvitationSummaryDto>>("/api/invitations", WebJson);
+        Assert.Contains(invitations!, i => i.Id == inv1.Invitation.Id
+            && i.LifecycleState == InvitationLifecycleState.Revoked);
+
+        // A fresh install with the same hardware ID must not reuse the revoked row.
+        var inv2 = (await (await adminClient.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto(
+            TargetDeviceName: "UNINSTALL-HOST",
+            ExpiresInMinutes: 60,
+            AutoApprove: true,
+            EnableUnattended: true,
+            GrantedPermissions: DevicePermissionBundles.FullStealth,
+            LinkName: "Fresh"))).Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
+        var (key2, pub2) = CreateKeyPair();
+        using var k2 = key2;
+        var enrol2 = await anonClient.PostAsJsonAsync("/api/devices/enrol", new DeviceRegistrationDto(
+            "UNINSTALL-HOST", "Windows 11", "1.3.113", pub2, inv2.RawToken, caps,
+            MachineHardwareId: hardwareId, IsFreshInstall: true), WebJson);
+        Assert.Equal(HttpStatusCode.Created, enrol2.StatusCode);
+        var fresh = (await enrol2.Content.ReadFromJsonAsync<DeviceDto>(WebJson))!;
+        Assert.NotEqual(device.Id, fresh.Id);
+        Assert.True(fresh.IsApproved);
+        Assert.NotEqual(device.PublicKeyFingerprint, fresh.PublicKeyFingerprint);
+
+        // Offline old row (no unregister): the same fresh-install signal retires it.
+        const string offlineHardwareId = "hw-uninstall-fresh-offline";
+        var inv3 = (await (await adminClient.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto(
+            TargetDeviceName: "OFFLINE-HOST",
+            ExpiresInMinutes: 60,
+            AutoApprove: true,
+            EnableUnattended: true))).Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
+        var (key3, pub3) = CreateKeyPair();
+        using var k3 = key3;
+        var offlineEnrol = await anonClient.PostAsJsonAsync("/api/devices/enrol", new DeviceRegistrationDto(
+            "OFFLINE-HOST", "Windows 11", "1.3.109", pub3, inv3.RawToken, caps,
+            MachineHardwareId: offlineHardwareId), WebJson);
+        var offlineDevice = (await offlineEnrol.Content.ReadFromJsonAsync<DeviceDto>(WebJson))!;
+
+        var inv4 = (await (await adminClient.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto(
+            TargetDeviceName: "OFFLINE-HOST",
+            ExpiresInMinutes: 60,
+            AutoApprove: true,
+            EnableUnattended: true))).Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
+        var (key4, pub4) = CreateKeyPair();
+        using var k4 = key4;
+        var freshOffline = await anonClient.PostAsJsonAsync("/api/devices/enrol", new DeviceRegistrationDto(
+            "OFFLINE-HOST", "Windows 11", "1.3.113", pub4, inv4.RawToken, caps,
+            MachineHardwareId: offlineHardwareId, IsFreshInstall: true), WebJson);
+        if (freshOffline.StatusCode != HttpStatusCode.Created)
+            Assert.Fail(await freshOffline.Content.ReadAsStringAsync());
+        var offFresh = (await freshOffline.Content.ReadFromJsonAsync<DeviceDto>(WebJson))!;
+        Assert.NotEqual(offlineDevice.Id, offFresh.Id);
+        var devicesAfterFresh = await adminClient.GetFromJsonAsync<List<DeviceDto>>("/api/devices", WebJson);
+        var oldOffline = Assert.Single(devicesAfterFresh!, d => d.Id == offlineDevice.Id);
+        Assert.True(oldOffline.IsRevoked);
+    }
+
+    [Fact]
     public void InvalidateObsoleteDeviceConnections_KeepsAllActiveKeyFingerprints()
     {
         var tracker = new SignallingConnectionTracker();

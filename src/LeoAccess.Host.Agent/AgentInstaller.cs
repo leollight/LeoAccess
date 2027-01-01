@@ -53,6 +53,7 @@ public static class AgentInstaller
 
             config.BackendBaseUrl = options.ServerUrl.TrimEnd('/');
             config.PendingEnrolmentToken = options.EnrolmentToken.Trim();
+            SourceInvitationTracker.Record(config, options, log);
             store.Save(config);
             log.Info("Adopted the new invitation into the installed Agent config.");
 
@@ -135,6 +136,8 @@ public static class AgentInstaller
                 ? config.PendingEnrolmentToken.Trim()
                 : null;
 
+            SourceInvitationTracker.Record(config, options, log);
+            store.Save(config);
             ReportProgress(options, "Preparing Host Agent installation", supersededToken);
 
             // If any later step hangs or the document worker is killed, this detached rescue

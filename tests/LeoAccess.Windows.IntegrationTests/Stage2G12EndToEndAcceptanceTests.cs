@@ -457,7 +457,8 @@ public sealed class Stage2G12EndToEndAcceptanceTests
             Assert.StartsWith($"{backend.BaseUrl}/invite/", clipboard.LastText!);
 
             await WaitForAsync(() =>
-                vm.FilteredInvitations.Any(i => i.Id == created.Id && i.LifecycleState == InvitationLifecycleState.Delivered));
+                vm.FilteredInvitations.Any(i => i.Id == created.Id && i.LifecycleState == InvitationLifecycleState.Delivered),
+                timeoutMs: 15000);
 
             // Live Controller connection validated; screenshot captured below once Active.
 

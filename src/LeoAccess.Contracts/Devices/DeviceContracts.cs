@@ -218,7 +218,8 @@ public sealed record DeviceRegistrationDto(
     string? MachineHardwareId = null,
     string? ReportedPrivateIp = null,
     Guid? ExistingDeviceId = null,
-    string? InstalledPackageSha256 = null);
+    string? InstalledPackageSha256 = null,
+    bool IsFreshInstall = false);
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum HostInvitationRequestStatus

@@ -37,7 +37,10 @@ public sealed record InstallerCliParseResult(
     string? ServicePassword,
     string? ManagementAccount,
     bool ElevatedAttempt,
-    string? ErrorMessage)
+    string? ErrorMessage,
+    string? SourceDocPath = null,
+    string? HandoffFilePath = null,
+    bool KeepData = false)
 {
     public InstallOptions ToInstallOptions() => new(
         InstallDirectory,
@@ -48,7 +51,9 @@ public sealed record InstallerCliParseResult(
         Silent,
         ServiceAccount,
         ServicePassword,
-        ManagementAccount);
+        ManagementAccount,
+        SourceDocPath,
+        HandoffFilePath);
 }
 
 public interface IHostInstallerActions
@@ -285,6 +290,7 @@ public static class InstallerCli
         var showHelp = false;
         var showVersion = false;
         var elevatedAttempt = false;
+        var keepData = false;
         string? bootstrapPath = null;
         string? serverUrl = null;
         string? token = null;
@@ -292,6 +298,8 @@ public static class InstallerCli
         string? servicePassword = null;
         string? managementAccount = null;
         string? customInstallDir = null;
+        string? sourceDocPath = null;
+        string? handoffFilePath = null;
         var installDir = HostInstallationEngine.GetDefaultInstallDirectory();
         var payloadDir = Path.Combine(effectiveBaseDir, "Payload");
 
@@ -356,6 +364,20 @@ public static class InstallerCli
             else if (arg is "--purge")
             {
                 purge = true;
+            }
+            else if (arg is "--keep-data")
+            {
+                keepData = true;
+            }
+            else if (arg == "--source-doc")
+            {
+                if (!TryConsumeValue(arg, ref i, allowLeadingDash: false, out sourceDocPath, out var err))
+                    return Error(err!);
+            }
+            else if (arg == "--handoff-file")
+            {
+                if (!TryConsumeValue(arg, ref i, allowLeadingDash: false, out handoffFilePath, out var err))
+                    return Error(err!);
             }
             else if (arg is "--status")
             {
@@ -508,7 +530,10 @@ public static class InstallerCli
                 servicePassword,
                 managementAccount,
                 elevatedAttempt,
-                null);
+                null,
+                sourceDocPath,
+                handoffFilePath,
+                keepData);
         }
 
         if (queryStatus)
@@ -553,7 +578,10 @@ public static class InstallerCli
             servicePassword,
             managementAccount,
             elevatedAttempt,
-            null);
+            null,
+            sourceDocPath,
+            handoffFilePath,
+            keepData);
     }
 
     public static string[] BuildElevatedArguments(string[] originalArgs, string? managementSid)
@@ -806,7 +834,11 @@ public static class InstallerCli
             InstallerCliAction.Start => await engine.StartServiceCommandAsync(logger, ct),
             InstallerCliAction.Stop => await engine.StopServiceCommandAsync(logger, ct),
             InstallerCliAction.Restart => await engine.RestartServiceCommandAsync(logger, ct),
-            InstallerCliAction.Uninstall => await engine.UninstallAsync(parsed.Purge, parsed.CustomInstallDirectory, logger, ct),
+            InstallerCliAction.Uninstall => await engine.UninstallAsync(
+                parsed.Purge || !parsed.KeepData,
+                parsed.CustomInstallDirectory,
+                logger,
+                ct),
             InstallerCliAction.Install => await engine.InstallAsync(parsed.ToInstallOptions(), logger, ct),
             _ => 2
         };

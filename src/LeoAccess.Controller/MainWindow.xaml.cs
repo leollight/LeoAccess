@@ -555,6 +555,10 @@ public partial class MainWindow : Window
         HostDetailsScroll.Visibility = Visibility.Collapsed;
         HostDetailsEmptyHint.Visibility = Visibility.Visible;
         InvitationLinksGrid.ItemsSource = _adminVm.InvitationLinks;
+        InvitationLinksGrid.AddHandler(
+            ScrollViewer.RequestBringIntoViewEvent,
+            new RequestBringIntoViewEventHandler((_, args) => args.Handled = true),
+            handledEventsToo: true);
         UsersList.ItemsSource = _adminVm.FilteredUsers;
         OverviewInvitationsList.ItemsSource = _adminVm.OverviewRecentInvitations;
         SelectedUserHostsList.ItemsSource = _adminVm.SelectedAccountHosts;
@@ -1050,7 +1054,8 @@ public partial class MainWindow : Window
                     _selectedInvitationId = null;
                     OverviewOnlineDevicesList?.UnselectAll();
                     OverviewPendingList?.UnselectAll();
-                    OverviewInvitationsList?.UnselectAll();
+                    if (OverviewInvitationsList is CenteredDataGrid overviewGrid)
+                        overviewGrid.ClearSelectionAndMemory();
                 }
                 ClearActivationKeyDisplay();
                 if (OverviewActivationKeyStatusText is not null)
@@ -1085,7 +1090,8 @@ public partial class MainWindow : Window
                     _selectedInvitationKey = null;
                     _selectedInvitationLinkKey = null;
                     _selectedInvitationIsConnection = false;
-                    InvitationLinksGrid?.UnselectAll();
+                    if (InvitationLinksGrid is CenteredDataGrid linksGrid)
+                        linksGrid.ClearSelectionAndMemory();
                     ClearInlineFeedback(InvitationLinkStatusText);
                     if (InviteBuildSuccessText is not null)
                         InviteBuildSuccessText.Visibility = Visibility.Collapsed;
@@ -1956,19 +1962,6 @@ public partial class MainWindow : Window
         // A row selected in either invitation grid owns the preview. Do not let a
         // background ViewModel refresh replace it with the latest-created invitation
         // while the async selection payload is still loading.
-        if (InvitationLinksGrid is not null
-            && InvitationLinksGrid.SelectedItem is null
-            && _selectedInvitationLinkKey is not null)
-        {
-            var restoredLink = _adminVm.InvitationLinks.FirstOrDefault(item =>
-                string.Equals(
-                    item.Id.ToString("N"),
-                    _selectedInvitationLinkKey,
-                    StringComparison.OrdinalIgnoreCase));
-            if (restoredLink is not null)
-                InvitationLinksGrid.SelectedItem = restoredLink;
-        }
-
         if (InvitationLinksGrid?.SelectedItem is InvitationViewItem selectedLink)
         {
             _selectedInvitationId = selectedLink.Id;
@@ -2022,8 +2015,7 @@ public partial class MainWindow : Window
 
         if (FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
             || FindVisualParent<System.Windows.Controls.Primitives.TextBoxBase>(source) is not null
-            || FindVisualParent<ComboBox>(source) is not null
-            || FindVisualParent<CheckBox>(source) is not null)
+            || FindVisualParent<ComboBox>(source) is not null)
         {
             return;
         }
@@ -2031,6 +2023,10 @@ public partial class MainWindow : Window
         var clickedHeader = FindVisualParent<System.Windows.Controls.Primitives.DataGridColumnHeader>(source);
         var clickedGrid = FindVisualParent<DataGrid>(source);
         var clickedList = FindVisualParent<ListBox>(source);
+        var rowCheckBox = FindVisualParent<RowSelectionCheckBox>(source);
+        if (FindVisualParent<CheckBox>(source) is not null && rowCheckBox is null)
+            return;
+
         if (clickedGrid is not null)
         {
             _activeSelectionGrid = clickedGrid;
@@ -2040,6 +2036,21 @@ public partial class MainWindow : Window
         {
             _activeSelectionList = clickedList;
             _activeSelectionGrid = null;
+        }
+
+        if (rowCheckBox is not null && clickedGrid is not null)
+        {
+            if (!ConfirmDiscardPermissionEdits(
+                    checkHost: ReferenceEquals(clickedGrid, DevicesList),
+                    checkAccount: ReferenceEquals(clickedGrid, UsersList)))
+            {
+                return;
+            }
+
+            // The checkbox owns the row toggle, but the clicked grid must also become
+            // the active grid so Ctrl+A/Delete/Esc target it and other grids clear.
+            ClearSelectionsExcept(clickedGrid, null);
+            return;
         }
 
         if (clickedHeader is not null)
@@ -2397,7 +2408,11 @@ public partial class MainWindow : Window
                      AdminFundingAuditGrid, EmailDeliveriesList
                  })
         {
-            if (grid is not null && !ReferenceEquals(grid, keepGrid))
+            if (grid is null || ReferenceEquals(grid, keepGrid))
+                continue;
+            if (grid is CenteredDataGrid centeredGrid)
+                centeredGrid.ClearSelectionAndMemory();
+            else
                 grid.UnselectAll();
         }
 
@@ -2436,25 +2451,15 @@ public partial class MainWindow : Window
             }
         }
 
-        if (!RestoreSelectorSelection(InvitationLinksGrid, _adminVm.InvitationLinks,
-                item => item.Id.ToString("N"), _selectedInvitationLinkKey, _selectedInvitationLinkIndex))
-        {
-            _selectedInvitationLinkKey = null;
-            _selectedInvitationLinkIndex = -1;
-            if (_selectedInvitationKey is null)
-                _selectedInvitationId = null;
-        }
+        // InvitationLinksGrid and OverviewInvitationsList are CenteredDataGrids with
+        // SelectionKeyPath="Id"; they restore their own multi-selection across
+        // collection refreshes. Calling SelectedItem here would collapse a 3-row
+        // selection back to one row and resurrect explicit deselections.
         if (!RestoreSelectorSelection(NotificationsList, _adminVm.NotificationsView.Cast<UserNotificationDto>().ToList(),
                 item => item.Id.ToString("N"), _selectedNotificationKey, _selectedNotificationIndex))
         {
             _selectedNotificationKey = null;
             _selectedNotificationIndex = -1;
-        }
-        if (!RestoreSelectorSelection(OverviewInvitationsList, _adminVm.OverviewRecentInvitations,
-                item => item.Id.ToString("N"), _selectedOverviewInvitationKey, _selectedOverviewInvitationIndex))
-        {
-            _selectedOverviewInvitationKey = null;
-            _selectedOverviewInvitationIndex = -1;
         }
         if (!RestoreSelectorSelection(EmailTemplatesList, _adminVm.EmailTemplates,
                 item => item.Key,
@@ -7573,6 +7578,8 @@ public partial class MainWindow : Window
         }
         if (InviteDocumentPreviewWebView is not null)
             InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
+        if (InviteDocumentPreviewBorder is not null)
+            InviteDocumentPreviewBorder.Visibility = Visibility.Collapsed;
         if (OpenInvitationPreviewButton is not null)
         {
             OpenInvitationPreviewButton.Visibility =
@@ -7616,6 +7623,7 @@ public partial class MainWindow : Window
         // Re-selecting the same invitation is a no-op: re-navigating the PDF viewer caused
         // visible white flashes and reset the page zoom every refresh.
         OpenInvitationPreviewButton.Visibility = Visibility.Collapsed;
+        InviteDocumentPreviewBorder.Visibility = Visibility.Visible;
         if (_invitePreviewReady
             && _invitePreviewLoadedId == invitationId
             && _invitePreviewDocumentPath is { Length: > 0 } loadedPath
@@ -7698,6 +7706,7 @@ public partial class MainWindow : Window
         if (CloseInvitationPreviewButton is not null)
             CloseInvitationPreviewButton.Visibility = Visibility.Collapsed;
         InviteDocumentLinkPanel.Visibility = Visibility.Collapsed;
+        InviteDocumentPreviewBorder.Visibility = Visibility.Collapsed;
         InviteMeetingLinkPanel.Visibility = Visibility.Collapsed;
         InvitationLinkExpiryStatusText.Visibility = Visibility.Collapsed;
         InvitationLinkExpiryStatusText.Text = string.Empty;
@@ -7716,6 +7725,7 @@ public partial class MainWindow : Window
             OpenInvitationPreviewButton.Visibility = Visibility.Collapsed;
             OpenInvitationPreviewButton.IsEnabled = true;
             InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
+            InviteDocumentPreviewBorder.Visibility = Visibility.Collapsed;
         }
         InviteDocumentPreviewPlaceholderText.Text = "Rendering the generated document preview...";
         InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
@@ -7747,7 +7757,8 @@ public partial class MainWindow : Window
         _selectedInvitationLinkKey = null;
         _selectedInvitationIndex = -1;
         _selectedInvitationLinkIndex = -1;
-        InvitationLinksGrid?.UnselectAll();
+        if (InvitationLinksGrid is CenteredDataGrid linksGrid)
+            linksGrid.ClearSelectionAndMemory();
         ClearInvitationComposerFields();
         ClearInvitationPreview();
         UpdateAllInvitationSelectionIndicators();
@@ -8047,6 +8058,7 @@ public partial class MainWindow : Window
             _invitePreviewLoadingId = null;
             _invitePreviewDocumentPath = null;
             InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
+            InviteDocumentPreviewBorder.Visibility = Visibility.Collapsed;
             OpenInvitationPreviewButton.Visibility = Visibility.Visible;
             OpenInvitationPreviewButton.IsEnabled = true;
             InviteDocumentPreviewPlaceholderText.Text =
@@ -8264,13 +8276,6 @@ public partial class MainWindow : Window
         if (FindVisualParent<DataGridRow>(source) is not null)
             return;
 
-        if (header is not null
-            && !ReferenceEquals(grid, InvitationLinksGrid))
-        {
-            // Non-invitation grids keep their selection while the header sorts.
-            return;
-        }
-
         if (ReferenceEquals(grid, InvitationLinksGrid))
         {
             // Headers and empty space clear the Invitations selection and close the preview.
@@ -8281,7 +8286,10 @@ public partial class MainWindow : Window
             _selectedInvitationLinkIndex = -1;
             _selectedInvitationIsConnection = false;
             _invitationEditorLoadVersion++;
-            grid.UnselectAll();
+            if (grid is CenteredDataGrid centeredGrid)
+                centeredGrid.ClearSelectionAndMemory();
+            else
+                grid.UnselectAll();
             ClearInvitationComposerFields();
             ClearInvitationPreview();
             UpdateAllInvitationSelectionIndicators();
@@ -8289,7 +8297,10 @@ public partial class MainWindow : Window
         }
 
         // Clicking the empty area of other lists clears their selection, preview and actions.
-        grid.UnselectAll();
+        if (grid is CenteredDataGrid centered)
+            centered.ClearSelectionAndMemory();
+        else
+            grid.UnselectAll();
     }
 
     private static T? FindVisualParent<T>(DependencyObject? child) where T : DependencyObject
@@ -8302,15 +8313,6 @@ public partial class MainWindow : Window
             current = GetParentSafe(current);
         }
         return null;
-    }
-
-    private void DataGridRowCheckBox_PreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
-    {
-        if (sender is DependencyObject dep && FindVisualParent<DataGridRow>(dep) is { } row)
-        {
-            row.IsSelected = !row.IsSelected;
-            e.Handled = true;
-        }
     }
 
     private void UpdateAllInvitationSelectionIndicators()
@@ -8394,6 +8396,14 @@ public partial class MainWindow : Window
             _selectedOverviewInvitationKey = inv.Id.ToString("N");
             _selectedOverviewInvitationIndex = OverviewInvitationsList.SelectedIndex;
         }
+        else if (!OverviewInvitationsList.IsPreservingSelectionThroughItemsChange
+                 && !OverviewInvitationsList.IsRestoringRememberedSelection)
+        {
+            _selectedOverviewInvitationKey = null;
+            _selectedOverviewInvitationIndex = -1;
+            if (_selectedInvitationLinkKey is null)
+                _selectedInvitationId = null;
+        }
     }
 
     private void InvitationLinksGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -8410,7 +8420,14 @@ public partial class MainWindow : Window
             ApplyInvitationLinkSummary(link);
         }
 
-        _ = RunUiActionAsync(() => InvitationLinksGrid_SelectionChangedCoreAsync(sender, e), "InvitationLinksGrid_SelectionChanged");
+        // Defer the preview panel mutation until the mouse-down event has fully
+        // settled, so rows can never shift under a held pointer and trigger WPF's
+        // native drag-range selection.
+        _ = Dispatcher.BeginInvoke(
+            new Action(() => _ = RunUiActionAsync(
+                () => InvitationLinksGrid_SelectionChangedCoreAsync(sender, e),
+                "InvitationLinksGrid_SelectionChanged")),
+            DispatcherPriority.Background);
     }
 
     private void ApplyInvitationLinkSummary(InvitationViewItem link)
@@ -8432,6 +8449,37 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private double CaptureInvitationLinksAnchor()
+    {
+        if (InvitationsView is null || InvitationLinksSection is not { IsVisible: true })
+            return double.NaN;
+        try
+        {
+            return InvitationLinksSection.TranslatePoint(new Point(0, 0), InvitationsView).Y;
+        }
+        catch
+        {
+            return double.NaN;
+        }
+    }
+
+    private void RestoreInvitationLinksAnchor(double beforeY)
+    {
+        if (double.IsNaN(beforeY)
+            || InvitationsView is null
+            || InvitationLinksSection is null
+            || !InvitationLinksSection.IsVisible)
+        {
+            return;
+        }
+
+        InvitationsView.UpdateLayout();
+        var afterY = InvitationLinksSection.TranslatePoint(new Point(0, 0), InvitationsView).Y;
+        var delta = afterY - beforeY;
+        if (Math.Abs(delta) >= 0.5)
+            InvitationsView.ScrollToVerticalOffset(Math.Max(0, InvitationsView.VerticalOffset + delta));
+    }
+
     private async Task InvitationLinksGrid_SelectionChangedCoreAsync(object sender, SelectionChangedEventArgs e)
     {
         UpdateAllInvitationSelectionIndicators();
@@ -8442,20 +8490,17 @@ public partial class MainWindow : Window
             _selectedInvitationLinkIndex = InvitationLinksGrid.SelectedIndex;
             // Repopulate even when the same row is re-selected: a background chrome
             // refresh can replace the preview with the latest-created invitation, and
-            // the selected row must always win.
-            var outerOffset = InvitationsView.VerticalOffset;
-            RequestBringIntoViewEventHandler suppressBringIntoView = (_, args) => args.Handled = true;
-            InvitationsView.AddHandler(ScrollViewer.RequestBringIntoViewEvent, suppressBringIntoView, handledEventsToo: true);
-            try
+            // the selected row must always win. Preserve the grid's visual position
+            // rather than a raw scroll offset: expanding/collapsing the preview above
+            // it changes the content height.
+            var anchor = CaptureInvitationLinksAnchor();
+            var loadTask = PopulateInvitationEditorAsync(link, isConnection: false);
+            RestoreInvitationLinksAnchor(anchor);
+            await loadTask;
+            if (InvitationLinksGrid.SelectedItem is InvitationViewItem current
+                && current.Id == link.Id)
             {
-                await PopulateInvitationEditorAsync(link, isConnection: false);
-            }
-            finally
-            {
-                InvitationsView.RemoveHandler(ScrollViewer.RequestBringIntoViewEvent, suppressBringIntoView);
-                _ = Dispatcher.BeginInvoke(
-                    () => InvitationsView.ScrollToVerticalOffset(outerOffset),
-                    DispatcherPriority.Background);
+                RestoreInvitationLinksAnchor(anchor);
             }
         }
         else if (InvitationLinksGrid.SelectedItems.Count > 1)
@@ -8474,9 +8519,22 @@ public partial class MainWindow : Window
         }
         else
         {
-            // Preserve the link preview across collection refreshes and empty-area clicks.
-            if (_selectedInvitationLinkKey is not null)
-                _ = Dispatcher.BeginInvoke(RestoreSelections, DispatcherPriority.Background);
+            // An explicit user deselection must win. CenteredDataGrid restores
+            // multi-selection itself across collection refreshes, so never
+            // re-select the last row here.
+            if (!InvitationLinksGrid.IsPreservingSelectionThroughItemsChange
+                && !InvitationLinksGrid.IsRestoringRememberedSelection
+                && (_selectedInvitationLinkKey is not null || _selectedInvitationId is not null))
+            {
+                _selectedInvitationIsConnection = false;
+                _selectedInvitationId = null;
+                _selectedInvitationLinkKey = null;
+                _selectedInvitationLinkIndex = -1;
+                _invitationEditorLoadVersion++;
+                ClearInvitationComposerFields();
+                ClearInvitationPreview();
+                UpdateAllInvitationSelectionIndicators();
+            }
         }
     }
 
@@ -8623,6 +8681,7 @@ public partial class MainWindow : Window
                     _invitePreviewLoadedId = null;
                     _invitePreviewLoadingId = null;
                     InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
+                    InviteDocumentPreviewBorder.Visibility = Visibility.Collapsed;
                     if (unusable)
                     {
                         OpenInvitationPreviewButton.Visibility = Visibility.Collapsed;
@@ -9210,7 +9269,8 @@ public partial class MainWindow : Window
 
             _selectedInvitationLinkKey = null;
             _selectedInvitationLinkIndex = deletedIndex;
-            InvitationLinksGrid.UnselectAll();
+            if (InvitationLinksGrid is CenteredDataGrid linksGrid)
+                linksGrid.ClearSelectionAndMemory();
             RestoreSelections();
             UpdateAllInvitationSelectionIndicators();
             SetActivityStatus(deletedCount == 1

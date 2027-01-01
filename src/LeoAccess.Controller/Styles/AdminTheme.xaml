@@ -926,7 +926,7 @@
     <Style TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"/>
 
     <DataTemplate x:Key="RowSelectionCheckBoxCell">
-        <controls:RowSelectionCheckBox IsChecked="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}, Mode=TwoWay}"/>
+        <controls:RowSelectionCheckBox IsChecked="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}, Mode=OneWay}"/>
     </DataTemplate>
 
     <DataTemplate x:Key="RowSelectionCheckBoxHeader">

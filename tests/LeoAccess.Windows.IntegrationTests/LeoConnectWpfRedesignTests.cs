@@ -300,6 +300,7 @@ public sealed class LeoAccessWpfRedesignTests
                     Assert.Equal(Visibility.Visible, win.InviteBuildSuccessText.Visibility);
                     Assert.Equal(Visibility.Visible, win.InviteDocumentLinkPanel.Visibility);
                     Assert.Equal(Visibility.Collapsed, win.InviteMeetingLinkPanel.Visibility);
+                    Assert.Equal(Visibility.Collapsed, win.InviteDocumentPreviewBorder.Visibility);
                     Assert.Equal("Download Document", win.DownloadInvitationDocumentButton.Content);
                     Assert.Contains("Microsoft Word", win.DownloadDocmHostHintText.Text, StringComparison.OrdinalIgnoreCase);
                     Assert.Contains("Size:", win.DownloadDocmMetaText.Text, StringComparison.OrdinalIgnoreCase);
@@ -456,6 +457,8 @@ public sealed class LeoAccessWpfRedesignTests
                     var directLink = await win.AdminViewModel.GetInvitationLinkAsync(item.Id);
                     Assert.Equal(LeoAccess.Contracts.Devices.InvitationLinkKind.GoogleMeet, directLink.LinkKind);
                     var count = win.AdminViewModel.InvitationLinks.Count;
+                    var sectionYBefore = win.InvitationLinksSection
+                        .TranslatePoint(new Point(0, 0), win.InvitationsView).Y;
                     win.InvitationLinksGrid.SelectedItem = null;
                     win.GeneratedInviteLinkBox.Text = string.Empty;
                     var gridItem = win.AdminViewModel.InvitationLinks
@@ -463,10 +466,15 @@ public sealed class LeoAccessWpfRedesignTests
                     win.InvitationLinksGrid.SelectedItem = gridItem;
 
                     deadline = DateTime.UtcNow.AddSeconds(15);
-                    while (!win.GeneratedInviteLinkBox.Text.EndsWith("/meet/google", StringComparison.Ordinal)
+                    while ((!win.GeneratedInviteLinkBox.Text.EndsWith("/meet/google", StringComparison.Ordinal)
+                            || win.InvitationLinksGrid.SelectedItems.Count != 1)
                            && DateTime.UtcNow < deadline)
                         await Task.Delay(100);
 
+                    var sectionYAfter = win.InvitationLinksSection
+                        .TranslatePoint(new Point(0, 0), win.InvitationsView).Y;
+                    Assert.InRange(Math.Abs(sectionYAfter - sectionYBefore), 0, 1.5);
+                    Assert.Single(win.InvitationLinksGrid.SelectedItems);
                     Assert.Contains("Google Meet link", win.GeneratedInviteMetaText.Text, StringComparison.Ordinal);
                     Assert.EndsWith("/meet/google", win.GeneratedInviteLinkBox.Text, StringComparison.Ordinal);
                     Assert.Equal("Google Board Meeting", win.InviteMeetingLinkNameBox.Text);

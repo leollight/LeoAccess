@@ -66,11 +66,30 @@ public sealed class RowSelectionCheckBox : CheckBox
             row.IsSelected = !row.IsSelected;
         }
 
-        Anchors.GetOrCreateValue(grid).Index = targetIndex;
+        SetAnchor(grid, targetIndex);
         grid.CurrentItem = row.Item;
         row.Focus();
         e.Handled = true;
     }
+
+    /// <summary>Uses the most recent row/checkbox click as the Shift range anchor.</summary>
+    public static void SetAnchor(DataGrid grid, int index)
+    {
+        if (grid is null)
+            return;
+        Anchors.GetOrCreateValue(grid).Index = index;
+    }
+
+    /// <summary>Clears the Shift anchor when a grid's selection is explicitly cleared.</summary>
+    public static void ClearAnchor(DataGrid grid)
+    {
+        if (grid is null)
+            return;
+        Anchors.GetOrCreateValue(grid).Index = -1;
+    }
+
+    internal static int GetAnchorForTest(DataGrid grid) =>
+        grid is null ? -1 : Anchors.GetOrCreateValue(grid).Index;
 
     private sealed class AnchorState
     {

@@ -1,9 +1,11 @@
+using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using LeoAccess.Contracts.Devices;
 using LeoAccess.Contracts.Input;
 using LeoAccess.Contracts.Permissions;
+using LeoAccess.Controller.Controls;
 using LeoAccess.Controller.Dialogs;
 using LeoAccess.Controller.Services;
 using LeoAccess.Controller.ViewModels;
@@ -104,6 +106,122 @@ public sealed class ControllerUpdateAndShortcutScopeTests
         Assert.NotEqual("Locked", device.AvailabilityStateDisplay);
     }
 
+    private sealed record GridItem(Guid Id, string Name);
+
+    [Fact]
+    public void CenteredDataGrid_PreservesMultiSelectionAcrossRefresh_AndExplicitDeselectWins()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var items = new ObservableCollection<GridItem>(new[]
+                {
+                    new GridItem(Guid.NewGuid(), "One"),
+                    new GridItem(Guid.NewGuid(), "Two"),
+                    new GridItem(Guid.NewGuid(), "Three")
+                });
+                var grid = new CenteredDataGrid
+                {
+                    SelectionKeyPath = "Id",
+                    SelectionMode = DataGridSelectionMode.Extended,
+                    ItemsSource = items
+                };
+                var window = new Window
+                {
+                    Width = 480,
+                    Height = 320,
+                    Content = grid,
+                    WindowStartupLocation = WindowStartupLocation.Manual,
+                    Left = 20,
+                    Top = 20
+                };
+                try
+                {
+                    window.Show();
+                    grid.UpdateLayout();
+
+                    grid.SelectedItems.Add(items[0]);
+                    grid.SelectedItems.Add(items[1]);
+                    grid.SelectedItems.Add(items[2]);
+                    Assert.Equal(3, grid.SelectedItems.Count);
+                    var ids = items.Select(item => item.Id).ToArray();
+
+                    items.Clear();
+                    foreach (var id in ids)
+                        items.Add(new GridItem(id, id.ToString("N")));
+                    Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                    Assert.Equal(3, grid.SelectedItems.Count);
+
+                    grid.ClearSelectionAndMemory();
+                    Assert.Empty(grid.SelectedItems);
+                    items.Clear();
+                    items.Add(new GridItem(Guid.NewGuid(), "One"));
+                    items.Add(new GridItem(Guid.NewGuid(), "Two"));
+                    items.Add(new GridItem(Guid.NewGuid(), "Three"));
+                    Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                    Assert.Empty(grid.SelectedItems);
+
+                    // Unchecking the last row / Ctrl+Click deselect must stay empty
+                    // after a live collection refresh.
+                    grid.SelectedItems.Add(items[0]);
+                    grid.SelectedItems.Clear();
+                    var refreshedIds = items.Select(item => item.Id).ToArray();
+                    items.Clear();
+                    foreach (var id in refreshedIds)
+                        items.Add(new GridItem(id, id.ToString("N")));
+                    Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                    Assert.Empty(grid.SelectedItems);
+                    Assert.Equal(-1, RowSelectionCheckBox.GetAnchorForTest(grid));
+                }
+                finally
+                {
+                    window.Close();
+                    Dispatcher.CurrentDispatcher.InvokeShutdown();
+                }
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (failure is not null)
+            throw new Exception("CenteredDataGrid multi-selection persistence check failed.", failure);
+    }
+
+    [Fact]
+    public void RowSelectionCheckBox_ShiftAnchorCanBeSetAndCleared()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var grid = new CenteredDataGrid();
+                RowSelectionCheckBox.SetAnchor(grid, 3);
+                Assert.Equal(3, RowSelectionCheckBox.GetAnchorForTest(grid));
+                RowSelectionCheckBox.ClearAnchor(grid);
+                Assert.Equal(-1, RowSelectionCheckBox.GetAnchorForTest(grid));
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (failure is not null)
+            throw new Exception("RowSelectionCheckBox anchor check failed.", failure);
+    }
+
     [Fact]
     public async Task RemoteShortcutMonitor_MinimizedScopeRequiresCursorInsideFloatingBounds()
     {
@@ -191,15 +309,25 @@ public sealed class ControllerUpdateAndShortcutScopeTests
         Assert.Contains("Height=\"Auto\"", xaml, StringComparison.Ordinal);
         Assert.Contains("ScrollViewer.VerticalScrollBarVisibility=\"Disabled\"", xaml, StringComparison.Ordinal);
         Assert.Contains("InvitationLinksGrid_PreviewMouseWheel", xaml, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"InviteDocumentPreviewBorder\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("x:Name=\"InvitationLinksGrid\" Height=\"170\"", xaml, StringComparison.Ordinal);
 
         var code = File.ReadAllText(Path.Combine(
             directory!.FullName, "src", "LeoAccess.Controller", "MainWindow.xaml.cs"));
-        Assert.Contains("ScrollToVerticalOffset(outerOffset)", code, StringComparison.Ordinal);
+        Assert.Contains("RestoreInvitationLinksAnchor", code, StringComparison.Ordinal);
+        Assert.DoesNotContain("ScrollToVerticalOffset(outerOffset)", code, StringComparison.Ordinal);
         Assert.Contains("ScrollViewer.RequestBringIntoViewEvent", code, StringComparison.Ordinal);
+        Assert.Contains("ClearSelectionAndMemory", code, StringComparison.Ordinal);
+        Assert.DoesNotContain("Dispatcher.BeginInvoke(RestoreSelections", code, StringComparison.Ordinal);
+        Assert.Contains("rowCheckBox is not null", code, StringComparison.Ordinal);
         Assert.Contains("SetRemoteAudioPlaybackAsync(false)", code, StringComparison.Ordinal);
         Assert.Contains("SetRemoteMicrophoneEnabledAsync(false)", code, StringComparison.Ordinal);
         Assert.Contains("SetRemoteAudioEnabledAsync(", code, StringComparison.Ordinal);
+
+        var theme = File.ReadAllText(Path.Combine(
+            directory!.FullName, "src", "LeoAccess.Controller", "Styles", "AdminTheme.xaml"));
+        Assert.Contains("RowSelectionCheckBox IsChecked=\"{Binding IsSelected", theme, StringComparison.Ordinal);
+        Assert.Contains("Mode=OneWay", theme, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -238,10 +366,15 @@ public sealed class ControllerUpdateAndShortcutScopeTests
                 Assert.Equal(Visibility.Visible, error.Visibility);
                 Assert.Contains("Incorrect password", error.Text, StringComparison.OrdinalIgnoreCase);
                 Assert.True(dialog.IsVisible || !dialog.IsLoaded);
+                dialog.Close();
             }
             catch (Exception ex)
             {
                 failure = ex;
+            }
+            finally
+            {
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
             }
         });
         thread.SetApartmentState(ApartmentState.STA);

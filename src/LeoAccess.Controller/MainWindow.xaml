@@ -1255,7 +1255,7 @@
                                                     <Button x:Name="OpenInvitationPreviewButton" Content="Preview Document" Style="{StaticResource PrimaryButtonStyle}" Padding="14,5" Click="OpenInvitationPreviewButton_Click"/>
                                                     <TextBlock Text="Preview opens only when you click it, so selecting links stays stable." FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" Margin="10,0,0,0" TextWrapping="Wrap"/>
                                                 </StackPanel>
-                                                <Border BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Background="White" Height="520" ClipToBounds="True">
+                                                <Border x:Name="InviteDocumentPreviewBorder" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Background="White" Height="520" ClipToBounds="True" Visibility="Collapsed">
                                                     <Grid>
                                                         <wv2:WebView2 x:Name="InviteDocumentPreviewWebView" DefaultBackgroundColor="White"
                                                                       IsVisibleChanged="InviteDocumentPreviewWebView_IsVisibleChanged"

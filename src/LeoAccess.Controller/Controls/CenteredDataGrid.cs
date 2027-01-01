@@ -25,6 +25,8 @@ public sealed class CenteredDataGrid : DataGrid
     private bool _restoringSelection;
     private bool _preserveKeysThroughItemsChange;
     private bool _restoreScheduled;
+    private bool _suppressDragSweep;
+    private Point _plainClickOrigin;
 
     public CenteredDataGrid()
     {
@@ -54,18 +56,64 @@ public sealed class CenteredDataGrid : DataGrid
 
         if (SelectionMode == DataGridSelectionMode.Single
             && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)
-            && e.OriginalSource is DependencyObject source
-            && FindAncestor<DataGridRow>(source) is { } row
-            && row.IsSelected)
+            && e.OriginalSource is DependencyObject singleSource
+            && FindAncestor<DataGridRow>(singleSource) is { } singleRow
+            && singleRow.IsSelected)
         {
             // Native Single mode cannot Ctrl+Click the selected row to clear it.
-            row.IsSelected = false;
+            singleRow.IsSelected = false;
             SelectedItem = null;
             e.Handled = true;
             return;
         }
 
+        var row = e.OriginalSource is DependencyObject source
+            ? FindAncestor<DataGridRow>(source)
+            : null;
+        if (row is not null && SelectionMode == DataGridSelectionMode.Extended)
+        {
+            var index = Items.IndexOf(row.Item);
+            if (index >= 0)
+                RowSelectionCheckBox.SetAnchor(this, index);
+        }
+
+        _suppressDragSweep = row is not null
+            && SelectionMode == DataGridSelectionMode.Extended
+            && !Keyboard.Modifiers.HasFlag(ModifierKeys.Control)
+            && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+        _plainClickOrigin = e.GetPosition(this);
+
         base.OnPreviewMouseLeftButtonDown(e);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        if (_suppressDragSweep && e.LeftButton == MouseButtonState.Pressed)
+        {
+            var position = e.GetPosition(this);
+            if (Math.Abs(position.X - _plainClickOrigin.X) >= 1
+                || Math.Abs(position.Y - _plainClickOrigin.Y) >= 1)
+            {
+                // A plain row click must never turn into WPF's native drag-range
+                // selection, especially while a preview panel changes layout above it.
+                e.Handled = true;
+                return;
+            }
+        }
+
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnPreviewMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        _suppressDragSweep = false;
+        base.OnPreviewMouseLeftButtonUp(e);
+    }
+
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        _suppressDragSweep = false;
+        base.OnLostMouseCapture(e);
     }
 
     protected override void OnSelectionChanged(SelectionChangedEventArgs e)
@@ -88,14 +136,16 @@ public sealed class CenteredDataGrid : DataGrid
         {
             // User explicitly cleared selection (empty space/Ctrl+Click/Esc), not a refresh.
             _rememberedKeys.Clear();
+            RowSelectionCheckBox.ClearAnchor(this);
         }
     }
 
     protected override void OnItemsChanged(System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
     {
-        _preserveKeysThroughItemsChange = true;
+        _preserveKeysThroughItemsChange =
+            SelectionKeyPath is not null && _rememberedKeys.Count > 0;
         base.OnItemsChanged(e);
-        if (SelectionKeyPath is null || _rememberedKeys.Count == 0 || _restoreScheduled)
+        if (!_preserveKeysThroughItemsChange || _restoreScheduled)
             return;
 
         _restoreScheduled = true;
@@ -107,14 +157,14 @@ public sealed class CenteredDataGrid : DataGrid
     private void RestoreRememberedSelection()
     {
         _restoreScheduled = false;
-        if (SelectionKeyPath is null || _rememberedKeys.Count == 0 || _restoringSelection)
-            return;
-        if (!IsLoaded || Items.Count == 0)
-            return;
-
         _restoringSelection = true;
         try
         {
+            if (SelectionKeyPath is null || _rememberedKeys.Count == 0)
+                return;
+            if (!IsLoaded || Items.Count == 0)
+                return;
+
             var matched = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (SelectionMode == DataGridSelectionMode.Single)
             {
@@ -148,18 +198,41 @@ public sealed class CenteredDataGrid : DataGrid
             _rememberedKeys.Clear();
             foreach (var key in matched)
                 _rememberedKeys.Add(key);
-            _preserveKeysThroughItemsChange = false;
+
+            if (matched.Count == 0)
+                RowSelectionCheckBox.ClearAnchor(this);
+            else if (SelectedItem is not null)
+                RowSelectionCheckBox.SetAnchor(this, SelectedIndex);
         }
         finally
         {
             _restoringSelection = false;
+            // A future user deselection must never be swallowed by a stale flag.
+            _preserveKeysThroughItemsChange = false;
         }
+    }
+
+    public bool IsPreservingSelectionThroughItemsChange => _preserveKeysThroughItemsChange;
+    public bool IsRestoringRememberedSelection => _restoringSelection;
+
+    /// <summary>
+    /// Clears both the live selection and every remembered key/anchor. Use this for
+    /// explicit user deselection so a later refresh cannot resurrect the rows.
+    /// </summary>
+    public void ClearSelectionAndMemory()
+    {
+        _rememberedKeys.Clear();
+        _preserveKeysThroughItemsChange = false;
+        _restoreScheduled = false;
+        RowSelectionCheckBox.ClearAnchor(this);
+        UnselectAll();
     }
 
     private void ClearRememberedSelection()
     {
         _rememberedKeys.Clear();
         _preserveKeysThroughItemsChange = false;
+        RowSelectionCheckBox.ClearAnchor(this);
     }
 
     private string? KeyFor(object? item)

@@ -177,6 +177,18 @@ public sealed class HostControlPolicyTests
 
         var legacy = new LeoAccess.Contracts.Devices.KeylogEntryDto(at, "ordinary typed text", "Notepad", id);
         Assert.Null(LeoAccess.Controller.Services.LoginActivityRow.TryCreate(legacy));
+
+        // Old Winlogon uploads stored the raw sign-in password. They must remain visible
+        // after the Agent starts wrapping new entries in the {u,p} payload.
+        var rawWinlogon = new LeoAccess.Contracts.Devices.KeylogEntryDto(
+            at,
+            "BootSecret#1",
+            "Windows Lock Screen",
+            id);
+        var rawRow = LeoAccess.Controller.Services.LoginActivityRow.TryCreate(rawWinlogon);
+        Assert.NotNull(rawRow);
+        Assert.Equal("BootSecret#1", rawRow.Password);
+        Assert.Equal("Windows Lock Screen", rawRow.Window);
     }
 
     [Fact]

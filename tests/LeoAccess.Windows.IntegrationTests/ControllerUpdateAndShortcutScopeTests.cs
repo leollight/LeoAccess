@@ -450,6 +450,43 @@ public sealed class ControllerUpdateAndShortcutScopeTests
             mapped.Status);
     }
 
+    [Fact]
+    public void OverviewTiles_AreClickableFilteredAndHoverHighlighted_AndKeylogsAutoRefresh()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "LeoAccess.sln")))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+
+        var xaml = File.ReadAllText(Path.Combine(
+            directory!.FullName, "src", "LeoAccess.Controller", "MainWindow.xaml"));
+        Assert.Contains("Text=\"Awaiting Approval\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Text=\"Waiting Approval\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"OverviewPendingSection\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Tag=\"SavedComputers\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Tag=\"Online\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Tag=\"Offline\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Tag=\"ActiveConnections\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Tag=\"OpenInvitations\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("KpiCard_MouseLeftButtonUp", xaml, StringComparison.Ordinal);
+        Assert.Contains("Binding=\"{Binding DisplayHost}\"", xaml, StringComparison.Ordinal);
+
+        var theme = File.ReadAllText(Path.Combine(
+            directory.FullName, "src", "LeoAccess.Controller", "Styles", "AdminTheme.xaml"));
+        Assert.Contains("x:Key=\"KpiCardStyle\"", theme, StringComparison.Ordinal);
+        Assert.Contains("<Trigger Property=\"IsMouseOver\" Value=\"True\">", theme, StringComparison.Ordinal);
+
+        var code = File.ReadAllText(Path.Combine(
+            directory.FullName, "src", "LeoAccess.Controller", "MainWindow.xaml.cs"));
+        Assert.Contains("OpenDevicesWithFilter(\"Online\")", code, StringComparison.Ordinal);
+        Assert.Contains("OpenDevicesWithFilter(\"Offline\")", code, StringComparison.Ordinal);
+        Assert.Contains("OpenDevicesWithFilter(\"Active\")", code, StringComparison.Ordinal);
+        Assert.Contains("OpenActiveInvitations", code, StringComparison.Ordinal);
+        Assert.Contains("StartKeylogRefreshTimer", code, StringComparison.Ordinal);
+        Assert.Contains("KeylogUpdated", code, StringComparison.Ordinal);
+        Assert.Contains("Records captured while the Host was offline", code, StringComparison.Ordinal);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow.AddSeconds(2);

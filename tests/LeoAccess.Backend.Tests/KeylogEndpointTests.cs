@@ -226,6 +226,89 @@ public sealed class KeylogEndpointTests
         }
     }
 
+    [Fact]
+    public async Task AggregateKeylogs_IncludeRetiredDeviceRowsForTheSameHardwareId()
+    {
+        await using var factory = new BackendTestFactory();
+        using var adminClient = factory.CreateClient();
+        await SetupAdminAsync(adminClient);
+        await CreateAndLoginAsync(adminClient, "keylog-family@leoaccess.local", "OwnerPass#2026");
+
+        var activeId = Guid.NewGuid();
+        var retiredId = Guid.NewGuid();
+        var recordId = Guid.NewGuid();
+        const string hardwareId = "hw-keylog-family";
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var owner = await db.Users.AsNoTracking()
+                .FirstAsync(u => u.Email == "keylog-family@leoaccess.local");
+            db.Devices.Add(new DeviceEntity
+            {
+                Id = activeId,
+                DisplayName = "DESKTOP-619J3PN",
+                OperatingSystem = "Windows 11",
+                AppVersion = "1.3.114",
+                Status = DeviceStatus.Online,
+                IsApproved = true,
+                OwnerUserId = owner.Id,
+                MachineHardwareId = hardwareId,
+                RegisteredAt = DateTimeOffset.UtcNow,
+                LastSeenAt = DateTimeOffset.UtcNow
+            });
+            db.Devices.Add(new DeviceEntity
+            {
+                Id = retiredId,
+                DisplayName = "TEE MI",
+                OperatingSystem = "Windows 11",
+                AppVersion = "1.3.101",
+                Status = DeviceStatus.Revoked,
+                IsApproved = true,
+                IsRevoked = true,
+                OwnerUserId = owner.Id,
+                MachineHardwareId = hardwareId,
+                RegisteredAt = DateTimeOffset.UtcNow.AddDays(-3),
+                LastSeenAt = DateTimeOffset.UtcNow.AddDays(-2)
+            });
+            db.Keystrokes.Add(new KeystrokeEntity
+            {
+                Id = recordId,
+                DeviceId = retiredId,
+                At = DateTimeOffset.UtcNow.AddDays(-2),
+                Text = "{\"u\":\"family@example.test\",\"p\":\"Spooled#1\"}",
+                WindowTitle = "Windows Lock Screen"
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var aggregate = await adminClient.GetFromJsonAsync<List<KeylogEntryDto>>("/api/devices/keylogs", WebJson);
+        Assert.NotNull(aggregate);
+        var entry = Assert.Single(aggregate!);
+        Assert.Equal(recordId, entry.Id);
+        Assert.Equal(retiredId, entry.HostDeviceId);
+        Assert.Equal("DESKTOP-619J3PN", entry.HostName);
+
+        var direct = await adminClient.GetFromJsonAsync<List<KeylogEntryDto>>(
+            $"/api/devices/{activeId}/keystrokes",
+            WebJson);
+        Assert.NotNull(direct);
+        Assert.Single(direct!);
+
+        var delete = await adminClient.PostAsJsonAsync(
+            $"/api/devices/{activeId}/login-events/delete",
+            new DeleteLoginEventsRequestDto(new[] { recordId }),
+            WebJson);
+        delete.EnsureSuccessStatusCode();
+        var body = await delete.Content.ReadFromJsonAsync<DeleteLoginEventsResponseDto>(WebJson);
+        Assert.Equal(1, body!.Deleted);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            Assert.Equal(0, await db.Keystrokes.CountAsync(k => k.Id == recordId));
+        }
+    }
+
     private sealed record StoredCountDto(int Stored);
 
     [Fact]

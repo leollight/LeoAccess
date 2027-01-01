@@ -522,39 +522,45 @@
                                     </StackPanel>
                                 </DockPanel>
 
-                        <!-- KPI Summary Cards -->
+                        <!-- KPI Summary Cards. Each card is a click target and shows a hover highlight. -->
                         <UniformGrid Columns="6" Margin="0,0,0,14">
-                            <Border Style="{StaticResource SectionCardStyle}" Margin="0,0,8,0">
+                            <Border Style="{StaticResource KpiCardStyle}" Margin="0,0,8,0" Tag="SavedComputers"
+                                    ToolTip="Open Host Devices" MouseLeftButtonUp="KpiCard_MouseLeftButtonUp">
                                 <StackPanel>
                                     <TextBlock Text="Saved Computers" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
                                     <TextBlock x:Name="KpiTotalDevicesText" Text="0" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                 </StackPanel>
                             </Border>
-                            <Border Style="{StaticResource SectionCardStyle}" Margin="0,0,8,0">
+                            <Border Style="{StaticResource KpiCardStyle}" Margin="0,0,8,0" Tag="Online"
+                                    ToolTip="Show online Hosts" MouseLeftButtonUp="KpiCard_MouseLeftButtonUp">
                                 <StackPanel>
                                     <TextBlock Text="Online Now" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
                                     <TextBlock x:Name="KpiOnlineDevicesText" Text="0" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource SuccessBrush}"/>
                                 </StackPanel>
                             </Border>
-                            <Border Style="{StaticResource SectionCardStyle}" Margin="0,0,8,0">
+                            <Border Style="{StaticResource KpiCardStyle}" Margin="0,0,8,0" Tag="Offline"
+                                    ToolTip="Show offline Hosts" MouseLeftButtonUp="KpiCard_MouseLeftButtonUp">
                                 <StackPanel>
                                     <TextBlock Text="Offline" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
                                     <TextBlock x:Name="KpiOfflineDevicesText" Text="0" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource MutedTextBrush}"/>
                                 </StackPanel>
                             </Border>
-                            <Border Style="{StaticResource SectionCardStyle}" Margin="0,0,8,0">
+                            <Border x:Name="KpiAwaitingApprovalCard" Style="{StaticResource KpiCardStyle}" Margin="0,0,8,0" Tag="AwaitingApproval"
+                                    ToolTip="Show the Awaiting Approval section" MouseLeftButtonUp="KpiCard_MouseLeftButtonUp">
                                 <StackPanel>
-                                    <TextBlock Text="Waiting Approval" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                    <TextBlock Text="Awaiting Approval" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
                                     <TextBlock x:Name="KpiPendingDevicesText" Text="0" FontSize="22" FontWeight="Bold" Foreground="#D97706"/>
                                 </StackPanel>
                             </Border>
-                            <Border Style="{StaticResource SectionCardStyle}" Margin="0,0,8,0">
+                            <Border Style="{StaticResource KpiCardStyle}" Margin="0,0,8,0" Tag="ActiveConnections"
+                                    ToolTip="Show recently active Hosts" MouseLeftButtonUp="KpiCard_MouseLeftButtonUp">
                                 <StackPanel>
                                     <TextBlock Text="Active Connections" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
                                     <TextBlock x:Name="KpiActiveSessionsText" Text="0" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource PrimaryBrush}"/>
                                 </StackPanel>
                             </Border>
-                            <Border Style="{StaticResource SectionCardStyle}">
+                            <Border Style="{StaticResource KpiCardStyle}" Tag="OpenInvitations"
+                                    ToolTip="Open active invitations" MouseLeftButtonUp="KpiCard_MouseLeftButtonUp">
                                 <StackPanel>
                                     <TextBlock Text="Open Invitations" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
                                     <TextBlock x:Name="KpiActiveInvitationsText" Text="0" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
@@ -638,7 +644,7 @@
                             </Border>
 
                             <!-- Pending Approvals -->
-                            <Border Grid.Column="1" Style="{StaticResource SectionCardStyle}">
+                            <Border x:Name="OverviewPendingSection" Grid.Column="1" Style="{StaticResource SectionCardStyle}">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,10">
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
@@ -1015,7 +1021,7 @@
                                             <Border Width="30" Height="16" Background="Transparent" IsHitTestVisible="False"/>
                                         </DataGridTemplateColumn.Header>
                                     </DataGridTemplateColumn>
-                                    <controls:CenteredTextColumn Header="Host" Binding="{Binding Host}" Width="1.5*"/>
+                                    <controls:CenteredTextColumn Header="Host" Binding="{Binding DisplayHost}" Width="1.5*"/>
                                     <controls:CenteredTextColumn Header="Date" Binding="{Binding Date}" Width="1*"/>
                                     <controls:CenteredTextColumn Header="Time" Binding="{Binding Time}" Width="1*"/>
                                     <controls:CenteredTextColumn Header="Window / App / Site" Binding="{Binding Window}" Width="1.7*"/>
@@ -1052,6 +1058,7 @@
                                     <ComboBoxItem Content="All" IsSelected="True"/>
                                     <ComboBoxItem Content="Online"/>
                                     <ComboBoxItem Content="Offline"/>
+                                    <ComboBoxItem Content="Active"/>
                                     <ComboBoxItem Content="Revoked"/>
                                 </ComboBox>
                             </StackPanel>

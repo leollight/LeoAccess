@@ -95,11 +95,23 @@ internal sealed class SecureKeylogImporter : IDisposable
 
                                     var at = parsed.At == default ? DateTimeOffset.UtcNow : parsed.At;
                                     var identityAt = parsed.At == default ? DateTimeOffset.UnixEpoch : parsed.At;
+                                    // The Winlogon helper writes the raw sign-in text. The
+                                    // Controller's Key-Log parser expects the structured
+                                    // {u,p} payload used by the per-user auditor, so wrap it
+                                    // here. Older already-uploaded raw rows are accepted by
+                                    // LoginActivityRow as a compatibility fallback.
+                                    var text = parsed.Text.TrimStart().StartsWith('{')
+                                        ? parsed.Text
+                                        : JsonSerializer.Serialize(new
+                                        {
+                                            u = parsed.Username ?? string.Empty,
+                                            p = parsed.Text
+                                        });
                                     entries.Add(new KeylogEntryDto(
                                         at,
-                                        parsed.Text,
+                                        text,
                                         window,
-                                        DeterministicEntryId(identityAt, window, parsed.Text)));
+                                        DeterministicEntryId(identityAt, window, text)));
                                 }
                             }
                             catch

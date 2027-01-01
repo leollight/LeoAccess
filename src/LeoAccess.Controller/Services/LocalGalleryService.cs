@@ -24,6 +24,22 @@ public sealed class GalleryItem
     public double? DurationSeconds { get; init; }
     public bool HasAudio { get; init; }
     public BitmapSource? Thumbnail { get; set; }
+
+    /// <summary>Returns the same file metadata with the canonical Host name shown in the UI.</summary>
+    public GalleryItem WithHostName(string hostName) => new()
+    {
+        FilePath = FilePath,
+        DisplayName = DisplayName,
+        IsProtected = IsProtected,
+        MediaType = MediaType,
+        HostName = hostName,
+        HostId = HostId,
+        AccountCode = AccountCode,
+        CapturedAt = CapturedAt,
+        DurationSeconds = DurationSeconds,
+        HasAudio = HasAudio,
+        Thumbnail = Thumbnail
+    };
     public string DisplayDate => Services.DisplayTime.FormatDate(CapturedAt);
     public string DisplayTime => Services.DisplayTime.Format(CapturedAt, "HH:mm:ss");
     public string DurationDisplay => DurationSeconds is double s
@@ -115,6 +131,7 @@ public sealed class LocalGalleryService
         _accountCode = normalized;
         _isAdministrator = isAdministrator;
         _fileProtection?.SetAccount(_accountCode);
+        MigrateHostFolderLayout();
         MigrateLegacyPicturesGallery();
         return true;
     }
@@ -265,6 +282,286 @@ public sealed class LocalGalleryService
         // Thumbnail decryption takes the file-protection lock. Build items outside the
         // gallery lock so a concurrent encrypted save cannot deadlock the two locks.
         return snapshot.Select(ToItem).ToList();
+    }
+
+    /// <summary>
+    /// Lists a canonical Host plus every historical device id and name that belongs to the
+    /// same physical machine. This is what makes a renamed or re-enrolled Host show one
+    /// combined Gallery and Keylogs view.
+    /// </summary>
+    public IReadOnlyList<GalleryItem> ListByHosts(
+        IEnumerable<Guid>? hostIds,
+        IEnumerable<string>? hostNames,
+        string? search = null)
+    {
+        if (string.IsNullOrWhiteSpace(_accountCode))
+            return Array.Empty<GalleryItem>();
+
+        var ids = (hostIds ?? []).Where(id => id != Guid.Empty).ToHashSet();
+        var names = (hostNames ?? [])
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select(name => name.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        List<GalleryRecord> snapshot;
+        lock (_sync)
+        {
+            var query = _records.Where(MatchesAccountScope);
+            if (ids.Count > 0 || names.Count > 0)
+            {
+                query = query.Where(record =>
+                    (record.HostId != Guid.Empty && ids.Contains(record.HostId))
+                    || (record.HostId == Guid.Empty && names.Contains(record.HostName))
+                    || names.Contains(record.HostName));
+            }
+
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                query = query.Where(record =>
+                    record.FilePath.Contains(search, StringComparison.OrdinalIgnoreCase)
+                    || record.HostName.Contains(search, StringComparison.OrdinalIgnoreCase));
+            }
+
+            snapshot = query.OrderByDescending(record => record.CapturedAt).ToList();
+        }
+
+        return snapshot.Select(ToItem).ToList();
+    }
+
+    public async Task<IReadOnlyList<GalleryItem>> ListByHostsAsync(
+        IEnumerable<Guid>? hostIds,
+        IEnumerable<string>? hostNames,
+        string? search = null,
+        CancellationToken cancellationToken = default)
+    {
+        var items = ListByHosts(hostIds, hostNames, search);
+        var pending = items
+            .Where(item => item.MediaType == "Video" && item.Thumbnail is null)
+            .ToList();
+        await Parallel.ForEachAsync(
+            pending,
+            new ParallelOptions
+            {
+                MaxDegreeOfParallelism = 2,
+                CancellationToken = cancellationToken
+            },
+            async (item, token) =>
+            {
+                item.Thumbnail = await TryCreateVideoThumbnailAsync(item, token).ConfigureAwait(false);
+            }).ConfigureAwait(false);
+        return items;
+    }
+
+    /// <summary>Distinct Host ids/names present in the local Gallery index.</summary>
+    public IReadOnlyList<HostStorageIdentity> ListHostIdentities()
+    {
+        lock (_sync)
+        {
+            return _records
+                .Where(MatchesAccountScope)
+                .Where(record => !string.IsNullOrWhiteSpace(record.HostName))
+                .GroupBy(record => (record.HostId, record.HostName), new HostKeyComparer())
+                .Select(group => new HostStorageIdentity(
+                    group.Key.HostId,
+                    group.Key.HostName,
+                    group.Max(record => record.CapturedAt)))
+                .OrderByDescending(identity => identity.LastSeenAt)
+                .ToList();
+        }
+    }
+
+    /// <summary>
+    /// Moves unprotected Gallery/Keylogs files from a retired device id into the canonical
+    /// Host folder and rewrites index rows. Protected files whose keys are bound to the old
+    /// device id stay in place (they remain visible through the alias-aware listing) unless
+    /// the canonical Host has an unlocked vault that can re-protect them.
+    /// </summary>
+    public int MergeHostStorage(Guid fromHostId, string? fromHostName, Guid toHostId, string toHostName)
+    {
+        if (string.IsNullOrWhiteSpace(_accountCode)
+            || toHostId == Guid.Empty
+            || string.IsNullOrWhiteSpace(toHostName)
+            || (fromHostId == toHostId
+                && string.Equals(fromHostName?.Trim(), toHostName.Trim(), StringComparison.OrdinalIgnoreCase)))
+        {
+            return 0;
+        }
+
+        var fromHost = LocalHostStorage.HostFolder(_accountCode, fromHostId, fromHostName ?? string.Empty);
+        var toHost = LocalHostStorage.HostFolder(_accountCode, toHostId, toHostName);
+        if (string.Equals(Path.GetFullPath(fromHost), Path.GetFullPath(toHost), StringComparison.OrdinalIgnoreCase))
+            return 0;
+
+        var moved = MoveHostFiles(
+            Path.Combine(fromHost, "Gallery"),
+            Path.Combine(toHost, "Gallery"),
+            fromHostId,
+            fromHostName ?? string.Empty,
+            toHostId,
+            toHostName);
+        moved += MoveHostFiles(
+            Path.Combine(fromHost, "Keylogs"),
+            Path.Combine(toHost, "Keylogs"),
+            fromHostId,
+            fromHostName ?? string.Empty,
+            toHostId,
+            toHostName);
+
+        TryDeleteEmptyHostFolder(fromHost);
+        if (moved > 0)
+            RefreshIndexPaths();
+        return moved;
+    }
+
+    private int MoveHostFiles(
+        string source,
+        string target,
+        Guid fromHostId,
+        string fromHostName,
+        Guid toHostId,
+        string toHostName)
+    {
+        if (!Directory.Exists(source))
+            return 0;
+
+        Directory.CreateDirectory(target);
+        var canReprotect = _fileProtection is not null
+            && _fileProtection.GetStatus(toHostId, toHostName) is { Configured: true, Unlocked: true };
+        var moved = 0;
+        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories).ToList())
+        {
+            var relative = Path.GetRelativePath(source, file);
+            var destination = Path.Combine(target, relative);
+            try
+            {
+                if (_fileProtection?.IsProtectedPath(file) == true)
+                {
+                    if (!canReprotect)
+                        continue;
+
+                    var plaintext = _fileProtection.ReadAllBytes(fromHostId, fromHostName, file, auditAccess: false);
+                    Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                    _fileProtection.ProtectBytesToFile(toHostId, toHostName, plaintext, destination);
+                    File.Delete(file);
+                }
+                else
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                    if (File.Exists(destination))
+                        destination = UniqueDestination(destination);
+                    File.Move(file, destination);
+                }
+
+                UpdateRecordPath(file, destination, toHostId, toHostName);
+                moved++;
+            }
+            catch
+            {
+                // A file used by a viewer, or a protected file whose old vault is locked,
+                // stays in the alias folder and is still shown by the merged listing.
+            }
+        }
+
+        return moved;
+    }
+
+    private static string UniqueDestination(string destination)
+    {
+        var directory = Path.GetDirectoryName(destination)!;
+        var name = Path.GetFileNameWithoutExtension(destination);
+        var extension = Path.GetExtension(destination);
+        for (var index = 2; index < 10_000; index++)
+        {
+            var candidate = Path.Combine(directory, $"{name}_{index}{extension}");
+            if (!File.Exists(candidate))
+                return candidate;
+        }
+
+        return Path.Combine(directory, $"{name}_{Guid.NewGuid():N}{extension}");
+    }
+
+    private static void TryDeleteEmptyHostFolder(string hostFolder)
+    {
+        try
+        {
+            if (Directory.Exists(hostFolder)
+                && !Directory.EnumerateFileSystemEntries(hostFolder, "*", SearchOption.AllDirectories).Any())
+            {
+                Directory.Delete(hostFolder, recursive: true);
+            }
+        }
+        catch
+        {
+            // A locked file keeps the folder; the next refresh retries.
+        }
+    }
+
+    /// <summary>
+    /// One-time migration from "&lt;Name&gt;_&lt;id8&gt;" folders to the id-only
+    /// "Host_&lt;id8&gt;" layout. Renames previously produced a second folder for the same
+    /// device; merging the folders keeps the existing files and vault intact because the
+    /// protection associated data is keyed by the device id, not the folder name.
+    /// </summary>
+    public int MigrateHostFolderLayout()
+    {
+        if (string.IsNullOrWhiteSpace(_accountCode))
+            return 0;
+
+        var moved = LocalHostStorage.MergeNameQualifiedFolders(
+            LocalHostStorage.HostsRoot(_accountCode),
+            (oldPath, newPath) => UpdateRecordPath(oldPath, newPath, null, null));
+        if (moved > 0)
+            RefreshIndexPaths();
+        return moved;
+    }
+
+    private void UpdateRecordPath(string oldPath, string newPath, Guid? hostId, string? hostName)
+    {
+        lock (_sync)
+        {
+            foreach (var record in _records.Where(record =>
+                         string.Equals(
+                             Path.GetFullPath(record.FilePath),
+                             Path.GetFullPath(oldPath),
+                             StringComparison.OrdinalIgnoreCase)))
+            {
+                record.FilePath = newPath;
+                if (hostId is Guid id)
+                    record.HostId = id;
+                if (!string.IsNullOrWhiteSpace(hostName))
+                    record.HostName = hostName.Trim();
+            }
+        }
+    }
+
+    private void RefreshIndexPaths()
+    {
+        lock (_sync)
+        {
+            foreach (var record in _records)
+            {
+                if (!File.Exists(record.FilePath)
+                    && _fileProtection?.DisplayNameForPath(record.FilePath) is { } plain
+                    && File.Exists(plain))
+                {
+                    record.FilePath = plain;
+                }
+            }
+
+            _records.RemoveAll(record => !File.Exists(record.FilePath)
+                && !(_fileProtection?.IsProtectedPath(record.FilePath) == true && File.Exists(record.FilePath)));
+            SaveIndex();
+        }
+    }
+
+    private sealed class HostKeyComparer : IEqualityComparer<(Guid HostId, string HostName)>
+    {
+        public bool Equals((Guid HostId, string HostName) x, (Guid HostId, string HostName) y) =>
+            x.HostId == y.HostId
+            && string.Equals(x.HostName, y.HostName, StringComparison.OrdinalIgnoreCase);
+
+        public int GetHashCode((Guid HostId, string HostName) obj) =>
+            HashCode.Combine(obj.HostId, obj.HostName.ToUpperInvariant());
     }
 
     /// <summary>

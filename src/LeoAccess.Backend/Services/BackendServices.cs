@@ -849,6 +849,17 @@ public sealed class ControlPlaneNotifier
         }
     }
 
+    public async Task NotifyKeylogUpdatedAsync(Guid deviceId, Guid? ownerUserId, CancellationToken ct)
+    {
+        await _hubContext.Clients.Group(SignallingHub.ControlPlaneGroup)
+            .SendAsync("KeylogUpdated", deviceId, ct);
+        if (ownerUserId is Guid ownerId && ownerId != Guid.Empty)
+        {
+            await _hubContext.Clients.Group(SignallingHub.UserGroupName(ownerId))
+                .SendAsync("KeylogUpdated", deviceId, ct);
+        }
+    }
+
     public async Task NotifySessionUpdatedAsync(SessionDto session, CancellationToken ct)
     {
         if (SessionStateTransitions.IsTerminal(session.State))

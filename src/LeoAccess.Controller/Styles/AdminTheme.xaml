@@ -546,6 +546,19 @@
     <Style TargetType="Border" x:Key="SectionCardStyle" BasedOn="{StaticResource CardStyle}">
         <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBrush}"/>
     </Style>
+
+    <!-- Dashboard KPI tile: clickable with a clear hover highlight. -->
+    <Style TargetType="Border" x:Key="KpiCardStyle" BasedOn="{StaticResource SectionCardStyle}">
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="ToolTipService.ShowDuration" Value="30000"/>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource SubtleSurfaceBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                <Setter Property="Effect" Value="{StaticResource CyanGlow}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
     <Style TargetType="Border" x:Key="CreditCardStyle" BasedOn="{StaticResource CardStyle}">
         <Setter Property="BorderBrush" Value="{DynamicResource SuccessBrush}"/>
     </Style>

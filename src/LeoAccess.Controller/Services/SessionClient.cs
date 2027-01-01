@@ -190,6 +190,7 @@ public sealed partial class SessionClient : IAsyncDisposable
 
     public event Action<DeviceDto>? DeviceUpdated;
     public event Action<Guid>? DeviceDeleted;
+    public event Action<Guid>? KeylogUpdated;
     public event Action<SessionDto>? SessionUpdated;
     public event Action<PermissionDto>? PermissionUpdated;
     public event Action<UserDto>? UserPermissionUpdated;
@@ -1840,6 +1841,7 @@ public sealed partial class SessionClient : IAsyncDisposable
             HandleActiveHostDeviceUpdate(dev);
         });
         _hubConnection.On<Guid>("DeviceDeleted", deviceId => DeviceDeleted?.Invoke(deviceId));
+        _hubConnection.On<Guid>("KeylogUpdated", deviceId => KeylogUpdated?.Invoke(deviceId));
         _hubConnection.On<SessionDto>("SessionUpdated", sess =>
         {
             SessionUpdated?.Invoke(sess);

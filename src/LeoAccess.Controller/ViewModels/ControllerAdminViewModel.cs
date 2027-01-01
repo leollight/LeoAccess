@@ -825,37 +825,30 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// Hardware id of the Controller's own PC. The local test Host is excluded from the
+    /// Saved Computers / Online / Offline counts so the dashboard matches the operator's
+    /// real Host list instead of counting the test machine as another saved computer.
+    /// </summary>
+    public string? LocalMachineHardwareId { get; set; }
+
     public int TotalDevicesCount => _allDevices.Count;
-    public int OnlineDevicesCount => _allDevices.Count(d => d.Status is DeviceStatus.Online or DeviceStatus.InSession);
-    public int OfflineDevicesCount => _allDevices.Count(d => d.Status is DeviceStatus.Offline or DeviceStatus.Sleeping or DeviceStatus.Unreachable);
+    public int SavedHostsCount => HostDashboardMetrics.SavedHostsCount(_allDevices, LocalMachineHardwareId);
+    public int OnlineDevicesCount => HostDashboardMetrics.OnlineHostsCount(_allDevices, LocalMachineHardwareId);
+    public int OfflineDevicesCount => HostDashboardMetrics.OfflineHostsCount(_allDevices, LocalMachineHardwareId);
     public int SleepingOrUnreachableDevicesCount => _allDevices.Count(d => d.Status is DeviceStatus.Sleeping or DeviceStatus.Unreachable);
     public int PendingDevicesCount => _allDevices.Count(d => d.Status == DeviceStatus.PendingApproval && !d.IsRevoked) + _pendingInvitationRequests.Count;
     public int RevokedDevicesCount => _allDevices.Count(d => d.Status == DeviceStatus.Revoked || d.IsRevoked);
     public int ActiveSessionsCount => _allSessions.Count(s => !SessionStateTransitions.IsTerminal(s.State));
 
     /// <summary>
-    /// Active Connections KPI: approved, non-revoked, usable Hosts that were active in the last
-    /// 48 hours. Current online state deliberately does not remove a connection from this count.
+    /// Active Connections KPI: saved, approved, non-revoked, usable Hosts that were active in
+    /// the last 48 hours. Current online state deliberately does not remove a recently used
+    /// connection from this count.
     /// </summary>
-    public int ActiveConnectionsCount
-    {
-        get
-        {
-            var cutoff = DateTimeOffset.UtcNow.AddHours(-48);
-            return _allDevices.Count(d =>
-            {
-                if (!d.IsApproved || d.IsRevoked)
-                    return false;
-                var permissions = d.EffectivePermissions == DevicePermission.None
-                    ? d.ConsentedPermissions
-                    : d.EffectivePermissions;
-                if (!permissions.HasFlag(DevicePermission.ViewScreen))
-                    return false;
-                return d.Status is DeviceStatus.Online or DeviceStatus.InSession
-                    || (d.LastSeenAt ?? d.LastOnlineAt) is DateTimeOffset seen && seen >= cutoff;
-            });
-        }
-    }
+    public int ActiveConnectionsCount =>
+        HostDashboardMetrics.ActiveConnectionsCount(_allDevices, LocalMachineHardwareId);
+
     public int ActiveInvitationsCount => _allTokens.Count(t => !t.Used && !t.Revoked && t.ExpiresAt > DateTimeOffset.UtcNow);
     public int TrustedControllersCount => _allControllerDevices.Count(c => c.TrustStatus == ControllerTrustStatus.Trusted);
     public int PendingControllersCount => _allControllerDevices.Count(c => c.TrustStatus == ControllerTrustStatus.PendingApproval);
@@ -2831,10 +2824,20 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
         if (!string.IsNullOrWhiteSpace(DeviceStatusFilter) && !string.Equals(DeviceStatusFilter, "All", StringComparison.OrdinalIgnoreCase))
         {
+            var activeCutoff = DateTimeOffset.UtcNow.AddHours(-48);
             query = DeviceStatusFilter switch
             {
                 "Online" => query.Where(d => d.IsCurrentlyOnline),
                 "Offline" => query.Where(d => !d.IsRevoked && d.Status != DeviceStatus.Revoked && !d.IsCurrentlyOnline && d.Status != DeviceStatus.PendingApproval),
+                "Active" => query.Where(d =>
+                {
+                    var permissions = d.EffectivePermissions == DevicePermission.None
+                        ? d.ConsentedPermissions
+                        : d.EffectivePermissions;
+                    return permissions.HasFlag(DevicePermission.ViewScreen)
+                        && (d.IsCurrentlyOnline
+                            || (d.LastSeenAt ?? d.LastOnlineAt) is DateTimeOffset seen && seen >= activeCutoff);
+                }),
                 "Revoked" => query.Where(d => d.Status == DeviceStatus.Revoked || d.IsRevoked),
                 _ => query
             };
@@ -3612,6 +3615,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     private void RaiseDashboardCountProperties()
     {
         OnPropertyChanged(nameof(TotalDevicesCount));
+        OnPropertyChanged(nameof(SavedHostsCount));
         OnPropertyChanged(nameof(OnlineDevicesCount));
         OnPropertyChanged(nameof(OfflineDevicesCount));
         OnPropertyChanged(nameof(PendingDevicesCount));
@@ -3640,7 +3644,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         sb.AppendLine($"Trust Status         : {(IsSignedIn ? CurrentControllerTrustStatus.ToString() : "SignedOut")}");
         sb.AppendLine($"Live Connection      : {HubStatusText}");
         sb.AppendLine($"Server Health        : {AuditSecretRedactor.Sanitize(BackendHealthSummary)}");
-        sb.AppendLine($"Known Computers      : {TotalDevicesCount} total ({OnlineDevicesCount} online, {OfflineDevicesCount} offline, {PendingDevicesCount} awaiting approval)");
+        sb.AppendLine($"Saved Computers      : {SavedHostsCount} total ({OnlineDevicesCount} online, {OfflineDevicesCount} offline, {PendingDevicesCount} awaiting approval)");
         sb.AppendLine($"Active Sessions      : {ActiveSessionsCount}");
         sb.AppendLine($"Media Capabilities   : {LeoAccess.Media.MediaPipelineCapabilities.Current.StatusNote}");
         if (!string.IsNullOrWhiteSpace(ErrorMessage))

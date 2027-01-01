@@ -2685,7 +2685,10 @@ public sealed class DevicesController : ControllerBase
         }
 
         if (stored > 0)
+        {
             await _db.SaveChangesAsync(cancellationToken);
+            await _notifier.NotifyKeylogUpdatedAsync(device.Id, device.OwnerUserId, cancellationToken);
+        }
         return Ok(new { stored });
     }
 
@@ -2735,14 +2738,17 @@ public sealed class DevicesController : ControllerBase
         if (allowed.Count == 0)
             return Ok(Array.Empty<KeylogEntryDto>());
 
-        var allowedIds = allowed.Select(d => d.Id).ToHashSet();
+        // A Host that was re-enrolled, renamed or restored keeps its keylogs under the
+        // retired DeviceId. Include every device row for the same machine hardware id and
+        // label those historical rows with the current Host name.
+        var names = await ResolveKeylogFamilyNamesAsync(allowed, cancellationToken);
+        var familyIds = names.Keys.ToHashSet();
         var entries = await _db.Keystrokes.AsNoTracking()
-            .Where(k => allowedIds.Contains(k.DeviceId))
+            .Where(k => familyIds.Contains(k.DeviceId))
             .OrderByDescending(k => k.At)
             .Take(limit)
             .ToListAsync(cancellationToken);
 
-        var names = allowed.ToDictionary(d => d.Id, d => d.DisplayName);
         return Ok(entries.Select(k => new KeylogEntryDto(
             k.At,
             _atRest.UnprotectString(k.Text) ?? string.Empty,
@@ -2750,6 +2756,49 @@ public sealed class DevicesController : ControllerBase
             k.Id,
             k.DeviceId,
             names.GetValueOrDefault(k.DeviceId, "Unknown Host"))).ToList());
+    }
+
+    /// <summary>
+    /// Maps each device row that belongs to one physical machine to the current canonical
+    /// Host name. Retired rows keep their own DeviceId so retries/deletes stay exact, but
+    /// the Controller shows one combined Key-Log host instead of a second computer.
+    /// </summary>
+    private async Task<Dictionary<Guid, string>> ResolveKeylogFamilyNamesAsync(
+        IReadOnlyCollection<DeviceEntity> allowed,
+        CancellationToken cancellationToken)
+    {
+        var names = allowed
+            .GroupBy(device => device.Id)
+            .ToDictionary(group => group.Key, group => group.First().DisplayName);
+        var hardwareIds = allowed
+            .Select(device => device.MachineHardwareId?.Trim())
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (hardwareIds.Count == 0)
+            return names;
+
+        var family = await _db.Devices.AsNoTracking()
+            .Where(device => device.MachineHardwareId != null
+                && hardwareIds.Contains(device.MachineHardwareId))
+            .Select(device => new { device.Id, device.MachineHardwareId, device.DisplayName })
+            .ToListAsync(cancellationToken);
+
+        foreach (var device in family)
+        {
+            var canonical = allowed.FirstOrDefault(candidate =>
+                    !string.IsNullOrWhiteSpace(candidate.MachineHardwareId)
+                    && string.Equals(
+                        candidate.MachineHardwareId.Trim(),
+                        device.MachineHardwareId!.Trim(),
+                        StringComparison.OrdinalIgnoreCase))
+                ?? allowed.FirstOrDefault(candidate => candidate.Id == device.Id);
+            if (canonical is not null)
+                names[device.Id] = canonical.DisplayName;
+        }
+
+        return names;
     }
 
     /// <summary>Controller/Administrator view of the Host's captured keystrokes.</summary>
@@ -2767,8 +2816,10 @@ public sealed class DevicesController : ControllerBase
             return Forbid();
 
         limit = Math.Clamp(limit, 1, 2000);
+        var names = await ResolveKeylogFamilyNamesAsync([device], cancellationToken);
+        var familyIds = names.Keys.ToHashSet();
         var entries = await _db.Keystrokes.AsNoTracking()
-            .Where(k => k.DeviceId == id)
+            .Where(k => familyIds.Contains(k.DeviceId))
             .OrderByDescending(k => k.At)
             .Take(limit)
             .ToListAsync(cancellationToken);
@@ -2778,8 +2829,8 @@ public sealed class DevicesController : ControllerBase
             _atRest.UnprotectString(k.Text) ?? string.Empty,
             _atRest.UnprotectString(k.WindowTitle),
             k.Id,
-            device.Id,
-            device.DisplayName)).ToList());
+            k.DeviceId,
+            names.GetValueOrDefault(k.DeviceId, device.DisplayName))).ToList());
     }
 
     /// <summary>Permanently removes selected login activity records for a Host.</summary>
@@ -2804,8 +2855,10 @@ public sealed class DevicesController : ControllerBase
         if (ids.Count == 0)
             return Ok(new { deleted = 0 });
 
+        var familyNames = await ResolveKeylogFamilyNamesAsync([device], cancellationToken);
+        var familyIds = familyNames.Keys.ToHashSet();
         var entries = await _db.Keystrokes
-            .Where(k => k.DeviceId == id && ids.Contains(k.Id))
+            .Where(k => familyIds.Contains(k.DeviceId) && ids.Contains(k.Id))
             .ToListAsync(cancellationToken);
         if (entries.Count == 0)
             return Ok(new { deleted = 0 });

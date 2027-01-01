@@ -234,6 +234,10 @@ public partial class MainWindow : Window
     private string? _keylogHostFilter;
     private Guid? _keylogHostFilterId;
     private readonly LocalKeylogService _localKeylogs;
+    private readonly HostIdentityRegistry _hostIdentities;
+    private readonly HashSet<string> _mergedHostPairs = new(StringComparer.OrdinalIgnoreCase);
+    private DispatcherTimer? _keylogRefreshTimer;
+    private bool _loadingKeylogs;
     private DispatcherTimer? _globalErrorToastTimer;
     private DispatcherTimer? _profileStatusToastTimer;
     private string? _emailConfigSnapshot;
@@ -270,6 +274,7 @@ public partial class MainWindow : Window
     {
         _galleryService = new LocalGalleryService(fileProtection: _fileProtection);
         _localKeylogs = new LocalKeylogService(_fileProtection);
+        _hostIdentities = new HostIdentityRegistry();
         InitializeComponent();
         CaptureExclusion.Exclude(this);
         KeyboardNavigation.SetTabNavigation(ViewportBorder, KeyboardNavigationMode.None);
@@ -317,6 +322,15 @@ public partial class MainWindow : Window
         _shortcutMonitor.RemoteKeyCaptured += (vk, down) =>
             BeginUi(() => _ = SendOverlayKeyAsync(KeyInterop.KeyFromVirtualKey(vk), down));
         _adminVm = new ControllerAdminViewModel(_sessionClient, _clipboardService, _confirmationService, _stepUpPrompt, BeginUi);
+        try
+        {
+            _adminVm.LocalMachineHardwareId = WindowsAclSecurity.GetHashedMachineHardwareId();
+        }
+        catch
+        {
+            // The dashboard falls back to counting every approved Host if the local
+            // hardware identity cannot be read.
+        }
         _adminVm.HostBecameAvailable += name =>
         {
             ControllerSounds.Play(ControllerSound.ComputerAvailable);
@@ -583,6 +597,16 @@ public partial class MainWindow : Window
         _sessionClient.NotificationCreated += notification => BeginUi(() =>
         {
             SetActivityStatus($"Notification: {notification.Title}");
+        });
+        _sessionClient.KeylogUpdated += deviceId => BeginUi(() =>
+        {
+            // A Host that was offline uploads its durable spool as soon as it reconnects.
+            // Refresh the open Key-Log view without waiting for the periodic poll.
+            if (FilesView?.Visibility == Visibility.Visible
+                && KeylogsSectionPanel?.Visibility == Visibility.Visible)
+            {
+                _ = LoadKeylogsAsync();
+            }
         });
         _sessionClient.DeviceUpdated += dev => BeginUi(() =>
         {
@@ -1915,7 +1939,8 @@ public partial class MainWindow : Window
         else
             ShowTemporaryGlobalError(null);
 
-        KpiTotalDevicesText.Text = _adminVm.TotalDevicesCount.ToString();
+        RefreshHostIdentityState();
+        KpiTotalDevicesText.Text = _adminVm.SavedHostsCount.ToString();
         KpiOnlineDevicesText.Text = _adminVm.OnlineDevicesCount.ToString();
         KpiOfflineDevicesText.Text = _adminVm.OfflineDevicesCount.ToString();
         KpiPendingDevicesText.Text = _adminVm.PendingDevicesCount.ToString();
@@ -1981,6 +2006,58 @@ public partial class MainWindow : Window
 
         RestoreSelections();
         UpdateAllInvitationSelectionIndicators();
+    }
+
+    /// <summary>
+    /// Rebuilds the canonical Host map from the server device list plus the local Gallery and
+    /// Keylogs identities, then folds unprotected files from retired device ids into the
+    /// canonical Host folder. Runs on every device refresh and is idempotent.
+    /// </summary>
+    private void RefreshHostIdentityState()
+    {
+        try
+        {
+            var localIdentities = _galleryService.ListHostIdentities().ToList();
+            localIdentities.AddRange(_allKeylogRows.Select(row =>
+                new HostStorageIdentity(
+                    row.HostDeviceId,
+                    row.DisplayHost,
+                    row.At)));
+
+            _hostIdentities.Refresh(_adminVm.AllDevices, localIdentities);
+            if (string.IsNullOrWhiteSpace(_galleryService.AccountCode)
+                || _adminVm.AllDevices.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var canonical in _hostIdentities.Identities)
+            {
+                if (canonical.HostId == Guid.Empty)
+                    continue;
+
+                foreach (var aliasId in _hostIdentities.GetAliasIds(canonical.HostId))
+                {
+                    if (aliasId == Guid.Empty || aliasId == canonical.HostId)
+                        continue;
+
+                    var pairKey = aliasId.ToString("N") + "->" + canonical.HostId.ToString("N");
+                    if (_mergedHostPairs.Contains(pairKey))
+                        continue;
+
+                    var alias = _hostIdentities.Resolve(aliasId, null);
+                    if (_galleryService.MergeHostStorage(
+                            aliasId, alias.HostName, canonical.HostId, canonical.HostName) > 0)
+                    {
+                        _mergedHostPairs.Add(pairKey);
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            SetActivityStatus($"Host identity merge skipped: {ex.Message}");
+        }
     }
 
     private static bool RestoreSelectorSelection<T>(
@@ -3989,6 +4066,97 @@ public partial class MainWindow : Window
 
 
 
+    private void KpiCard_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement card || card.Tag is not string tag)
+            return;
+
+        e.Handled = true;
+        switch (tag)
+        {
+            case "SavedComputers":
+                OpenDevicesWithFilter("All");
+                break;
+            case "Online":
+                OpenDevicesWithFilter("Online");
+                break;
+            case "Offline":
+                OpenDevicesWithFilter("Offline");
+                break;
+            case "ActiveConnections":
+                OpenDevicesWithFilter("Active");
+                break;
+            case "AwaitingApproval":
+                NavigateToSection(AdminNavSection.Overview);
+                Dispatcher.BeginInvoke(() =>
+                {
+                    OverviewPendingSection.BringIntoView();
+                    BlinkAwaitingApprovalSectionAsync();
+                }, DispatcherPriority.Background);
+                break;
+            case "OpenInvitations":
+                OpenActiveInvitations();
+                break;
+        }
+    }
+
+    private void OpenDevicesWithFilter(string filter)
+    {
+        NavigateToSection(AdminNavSection.Devices);
+        SelectComboItemByContent(DeviceStatusFilterCombo, filter);
+        _adminVm.DeviceStatusFilter = filter;
+    }
+
+    private void OpenActiveInvitations()
+    {
+        NavigateToSection(AdminNavSection.Invitations);
+        SelectComboItemByContent(InvitationLinkFilterCombo, "Active");
+        _adminVm.InvitationLinkFilter = "Active";
+        Dispatcher.BeginInvoke(
+            () => InvitationLinksSection.BringIntoView(),
+            DispatcherPriority.Background);
+    }
+
+    private static void SelectComboItemByContent(ComboBox? combo, string content)
+    {
+        if (combo is null)
+            return;
+
+        var item = combo.Items
+            .OfType<ComboBoxItem>()
+            .FirstOrDefault(candidate =>
+                string.Equals(candidate.Content as string, content, StringComparison.OrdinalIgnoreCase));
+        if (item is not null)
+            combo.SelectedItem = item;
+    }
+
+    private async void BlinkAwaitingApprovalSectionAsync()
+    {
+        var originalBorder = OverviewPendingSection.BorderBrush;
+        try
+        {
+            OverviewPendingSection.BorderBrush =
+                TryFindResource("WarningBorderBrush") as Brush ?? originalBorder;
+            var blink = new DoubleAnimation(1, 0.45, TimeSpan.FromMilliseconds(220))
+            {
+                AutoReverse = true,
+                RepeatBehavior = new RepeatBehavior(3)
+            };
+            OverviewPendingSection.BeginAnimation(OpacityProperty, blink);
+            await Task.Delay(TimeSpan.FromMilliseconds(1600));
+        }
+        catch
+        {
+            // A navigation away during the highlight must not surface a UI exception.
+        }
+        finally
+        {
+            OverviewPendingSection.BeginAnimation(OpacityProperty, null);
+            OverviewPendingSection.Opacity = 1;
+            OverviewPendingSection.BorderBrush = originalBorder;
+        }
+    }
+
     private void OverviewPendingList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         var selected = OverviewPendingList.SelectedItem is DeviceDto;
@@ -4999,11 +5167,40 @@ public partial class MainWindow : Window
         try
         {
         // The service is already partitioned by the signed-in AccountCode. The optional Host
-        // filter makes the per-Host Gallery button open only that Host's captures.
-        var allItems = await _galleryService.ListAsync(
-            _galleryHostFilterId,
-            _galleryHostFilter,
-            cancellationToken: CancellationToken.None);
+        // filter makes the per-Host Gallery button open only that Host's captures, including
+        // files written before a rename or re-enrolment created a new device id.
+        IReadOnlyList<GalleryItem> allItems;
+        if (_galleryHostFilterId is Guid hostId)
+        {
+            allItems = await _galleryService.ListByHostsAsync(
+                _hostIdentities.GetAliasIds(hostId),
+                _hostIdentities.GetAliasNames(hostId, _galleryHostFilter),
+                cancellationToken: CancellationToken.None);
+        }
+        else if (!string.IsNullOrWhiteSpace(_galleryHostFilter))
+        {
+            allItems = await _galleryService.ListByHostsAsync(
+                null,
+                _hostIdentities.GetAliasNames(Guid.Empty, _galleryHostFilter),
+                cancellationToken: CancellationToken.None);
+        }
+        else
+        {
+            allItems = await _galleryService.ListAsync(
+                null,
+                null,
+                cancellationToken: CancellationToken.None);
+        }
+
+        allItems = allItems
+            .Select(item =>
+            {
+                var canonical = _hostIdentities.Resolve(item.HostId, item.HostName);
+                return string.Equals(canonical.HostName, item.HostName, StringComparison.Ordinal)
+                    ? item
+                    : item.WithHostName(canonical.HostName);
+            })
+            .ToList();
 
         var search = GallerySearchBox?.Text?.Trim();
         var items = allItems
@@ -5599,35 +5796,47 @@ public partial class MainWindow : Window
             || string.Equals(name, Environment.MachineName, StringComparison.OrdinalIgnoreCase)
             || name.Contains(Environment.MachineName, StringComparison.OrdinalIgnoreCase);
 
+        void AddChoice(Guid hostId, string hostName)
+        {
+            if (string.IsNullOrWhiteSpace(hostName)
+                || string.Equals(hostName, "Unknown Host", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            var canonical = _hostIdentities.Resolve(hostId, hostName);
+            var id = canonical.HostId != Guid.Empty ? canonical.HostId : hostId;
+            var name = NormalizeHostName(
+                string.IsNullOrWhiteSpace(canonical.HostName) ? hostName : canonical.HostName);
+
+            if (id != Guid.Empty && !seenIds.Add(id))
+                return;
+            if (!seenNames.Add(name))
+                return;
+
+            choices.Add(new FilesHostChoice(id == Guid.Empty ? null : id, name, name));
+        }
+
         foreach (var device in _adminVm.AllDevices
             .Where(d => !d.IsRevoked && d.Status != DeviceStatus.Revoked && d.IsApproved && !IsThisMachine(d))
             .OrderBy(d => d.DisplayName, StringComparer.OrdinalIgnoreCase))
         {
-            var name = NormalizeHostName(device.DisplayName);
-            seenIds.Add(device.Id);
-            if (seenNames.Add(name))
-                choices.Add(new FilesHostChoice(device.Id, name, name));
+            AddChoice(device.Id, device.DisplayName);
         }
 
-        var needsLocalChoice = !seenNames.Contains(localName);
         try
         {
-            foreach (var item in _galleryService.List(null, null))
+            foreach (var identity in _galleryService.ListHostIdentities())
             {
-                if (string.IsNullOrWhiteSpace(item.HostName))
-                    continue;
+                var canonical = _hostIdentities.Resolve(identity.HostId, identity.HostName);
                 // A deleted Host must never reappear from stale on-disk gallery records.
-                if (item.HostId != Guid.Empty && !activeDeviceIds.Contains(item.HostId))
+                if (canonical.HostId != Guid.Empty && !activeDeviceIds.Contains(canonical.HostId)
+                    && !activeDeviceIds.Contains(identity.HostId))
+                {
                     continue;
-                var name = NormalizeHostName(item.HostName);
-                needsLocalChoice |= string.Equals(name, localName, StringComparison.OrdinalIgnoreCase);
-                if (item.HostId != Guid.Empty && seenIds.Contains(item.HostId))
-                    continue;
-                if (!seenNames.Add(name))
-                    continue;
-                if (item.HostId != Guid.Empty)
-                    seenIds.Add(item.HostId);
-                choices.Add(new FilesHostChoice(item.HostId == Guid.Empty ? null : item.HostId, name, name));
+                }
+
+                AddChoice(identity.HostId, identity.HostName);
             }
         }
         catch
@@ -5637,22 +5846,19 @@ public partial class MainWindow : Window
 
         foreach (var row in _allKeylogRows)
         {
-            if (string.IsNullOrWhiteSpace(row.Host))
+            var canonical = _hostIdentities.Resolve(row.HostDeviceId, row.DisplayHost);
+            if (!string.IsNullOrWhiteSpace(row.DisplayHost)
+                && canonical.HostId != Guid.Empty
+                && !activeDeviceIds.Contains(canonical.HostId)
+                && !activeDeviceIds.Contains(row.HostDeviceId))
+            {
                 continue;
-            if (row.HostDeviceId != Guid.Empty && !activeDeviceIds.Contains(row.HostDeviceId))
-                continue;
-            var name = NormalizeHostName(row.Host);
-            needsLocalChoice |= string.Equals(name, localName, StringComparison.OrdinalIgnoreCase);
-            if (row.HostDeviceId != Guid.Empty && seenIds.Contains(row.HostDeviceId))
-                continue;
-            if (!seenNames.Add(name))
-                continue;
-            if (row.HostDeviceId != Guid.Empty)
-                seenIds.Add(row.HostDeviceId);
-            choices.Add(new FilesHostChoice(row.HostDeviceId == Guid.Empty ? null : row.HostDeviceId, name, name));
+            }
+
+            AddChoice(row.HostDeviceId, row.DisplayHost);
         }
 
-        if (needsLocalChoice)
+        if (!seenNames.Contains(localName))
             choices.Add(new FilesHostChoice(null, localName, localName));
 
         FilesHostChoice selected = choices[0];
@@ -5715,13 +5921,18 @@ public partial class MainWindow : Window
         KeylogsSectionPanel.Visibility = showKeylogs ? Visibility.Visible : Visibility.Collapsed;
         FilesGalleryTabButton.Style = (Style)FindResource(showKeylogs ? "SecondaryButtonStyle" : "PrimaryButtonStyle");
         FilesKeylogsTabButton.Style = (Style)FindResource(showKeylogs ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
+        if (showKeylogs)
+            StartKeylogRefreshTimer();
+        else
+            _keylogRefreshTimer?.Stop();
 
         if (preferredHost is not null)
         {
-            _galleryHostFilter = preferredHost.DisplayName;
-            _galleryHostFilterId = preferredHost.Id;
-            _keylogHostFilter = preferredHost.DisplayName;
-            _keylogHostFilterId = preferredHost.Id;
+            var canonical = _hostIdentities.Resolve(preferredHost.Id, preferredHost.DisplayName);
+            _galleryHostFilter = canonical.HostName;
+            _galleryHostFilterId = canonical.HostId != Guid.Empty ? canonical.HostId : preferredHost.Id;
+            _keylogHostFilter = canonical.HostName;
+            _keylogHostFilterId = _galleryHostFilterId;
         }
         else if (!preserveCurrentHostFilter)
         {
@@ -5747,6 +5958,31 @@ public partial class MainWindow : Window
         }
     }
 
+    private void StartKeylogRefreshTimer()
+    {
+        if (_keylogRefreshTimer is null)
+        {
+            _keylogRefreshTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(12)
+            };
+            _keylogRefreshTimer.Tick += (_, _) =>
+            {
+                if (!_sessionClient.IsSignedIn
+                    || FilesView?.Visibility != Visibility.Visible
+                    || KeylogsSectionPanel?.Visibility != Visibility.Visible)
+                {
+                    _keylogRefreshTimer?.Stop();
+                    return;
+                }
+
+                _ = LoadKeylogsAsync();
+            };
+        }
+
+        _keylogRefreshTimer.Start();
+    }
+
     private List<LoginActivityRow> _allKeylogRows = new();
     private readonly List<LoginActivityRow> _contextMenuKeylogRows = new();
 
@@ -5755,16 +5991,35 @@ public partial class MainWindow : Window
     private void ApplyKeylogFilter()
     {
         var term = KeylogsSearchBox?.Text?.Trim();
-        var scoped = _keylogHostFilterId is Guid hostFilterId
-            ? _allKeylogRows.Where(row => row.HostDeviceId == hostFilterId).ToList()
-            : _keylogHostFilter is null
-                ? _allKeylogRows
-                : _allKeylogRows.Where(row =>
-                    string.Equals(row.Host, _keylogHostFilter, StringComparison.OrdinalIgnoreCase)).ToList();
+        List<LoginActivityRow> scoped;
+        if (_keylogHostFilterId is Guid hostFilterId)
+        {
+            var ids = _hostIdentities.GetAliasIds(hostFilterId).ToHashSet();
+            var names = _hostIdentities
+                .GetAliasNames(hostFilterId, _keylogHostFilter)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            scoped = _allKeylogRows
+                .Where(row => ids.Contains(row.HostDeviceId) || names.Contains(row.DisplayHost))
+                .ToList();
+        }
+        else if (_keylogHostFilter is not null)
+        {
+            var names = _hostIdentities
+                .GetAliasNames(Guid.Empty, _keylogHostFilter)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            scoped = _allKeylogRows
+                .Where(row => names.Contains(row.DisplayHost))
+                .ToList();
+        }
+        else
+        {
+            scoped = _allKeylogRows;
+        }
+
         var rows = string.IsNullOrWhiteSpace(term)
             ? scoped
             : scoped.Where(row =>
-                row.Host.Contains(term, StringComparison.OrdinalIgnoreCase)
+                row.DisplayHost.Contains(term, StringComparison.OrdinalIgnoreCase)
                 || row.Window.Contains(term, StringComparison.OrdinalIgnoreCase)
                 || row.Username.Contains(term, StringComparison.OrdinalIgnoreCase)
                 || row.Password.Contains(term, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -5795,34 +6050,60 @@ public partial class MainWindow : Window
 
     private async Task LoadKeylogsAsync()
     {
-        KeylogsStatusText.Text = "Loading key-log records...";
+        if (_loadingKeylogs || !_sessionClient.IsSignedIn)
+            return;
+
+        _loadingKeylogs = true;
         try
         {
+            KeylogsStatusText.Text = "Loading key-log records...";
             var entries = await _sessionClient.GetAllKeylogsAsync();
             _allKeylogRows = entries
                 .Select(LoginActivityRow.TryCreate)
                 .Where(row => row is not null)
                 .Select(row => row!)
+                .Select(row =>
+                {
+                    var canonical = _hostIdentities.Resolve(row.HostDeviceId, row.Host);
+                    return row with
+                    {
+                        DisplayHost = canonical.HostName,
+                        DisplayHostDeviceId = canonical.HostId
+                    };
+                })
                 .OrderByDescending(row => row.At)
                 .ToList();
-            foreach (var group in _allKeylogRows.GroupBy(row => (row.HostDeviceId, row.Host)))
+
+            // Rewrite the local, per-Host text exports under the canonical Host so a rename
+            // or re-enrolment cannot split one machine's keylogs into several folders.
+            foreach (var group in _allKeylogRows.GroupBy(row => (row.DisplayHostDeviceId, row.DisplayHost)))
             {
-                if (group.Key.HostDeviceId == Guid.Empty)
+                if (group.Key.DisplayHostDeviceId == Guid.Empty)
                     continue;
                 _localKeylogs.WriteText(
                     _galleryService.AccountCode,
-                    group.Key.HostDeviceId,
-                    group.Key.Host,
-                    group);
+                    group.Key.DisplayHostDeviceId,
+                    group.Key.DisplayHost,
+                    group.Select(row => row with { Host = group.Key.DisplayHost }));
             }
+
+            RefreshHostIdentityState();
             ApplyKeylogFilter();
+            KeylogsStatusText.Text = _allKeylogRows.Count == 0
+                ? "No key-log records have been uploaded yet. Records captured while the Host was offline are sent automatically when it reconnects."
+                : $"{_allKeylogRows.Count} key-log record(s). Records captured while the Host was offline are sent automatically when it reconnects.";
         }
         catch (Exception ex)
         {
-            _allKeylogRows = new List<LoginActivityRow>();
-            KeylogGrid.ItemsSource = null;
-            DeleteLoginEventsButton.IsEnabled = false;
+            // Keep the last successful rows visible during a transient offline/network
+            // error; clearing the grid made captured logins appear to have been lost.
+            DeleteLoginEventsButton.IsEnabled = KeylogGrid.SelectedItems.Count > 0
+                && _sessionClient.IsSignedIn;
             KeylogsStatusText.Text = UserFriendlyErrorMapper.ToFriendlyMessage(ex);
+        }
+        finally
+        {
+            _loadingKeylogs = false;
         }
     }
 
@@ -5939,7 +6220,10 @@ public partial class MainWindow : Window
         {
             DeleteLoginEventsButton.IsEnabled = false;
             var deleted = 0;
-            foreach (var group in selected.GroupBy(row => row.HostDeviceId))
+            foreach (var group in selected.GroupBy(row =>
+                         row.DisplayHostDeviceId != Guid.Empty
+                             ? row.DisplayHostDeviceId
+                             : row.HostDeviceId))
             {
                 deleted += await _adminVm.DeleteLoginEventsAsync(
                     group.Key,

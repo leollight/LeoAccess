@@ -19,9 +19,15 @@ public static class LocalHostStorage
     public static string HostFolder(string? accountCode, Guid hostId, string hostName)
     {
         var root = HostsRoot(accountCode);
+        // A registered Host is identified by its DeviceId, never by its display name.
+        // Older builds included the name in the folder, so renaming a Host split its
+        // Gallery and Keylogs into a new folder. The id-only layout keeps every rename,
+        // re-invitation and duplicate row pointing at the same files.
+        if (hostId != Guid.Empty)
+            return Path.Combine(root, "Host_" + hostId.ToString("N")[..8]);
+
         var safeName = Sanitize(hostName);
-        var suffix = hostId == Guid.Empty ? "legacy" : hostId.ToString("N")[..8];
-        return Path.Combine(root, $"{safeName}_{suffix}");
+        return Path.Combine(root, $"{safeName}_legacy");
     }
 
     public static (string Gallery, string Keylogs) EnsureHost(
@@ -67,6 +73,110 @@ public static class LocalHostStorage
     {
         Directory.CreateDirectory(Root);
         return Root;
+    }
+
+    /// <summary>
+    /// Merges legacy "&lt;Name&gt;_&lt;id8&gt;" Host folders into the id-only
+    /// "Host_&lt;id8&gt;" layout. A rename used to create a second folder for the same
+    /// device; moving the contents keeps Gallery, Keylogs and the Host vault together.
+    /// </summary>
+    public static int MergeNameQualifiedFolders(
+        string hostsRoot,
+        Action<string, string>? onMoved = null)
+    {
+        if (string.IsNullOrWhiteSpace(hostsRoot) || !Directory.Exists(hostsRoot))
+            return 0;
+
+        var groups = Directory.EnumerateDirectories(hostsRoot, "*", SearchOption.TopDirectoryOnly)
+            .Select(path => (Path: path, Suffix: TryReadFolderSuffix(Path.GetFileName(path))))
+            .Where(entry => entry.Suffix is not null
+                && !string.Equals(
+                    Path.GetFileName(entry.Path),
+                    "Host_" + entry.Suffix,
+                    StringComparison.OrdinalIgnoreCase))
+            .GroupBy(entry => entry.Suffix!, StringComparer.OrdinalIgnoreCase);
+
+        var moved = 0;
+        foreach (var group in groups)
+        {
+            var target = Path.Combine(hostsRoot, "Host_" + group.Key);
+            Directory.CreateDirectory(target);
+            foreach (var source in group.Select(entry => entry.Path))
+            {
+                moved += MoveFolderContents(source, target, onMoved);
+                try
+                {
+                    // Empty Gallery/Keylogs subfolders do not keep the old Host folder alive.
+                    if (!Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories).Any())
+                        Directory.Delete(source, recursive: true);
+                }
+                catch
+                {
+                    // A protected file may remain; the next start retries.
+                }
+            }
+        }
+
+        return moved;
+    }
+
+    private static int MoveFolderContents(
+        string sourceRoot,
+        string targetRoot,
+        Action<string, string>? onMoved)
+    {
+        var moved = 0;
+        foreach (var file in Directory.EnumerateFiles(sourceRoot, "*", SearchOption.AllDirectories).ToList())
+        {
+            try
+            {
+                var relative = Path.GetRelativePath(sourceRoot, file);
+                var destination = Path.Combine(targetRoot, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                if (File.Exists(destination))
+                    destination = UniqueDestination(destination);
+                File.Move(file, destination);
+                onMoved?.Invoke(file, destination);
+                moved++;
+            }
+            catch
+            {
+                // Leave the file for a later migration attempt.
+            }
+        }
+
+        return moved;
+    }
+
+    private static string UniqueDestination(string destination)
+    {
+        var directory = Path.GetDirectoryName(destination)!;
+        var name = Path.GetFileNameWithoutExtension(destination);
+        var extension = Path.GetExtension(destination);
+        for (var index = 2; index < 10_000; index++)
+        {
+            var candidate = Path.Combine(directory, $"{name}_{index}{extension}");
+            if (!File.Exists(candidate))
+                return candidate;
+        }
+
+        return Path.Combine(directory, $"{name}_{Guid.NewGuid():N}{extension}");
+    }
+
+    private static string? TryReadFolderSuffix(string folderName)
+    {
+        var separator = folderName.LastIndexOf('_');
+        if (separator <= 0 || folderName.Length - separator - 1 != 8)
+            return null;
+
+        var suffix = folderName[(separator + 1)..];
+        if (!suffix.All(char.IsAsciiHexDigit)
+            || string.Equals(suffix, "legacy", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return suffix;
     }
 
     public static string Sanitize(string value)

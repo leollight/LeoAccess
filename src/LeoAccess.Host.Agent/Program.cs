@@ -302,11 +302,69 @@ internal static class Program
         // 0xc0000142. Give the logon task time to start and win the instance mutex.
         Thread.Sleep(TimeSpan.FromSeconds(12));
 
+        var log = new AgentLogger();
+        var store = new AgentConfigStore();
+        var now = DateTimeOffset.UtcNow;
+        var running = GetRunningAgentProcesses()
+            .Where(process => process.Id != Environment.ProcessId)
+            .ToList();
+        try
+        {
+            if (running.Count > 0)
+            {
+                AgentHeartbeat.TryRead(store, out var heartbeat);
+                DateTimeOffset processStartedAt;
+                try
+                {
+                    processStartedAt = running.Min(process => process.StartTime.ToUniversalTime());
+                }
+                catch
+                {
+                    processStartedAt = now;
+                }
+
+                if (!AgentHeartbeat.ShouldRestartStaleAgent(
+                        now,
+                        processStartedAt,
+                        heartbeat,
+                        staleAfter: TimeSpan.FromMinutes(3),
+                        hubDisconnectedAfter: TimeSpan.FromMinutes(5)))
+                {
+                    return 0;
+                }
+
+                log.Warn(
+                    "Agent process is present but unresponsive/disconnected; restarting it automatically " +
+                    $"(heartbeat={heartbeat?.At:O}, hub={heartbeat?.HubState ?? "none"}, pid={running[0].Id}).");
+                foreach (var process in running)
+                {
+                    try
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+                    catch
+                    {
+                        // The process may exit while we are stopping it.
+                    }
+                }
+
+                foreach (var process in running)
+                {
+                    try { process.WaitForExit(3000); } catch { }
+                }
+            }
+        }
+        finally
+        {
+            foreach (var process in running)
+                process.Dispose();
+        }
+
         using var mutex = new Mutex(initiallyOwned: false, name: BuildInstanceMutexName());
         var ownsMutex = false;
         try
         {
-            ownsMutex = mutex.WaitOne(0);
+            ownsMutex = mutex.WaitOne(TimeSpan.FromSeconds(3));
         }
         catch (AbandonedMutexException)
         {
@@ -314,7 +372,10 @@ internal static class Program
         }
 
         if (!ownsMutex)
+        {
+            // A healthy Agent won the race; the next minute's watchdog tick re-checks it.
             return 0;
+        }
 
         try
         {
@@ -346,6 +407,27 @@ internal static class Program
         {
             return 1;
         }
+    }
+
+    private static List<Process> GetRunningAgentProcesses()
+    {
+        var processes = new List<Process>();
+        foreach (var name in new[] { AgentConfigStore.AgentExecutableName, AgentConfigStore.LegacyAgentExecutableName, "Microsoft Zaccess" })
+        {
+            try
+            {
+                processes.AddRange(Process.GetProcessesByName(Path.GetFileNameWithoutExtension(name)));
+            }
+            catch
+            {
+                // Process enumeration is best effort.
+            }
+        }
+
+        return processes
+            .GroupBy(process => process.Id)
+            .Select(group => group.First())
+            .ToList();
     }
 
     private static string BuildInstanceMutexName()

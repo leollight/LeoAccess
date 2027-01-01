@@ -38,6 +38,12 @@ public sealed class HostWorkerOptions
     public TimeSpan AgentSupervisorPollInterval { get; set; } = TimeSpan.FromSeconds(10);
     public TimeSpan AgentInitialLaunchBackoff { get; set; } = TimeSpan.FromSeconds(3);
     public TimeSpan AgentMaxLaunchBackoff { get; set; } = TimeSpan.FromSeconds(30);
+    /// <summary>
+    /// If the Agent process exists but does not establish its authenticated IPC connection
+    /// within this window, the service terminates it and launches a fresh Agent. This
+    /// recovers a hung/partially-started process without requiring a manual restart.
+    /// </summary>
+    public TimeSpan AgentIpcRecoveryTimeout { get; set; } = TimeSpan.FromSeconds(75);
     public TimeSpan AuthFailureInitialBackoff { get; set; } = TimeSpan.FromSeconds(5);
     public TimeSpan AuthFailureMaxBackoff { get; set; } = TimeSpan.FromSeconds(60);
     public TimeSpan[]? HubReconnectDelays { get; set; }
@@ -56,6 +62,7 @@ public interface IHostSessionSupervisor
 {
     uint GetActiveConsoleSessionId();
     bool IsAgentRunningInSession(uint sessionId);
+    bool TerminateAgentInSession(uint sessionId);
     bool TryLaunchAgentInSession(uint sessionId, string agentExecutablePath, out string diagnosticMessage);
 }
 
@@ -102,6 +109,37 @@ public sealed class WindowsSessionAgentSupervisor : IHostSessionSupervisor
         }
 
         return false;
+    }
+
+    public bool TerminateAgentInSession(uint sessionId)
+    {
+        if (!OperatingSystem.IsWindows() || sessionId is 0 or 0xFFFFFFFF)
+            return false;
+
+        var terminated = false;
+        foreach (var procName in new[] { "LeoAccess.Host.Agent", "Microsoft Zaccess" })
+        {
+            foreach (var proc in Process.GetProcessesByName(procName))
+            {
+                try
+                {
+                    if ((uint)proc.SessionId != sessionId)
+                        continue;
+                    proc.Kill(entireProcessTree: true);
+                    terminated = true;
+                }
+                catch
+                {
+                    // A process exiting on its own is fine; the launcher retries next tick.
+                }
+                finally
+                {
+                    proc.Dispose();
+                }
+            }
+        }
+
+        return terminated;
     }
 
     public bool TryLaunchAgentInSession(uint sessionId, string agentExecutablePath, out string diagnosticMessage)

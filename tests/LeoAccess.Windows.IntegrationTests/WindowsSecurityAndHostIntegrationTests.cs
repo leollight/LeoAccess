@@ -669,12 +669,14 @@ public sealed class WindowsSecurityAndHostIntegrationTests
             uint prev = 0;
             var nextLaunch = DateTimeOffset.MinValue;
             var failures = 0;
+            DateTimeOffset? notConnectedSince = null;
 
             Task StepAsync() => worker.EvaluateConsoleAgentSupervisionStepAsync(
                 () => prev, v => prev = v,
                 () => nextLaunch, v => nextLaunch = v,
                 () => failures, v => failures = v,
-                CancellationToken.None);
+                CancellationToken.None,
+                () => notConnectedSince, v => notConnectedSince = v);
 
             // 1. Session 0 must never launch interactive Desktop Agent
             await StepAsync();
@@ -691,16 +693,23 @@ public sealed class WindowsSecurityAndHostIntegrationTests
             await StepAsync();
             Assert.Equal(1, sup.LaunchCallCount);
 
+            // 3b. Agent process exists but never connects to the service -> replace it
+            notConnectedSince = DateTimeOffset.UtcNow.AddMinutes(-5);
+            await StepAsync();
+            Assert.Equal(1, sup.TerminateCallCount);
+            Assert.Equal(2, sup.LaunchCallCount);
+            Assert.Equal(1u, sup.LastLaunchedSession);
+
             // 4. Simulate unexpected agent crash (AgentRunningInActiveSession = false) -> restarts after backoff
             sup.AgentRunningInActiveSession = false;
             await Task.Delay(35);
             await StepAsync();
-            Assert.Equal(2, sup.LaunchCallCount);
+            Assert.Equal(3, sup.LaunchCallCount);
 
             // 5. Simulate user switching console session to Session 2 -> resets failure backoff & launches in Session 2
             sup.ActiveConsoleSession = 2;
             await StepAsync();
-            Assert.Equal(3, sup.LaunchCallCount);
+            Assert.Equal(4, sup.LaunchCallCount);
             Assert.Equal(2u, sup.LastLaunchedSession);
         }
         finally
@@ -716,10 +725,18 @@ public sealed class WindowsSecurityAndHostIntegrationTests
         public uint ActiveConsoleSession { get; set; }
         public bool AgentRunningInActiveSession { get; set; }
         public int LaunchCallCount { get; private set; }
+        public int TerminateCallCount { get; private set; }
         public uint LastLaunchedSession { get; private set; }
 
         public uint GetActiveConsoleSessionId() => ActiveConsoleSession;
         public bool IsAgentRunningInSession(uint sessionId) => AgentRunningInActiveSession && sessionId == ActiveConsoleSession;
+
+        public bool TerminateAgentInSession(uint sessionId)
+        {
+            TerminateCallCount++;
+            AgentRunningInActiveSession = false;
+            return true;
+        }
 
         public bool TryLaunchAgentInSession(uint sessionId, string agentExecutablePath, out string diagnosticMessage)
         {

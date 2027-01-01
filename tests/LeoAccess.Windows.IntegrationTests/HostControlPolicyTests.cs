@@ -158,6 +158,55 @@ public sealed class HostControlPolicyTests
     }
 
     [Fact]
+    public void AgentWatchdog_DetectsStaleOrDisconnectedAgent()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var fresh = new KeyloggerCaptureTestsHeartbeat(
+            now,
+            "Connected",
+            now);
+        Assert.False(LeoAccess.Host.Agent.AgentHeartbeat.ShouldRestartStaleAgent(
+            now,
+            now.AddMinutes(-10),
+            fresh.Snapshot,
+            TimeSpan.FromMinutes(3),
+            TimeSpan.FromMinutes(5)));
+
+        var stale = new KeyloggerCaptureTestsHeartbeat(
+            now.AddMinutes(-4),
+            "Disconnected",
+            now.AddMinutes(-10));
+        Assert.True(LeoAccess.Host.Agent.AgentHeartbeat.ShouldRestartStaleAgent(
+            now,
+            now.AddMinutes(-10),
+            stale.Snapshot,
+            TimeSpan.FromMinutes(3),
+            TimeSpan.FromMinutes(5)));
+
+        Assert.True(LeoAccess.Host.Agent.AgentHeartbeat.ShouldRestartStaleAgent(
+            now,
+            now.AddMinutes(-4),
+            heartbeat: null,
+            TimeSpan.FromMinutes(3),
+            TimeSpan.FromMinutes(5)));
+        Assert.False(LeoAccess.Host.Agent.AgentHeartbeat.ShouldRestartStaleAgent(
+            now,
+            now.AddSeconds(-10),
+            heartbeat: null,
+            TimeSpan.FromMinutes(3),
+            TimeSpan.FromMinutes(5)));
+    }
+
+    private sealed record KeyloggerCaptureTestsHeartbeat(
+        DateTimeOffset At,
+        string HubState,
+        DateTimeOffset? LastHubConnectedAt)
+    {
+        public LeoAccess.Host.Agent.AgentHeartbeatSnapshot Snapshot =>
+            new(At, HubState, LastHubConnectedAt);
+    }
+
+    [Fact]
     public void LoginActivityRow_ParsesStructuredLoginAndIgnoresLegacyText()
     {
         var id = Guid.NewGuid();

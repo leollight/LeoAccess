@@ -73,6 +73,7 @@ public sealed class AgentRuntime
     private Guid? _activeSessionId;
     private DevicePermission _activeSessionPermissions = DevicePermission.None;
     private bool _revoked;
+    private DateTimeOffset? _lastHubConnectedAt;
     private volatile bool _expectingKeyRotationReconnect;
     private EventWaitHandle? _shutdownEvent;
     private EventWaitHandle? _adoptEvent;
@@ -179,6 +180,7 @@ public sealed class AgentRuntime
                 _log,
                 Path.Combine(_store.RootDir, "keylog-spool.jsonl"));
             _keylogger.Start();
+            _ = Task.Run(() => HeartbeatLoopAsync(_cts.Token));
 
             if (_config.DeviceId is null || !File.Exists(_config.IdentityFilePath ?? string.Empty))
             {
@@ -1480,6 +1482,7 @@ public sealed class AgentRuntime
         EnsureMediaPumpsStarted();
         await hub.StartAsync(ct);
         _hub = hub;
+        _lastHubConnectedAt = DateTimeOffset.UtcNow;
         _log.Info("Connected to the control-plane hub.");
         // Send any login activity captured while the backend/controller was unreachable.
         _ = _keylogger?.FlushNowAsync();
@@ -1820,6 +1823,25 @@ public sealed class AgentRuntime
         catch (Exception ex)
         {
             _log.Warn($"Status report failed: {ex.Message}");
+        }
+    }
+
+    private async Task HeartbeatLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            AgentHeartbeat.Write(
+                _store,
+                _hub?.State.ToString() ?? string.Empty,
+                _lastHubConnectedAt);
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(10), ct);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
         }
     }
 

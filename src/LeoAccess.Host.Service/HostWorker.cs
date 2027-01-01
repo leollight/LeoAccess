@@ -76,6 +76,7 @@ public sealed partial class HostWorker : BackgroundService
     private int _failedBackendAttempts;
     private int _agentLaunchAttempts;
     private int _rejectedIpcClients;
+    private DateTimeOffset? _agentNotConnectedSince;
     private int _powerResumeCount;
 
     public event Action<OfferDto>? OfferReceived;

@@ -47,7 +47,9 @@ public sealed partial class HostWorker
                     v => nextAllowedLaunchUtc = v,
                     () => consecutiveLaunchFailures,
                     v => consecutiveLaunchFailures = v,
-                    stoppingToken);
+                    stoppingToken,
+                    () => _agentNotConnectedSince,
+                    v => _agentNotConnectedSince = v);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -69,7 +71,9 @@ public sealed partial class HostWorker
         Action<DateTimeOffset> setNextAllowedLaunch,
         Func<int> getFailures,
         Action<int> setFailures,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<DateTimeOffset?>? getNotConnectedSince = null,
+        Action<DateTimeOffset?>? setNotConnectedSince = null)
     {
         var activeSession = _sessionSupervisor.GetActiveConsoleSessionId();
         var prevSession = getPreviousSession();
@@ -83,6 +87,7 @@ public sealed partial class HostWorker
             setPreviousSession(activeSession);
             setFailures(0);
             setNextAllowedLaunch(DateTimeOffset.MinValue);
+            setNotConnectedSince?.Invoke(null);
 
             if (prevSession is not 0 and not 0xFFFFFFFF && IsIpcClientConnected)
             {
@@ -97,16 +102,49 @@ public sealed partial class HostWorker
         {
             setFailures(0);
             setNextAllowedLaunch(DateTimeOffset.MinValue);
+            setNotConnectedSince?.Invoke(null);
             return;
         }
 
         if (activeSession is 0 or 0xFFFFFFFF)
+        {
+            setNotConnectedSince?.Invoke(null);
             return;
-
-        if (_sessionSupervisor.IsAgentRunningInSession(activeSession))
-            return;
+        }
 
         var now = DateTimeOffset.UtcNow;
+        if (_sessionSupervisor.IsAgentRunningInSession(activeSession))
+        {
+            if (getNotConnectedSince is null || setNotConnectedSince is null)
+                return;
+
+            var notConnectedSince = getNotConnectedSince();
+            if (notConnectedSince is null)
+            {
+                setNotConnectedSince(now);
+                return;
+            }
+
+            if (now - notConnectedSince.Value < _options.AgentIpcRecoveryTimeout)
+                return;
+
+            // The process is alive but never established its authenticated Agent pipe.
+            // That is a hung/partially-started Agent; replace it instead of waiting forever.
+            _logger.LogWarning(
+                "Agent process in session {SessionId} has not connected to the service for {Seconds:F0}s; restarting it.",
+                activeSession,
+                (now - notConnectedSince.Value).TotalSeconds);
+            if (!_sessionSupervisor.TerminateAgentInSession(activeSession))
+            {
+                setNotConnectedSince(now);
+                return;
+            }
+
+            setNotConnectedSince(null);
+            setFailures(0);
+            setNextAllowedLaunch(DateTimeOffset.MinValue);
+        }
+
         if (now < getNextAllowedLaunch())
             return;
 
@@ -115,6 +153,7 @@ public sealed partial class HostWorker
         if (_sessionSupervisor.TryLaunchAgentInSession(activeSession, expectedAgentPath, out var msg))
         {
             _logger.LogInformation("Launched interactive Desktop Agent for session {SessionId}: {LaunchMessage}", activeSession, msg);
+            setNotConnectedSince?.Invoke(now);
             var failures = getFailures();
             var delay = ScaleBackoff(_options.AgentInitialLaunchBackoff, _options.AgentMaxLaunchBackoff, failures);
             setFailures(Math.Min(failures + 1, 5));

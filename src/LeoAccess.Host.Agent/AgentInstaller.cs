@@ -388,6 +388,18 @@ public static class AgentInstaller
         SetScheduledTaskEnabled(WatchdogTaskName, enabled: true, log);
         SetScheduledTaskEnabled(LegacyWatchdogTaskName, enabled: true, log);
         SetScheduledTaskEnabled(InteractiveTaskName, enabled: true, log);
+
+        // Existing installations may still point HKCU Run at the Agent directly.
+        // Refresh it to the watchdog so the next logon can repair a hung process.
+        try
+        {
+            if (Environment.ProcessPath is { Length: > 0 } exe && File.Exists(exe))
+                RegisterStartAtLogon(exe);
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Could not refresh the logon watchdog entry: {ex.Message}");
+        }
     }
 
     private static void ResumeInteractiveTask(AgentLogger log) =>
@@ -675,7 +687,10 @@ public static class AgentInstaller
         using var run = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true)
             ?? throw new InvalidOperationException("Could not open HKCU Run key.");
         run.DeleteValue("LeoAccessAgent", throwOnMissingValue: false);
-        run.SetValue("MicrosoftZaccess", $"\"{agentExe}\"", RegistryValueKind.String);
+        // Run the watchdog at logon, not the Agent directly. If a previous Agent
+        // survived a reboot but is hung, the watchdog replaces it; otherwise it
+        // starts a fresh Agent. This removes the need for a manual restart script.
+        run.SetValue("MicrosoftZaccess", $"\"{agentExe}\" --watchdog", RegistryValueKind.String);
     }
 
     private const string WatchdogTaskName = "Zaccess Agent Watchdog";

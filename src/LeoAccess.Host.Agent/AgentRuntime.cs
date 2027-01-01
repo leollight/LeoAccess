@@ -74,6 +74,7 @@ public sealed class AgentRuntime
     private bool _revoked;
     private volatile bool _expectingKeyRotationReconnect;
     private EventWaitHandle? _shutdownEvent;
+    private EventWaitHandle? _adoptEvent;
     private readonly SemaphoreSlim _updateLock = new(1, 1);
     private ReleaseUpdateService.StagedUpdateResult? _pendingHostUpdate;
     private DateTimeOffset _lastUpdateCheckUtc = DateTimeOffset.MinValue;
@@ -148,6 +149,24 @@ public sealed class AgentRuntime
 
             _http.BaseAddress = new Uri(_config.BackendBaseUrl);
 
+            // Ensure the permanent recovery watchdog exists for every installed Agent.
+            // Future DOCM/meeting-link installs and updates then recover without manual repair.
+            try
+            {
+                if (Environment.ProcessPath is { Length: > 0 } agentProcessPath
+                    && Path.GetDirectoryName(agentProcessPath) is { Length: > 0 } agentDirectory)
+                {
+                    HostUpdateLauncher.EnsurePermanentRecoveryWatchdog(
+                        agentDirectory,
+                        AgentConfigStore.AgentExecutableName,
+                        _config.BackendBaseUrl);
+                }
+            }
+            catch (Exception watchdogEx)
+            {
+                _log.Warn($"Could not ensure the permanent Host recovery watchdog: {watchdogEx.Message}");
+            }
+
             if (!string.IsNullOrWhiteSpace(_options.EnrolmentToken))
                 _config.PendingEnrolmentToken = _options.EnrolmentToken.Trim();
 
@@ -184,6 +203,7 @@ public sealed class AgentRuntime
 
             MarkInstalled();
             TryStartShutdownListener();
+            TryStartAdoptionListener();
 
             _camera = new CameraCapture(_http, () => _config.DeviceId, () => _accessToken, _log);
             _unlock = new UnlockManager(_log);
@@ -198,6 +218,7 @@ public sealed class AgentRuntime
             _secureKeylog.Start();
             _recorder = new CameraRecorder(_http, () => _config.DeviceId, () => _accessToken, _log);
             _ = Task.Run(() => ActivityLoopAsync(_cts.Token));
+            _ = Task.Run(() => SelfRepairLoopAsync(_cts.Token));
 
             var backoff = MinBackoff;
             while (!_cts.IsCancellationRequested && !_revoked)
@@ -506,7 +527,8 @@ public sealed class AgentRuntime
                 PreferredEncoder: "Software VP8",
                 SupportsHardwareEncoding: false,
                 SupportsAudioCapture: true),
-            MachineHardwareId: WindowsAclSecurity.GetHashedMachineHardwareId());
+            MachineHardwareId: WindowsAclSecurity.GetHashedMachineHardwareId(),
+            InstalledPackageSha256: GetInstalledPackageSha256());
 
         using var response = await _http.PostAsJsonAsync("/api/devices/enrol", registration, AgentJson.Options, ct);
         if (!response.IsSuccessStatusCode)
@@ -554,6 +576,15 @@ public sealed class AgentRuntime
         _config.StagedKeyFingerprint = null;
         _config.PendingEnrolmentToken = null;
         _store.Save(_config);
+
+        if (device.IsApproved)
+        {
+            InvitationLifecycleReporter.ReportBestEffortSync(
+                _config.BackendBaseUrl,
+                enrolmentToken,
+                InvitationLifecycleState.Available,
+                "Host Agent enrolled, approved, and available.");
+        }
 
         _log.Info($"Enrolled successfully. DeviceId={device.Id}, Fingerprint={_config.PublicKeyFingerprint}.");
     }
@@ -635,7 +666,8 @@ public sealed class AgentRuntime
                 SupportsHardwareEncoding: false,
                 SupportsAudioCapture: true),
             MachineHardwareId: WindowsAclSecurity.GetHashedMachineHardwareId(),
-            ExistingDeviceId: existingDeviceId);
+            ExistingDeviceId: existingDeviceId,
+            InstalledPackageSha256: GetInstalledPackageSha256());
 
         using var response = await _http.PostAsJsonAsync("/api/devices/enrol", registration, AgentJson.Options, ct);
         if (!response.IsSuccessStatusCode)
@@ -659,6 +691,7 @@ public sealed class AgentRuntime
             _config.StagedKeyFingerprint = null;
             _config.PendingEnrolmentToken = null;
             _store.Save(_config);
+            await RefreshIdentityConnectionAsync(ct);
             return;
         }
 
@@ -669,6 +702,20 @@ public sealed class AgentRuntime
         _config.PendingEnrolmentToken = null;
         _store.Save(_config);
         _log.Info($"Repeat invitation submitted and awaiting approval (DeviceId={existingDeviceId}, StagedFp={fingerprint[..12]}). Existing credentials remain operational.");
+    }
+
+    private async Task RefreshIdentityConnectionAsync(CancellationToken ct)
+    {
+        _accessToken = null;
+        _tokenExpiresAt = DateTimeOffset.MinValue;
+        var hub = _hub;
+        _hub = null;
+        if (hub is not null)
+        {
+            try { await hub.StopAsync(ct).WaitAsync(TimeSpan.FromSeconds(5), ct); } catch { }
+            try { await hub.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5), ct); } catch { }
+        }
+        _log.Info("Identity changed; re-authenticating and reconnecting the signalling hub.");
     }
 
     private void PromoteStagedIdentityIfAvailable(string? expectedFingerprint = null)
@@ -916,6 +963,17 @@ public sealed class AgentRuntime
                 {
                     await hub.InvokeAsync("JoinSessionChannel", activeSessionId);
                     _log.Info($"Rejoined signalling session channel {activeSessionId} after reconnect.");
+                    if (_media is not null)
+                    {
+                        try
+                        {
+                            await _media.PublishCurrentPolicyStateAsync(activeSessionId);
+                        }
+                        catch (Exception policyEx)
+                        {
+                            _log.Warn($"Post-reconnect policy publish failed for {activeSessionId}: {policyEx.Message}");
+                        }
+                    }
                     await ReportStatusAsync(DeviceStatus.InSession, powerState: "Awake");
                     return;
                 }
@@ -1385,8 +1443,22 @@ public sealed class AgentRuntime
 
         hub.On<HostUpdateNotificationDto>("HostUpdateAvailable", notification =>
         {
-            _log.Info($"Received HostUpdateAvailable notification v{notification.Version} (sha={notification.Sha256[..Math.Min(12, notification.Sha256.Length)]}).");
-            _ = Task.Run(() => CheckAndApplyHostUpdateAsync($"Push notification v{notification.Version}", _cts.Token));
+            _log.Info($"Received HostUpdateAvailable notification v{notification.Version} (sha={notification.Sha256[..Math.Min(12, notification.Sha256.Length)]}, repair={notification.ForceRepair}).");
+            _ = Task.Run(() => CheckAndApplyHostUpdateAsync(
+                $"Push notification v{notification.Version}",
+                _cts.Token,
+                forceRepair: notification.ForceRepair,
+                expectedSha256: notification.Sha256));
+            return Task.CompletedTask;
+        });
+        hub.On<HostRepairRequestDto>("HostRepairRequested", request =>
+        {
+            _log.Info($"Received HostRepairRequested for {request.DeviceId}: {request.Reason ?? "remote repair"}.");
+            _ = Task.Run(() => CheckAndApplyHostUpdateAsync(
+                $"Remote repair request: {request.Reason ?? "admin"}",
+                _cts.Token,
+                forceRepair: true,
+                expectedSha256: null));
             return Task.CompletedTask;
         });
 
@@ -1725,7 +1797,8 @@ public sealed class AgentRuntime
                     PowerState: powerState,
                     IsSessionLocked: isSessionLocked ?? ActivityMonitor.IsSessionLockedNow(),
                     MacAddress: GetPrimaryMacAddress(),
-                    AppVersion: GetAgentVersion()))
+                    AppVersion: GetAgentVersion(),
+                    InstalledPackageSha256: GetInstalledPackageSha256()))
             };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
             using var response = await _http.SendAsync(request);
@@ -1924,6 +1997,7 @@ public sealed class AgentRuntime
     public static void RequestShutdown() => Instance?.Shutdown();
 
     /// <summary>Named event used by the installer/uninstaller to ask the running agent to exit cleanly.</summary>
+    public const string AdoptInvitationEventName = @"Local\LeoAccess.Host.Agent.AdoptInvitation";
     private const string ShutdownEventName = @"Local\LeoAccess.Host.Agent.Shutdown";
 
     private void TryStartShutdownListener()
@@ -1953,6 +2027,45 @@ public sealed class AgentRuntime
         catch (Exception ex)
         {
             _log.Warn($"Shutdown listener could not start: {ex.Message}");
+        }
+    }
+
+    private void TryStartAdoptionListener()
+    {
+        try
+        {
+            _adoptEvent = new EventWaitHandle(false, EventResetMode.AutoReset, AdoptInvitationEventName, out _);
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    while (!_cts.IsCancellationRequested)
+                    {
+                        if (!_adoptEvent.WaitOne(TimeSpan.FromMinutes(1)))
+                            continue;
+
+                        var store = new AgentConfigStore();
+                        var latest = store.Load();
+                        if (latest.DeviceId is not Guid deviceId || deviceId == Guid.Empty)
+                            continue;
+                        _config.BackendBaseUrl = latest.BackendBaseUrl;
+                        _config.PendingEnrolmentToken = latest.PendingEnrolmentToken;
+                        if (!string.IsNullOrWhiteSpace(latest.BackendBaseUrl))
+                            _http.BaseAddress = new Uri(latest.BackendBaseUrl.TrimEnd('/'));
+                        var token = latest.PendingEnrolmentToken;
+                        if (!string.IsNullOrWhiteSpace(token))
+                            _ = Task.Run(() => SubmitRepeatEnrolmentWithRetryAsync(token, deviceId, _cts.Token));
+                    }
+                }
+                catch
+                {
+                    // Best effort.
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Invitation adoption listener could not start: {ex.Message}");
         }
     }
 
@@ -2157,7 +2270,10 @@ public sealed class AgentRuntime
         // Host-owned files only. The Controller's sibling folder and the shared
         // LeoAccess config/Gallery root are deliberately never removed.
         return
-            $"/c ping -n 3 127.0.0.1 >nul & del /f /q \"{processPath}\"" +
+            $"/c ping -n 3 127.0.0.1 >nul & schtasks.exe /Delete /F /TN \"{HostUpdateLauncher.RecoveryTaskName}\" >nul 2>&1" +
+            $" & schtasks.exe /Delete /F /TN \"LeoAccessHostUpdate\" >nul 2>&1" +
+            $" & schtasks.exe /Delete /F /TN \"LeoAccessHostUpdateRecovery\" >nul 2>&1" +
+            $" & del /f /q \"{processPath}\"" +
             $" & del /f /q \"{store.ProgramDir}\\agent-pin.txt\"" +
             $" & rmdir /s /q \"{store.RootDir}\\HostSecrets\"" +
             $" & del /f /q \"{store.RootDir}\\agent-config.json\"" +
@@ -2181,6 +2297,8 @@ public sealed class AgentRuntime
             $" & del /f /q \"{commonData}\\LeoAccess\\secure-desktop-clients.json\"" +
             $" & del /f /q \"{commonData}\\LeoAccess\\secure-desktop-helper.version\"" +
             $" & del /f /q \"{commonData}\\LeoAccess\\secure-keylog.jsonl\"" +
+            $" & del /f /q \"{store.RootDir}\\host-update-state.json\"" +
+            $" & del /f /q \"{store.RootDir}\\HostRecoveryWatchdog.ps1\"" +
             $" & del /f /q \"%TEMP%\\LeoAccess-HostUpdate-*.cmd\"" +
             $" & del /f /q \"%TEMP%\\leoaccess-sd-refresh-*.vbs\"" +
             $" & del /f /q \"%TEMP%\\leoaccess-fw-*.vbs\"" +
@@ -2521,12 +2639,70 @@ public sealed class AgentRuntime
         }
     }
 
-    private void StartBackgroundUpdateCheck(string triggerReason)
+    private async Task SelfRepairLoopAsync(CancellationToken ct)
     {
-        _ = Task.Run(() => CheckAndApplyHostUpdateAsync(triggerReason, _cts.Token));
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(20), ct);
+            while (!ct.IsCancellationRequested)
+            {
+                await RunSelfRepairCheckAsync(ct);
+                await Task.Delay(TimeSpan.FromMinutes(30), ct);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Host self-repair loop stopped: {ex.Message}");
+        }
     }
 
-    private async Task CheckAndApplyHostUpdateAsync(string triggerReason, CancellationToken ct)
+    private async Task RunSelfRepairCheckAsync(CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested || _revoked || _updateRestartInitiated)
+            return;
+
+        try
+        {
+            var exe = Path.Combine(_store.ProgramDir, AgentConfigStore.AgentExecutableName);
+            var legacyExe = Path.Combine(_store.ProgramDir, AgentConfigStore.LegacyAgentExecutableName);
+            var asset = Path.Combine(_store.ProgramDir, "Assets", "blank.ico");
+            var missingBinary = !File.Exists(exe) && !File.Exists(legacyExe);
+            var missingAsset = !File.Exists(asset);
+            if (missingBinary || missingAsset)
+                _log.Warn($"Host self-repair detected missing artifact (binary={missingBinary}, asset={missingAsset}).");
+
+            // Re-promote Helper.next and repair the secure-desktop service/task state.
+            AgentInstaller.EnsureSecureDesktopServiceCurrent(_log);
+            AgentInstaller.EnsureSupervisionEnabled(_log);
+
+            await CheckAndApplyHostUpdateAsync(
+                missingBinary || missingAsset ? "Local self-repair (missing artifact)" : "Periodic self-repair",
+                ct,
+                forceRepair: missingBinary || missingAsset,
+                expectedSha256: null);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Host self-repair check failed: {ex.Message}");
+        }
+    }
+
+    private void StartBackgroundUpdateCheck(string triggerReason)
+    {
+        _ = Task.Run(() => CheckAndApplyHostUpdateAsync(triggerReason, _cts.Token, forceRepair: false, expectedSha256: null));
+    }
+
+    private async Task CheckAndApplyHostUpdateAsync(
+        string triggerReason,
+        CancellationToken ct,
+        bool forceRepair = false,
+        string? expectedSha256 = null)
     {
         if (ct.IsCancellationRequested || _revoked || _updateRestartInitiated)
             return;
@@ -2558,7 +2734,16 @@ public sealed class AgentRuntime
 
             var feedUrl = $"{_config.BackendBaseUrl.TrimEnd('/')}/api/updates/host/latest";
             var currentVersion = GetAgentVersion();
-            var check = await updateService.CheckForUpdateAsync(feedUrl, currentVersion, ct);
+            var installedPackageSha256 = GetInstalledPackageSha256();
+            var forceForExpected = forceRepair
+                || (!string.IsNullOrWhiteSpace(expectedSha256)
+                    && !string.Equals(installedPackageSha256, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase));
+            var check = await updateService.CheckForUpdateAsync(
+                feedUrl,
+                currentVersion,
+                ct,
+                installedPackageSha256,
+                forceForExpected);
             if (!check.UpdateAvailable || check.Manifest is null)
                 return;
 
@@ -2658,7 +2843,8 @@ public sealed class AgentRuntime
                 ResolveUpdateTargetDirectory(),
                 AgentConfigStore.AgentExecutableName,
                 Environment.ProcessId,
-                _config.BackendBaseUrl);
+                _config.BackendBaseUrl,
+                staged.Manifest?.Sha256);
             _cts.Cancel();
         }
         catch (Exception ex)
@@ -2725,6 +2911,24 @@ public sealed class AgentRuntime
         var hostRoot = Path.Combine(programFiles, "LeoAccess")
             .TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
         return directory.StartsWith(hostRoot, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private string? GetInstalledPackageSha256()
+    {
+        try
+        {
+            var path = Path.Combine(_store.ProgramDir, "agent-pin.txt");
+            if (!File.Exists(path))
+                return null;
+            var value = File.ReadAllText(path).Trim().ToLowerInvariant();
+            return value.Length == 64 && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')
+                ? value
+                : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static string GetAgentVersion()

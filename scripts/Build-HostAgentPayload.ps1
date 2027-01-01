@@ -37,18 +37,13 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     }
     if ([string]::IsNullOrWhiteSpace($Version)) { $Version = "1.0.0" }
 }
+# Backward-compatible minimum. Minor/patch Controller releases must NOT raise this
+# automatically, otherwise every rebuilt Host package silently declares older
+# installed Controllers incompatible. Pass -MinControllerVersion explicitly only
+# when a real breaking protocol change requires it.
+$MinimumCompatibleControllerVersion = "1.1.16.40"
 if ([string]::IsNullOrWhiteSpace($MinControllerVersion)) {
-    # The Agent has its own version line; the minimum Controller must come from the
-    # Controller/backend version, not from the Agent version.
-    $MinControllerVersion = "1.1.9"
-    $propsPath = Join-Path $root "Directory.Build.props"
-    if (Test-Path $propsPath) {
-        [xml]$propsXml = Get-Content -LiteralPath $propsPath
-        $controllerVersion = $propsXml.Project.PropertyGroup.InformationalVersion | Select-Object -First 1
-        if (-not [string]::IsNullOrWhiteSpace($controllerVersion)) {
-            $MinControllerVersion = $controllerVersion.Trim()
-        }
-    }
+    $MinControllerVersion = $MinimumCompatibleControllerVersion
 }
 
 if (Test-Path $publishDir) { Remove-Item $publishDir -Recurse -Force }

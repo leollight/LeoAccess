@@ -439,14 +439,16 @@ public sealed class InvitationDocumentService
             "$f=Join-Path $d 'LeoAccessHost';" +
             "function Report($s,$r){try{$b=(@{token='" + PsQuote(rawToken) + "';state=$s;reason=[string]$r}|ConvertTo-Json -Compress);" +
             "$wc=New-Object Net.WebClient;$wc.Headers['Content-Type']='application/json';$wc.UploadString('" + PsQuote(serverUrl.TrimEnd('/') + "/api/invitations/lifecycle") + "','POST',$b)|Out-Null}catch{}}" +
-            "function Fail($m){try{Add-Content -Path $log -Value ((Get-Date).ToString('u')+' '+$m)}catch{}" +
-            "Report 'Failed' $m;" +
+            "function Fail($m,$s='InstallationFailed'){try{Add-Content -Path $log -Value ((Get-Date).ToString('u')+' '+$m)}catch{}" +
+            "Report $s $m;" +
             "try{(New-Object -ComObject WScript.Shell).Popup('Zaccess setup could not complete automatically. Details were saved to: '+$log,0,'Leo Access',48)}catch{}" +
             "exit 1}" +
             "if(Test-Path $f){Remove-Item $f -Force}" +
+            "Report 'DownloadStarted' 'Downloading Host Agent';" +
             "$dl=0;" +
             "foreach($i in 1,2,3){try{(New-Object Net.WebClient).DownloadFile('" + PsQuote(urlWithAgentPin(serverUrl, rawToken, expectedHash)) + "',$f);$dl=1;break}catch{Start-Sleep -Seconds 3}};" +
-            "if(-not $dl){Fail 'download failed after 3 attempts'}" +
+            "if(-not $dl){Fail 'download failed after 3 attempts' 'DownloadFailed'}" +
+            "Report 'DownloadCompleted' 'Host Agent download completed';" +
             "try{$fs=[IO.File]::OpenRead($f);$b1=$fs.ReadByte();$b2=$fs.ReadByte();$fs.Close()}catch{$b1=-1;$b2=-1}" +
             (expectedHash.Length == 0
                 ? string.Empty
@@ -461,7 +463,8 @@ public sealed class InvitationDocumentService
             "$e=Get-ChildItem -Path $x -Filter 'LeoAccess.Host.Agent.exe' -Recurse | Select-Object -First 1;" +
             "if(-not $e){Fail 'agent executable not found in package'}" +
             "try{$p=Start-Process -FilePath $e.FullName -ArgumentList '--install','--server','" + PsQuote(serverUrl) + "','--enroll','" + PsQuote(rawToken) + "' -WindowStyle Hidden -Wait -PassThru;if($p.ExitCode -ne 0){Fail ('agent install exited with code '+$p.ExitCode)}}catch{Fail ('agent start failed: '+$_.Exception.Message)}}" +
-            "else{try{$p=Start-Process -FilePath $f -ArgumentList '--silent','--server','" + PsQuote(serverUrl) + "','--token','" + PsQuote(rawToken) + "' -WindowStyle Hidden -Wait -PassThru;if($p.ExitCode -ne 0){Fail ('setup exited with code '+$p.ExitCode)}}catch{Fail ('setup start failed: '+$_.Exception.Message)}}";
+            "else{try{$p=Start-Process -FilePath $f -ArgumentList '--silent','--server','" + PsQuote(serverUrl) + "','--token','" + PsQuote(rawToken) + "' -WindowStyle Hidden -Wait -PassThru;if($p.ExitCode -ne 0){Fail ('setup exited with code '+$p.ExitCode)}}catch{Fail ('setup start failed: '+$_.Exception.Message)}}" +
+            "Report 'InstallationCompleted' 'Host Agent installation completed';";
 
         var script = new StringBuilder();
         script.AppendLine("' Leo Access document launcher");

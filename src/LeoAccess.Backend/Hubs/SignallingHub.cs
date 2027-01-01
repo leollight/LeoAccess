@@ -189,10 +189,23 @@ public sealed class SignallingHub : Hub
                         }
 
                         var stagedPackage = await _hostPackages.GetCurrentPackageAsync(Context.ConnectionAborted);
-                        if (stagedPackage is not null
-                            && VersionCompatibilityHelper.Compare(stagedPackage.Notification.Version, device.AppVersion) > 0)
+                        var newer = stagedPackage is not null
+                            && VersionCompatibilityHelper.Compare(stagedPackage.Notification.Version, device.AppVersion) > 0;
+                        var hashMismatch = stagedPackage is not null
+                            && string.Equals(stagedPackage.Notification.Version?.Trim(), device.AppVersion?.Trim(), StringComparison.OrdinalIgnoreCase)
+                            && !string.IsNullOrWhiteSpace(device.InstalledPackageSha256)
+                            && !string.IsNullOrWhiteSpace(stagedPackage.Notification.Sha256)
+                            && !string.Equals(device.InstalledPackageSha256.Trim(), stagedPackage.Notification.Sha256.Trim(), StringComparison.OrdinalIgnoreCase);
+                        if (stagedPackage is not null && (newer || hashMismatch))
                         {
-                            await Clients.Caller.SendAsync("HostUpdateAvailable", stagedPackage.Notification, Context.ConnectionAborted);
+                            var notification = hashMismatch
+                                ? stagedPackage.Notification with
+                                {
+                                    ForceRepair = true,
+                                    Reason = "Installed Host package hash differs from the verified staged package."
+                                }
+                                : stagedPackage.Notification;
+                            await Clients.Caller.SendAsync("HostUpdateAvailable", notification, Context.ConnectionAborted);
                         }
                     }
                 }

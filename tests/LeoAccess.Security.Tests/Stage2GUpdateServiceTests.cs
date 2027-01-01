@@ -82,6 +82,45 @@ public sealed class Stage2GUpdateServiceTests
 
     [Fact]
     [Trait("Category", "Stage2G")]
+    public async Task ReleaseUpdateService_SameVersionHashMismatchOrForcedRepair_IsUpdateAvailable()
+    {
+        var manifest = new ReleaseManifestDto(
+            Product: "LEO ACCESS",
+            Version: "1.1.2",
+            MinimumOsBuild: "17763",
+            DownloadUrl: "https://updates.example.com/leo-access-1.1.2.zip",
+            Sha256: new string('a', 64),
+            ExpectedBytes: 1024,
+            ReleaseNotes: "Repair release.",
+            RequireAuthenticodeSignature: false,
+            PublishedAtUtc: DateTimeOffset.UnixEpoch);
+
+        using var handler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(manifest), Encoding.UTF8, "application/json")
+        });
+        using var http = new HttpClient(handler);
+        var service = new ReleaseUpdateService(
+            http,
+            new FakeAuthenticodeVerifier(new AuthenticodeVerificationResult(false, null, "Not signed")));
+
+        var hashMismatch = await service.CheckForUpdateAsync(
+            "https://updates.example.com/manifest.json",
+            "1.1.2",
+            CancellationToken.None,
+            installedPackageSha256: new string('b', 64));
+        Assert.True(hashMismatch.UpdateAvailable);
+
+        var forced = await service.CheckForUpdateAsync(
+            "https://updates.example.com/manifest.json",
+            "1.1.2",
+            CancellationToken.None,
+            forceRepair: true);
+        Assert.True(forced.UpdateAvailable);
+    }
+
+    [Fact]
+    [Trait("Category", "Stage2G")]
     public async Task ReleaseUpdateService_RejectsHttpUrl_AndSha256Mismatch_AndUnsignedPayload()
     {
         using var handler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));

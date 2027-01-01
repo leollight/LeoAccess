@@ -129,6 +129,9 @@ if (Test-Path $PayloadDir) {
         if (-not $manifestRelativePaths.Contains($rel)) { [void]$manifestRelativePaths.Add($rel) }
     }
 }
+# The self-extracting setup intentionally omits PDBs; the manifest must omit
+# them too, otherwise the extracted setup fails verification for missing PDBs.
+$manifestRelativePaths = @($manifestRelativePaths | Where-Object { -not $_.ToLowerInvariant().EndsWith(".pdb") })
 
 $pkgFiles = New-Object System.Collections.Generic.List[object]
 $allSignedValid = $true

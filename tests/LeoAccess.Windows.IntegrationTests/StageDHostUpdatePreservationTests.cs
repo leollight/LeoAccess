@@ -67,10 +67,14 @@ public sealed class StageDHostUpdatePreservationTests
                 programDir,
                 "LeoAccess.Host.Agent.exe",
                 processId: 4242,
-                serverUrl: "https://server.leoaccess.test");
+                serverUrl: "https://server.leoaccess.test",
+                packageSha256: new string('a', 64));
             Assert.Contains("--server \"https://server.leoaccess.test\"", script);
             Assert.Contains(programDir, script);
             Assert.Contains(":rollback", script);
+            Assert.Contains("LeoAccessInteractiveAgent", script);
+            Assert.Contains("taskkill /F /PID 4242", script);
+            Assert.Contains("agent-pin.txt", script);
 
             // 4. A non-HTTPS or malformed server URL is dropped rather than passed
             //    to the relaunched agent (which only trusts HTTPS backends).
@@ -119,6 +123,92 @@ public sealed class StageDHostUpdatePreservationTests
         finally
         {
             try { Directory.Delete(sandboxRoot, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void HostUpdateLauncher_RegistersPermanentRecoveryWatchdog()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"leoaccess-watchdog-test-{Guid.NewGuid():N}");
+        var target = Path.Combine(root, "target");
+        try
+        {
+            Directory.CreateDirectory(target);
+            File.WriteAllText(Path.Combine(target, "LeoAccess.Host.Agent.exe"), "binary");
+
+            Assert.True(HostUpdateLauncher.EnsurePermanentRecoveryWatchdog(
+                target,
+                "LeoAccess.Host.Agent.exe",
+                "https://connect.leoaccess.online"));
+
+            using var query = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                "schtasks.exe",
+                "/Query /TN \"LeoAccess Host Recovery Watchdog\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true
+            });
+            query!.WaitForExit(10000);
+            Assert.Equal(0, query.ExitCode);
+        }
+        finally
+        {
+            using var delete = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                "schtasks.exe",
+                "/Delete /F /TN \"LeoAccess Host Recovery Watchdog\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true
+            });
+            delete?.WaitForExit(10000);
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void HostUpdateLauncher_BoundsWarmup_AndSchedulesRecoveryBeforeDeletingBackup()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"leoaccess-host-recovery-test-{Guid.NewGuid():N}");
+        var payload = Path.Combine(root, "payload");
+        var target = Path.Combine(root, "target");
+        var recoveryScript = Path.Combine(root, "recovery.cmd");
+        var backupExe = Path.Combine(target, "LeoAccess.Host.Agent.exe.backup-test");
+        Directory.CreateDirectory(payload);
+        Directory.CreateDirectory(target);
+        try
+        {
+            File.WriteAllText(Path.Combine(payload, "LeoAccess.Host.Agent.exe"), "NEW");
+            var script = HostUpdateLauncher.BuildFileUpdaterScript(
+                payload,
+                Path.Combine(root, "staging"),
+                target,
+                "LeoAccess.Host.Agent.exe",
+                processId: 4242,
+                serverUrl: "https://server.leoaccess.test",
+                recoveryScriptPath: recoveryScript,
+                backupExecutablePath: backupExe);
+
+            Assert.Contains("--bundle-warmup", script);
+            Assert.Contains("timeout /t 30", script);
+            Assert.Contains("timeout /t 45", script);
+            Assert.Contains("LeoAccessHostUpdateRecovery", script);
+            var verifyIndex = script.IndexOf("tasklist /FI \"IMAGENAME eq LeoAccess.Host.Agent.exe\"", StringComparison.Ordinal);
+            var backupDeleteIndex = script.IndexOf($"if exist \"{backupExe}\" del", StringComparison.Ordinal);
+            Assert.True(verifyIndex >= 0);
+            Assert.True(backupDeleteIndex > verifyIndex);
+
+            var recovery = HostUpdateLauncher.BuildRecoveryScript(
+                target,
+                "LeoAccess.Host.Agent.exe",
+                backupExe,
+                "https://server.leoaccess.test");
+            Assert.Contains("move /y", recovery);
+            Assert.Contains("--server \"https://server.leoaccess.test\"", recovery);
+            Assert.Contains("LeoAccessHostUpdateRecovery", recovery);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
         }
     }
 

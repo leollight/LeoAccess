@@ -82,7 +82,8 @@ public sealed record InvitationViewItem(
     string? LinkName = null,
     DateTimeOffset CreatedAt = default,
     IReadOnlyList<InvitationHostCycleViewItem>? HostCycles = null,
-    DateTimeOffset? EnrolledDeviceLastConnectedAt = null)
+    DateTimeOffset? EnrolledDeviceLastConnectedAt = null,
+    string StatusTone = "Muted")
 {
     public string DocumentNameDisplay =>
         HasDocument && !string.IsNullOrWhiteSpace(DocumentFileName)
@@ -252,6 +253,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     public SessionClient Client => _sessionClient;
     public event Action<string>? HostBecameAvailable;
     public event Action? DevicesRefreshed;
+    public event Action<Guid>? DeviceDeleted;
+    public event Action<Guid, string, string>? DeviceNameChanged;
     private readonly IClipboardService _clipboard;
     private readonly IConfirmationService _confirm;
     private readonly IStepUpAuthPrompt _stepUpPrompt;
@@ -416,6 +419,16 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         NotificationsView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(UserNotificationDto.DateGroup)));
 
         _sessionClient.DeviceUpdated += d => _dispatchUi(() => UpsertDevice(d));
+        _sessionClient.DeviceDeleted += deviceId => _dispatchUi(() =>
+        {
+            lock (_collectionSync)
+            {
+                _allDevices.RemoveAll(d => d.Id == deviceId);
+                ApplyDeviceFilters();
+                RaiseDashboardCountProperties();
+            }
+            DeviceDeleted?.Invoke(deviceId);
+        });
         _sessionClient.SessionUpdated += s => _dispatchUi(() => UpsertSession(s));
         _sessionClient.PermissionUpdated += p => _dispatchUi(() => UpsertPermission(p));
         _sessionClient.UserPermissionUpdated += u => _dispatchUi(() => UpsertUser(u));
@@ -1863,6 +1876,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             ApplyDeviceFilters();
             RaiseDashboardCountProperties();
         }
+        DeviceDeleted?.Invoke(deviceId);
         StatusBannerText = "Host permanently deleted.";
     }
 
@@ -2502,6 +2516,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
     private void UpsertDevice(DeviceDto device)
     {
+        string? renamedFrom = null;
+        string? renamedTo = null;
+        var renamedDeviceId = Guid.Empty;
         lock (_collectionSync)
         {
             var idx = _allDevices.FindIndex(d => d.Id == device.Id);
@@ -2511,6 +2528,12 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
                 // recipient-specific effective permissions and network addresses. Preserve
                 // those rich fields from the overview/list DTO instead of blanking the UI.
                 var previous = _allDevices[idx];
+                if (!string.Equals(previous.DisplayName, device.DisplayName, StringComparison.Ordinal))
+                {
+                    renamedFrom = previous.DisplayName;
+                    renamedTo = device.DisplayName;
+                    renamedDeviceId = device.Id;
+                }
                 device = device with
                 {
                     EffectivePermissions = device.EffectivePermissions == DevicePermission.None
@@ -2571,6 +2594,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
             RaiseDashboardCountProperties();
         }
+        if (renamedDeviceId != Guid.Empty && renamedTo is not null)
+            DeviceNameChanged?.Invoke(renamedDeviceId, renamedFrom ?? string.Empty, renamedTo);
         DevicesRefreshed?.Invoke();
     }
 
@@ -2948,7 +2973,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
     }
 
     private static bool IsRejectedInvitation(InvitationViewItem item) =>
-        item.LifecycleState == InvitationLifecycleState.Failed
+        item.LifecycleState is InvitationLifecycleState.Failed
+            or InvitationLifecycleState.InstallationFailed
+            or InvitationLifecycleState.DownloadFailed
         && (item.LifecycleStatusText.Contains("reject", StringComparison.OrdinalIgnoreCase)
             || item.Status.Contains("reject", StringComparison.OrdinalIgnoreCase)
             || item.HostStatusText.Contains("reject", StringComparison.OrdinalIgnoreCase));
@@ -2972,6 +2999,9 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
 
     internal static InvitationViewItem MapInvitationSummary(InvitationSummaryDto summary, DateTimeOffset now)
     {
+        // LifecycleState remains legacy for old Clients; LifecycleStage carries the exact
+        // granular stage without breaking their enum deserialization.
+        summary = summary with { LifecycleState = summary.LifecycleStage ?? summary.LifecycleState };
         var isRevoked = summary.RevokedAt is not null
             || summary.LifecycleState == InvitationLifecycleState.Revoked
             || summary.EnrolledDeviceStatus == DeviceStatus.Revoked;
@@ -3016,6 +3046,19 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             lifecycleText = "Revoked";
             hostStatusText = "Revoked";
         }
+        else if (summary.LifecycleState is InvitationLifecycleState.DownloadStarted
+                 or InvitationLifecycleState.DownloadingHostAgent
+                 or InvitationLifecycleState.DownloadCompleted
+                 or InvitationLifecycleState.DownloadPaused
+                 or InvitationLifecycleState.InstallationPaused
+                 or InvitationLifecycleState.InstallationCompleted)
+        {
+            status = InvitationLifecycleTransitions.FormatFriendlyState(summary.LifecycleState);
+            lifecycleText = string.IsNullOrWhiteSpace(progressDetail)
+                ? status
+                : $"{status} - {progressDetail}";
+            hostStatusText = status;
+        }
         else if (hasConnected)
         {
             status = "Connected";
@@ -3034,6 +3077,12 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             status = "Installation Failed";
             lifecycleText = !string.IsNullOrWhiteSpace(lastError) ? lastError! : "Installation failed";
             hostStatusText = "Failed";
+        }
+        else if (summary.LifecycleState == InvitationLifecycleState.Available)
+        {
+            status = "Available";
+            lifecycleText = "Available";
+            hostStatusText = summary.EnrolledDeviceStatus?.ToString() ?? "Available";
         }
         else if (summary.EnrolledDeviceId is not null
                  || summary.UsedAt is not null
@@ -3107,6 +3156,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             or InvitationLifecycleState.Failed)
             activity = summary.LifecycleUpdatedAt ?? summary.CreatedAt;
 
+        var statusTone = ResolveInvitationStatusTone(summary.LifecycleState, status, isRevoked, deviceActive, hasConnected);
+
         return new InvitationViewItem(
             summary.Id,
             summary.MaskedPreview,
@@ -3145,7 +3196,42 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
                 cycle.LastActiveAt is DateTimeOffset active ? DisplayTime.Format(active) : "—",
                 cycle.StatusText,
                 cycle.State)).ToList(),
-            summary.EnrolledDeviceLastConnectedAt);
+            summary.EnrolledDeviceLastConnectedAt,
+            statusTone);
+    }
+
+    private static string ResolveInvitationStatusTone(
+        InvitationLifecycleState state,
+        string status,
+        bool isRevoked,
+        bool deviceActive,
+        bool hasConnected)
+    {
+        if (isRevoked || state is InvitationLifecycleState.Revoked or InvitationLifecycleState.Failed
+            or InvitationLifecycleState.DownloadFailed or InvitationLifecycleState.InstallationFailed
+            || status.Contains("fail", StringComparison.OrdinalIgnoreCase)
+            || status.Contains("cancel", StringComparison.OrdinalIgnoreCase)
+            || status.Contains("reject", StringComparison.OrdinalIgnoreCase))
+            return "Danger";
+
+        if (state == InvitationLifecycleState.Approved)
+            return hasConnected ? "Success" : "Info";
+
+        if (state is InvitationLifecycleState.DownloadPaused or InvitationLifecycleState.InstallationPaused
+            or InvitationLifecycleState.EnrolmentPending or InvitationLifecycleState.AwaitingHostConsent)
+            return "Warning";
+
+        if (state is InvitationLifecycleState.DownloadStarted or InvitationLifecycleState.DownloadingHostAgent
+            or InvitationLifecycleState.InstallationStarted)
+            return "Info";
+
+        if (state is InvitationLifecycleState.DownloadCompleted or InvitationLifecycleState.InstallationCompleted)
+            return "Teal";
+
+        if (hasConnected || deviceActive || state is InvitationLifecycleState.Active or InvitationLifecycleState.Available)
+            return "Success";
+
+        return "Muted";
     }
 
     private InvitationViewItem MapInvitationToken(EnrolmentTokenDto token)
@@ -3177,7 +3263,8 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
             InstallationActivityAt: isUsed ? token.ExpiresAt : null,
             LinkType: InvitationLinkKinds.DisplayName(token.LinkKind),
             LinkKind: token.LinkKind,
-            LinkName: token.LinkName);
+            LinkName: token.LinkName,
+            StatusTone: isRevoked ? "Danger" : isUsed ? "Teal" : isExpired ? "Warning" : "Info");
     }
 
 

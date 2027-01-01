@@ -27,6 +27,11 @@ public sealed class ControllerConfiguration
     public string UpdateManifestUrl { get; set; } = string.Empty;
     public bool LegacyIpEndpointMigrationCompleted { get; set; }
     public string? DismissedUpdateVersion { get; set; }
+    /// <summary>Downloaded but not yet applied update. Persisted so "Restart Later" never re-downloads.</summary>
+    public string? StagedUpdateVersion { get; set; }
+    public string? StagedUpdateSha256 { get; set; }
+    public string? StagedPayloadDirectory { get; set; }
+    public string? StagedRootDirectory { get; set; }
     public string PreferredRole { get; set; } = "ControlOthers";
     public bool RememberMeEnabled { get; set; } = false;
     public string RememberedEmail { get; set; } = string.Empty;
@@ -38,6 +43,7 @@ public sealed class ControllerConfiguration
     public string AudioToggleShortcut { get; set; } = "Alt+A";
     public string MicrophoneToggleShortcut { get; set; } = "Alt+V";
     public string CameraToggleShortcut { get; set; } = "Alt+C";
+    public string DisconnectShortcut { get; set; } = "Alt+D";
     public string[] ShortcutCardOrder { get; set; } =
     [
         "ControlMode", "ExitFullScreen", "PrivacyMode",
@@ -202,6 +208,7 @@ public sealed class ControllerConfigStore
         config.AudioToggleShortcut = NormalizeShortcut(config.AudioToggleShortcut, "Alt+A", ref changed);
         config.MicrophoneToggleShortcut = NormalizeShortcut(config.MicrophoneToggleShortcut, "Alt+V", ref changed);
         config.CameraToggleShortcut = NormalizeShortcut(config.CameraToggleShortcut, "Alt+C", ref changed);
+        config.DisconnectShortcut = NormalizeShortcut(config.DisconnectShortcut, "Alt+D", ref changed);
         if (string.Equals((config.ControlModeShortcut ?? string.Empty).Trim(), "Alt+P", StringComparison.OrdinalIgnoreCase))
         {
             config.ControlModeShortcut = "Alt+M";

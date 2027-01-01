@@ -127,7 +127,7 @@ public sealed class PrivacyScreenController : IDisposable
         {
             if (!File.Exists(CursorCrashMarkerPath))
                 return;
-            SystemParametersInfo(SPI_SETCURSORS, 0, IntPtr.Zero, SPIF_SENDCHANGE);
+            SystemParametersInfo(SPI_SETCURSORS, 0, IntPtr.Zero, 0);
             File.Delete(CursorCrashMarkerPath);
             log?.Info("Restored system cursors after an interrupted Privacy Screen session.");
         }
@@ -257,7 +257,8 @@ public sealed class PrivacyScreenController : IDisposable
     {
         try
         {
-            DestroyWindowsCore();
+            if (_windows.Count > 0 || _cursorHidden || _systemCursorReplaced || File.Exists(CursorCrashMarkerPath))
+                DestroyWindowsCore();
             if (!EnsureWindowClass())
                 return Fail("Host Privacy Screen could not register its overlay window class.");
 
@@ -509,7 +510,7 @@ public sealed class PrivacyScreenController : IDisposable
 
         try
         {
-            SystemParametersInfo(SPI_SETCURSORS, 0, IntPtr.Zero, SPIF_SENDCHANGE);
+            SystemParametersInfo(SPI_SETCURSORS, 0, IntPtr.Zero, 0);
         }
         catch
         {

@@ -317,7 +317,9 @@ public sealed class InvitationLifecycleRecoveryTests
 
         var finalList = await ownerClient.GetFromJsonAsync<List<InvitationSummaryDto>>("/api/invitations", WebJson);
         var inv3After = Assert.Single(finalList!, x => x.Id == inv3.Invitation.Id);
-        Assert.Equal(InvitationLifecycleState.Approved, inv3After.LifecycleState);
+        // Immediate adoption may already mark the Host Active when its device is online.
+        Assert.True(inv3After.LifecycleState is InvitationLifecycleState.Approved or InvitationLifecycleState.Active,
+            $"Expected Approved or Active, got {inv3After.LifecycleState}.");
         Assert.Null(inv3After.LastLifecycleError);
 
         // Ensure zero invitations were deleted during reconciliation/sweeps.

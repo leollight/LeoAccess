@@ -187,6 +187,13 @@ public partial class App : Application
         var updateHealthVersion = ReadArgValue(e.Args, "--update-health-version");
         if (!string.IsNullOrWhiteSpace(updateHealthFile))
             _ = WriteUpdateHealthMarkerAsync(updateHealthFile, updateHealthVersion, mainWindow);
+        if (!string.IsNullOrWhiteSpace(updateHealthVersion))
+        {
+            // The updater only supplies this after a verified restart onto the new build.
+            _ = mainWindow.Dispatcher.BeginInvoke(
+                () => mainWindow.ShowPostUpdateConfirmation(updateHealthVersion),
+                System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        }
 
         _deepLinkService = new DeepLinkService();
         _deepLinkService.Start(target => mainWindow.Dispatcher.BeginInvoke(

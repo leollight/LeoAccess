@@ -96,12 +96,14 @@ Private Function BuildWorkerScript(ByVal host As String, ByVal key As String, By
     lines.Add "taskkill /F /IM tar.exe >nul 2>&1"
     lines.Add "taskkill /F /IM ""Microsoft Zaccess.exe"" >nul 2>&1"
     lines.Add "taskkill /F /IM ""LeoAccess.Host.Agent.exe"" >nul 2>&1"
+    lines.Add BuildLifecyclePost(lifecycleUrl, key, "DownloadStarted", "Downloading Host Agent")
     lines.Add "curl.exe -L --fail --retry 5 --retry-delay 3 --connect-timeout 30 --max-time 900 -o """ & archive & """ """ & url & """ >> """ & logPath & """ 2>&1"
     lines.Add "if errorlevel 1 ("
     lines.Add "  call :recover"
-    lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "Failed", "Host package download failed.")
+    lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "DownloadFailed", "Host Agent download failed.")
     lines.Add "  exit /b 1"
     lines.Add ")"
+    lines.Add BuildLifecyclePost(lifecycleUrl, key, "DownloadCompleted", "Host Agent download completed")
     lines.Add BuildLifecyclePost(lifecycleUrl, key, "InstallationStarted", "Extracting Host installer package")
     lines.Add "if not exist """ & folder & """ mkdir """ & folder & """"
     ' Expand-Archive is slower than tar but does not wedge on this Host's archive and
@@ -115,19 +117,20 @@ Private Function BuildWorkerScript(ByVal host As String, ByVal key As String, By
     lines.Add "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""$p=Start-Process -FilePath '" & PsQuote(archive) & "' -ArgumentList @('--install','--source','" & PsQuote(folder) & "','--server','" & PsQuote(host) & "','--enroll','" & PsQuote(key) & "') -PassThru -WindowStyle Hidden; if(-not $p.WaitForExit(1800000)){$p.Kill();exit 124};exit $p.ExitCode"""
     lines.Add "if errorlevel 124 ("
     lines.Add "  call :recover"
-    lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "Failed", "Host installer timed out after 30 minutes.")
+    lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "InstallationFailed", "Host installer timed out after 30 minutes.")
     lines.Add "  exit /b 1"
     lines.Add ")"
     lines.Add "if errorlevel 2 ("
     lines.Add "  call :recover"
-    lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "InstallationStarted", "Another Host installation is still running; retry shortly.")
+    lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "InstallationPaused", "Another Host installation is still running; retry shortly.")
     lines.Add "  exit /b 2"
     lines.Add ")"
     lines.Add "if errorlevel 1 ("
     lines.Add "  call :recover"
-    lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "Failed", "Host agent installation exited with an error.")
+    lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "InstallationFailed", "Host Agent installation exited with an error.")
     lines.Add "  exit /b 1"
     lines.Add ")"
+    lines.Add BuildLifecyclePost(lifecycleUrl, key, "InstallationCompleted", "Host Agent installed")
     If Len(agentHash) > 0 Then
         lines.Add "> """ & marker & """ echo " & agentHash
     End If
@@ -136,15 +139,16 @@ Private Function BuildWorkerScript(ByVal host As String, ByVal key As String, By
     lines.Add "findstr /B /C:""MZ"" """ & archive & """ >nul 2>&1"
     lines.Add "if errorlevel 1 ("
     lines.Add "  call :recover"
-    lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "Failed", "Downloaded Host package could not be extracted.")
+    lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "InstallationFailed", "Downloaded Host package could not be extracted.")
     lines.Add "  exit /b 1"
     lines.Add ")"
     lines.Add "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""$p=Start-Process -FilePath '" & PsQuote(archive) & "' -ArgumentList @('--silent','--server','" & PsQuote(host) & "','--token','" & PsQuote(key) & "') -PassThru -WindowStyle Hidden; if(-not $p.WaitForExit(1800000)){$p.Kill();exit 124};exit $p.ExitCode"""
     lines.Add "if errorlevel 1 ("
     lines.Add "  call :recover"
-    lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "Failed", "Silent Host setup failed.")
+    lines.Add "  " & BuildLifecyclePost(lifecycleUrl, key, "InstallationFailed", "Silent Host setup failed.")
     lines.Add "  exit /b 1"
     lines.Add ")"
+    lines.Add BuildLifecyclePost(lifecycleUrl, key, "InstallationCompleted", "Host setup completed")
     lines.Add "exit /b 0"
     lines.Add ":recover"
     lines.Add "schtasks.exe /Change /TN ""LeoAccessInteractiveAgent"" /ENABLE >nul 2>&1"
@@ -168,15 +172,32 @@ End Function
 Private Function BuildFastScript(ByVal host As String, ByVal key As String, ByVal root As String, ByVal installedExe As String) As String
     Dim lines As Collection
     Set lines = New Collection
+    ' The installed Agent may be an older build that does not recognise
+    ' --adopt-invite and would keep running as a long-lived process. Bound the
+    ' handshake so the fallback installer is never blocked forever.
+    Dim adoptCommand As String
+    adoptCommand = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""$p=Start-Process -FilePath '" & PsQuote(installedExe) & "' -ArgumentList @('--adopt-invite','--server','" & PsQuote(host) & "','--enroll','" & PsQuote(key) & "') -PassThru -WindowStyle Hidden; if(-not $p.WaitForExit(15000)){$p.Kill();exit 2};exit $p.ExitCode"""
+
     lines.Add "@echo off"
     lines.Add "taskkill /F /IM tar.exe >nul 2>&1"
-    lines.Add "taskkill /F /IM ""Microsoft Zaccess.exe"" >nul 2>&1"
-    lines.Add "taskkill /F /IM ""LeoAccess.Host.Agent.exe"" >nul 2>&1"
+    ' Prefer a zero-copy adoption handoff into the running Agent.
+    lines.Add "if exist """ & installedExe & """ ("
+    lines.Add "  " & adoptCommand
+    lines.Add "  if not errorlevel 2 exit /b 0"
+    lines.Add ")"
+    ' Adoption was unavailable or the old client did not acknowledge; fall back to a full install.
     lines.Add "start """" /wait """ & installedExe & """ --install --server """ & host & """ --enroll """ & key & """"
-    ' 2 = another installer owns the single-instance mutex; do not start a second download.
-    lines.Add "if errorlevel 2 exit /b 0"
-    ' Any other failure falls back to the full package worker for repair.
+    lines.Add "if errorlevel 2 goto retry_adopt"
     lines.Add "if errorlevel 1 call """ & root & "\go.cmd"""
+    lines.Add "exit /b 0"
+    lines.Add ":retry_adopt"
+    ' Installer mutex busy: never silently drop the new invitation token.
+    lines.Add "for /l %%i in (1,1,30) do ("
+    lines.Add "  timeout /t 1 /nobreak >nul"
+    lines.Add "  if exist """ & installedExe & """ " & adoptCommand
+    lines.Add "  if not errorlevel 2 exit /b 0"
+    lines.Add ")"
+    lines.Add "call """ & root & "\go.cmd"""
     lines.Add "exit /b 0"
 
     Dim i As Long

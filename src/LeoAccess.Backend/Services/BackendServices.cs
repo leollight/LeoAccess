@@ -967,6 +967,17 @@ public sealed class ControlPlaneNotifier
         _hubContext.Clients.Group(SignallingHub.DeviceGroupName(deviceId))
             .SendAsync("DeviceRevoked", new SessionTerminationDto(Guid.Empty, reason), ct);
 
+    public async Task NotifyDeviceDeletedAsync(Guid deviceId, Guid? ownerUserId, CancellationToken ct)
+    {
+        await _hubContext.Clients.Group(SignallingHub.ControlPlaneGroup)
+            .SendAsync("DeviceDeleted", deviceId, ct);
+        if (ownerUserId is Guid ownerId && ownerId != Guid.Empty)
+        {
+            await _hubContext.Clients.Group(SignallingHub.UserGroupName(ownerId))
+                .SendAsync("DeviceDeleted", deviceId, ct);
+        }
+    }
+
     public Task NotifySessionRevokedAsync(Guid sessionId, string reason, CancellationToken ct)
     {
         SignallingHub.InvalidateSessionVerifications(sessionId: sessionId);
@@ -1153,7 +1164,8 @@ public static class EntityMappers
             EnrolmentLinkName: enrolmentLinkName,
             EnrolmentTokenPreview: enrolmentTokenPreview,
             PendingInvitationRequestId: pendingInvitationRequestId,
-            IsRepeatInvitationApproval: isRepeatInvitationApproval);
+            IsRepeatInvitationApproval: isRepeatInvitationApproval,
+            InstalledPackageSha256: device.InstalledPackageSha256);
     }
 
     public static DeviceDto ToPendingQueueDto(
@@ -1230,7 +1242,7 @@ public static class EntityMappers
             req.ProposedEnrolmentMode,
             req.ObservedPublicIp,
             req.ReportedPrivateIp,
-            req.LifecycleState,
+            ToLegacyLifecycleState(req.LifecycleState),
             req.CreatedAt,
             req.OpenedAt,
             req.InstallationStartedAt,
@@ -1408,6 +1420,11 @@ public static class EntityMappers
                 ? fallbackDisplayName.Trim()
                 : "Leo Access Support");
 
+        // Keep the wire LifecycleState on the legacy enum surface so Controllers installed
+        // before the granular stages existed deserialize the payload. New Clients read the
+        // additive LifecycleStage field for the exact stage and colour category.
+        var legacyState = ToLegacyLifecycleState(effectiveState);
+
         return new InvitationSummaryDto(
             entity.Id,
             entity.TokenPreview,
@@ -1420,7 +1437,7 @@ public static class EntityMappers
             entity.GrantedPermissions,
             entity.AutoApproveOnEnrol,
             entity.EnableUnattendedOnEnrol,
-            effectiveState,
+            legacyState,
             entity.CreatedAt,
             entity.ExpiresAt,
             entity.DeliveredAt,
@@ -1449,8 +1466,23 @@ public static class EntityMappers
             entity.LinkName,
             entity.LifecycleUpdatedAt,
             hostCycles,
-            enrolledDevice?.LastConnectedAt);
+            enrolledDevice?.LastConnectedAt,
+            LifecycleStage: effectiveState == legacyState ? null : effectiveState);
     }
+
+    private static InvitationLifecycleState ToLegacyLifecycleState(InvitationLifecycleState state) => state switch
+    {
+        InvitationLifecycleState.DownloadStarted => InvitationLifecycleState.InstallationStarted,
+        InvitationLifecycleState.DownloadPaused => InvitationLifecycleState.InstallationStarted,
+        InvitationLifecycleState.DownloadCompleted => InvitationLifecycleState.Downloaded,
+        InvitationLifecycleState.DownloadFailed => InvitationLifecycleState.Failed,
+        InvitationLifecycleState.DownloadingHostAgent => InvitationLifecycleState.InstallationStarted,
+        InvitationLifecycleState.InstallationPaused => InvitationLifecycleState.InstallationStarted,
+        InvitationLifecycleState.InstallationCompleted => InvitationLifecycleState.Consumed,
+        InvitationLifecycleState.InstallationFailed => InvitationLifecycleState.Failed,
+        InvitationLifecycleState.Available => InvitationLifecycleState.Active,
+        _ => state
+    };
 
     /// <summary>
     /// Builds one Host's lifecycle cycle. Reusable invitations serve many Hosts from the
@@ -1550,7 +1582,13 @@ public sealed class HostUpdateMonitorService : BackgroundService
                 _lastBroadcastKey = key;
                 using var scope = _scopeFactory.CreateScope();
                 var notifier = scope.ServiceProvider.GetRequiredService<ControlPlaneNotifier>();
-                await notifier.NotifyHostUpdateAvailableAsync(current.Notification, stoppingToken);
+                await notifier.NotifyHostUpdateAvailableAsync(
+                    current.Notification with
+                    {
+                        ForceRepair = true,
+                        Reason = "Verified Host package changed; refresh the installed package."
+                    },
+                    stoppingToken);
                 _log.LogInformation(
                     "Broadcast HostUpdateAvailable v{Version} ({Sha}) to connected hosts.",
                     current.Notification.Version,

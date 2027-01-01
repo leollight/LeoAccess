@@ -83,7 +83,8 @@ public sealed record RemoteControlStateDto(
     DateTimeOffset UpdatedAtUtc,
     ControlMode Mode = ControlMode.Shared,
     bool PrivacyScreenEnabled = false,
-    string? EmergencyShortcut = null);
+    string? EmergencyShortcut = null,
+    long? PolicySequence = null);
 
 /// <summary>
 /// Host confirmation of the applied control policy. The Controller must not show "Input ACTIVE"
@@ -96,7 +97,8 @@ public sealed record ControlPolicyStateDto(
     bool ExclusiveEnforced,
     bool PrivacyScreenActive,
     string? Error,
-    DateTimeOffset AppliedAtUtc);
+    DateTimeOffset AppliedAtUtc,
+    long? PolicySequence = null);
 
 public sealed record RemoteInputDiagnosticsDto(
     Guid SessionId,

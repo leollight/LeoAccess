@@ -28,7 +28,14 @@ public sealed record HostUpdateNotificationDto(
     long ExpectedBytes,
     string? MinControllerVersion = null,
     string? MinimumOsBuild = null,
-    DateTimeOffset PublishedAtUtc = default);
+    DateTimeOffset PublishedAtUtc = default,
+    bool ForceRepair = false,
+    string? Reason = null);
+
+public sealed record HostRepairRequestDto(
+    Guid DeviceId,
+    string? Reason = null,
+    DateTimeOffset RequestedAtUtc = default);
 
 public sealed record VersionCompatibilityResult(
     bool IsCompatible,

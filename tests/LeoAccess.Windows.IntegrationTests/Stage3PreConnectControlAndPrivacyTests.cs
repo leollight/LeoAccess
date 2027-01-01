@@ -216,6 +216,187 @@ public sealed class Stage3PreConnectControlAndPrivacyTests
         Assert.False(exclAck.PrivacyScreenActive);
     }
 
+    [Fact]
+    public async Task OpenServerSettings_FromAnySection_KeepsServerSubpageVisible()
+    {
+        const string adminEmail = "stage3-server@example.com";
+        const string adminPass = "Stage3Server#2026!";
+        await using var backend = new IsolatedKestrelBackend(relayOnly: false, turnConfigured: true);
+        await backend.StartAsync();
+
+        using (var http = new HttpClient { BaseAddress = new Uri(backend.BaseUrl) })
+        {
+            var setupRes = await http.PostAsJsonAsync(
+                "/api/auth/setup",
+                new AdminSetupRequestDto(adminEmail, "Stage3 Server", adminPass),
+                WebJson);
+            setupRes.EnsureSuccessStatusCode();
+        }
+
+        await RunOnStaAsync(async () =>
+        {
+            var cfgStore = MultiEndpointTestHelpers.CreateIsolatedControllerConfigStore(out var cfgDir);
+            var client = new SessionClient(cfgStore);
+            var win = new MainWindow(client, cfgStore, new NoopClipboard(), new AlwaysConfirm(), new StubStepUp());
+            win.ShowActivated = false;
+            win.Left = -32000;
+            win.Show();
+            try
+            {
+                await win.SignInProgrammaticallyAsync(backend.BaseUrl, adminEmail, adminPass);
+                win.NavigateToSection(AdminNavSection.Overview);
+
+                var method = typeof(MainWindow).GetMethod(
+                    "OpenServerSettingsButton_Click",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                Assert.NotNull(method);
+                method!.Invoke(win, [win, new RoutedEventArgs()]);
+
+                Assert.Equal(Visibility.Visible, win.SettingsView.Visibility);
+                Assert.Equal(Visibility.Visible, win.ServerSettingsSection.Visibility);
+                Assert.Equal(Visibility.Collapsed, win.SettingsHomePanel.Visibility);
+                Assert.Equal("Server", win.SettingsPageHeadingText.Text);
+            }
+            finally
+            {
+                win.Close();
+                if (Directory.Exists(cfgDir)) try { Directory.Delete(cfgDir, recursive: true); } catch { }
+            }
+        });
+    }
+
+    [Fact]
+    public async Task ControllerPolicySequence_StaleHeartbeatCannotOverrideInFlightTransition()
+    {
+        await RunOnStaAsync(async () =>
+        {
+            var cfgStore = MultiEndpointTestHelpers.CreateIsolatedControllerConfigStore(out var cfgDir);
+            var client = new SessionClient(cfgStore);
+            var win = new MainWindow(client, cfgStore, new NoopClipboard(), new AlwaysConfirm(), new StubStepUp());
+            win.ShowActivated = false;
+            win.Left = -32000;
+            win.Show();
+            try
+            {
+                var sessionId = Guid.NewGuid();
+                var type = typeof(MainWindow);
+                const System.Reflection.BindingFlags flags =
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                type.GetField("_activeSessionId", flags)!.SetValue(win, (Guid?)sessionId);
+                type.GetField("_privacyScreenEnabled", flags)!.SetValue(win, true);
+                type.GetField("_controlModeChanging", flags)!.SetValue(win, true);
+                type.GetField("_pendingPolicySession", flags)!.SetValue(win, sessionId);
+                type.GetField("_pendingPolicyMode", flags)!.SetValue(win, ControlMode.Exclusive);
+                type.GetField("_pendingPolicyPrivacy", flags)!.SetValue(win, true);
+                type.GetField("_pendingPolicyActive", flags)!.SetValue(win, true);
+                type.GetField("_pendingPolicySequence", flags)!.SetValue(win, 20L);
+
+                var pending = new TaskCompletionSource<ControlPolicyStateDto>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                type.GetField("_pendingControlPolicy", flags)!.SetValue(win, pending);
+
+                var receive = type.GetMethod("OnControlPolicyStateReceived", flags);
+                Assert.NotNull(receive);
+
+                // An old heartbeat ack (sequence 19) arrives while the sequence-20
+                // Privacy transition is awaiting confirmation.
+                receive!.Invoke(win, [new ControlPolicyStateDto(
+                    sessionId,
+                    ControlMode.Shared,
+                    ControlActive: true,
+                    ExclusiveEnforced: false,
+                    PrivacyScreenActive: false,
+                    Error: null,
+                    AppliedAtUtc: DateTimeOffset.UtcNow,
+                    PolicySequence: 19)]);
+
+                Assert.False(pending.Task.IsCompleted);
+                Assert.True((bool)type.GetField("_privacyScreenEnabled", flags)!.GetValue(win)!);
+
+                // The exact sequence resolves the pending request even when the Host's
+                // actual fields differ (a rejected Privacy request must not time out).
+                receive.Invoke(win, [new ControlPolicyStateDto(
+                    sessionId,
+                    ControlMode.Shared,
+                    ControlActive: true,
+                    ExclusiveEnforced: false,
+                    PrivacyScreenActive: false,
+                    Error: "privacy unavailable",
+                    AppliedAtUtc: DateTimeOffset.UtcNow,
+                    PolicySequence: 20)]);
+
+                var ack = await pending.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                Assert.Equal(20, ack.PolicySequence);
+                Assert.False(ack.PrivacyScreenActive);
+            }
+            finally
+            {
+                win.Close();
+                if (Directory.Exists(cfgDir)) try { Directory.Delete(cfgDir, recursive: true); } catch { }
+            }
+        });
+    }
+
+    [Fact]
+    public async Task AgentMediaBridge_IgnoresStalePolicySequence_AndPublishesAuthoritativePostReconnectState()
+    {
+        var policies = new List<ControlPolicyStateDto>();
+        await using var bridge = new AgentMediaBridge(
+            new HttpClient(),
+            () => null,
+            _ => Task.CompletedTask,
+            _ => Task.CompletedTask,
+            _ => Task.CompletedTask,
+            _ => Task.CompletedTask,
+            _ => Task.CompletedTask,
+            policy =>
+            {
+                policies.Add(policy);
+                return Task.CompletedTask;
+            },
+            new AgentLogger());
+
+        var sessionId = Guid.NewGuid();
+        await bridge.AuthoriseAsync(new SessionGrantPayload(
+            sessionId,
+            Guid.NewGuid(),
+            DevicePermissionBundles.FullStealth,
+            RelayOnlyEnforced: true,
+            "ctrl",
+            "host"));
+
+        await bridge.ApplyRemoteControlStateAsync(new RemoteControlStateDto(
+            sessionId,
+            ControlActive: true,
+            AudioEnabled: false,
+            RequestedCapabilities: DevicePermissionBundles.FullStealth,
+            UpdatedAtUtc: DateTimeOffset.UtcNow,
+            Mode: ControlMode.Exclusive,
+            PrivacyScreenEnabled: false,
+            PolicySequence: 10));
+
+        var accepted = Assert.Single(policies);
+        Assert.Equal(10, accepted.PolicySequence);
+
+        // A delayed heartbeat from before the transition must not overwrite the newer policy.
+        await bridge.ApplyRemoteControlStateAsync(new RemoteControlStateDto(
+            sessionId,
+            ControlActive: true,
+            AudioEnabled: false,
+            RequestedCapabilities: DevicePermissionBundles.FullStealth,
+            UpdatedAtUtc: DateTimeOffset.UtcNow,
+            Mode: ControlMode.Shared,
+            PrivacyScreenEnabled: true,
+            PolicySequence: 5));
+        Assert.Single(policies);
+
+        await bridge.PublishCurrentPolicyStateAsync(sessionId);
+        var reconnect = Assert.Single(policies.Skip(1));
+        Assert.False(reconnect.ControlActive);
+        Assert.Equal(ControlMode.Shared, reconnect.Mode);
+        Assert.False(reconnect.PrivacyScreenActive);
+    }
+
     private static Task RunOnStaAsync(Func<Task> body)
     {
         var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

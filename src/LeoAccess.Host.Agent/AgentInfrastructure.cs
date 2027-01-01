@@ -16,6 +16,7 @@ public sealed class AgentOptions
     public bool EnrolOnly { get; set; }
     public string? SourceDir { get; set; }
     public string? BootstrapFilePath { get; set; }
+    public bool AdoptInvite { get; set; }
 
     public static AgentOptions Parse(string[] args)
     {
@@ -47,6 +48,9 @@ public sealed class AgentOptions
                     break;
                 case "--source":
                     options.SourceDir = i + 1 < args.Length ? args[++i] : null;
+                    break;
+                case "--adopt-invite":
+                    options.AdoptInvite = true;
                     break;
             }
         }

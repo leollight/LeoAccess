@@ -687,7 +687,42 @@
                                         <controls:CenteredTextColumn Header="Host" Binding="{Binding ComputerDisplay}" Width="1.8*"/>
                                         <controls:CenteredTextColumn Header="Type" Binding="{Binding LinkTypeDisplay}" Width="1.2*"/>
                                         <controls:CenteredTextColumn Header="Name" Binding="{Binding LinkNameDisplay}" Width="1.8*"/>
-                                        <controls:CenteredTextColumn Header="Status" Binding="{Binding Status}" Width="1.4*"/>
+                                        <DataGridTemplateColumn Header="Status" Width="1.4*">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding Status}"
+                                                               HorizontalAlignment="Center"
+                                                               VerticalAlignment="Center"
+                                                               TextAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               FontWeight="SemiBold"
+                                                               ToolTip="{Binding LifecycleStatusText}">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding StatusTone}" Value="Info">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding StatusTone}" Value="Teal">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource CyanBrush}"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding StatusTone}" Value="Success">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding StatusTone}" Value="Warning">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding StatusTone}" Value="Danger">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
                             </StackPanel>
@@ -730,7 +765,7 @@
                                       ToolTip="Select a Host for the Remote Screen"/>
                             <ComboBox Grid.Column="2" x:Name="ControlModeComboBox" Width="122" Height="27" MinHeight="27" MaxDropDownHeight="240" Panel.ZIndex="100" VerticalContentAlignment="Center"
                                       ToolTip="Shared Control lets the person at the Host keep using their mouse and keyboard. Exclusive Control gives this Controller priority."
-                                      SelectionChanged="ControlModeComboBox_SelectionChanged">
+                                      SelectionChanged="ControlModeComboBox_SelectionChanged" DropDownClosed="ControlModeComboBox_DropDownClosed">
                                 <ComboBoxItem x:Name="SharedControlModeItem" Content="Shared Control" Tag="Shared"/>
                                 <ComboBoxItem x:Name="ExclusiveControlModeItem" Content="Exclusive Control" Tag="Exclusive"/>
                                 <ComboBoxItem x:Name="ViewOnlyControlModeItem" Content="View Only" Tag="ViewOnly"/>
@@ -1326,7 +1361,42 @@
                                         <controls:CenteredTextColumn Header="Host" Binding="{Binding ComputerDisplay}" Width="1.8*"/>
                                         <controls:CenteredTextColumn Header="Type" Binding="{Binding LinkTypeDisplay}" Width="1.2*"/>
                                         <controls:CenteredTextColumn Header="Name" Binding="{Binding LinkNameDisplay}" Width="2*"/>
-                                        <controls:CenteredTextColumn Header="Status" Binding="{Binding Status}" Width="1.4*"/>
+                                        <DataGridTemplateColumn Header="Status" Width="1.4*">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding Status}"
+                                                               HorizontalAlignment="Center"
+                                                               VerticalAlignment="Center"
+                                                               TextAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               FontWeight="SemiBold"
+                                                               ToolTip="{Binding LifecycleStatusText}">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding StatusTone}" Value="Info">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding StatusTone}" Value="Teal">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource CyanBrush}"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding StatusTone}" Value="Success">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding StatusTone}" Value="Warning">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding StatusTone}" Value="Danger">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
 
@@ -1834,12 +1904,13 @@
                                     <Border x:Name="DisconnectShortcutCard" Grid.Row="2" Grid.Column="0" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
                                         <StackPanel>
                                             <TextBlock Text="Disconnect session" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
-                                            <TextBox x:Name="DisconnectShortcutBox" Text="Alt+D" MinWidth="150" Height="34" HorizontalAlignment="Stretch" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Global shortcut; works while the Remote Screen or detached viewer is minimised"/>
+                                            <TextBox x:Name="DisconnectShortcutBox" Text="Alt+D" MinWidth="150" Height="34" HorizontalAlignment="Stretch" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination. Works on the Remote Screen or while a detached viewer is active." PreviewKeyDown="DisconnectShortcutBox_PreviewKeyDown"/>
                                         </StackPanel>
                                     </Border>
                                 </Grid>
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="SaveShortcutsButton" Content="Save Shortcuts" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,10,0" Click="SaveShortcutsButton_Click"/>
+                                    <Button x:Name="ResetShortcutDefaultsButton" Content="Reset to Defaults" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,0" Click="ResetShortcutDefaultsButton_Click"/>
                                     <TextBlock x:Name="ShortcutSettingsStatusText" FontSize="11.5" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </StackPanel>
@@ -1853,7 +1924,7 @@
                                 <TextBox x:Name="UpdateFeedUrlBox" MaxWidth="360" HorizontalAlignment="Left" Margin="0,3,0,8"/>
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                     <Button x:Name="CheckUpdatesButton" Content="Check for Updates" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="CheckUpdatesButton_Click"/>
-                                    <Button x:Name="ApplyUpdateButton" Content="Update Now" Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Visibility="Collapsed" Click="ApplyUpdateButton_Click"/>
+                                    <Button x:Name="ApplyUpdateButton" Content="Download Update" Style="{StaticResource SecondaryButtonStyle}" IsEnabled="False" Visibility="Collapsed" Click="ApplyUpdateButton_Click"/>
                                 </StackPanel>
                                 <ProgressBar x:Name="UpdateProgressBar" Height="12" Width="220" HorizontalAlignment="Left" Minimum="0" Maximum="100" Value="0" Margin="0,0,0,8" BorderThickness="0">
                                     <ProgressBar.Template>

@@ -139,6 +139,7 @@ public sealed partial class SessionClient : IAsyncDisposable
     private SessionRecoveryProgressDto? _lastRecoveryProgress;
     private long _lastFrameNumber;
     private long _inputSequence;
+    private long _controlPolicySequence;
     private long _lastNetworkChangeTicks;
     private int _sessionIceRestartCount;
     private int _reconnectAttemptCount;
@@ -188,6 +189,7 @@ public sealed partial class SessionClient : IAsyncDisposable
     }
 
     public event Action<DeviceDto>? DeviceUpdated;
+    public event Action<Guid>? DeviceDeleted;
     public event Action<SessionDto>? SessionUpdated;
     public event Action<PermissionDto>? PermissionUpdated;
     public event Action<UserDto>? UserPermissionUpdated;
@@ -199,6 +201,7 @@ public sealed partial class SessionClient : IAsyncDisposable
     public event Action<RepeatInvitationResolutionDto>? RepeatInvitationResolvedReceived;
     public event Action<UserNotificationDto>? NotificationCreated;
     public event Action<HubConnectionState>? HubStateChanged;
+    public event Action<Guid>? SessionChannelRejoined;
     public event Action<bool>? RemoteMicrophoneStateChanged;
     public event Action<bool>? RemoteAudioStateChanged;
     public event Action<CaptureFramePreviewDto>? CapturedFrameReceived;
@@ -1750,6 +1753,32 @@ public sealed partial class SessionClient : IAsyncDisposable
         }
     }
 
+    private async Task<bool> JoinSessionChannelWithRetryAsync(Guid sessionId)
+    {
+        var delays = new[] { 250, 500, 1000, 2000 };
+        for (var attempt = 0; attempt <= delays.Length; attempt++)
+        {
+            if (_hubConnection is not { State: HubConnectionState.Connected })
+                return false;
+
+            try
+            {
+                await _hubConnection.InvokeAsync("JoinSessionChannel", sessionId).ConfigureAwait(false);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                StatusMessage?.Invoke($"Rejoining session channel {sessionId} failed (attempt {attempt + 1}): {AuditSecretRedactor.Sanitize(ex.Message)}");
+                if (attempt >= delays.Length)
+                    return false;
+                await Task.Delay(delays[attempt]).ConfigureAwait(false);
+            }
+        }
+        return false;
+    }
+
+    public long AllocateNextControlPolicySequence() => Interlocked.Increment(ref _controlPolicySequence);
+
     private async Task<bool> WaitForHubToSettleAsync(CancellationToken ct)
     {
         var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
@@ -1803,6 +1832,7 @@ public sealed partial class SessionClient : IAsyncDisposable
             DeviceUpdated?.Invoke(dev);
             HandleActiveHostDeviceUpdate(dev);
         });
+        _hubConnection.On<Guid>("DeviceDeleted", deviceId => DeviceDeleted?.Invoke(deviceId));
         _hubConnection.On<SessionDto>("SessionUpdated", sess =>
         {
             SessionUpdated?.Invoke(sess);
@@ -1978,7 +2008,7 @@ public sealed partial class SessionClient : IAsyncDisposable
                 : $"SignalR control connection lost ({AuditSecretRedactor.Sanitize(ex.Message)}); attempting automatic reconnect...");
             return Task.CompletedTask;
         };
-        _hubConnection.Reconnected += async _ =>
+        _hubConnection.Reconnected += async reconnectId =>
         {
             HubStateChanged?.Invoke(HubConnectionState.Connected);
             StatusMessage?.Invoke("SignalR control connection reconnected.");
@@ -1996,14 +2026,23 @@ public sealed partial class SessionClient : IAsyncDisposable
 
             if (_activeSessionId is Guid activeId && activeId != Guid.Empty)
             {
-                try
+                var rejoined = await JoinSessionChannelWithRetryAsync(activeId).ConfigureAwait(false);
+                if (!rejoined)
                 {
-                    await _hubConnection.InvokeAsync("JoinSessionChannel", activeId);
+                    StatusMessage?.Invoke("The active session channel could not be rejoined after reconnect.");
+                    if (_activeSessionId == activeId)
+                    {
+                        _activeSessionId = null;
+                        _activeHostDeviceId = null;
+                        _lastFrameNumber = 0;
+                        CancelActiveRecovery();
+                        _ = Task.Run(() => StopWebRtcMediaSessionAsync());
+                        SessionEnded?.Invoke("SignalR reconnected but the active session channel was no longer available.");
+                    }
+                    return;
                 }
-                catch
-                {
-                    // Will be retried on next recovery if needed.
-                }
+
+                SessionChannelRejoined?.Invoke(activeId);
 
                 if (!_recoveryCancelledByUser)
                 {

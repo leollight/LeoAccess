@@ -18,7 +18,19 @@ public enum InvitationLifecycleState
     Expired = 9,
     Revoked = 10,
     Consumed = 11,
-    Failed = 12
+    Failed = 12,
+
+    // Granular, backward-compatible progress states. Existing rows keep their
+    // original values; older Controllers simply render the enum name.
+    DownloadStarted = 13,
+    DownloadPaused = 14,
+    DownloadCompleted = 15,
+    DownloadFailed = 16,
+    DownloadingHostAgent = 17,
+    InstallationPaused = 18,
+    InstallationCompleted = 19,
+    InstallationFailed = 20,
+    Available = 21
 }
 
 public static class InvitationLifecycleTransitions
@@ -31,16 +43,29 @@ public static class InvitationLifecycleTransitions
         InvitationLifecycleState.Delivered or
         InvitationLifecycleState.Opened or
         InvitationLifecycleState.Downloaded or
+        InvitationLifecycleState.DownloadStarted or
+        InvitationLifecycleState.DownloadPaused or
+        InvitationLifecycleState.DownloadCompleted or
+        InvitationLifecycleState.DownloadFailed or
+        InvitationLifecycleState.DownloadingHostAgent or
         InvitationLifecycleState.AwaitingHostConsent or
-        InvitationLifecycleState.InstallationStarted;
+        InvitationLifecycleState.InstallationStarted or
+        InvitationLifecycleState.InstallationPaused or
+        InvitationLifecycleState.InstallationFailed;
 
     public static bool IsEnrolablePreState(InvitationLifecycleState state) => state is
         InvitationLifecycleState.Created or
         InvitationLifecycleState.Delivered or
         InvitationLifecycleState.Opened or
         InvitationLifecycleState.Downloaded or
+        InvitationLifecycleState.DownloadStarted or
+        InvitationLifecycleState.DownloadPaused or
+        InvitationLifecycleState.DownloadCompleted or
+        InvitationLifecycleState.DownloadingHostAgent or
         InvitationLifecycleState.AwaitingHostConsent or
         InvitationLifecycleState.InstallationStarted or
+        InvitationLifecycleState.InstallationPaused or
+        InvitationLifecycleState.InstallationCompleted or
         InvitationLifecycleState.EnrolmentPending or
         InvitationLifecycleState.Approved or
         InvitationLifecycleState.Active or
@@ -49,6 +74,30 @@ public static class InvitationLifecycleTransitions
 
     public static bool CanTransition(InvitationLifecycleState from, InvitationLifecycleState to)
     {
+        // The granular download/install progress states were added without changing the
+        // existing lifecycle graph. They may be reported from any non-terminal state and
+        // may flow into any later state, but a revoked invitation stays revoked.
+        static bool IsGranularProgress(InvitationLifecycleState state) => state is
+            InvitationLifecycleState.DownloadStarted or
+            InvitationLifecycleState.DownloadPaused or
+            InvitationLifecycleState.DownloadCompleted or
+            InvitationLifecycleState.DownloadFailed or
+            InvitationLifecycleState.DownloadingHostAgent or
+            InvitationLifecycleState.InstallationPaused or
+            InvitationLifecycleState.InstallationCompleted or
+            InvitationLifecycleState.InstallationFailed or
+            InvitationLifecycleState.Available;
+
+        if (IsGranularProgress(to) || IsGranularProgress(from))
+        {
+            if (from == InvitationLifecycleState.Revoked && to != InvitationLifecycleState.Revoked)
+                return false;
+            if (from == InvitationLifecycleState.Expired && to is not InvitationLifecycleState.Active
+                and not InvitationLifecycleState.Approved)
+                return false;
+            return true;
+        }
+
         if (from == to)
         {
             return from is
@@ -143,8 +192,17 @@ public static class InvitationLifecycleTransitions
         InvitationLifecycleState.Delivered => "Delivered (link copied)",
         InvitationLifecycleState.Opened => "Opened by Host",
         InvitationLifecycleState.Downloaded => "Installer downloaded",
+        InvitationLifecycleState.DownloadStarted => "Download started",
+        InvitationLifecycleState.DownloadPaused => "Download paused",
+        InvitationLifecycleState.DownloadCompleted => "Download completed",
+        InvitationLifecycleState.DownloadFailed => "Download failed",
+        InvitationLifecycleState.DownloadingHostAgent => "Downloading Host Agent",
         InvitationLifecycleState.AwaitingHostConsent => "Awaiting Host consent",
         InvitationLifecycleState.InstallationStarted => "Installation started",
+        InvitationLifecycleState.InstallationPaused => "Installation paused",
+        InvitationLifecycleState.InstallationCompleted => "Installation completed",
+        InvitationLifecycleState.InstallationFailed => "Installation failed",
+        InvitationLifecycleState.Available => "Available",
         InvitationLifecycleState.EnrolmentPending => "Enrolment pending approval",
         InvitationLifecycleState.Approved => "Approved (connecting)",
         InvitationLifecycleState.Active => "Active (connected)",
@@ -299,7 +357,12 @@ public sealed record InvitationSummaryDto(
     string? LinkName = null,
     DateTimeOffset? LifecycleUpdatedAt = null,
     IReadOnlyList<InvitationHostCycleDto>? HostCycles = null,
-    DateTimeOffset? EnrolledDeviceLastConnectedAt = null)
+    DateTimeOffset? EnrolledDeviceLastConnectedAt = null,
+    /// <summary>
+    /// Granular stage for new Clients. LifecycleState stays on the legacy enum surface so
+    /// older installed Controllers can still deserialize every SignalR/REST payload.
+    /// </summary>
+    InvitationLifecycleState? LifecycleStage = null)
 {
     public bool HasDocument => DocumentFormat != InvitationDocumentFormat.None;
 

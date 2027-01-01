@@ -1543,12 +1543,9 @@ public sealed class HostInstallationEngine : IHostInstallerActions
             return preconditionExit;
         }
 
-        var hasExplicitEnrolSource = !string.IsNullOrWhiteSpace(options.BootstrapFilePath)
-            || (!string.IsNullOrWhiteSpace(options.ServerUrl) && !string.IsNullOrWhiteSpace(options.EnrolmentToken));
         var existingAgentInstalled = File.Exists(ResolveHostExePath(installDir, AgentExecutableName, LegacyAgentExecutableName));
         var canUpgradeNonElevated = !isElevated
             && (serviceAlreadyExists || existingAgentInstalled)
-            && !hasExplicitEnrolSource
             && string.IsNullOrWhiteSpace(options.ServiceAccount)
             && string.IsNullOrEmpty(options.ServicePassword)
             && string.IsNullOrWhiteSpace(options.ManagementAccount)

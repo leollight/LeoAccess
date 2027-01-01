@@ -452,6 +452,9 @@ public sealed class LeoAccessWpfRedesignTests
 
                     var item = win.AdminViewModel.InvitationLinks
                         .Single(i => string.Equals(i.LinkNameDisplay, "Google Board Meeting", StringComparison.Ordinal));
+                    Assert.Equal(LeoAccess.Contracts.Devices.InvitationLinkKind.GoogleMeet, item.LinkKind);
+                    var directLink = await win.AdminViewModel.GetInvitationLinkAsync(item.Id);
+                    Assert.Equal(LeoAccess.Contracts.Devices.InvitationLinkKind.GoogleMeet, directLink.LinkKind);
                     var count = win.AdminViewModel.InvitationLinks.Count;
                     win.InvitationLinksGrid.SelectedItem = null;
                     win.GeneratedInviteLinkBox.Text = string.Empty;
@@ -462,6 +465,7 @@ public sealed class LeoAccessWpfRedesignTests
                            && DateTime.UtcNow < deadline)
                         await Task.Delay(100);
 
+                    Assert.Contains("Google Meet link", win.GeneratedInviteMetaText.Text, StringComparison.Ordinal);
                     Assert.EndsWith("/meet/google", win.GeneratedInviteLinkBox.Text, StringComparison.Ordinal);
                     Assert.Equal("Google Board Meeting", win.InviteMeetingLinkNameBox.Text);
                     Assert.Equal(count, win.AdminViewModel.InvitationLinks.Count);

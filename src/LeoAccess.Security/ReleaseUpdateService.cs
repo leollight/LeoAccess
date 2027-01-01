@@ -404,7 +404,9 @@ public sealed class ReleaseUpdateService
     public async Task<UpdateCheckResult> CheckForUpdateAsync(
         string manifestUrl,
         string currentVersion,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? installedPackageSha256 = null,
+        bool forceRepair = false)
     {
         if (!TryValidateSecureDownloadUri(manifestUrl, out var uri, out var urlError))
         {
@@ -446,7 +448,11 @@ public sealed class ReleaseUpdateService
             }
 
             var newer = ReleaseVersionComparer.Compare(manifest.Version, currentVersion) > 0;
-            if (!newer)
+            var sameVersionHashMismatch = string.Equals(manifest.Version?.Trim(), currentVersion.Trim(), StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(installedPackageSha256)
+                && !string.IsNullOrWhiteSpace(manifest.Sha256)
+                && !string.Equals(installedPackageSha256.Trim(), manifest.Sha256.Trim(), StringComparison.OrdinalIgnoreCase);
+            if (!newer && !forceRepair && !sameVersionHashMismatch)
             {
                 return new UpdateCheckResult(
                     false,
@@ -461,7 +467,11 @@ public sealed class ReleaseUpdateService
                 currentVersion,
                 manifest.Version,
                 manifest,
-                $"A new version ({manifest.Version}) is ready to download and install.");
+                forceRepair
+                    ? $"A repair install of {manifest.Version} is ready."
+                    : sameVersionHashMismatch
+                        ? $"The installed Host package differs from the verified {manifest.Version} package; a repair install is ready."
+                        : $"A new version ({manifest.Version}) is ready to download and install.");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

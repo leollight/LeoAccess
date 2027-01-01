@@ -213,6 +213,31 @@ public sealed class LocalGalleryService
     public IReadOnlyList<GalleryItem> List(string? hostName = null, string? search = null) =>
         List(null, hostName, search);
 
+    /// <summary>
+    /// Updates cached gallery metadata when a Host is renamed. Files and identity stay in
+    /// place; only the operator-visible HostName changes.
+    /// </summary>
+    public int RenameHost(Guid hostId, string newHostName)
+    {
+        if (hostId == Guid.Empty || string.IsNullOrWhiteSpace(newHostName))
+            return 0;
+
+        lock (_sync)
+        {
+            var changed = 0;
+            foreach (var record in _records.Where(r => r.HostId == hostId))
+            {
+                if (string.Equals(record.HostName, newHostName, StringComparison.Ordinal))
+                    continue;
+                record.HostName = newHostName.Trim();
+                changed++;
+            }
+            if (changed > 0)
+                SaveIndex();
+            return changed;
+        }
+    }
+
     public IReadOnlyList<GalleryItem> List(Guid? hostId, string? hostName = null, string? search = null)
     {
         if (string.IsNullOrWhiteSpace(_accountCode))

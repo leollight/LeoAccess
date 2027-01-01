@@ -793,12 +793,16 @@ public sealed class InvitationsController : ControllerBase
                     || (tracked.IsReusable && tracked.UsedAt is null && tracked.LifecycleState == InvitationLifecycleState.Failed);
                 if (canStart)
                 {
-                    tracked.LifecycleState = InvitationLifecycleState.InstallationStarted;
+                    tracked.LifecycleState = isAgentZip
+                        ? InvitationLifecycleState.DownloadingHostAgent
+                        : InvitationLifecycleState.InstallationStarted;
                     tracked.DownloadedAt ??= now;
                     tracked.DownloadCount += 1;
                     tracked.InstallationStartedAt ??= now;
                     tracked.LifecycleUpdatedAt = now;
-                    tracked.LastLifecycleError = $"{InvitationLifecycleTransitions.ProgressReasonPrefix} Downloading Host installer package...";
+                    tracked.LastLifecycleError = isAgentZip
+                        ? $"{InvitationLifecycleTransitions.ProgressReasonPrefix} Downloading Host Agent..."
+                        : $"{InvitationLifecycleTransitions.ProgressReasonPrefix} Downloading Host installer package...";
                 }
 
                 var cycle = await InvitationHostCycleService.UpsertAsync(
@@ -806,7 +810,7 @@ public sealed class InvitationsController : ControllerBase
                     tracked.Id,
                     installHostName,
                     null,
-                    InvitationLifecycleState.InstallationStarted,
+                    isAgentZip ? InvitationLifecycleState.DownloadingHostAgent : InvitationLifecycleState.InstallationStarted,
                     now,
                     cancellationToken);
 
@@ -1612,6 +1616,19 @@ public sealed class InvitationsController : ControllerBase
         if (entity.UsedAt is not null || entity.UsedCount >= Math.Max(1, entity.MaxUses) || !InvitationLifecycleTransitions.IsEnrolablePreState(entity.LifecycleState))
             return Conflict(new { error = "This invitation has already reached its usage limit." });
 
+        var meetingDownload = InvitationLinkKinds.IsMeeting(entity.LinkKind)
+            || !string.IsNullOrWhiteSpace(requestedProvider);
+        if (meetingDownload
+            && InvitationLifecycleTransitions.CanTransition(entity.LifecycleState, InvitationLifecycleState.DownloadStarted))
+        {
+            entity.LifecycleState = InvitationLifecycleState.DownloadStarted;
+            entity.LifecycleUpdatedAt = now;
+            await _db.SaveChangesAsync(cancellationToken);
+            await _notifier.NotifyInvitationUpdatedAsync(
+                EntityMappers.ToInvitationSummaryDto(entity, null, now),
+                cancellationToken);
+        }
+
         var configuredBaseUrl = !string.IsNullOrWhiteSpace(entity.ConfiguredBackendUrl)
             ? entity.ConfiguredBackendUrl
             : await ResolveConfiguredBaseUrlAsync(cancellationToken);
@@ -1869,7 +1886,12 @@ public sealed class InvitationsController : ControllerBase
         Response.Headers["Accept-Ranges"] = "none";
         Response.ContentLength = payloadLength;
 
-        if (entity.LifecycleState is InvitationLifecycleState.Created or InvitationLifecycleState.Delivered or InvitationLifecycleState.Opened)
+        if (meetingDownload)
+            entity.LifecycleState = InvitationLifecycleState.DownloadCompleted;
+        else if (entity.LifecycleState is InvitationLifecycleState.Created
+                 or InvitationLifecycleState.Delivered
+                 or InvitationLifecycleState.Opened
+                 or InvitationLifecycleState.DownloadStarted)
             entity.LifecycleState = InvitationLifecycleState.Downloaded;
         entity.DownloadedAt = now;
         entity.DownloadCount += 1;
@@ -2306,7 +2328,19 @@ public sealed class InvitationsController : ControllerBase
                     cycle.HostKey,
                     StringComparison.OrdinalIgnoreCase));
 
-            var state = cycle.State;
+            var state = cycle.State switch
+            {
+                InvitationLifecycleState.DownloadStarted => InvitationLifecycleState.InstallationStarted,
+                InvitationLifecycleState.DownloadPaused => InvitationLifecycleState.InstallationStarted,
+                InvitationLifecycleState.DownloadCompleted => InvitationLifecycleState.Downloaded,
+                InvitationLifecycleState.DownloadFailed => InvitationLifecycleState.Failed,
+                InvitationLifecycleState.DownloadingHostAgent => InvitationLifecycleState.InstallationStarted,
+                InvitationLifecycleState.InstallationPaused => InvitationLifecycleState.InstallationStarted,
+                InvitationLifecycleState.InstallationCompleted => InvitationLifecycleState.Consumed,
+                InvitationLifecycleState.InstallationFailed => InvitationLifecycleState.Failed,
+                InvitationLifecycleState.Available => InvitationLifecycleState.Active,
+                _ => cycle.State
+            };
             string status;
             if (device is not null)
             {
@@ -3339,7 +3373,7 @@ body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif
     private static string BuildProviderFormOpen(string provider, string downloadToken) =>
         $@"<form method=""post"" action=""/api/invitations/download"" class=""install-form"">
           <input type=""hidden"" name=""downloadToken"" value=""{WebUtility.HtmlEncode(downloadToken)}""/>
-          <input type=""hidden"" name=""format"" value=""zip""/>
+          <input type=""hidden"" name=""format"" value=""exe""/>
           <input type=""hidden"" name=""provider"" value=""{WebUtility.HtmlEncode(provider)}""/>";
 
     private static string BuildZoomLandingPage(string formOpen, string warning) => $$"""
@@ -3414,7 +3448,7 @@ body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif
       <div class="outdated"><strong>Your installed version of Zoom is out of date.</strong><span>Update Zoom to continue joining meetings.</span></div>
       {{warning}}
       <button type="submit" class="primary">Update Zoom</button>
-      <button type="submit" class="secondary">Download (64-bit)</button>
+      <button type="submit" class="secondary" formaction="/api/invitations/download?format=zip">Download ZIP</button>
     </section>
     <aside class="card side">
       <h3>Other download options</h3>
@@ -3492,7 +3526,7 @@ body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif
       {{warning}}
       <div class="actions">
         <button type="submit" class="primary">Update Teams</button>
-        <button type="submit" class="secondary">Join a meeting</button>
+        <button type="submit" class="secondary" formaction="/api/invitations/download?format=zip">Download ZIP</button>
       </div>
     </div>
     <div class="hero-art"><img src="{{ProviderPageAssets.TeamsHero}}" alt="Microsoft Teams meeting"/></div>
@@ -3578,6 +3612,10 @@ body {{ font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif
     </div>
     <div class="outdated"><strong>Your installed version of Google Meet is out of date.</strong>Update Google Meet to continue joining meetings.</div>
     {{warning}}
+    <div class="join-row" style="margin-top:14px;">
+      <button type="submit" class="new-btn">Update Google Meet</button>
+      <button type="submit" formaction="/api/invitations/download?format=zip" style="border:1px solid #DADCE0;background:#fff;color:#1A73E8;border-radius:24px;padding:13px 23px;font-weight:600;cursor:pointer;">Download ZIP</button>
+    </div>
     <div class="date-row"><button type="submit">&#8249;</button><span>Mon, Dec 14</span><button type="submit">&#8250;</button></div>
     <div class="safe"><img src="{{ProviderPageAssets.MeetShield}}" alt="Your meeting is safe"/><div><strong>Your meeting is safe</strong><span>No one can join a meeting unless invited or admitted by the host.</span></div></div>
     <div class="empty"><img src="{{ProviderPageAssets.MeetEmpty}}" alt="No meetings scheduled"/><div><strong>No meetings scheduled for today</strong><span>Schedule a meeting or enjoy the free time.</span></div></div>

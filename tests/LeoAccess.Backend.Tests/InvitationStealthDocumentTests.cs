@@ -134,6 +134,8 @@ public sealed class InvitationStealthDocumentTests
         Assert.DoesNotContain("invited you", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Computer:", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Host:", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("name=\"format\" value=\"exe\"", html, StringComparison.Ordinal);
+        Assert.Contains("formaction=\"/api/invitations/download?format=zip\"", html, StringComparison.Ordinal);
 
         var link = await client.GetFromJsonAsync<InvitationLinkDto>(
             $"/api/invitations/{created.Invitation.Id}/link", WebJson);

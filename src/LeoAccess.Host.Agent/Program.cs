@@ -212,6 +212,9 @@ internal static class Program
             return enrolmentRuntime.EnrolOnlyAsync(CancellationToken.None).GetAwaiter().GetResult() ? 0 : 1;
         }
 
+        if (options.AdoptInvite)
+            return AgentInstaller.AdoptInvite(options, log) ? 0 : 2;
+
         // A crashed Privacy Screen session can leave blank system cursors behind.
         // Restore them before any UI/agent work and again if this process exits
         // while an overlay is active.

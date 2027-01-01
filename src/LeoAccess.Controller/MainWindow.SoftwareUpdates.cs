@@ -51,6 +51,163 @@ public partial class MainWindow
     };
     private ReleaseUpdateService.StagedUpdateResult? _stagedUpdate;
 
+    private const string StagedControllerExecutableName = "LeoAccess.Controller.exe";
+
+    /// <summary>
+    /// Rehydrates a verified download that was staged before the last Controller exit.
+    /// "Restart Later" must never force a second download.
+    /// </summary>
+    private bool TryRestoreStagedUpdateFromConfig(out ReleaseUpdateService.StagedUpdateResult staged, out ReleaseManifestDto manifest)
+    {
+        staged = null!;
+        manifest = null!;
+        var cfg = _configStore.Load();
+        if (string.IsNullOrWhiteSpace(cfg.StagedUpdateVersion)
+            || string.IsNullOrWhiteSpace(cfg.StagedUpdateSha256)
+            || string.IsNullOrWhiteSpace(cfg.StagedPayloadDirectory)
+            || string.IsNullOrWhiteSpace(cfg.StagedRootDirectory))
+            return false;
+
+        var payloadDir = cfg.StagedPayloadDirectory.Trim();
+        var rootDir = cfg.StagedRootDirectory.Trim();
+        var exe = Path.Combine(payloadDir, StagedControllerExecutableName);
+        if (!File.Exists(exe) || !Directory.Exists(rootDir))
+        {
+            ClearStagedUpdateConfig(deleteFiles: false);
+            return false;
+        }
+
+        manifest = new ReleaseManifestDto(
+            Product: "LEO ACCESS",
+            Version: cfg.StagedUpdateVersion.Trim(),
+            MinimumOsBuild: string.Empty,
+            DownloadUrl: string.Empty,
+            Sha256: cfg.StagedUpdateSha256.Trim(),
+            ExpectedBytes: 0,
+            ReleaseNotes: string.Empty,
+            RequireAuthenticodeSignature: false,
+            PublishedAtUtc: DateTimeOffset.UtcNow);
+        staged = new ReleaseUpdateService.StagedUpdateResult(
+            Success: true,
+            Message: $"Version {manifest.Version} is downloaded and ready to install.",
+            PayloadDirectory: payloadDir,
+            StagingRoot: rootDir,
+            Manifest: manifest);
+        return true;
+    }
+
+    private void PersistStagedUpdate(ReleaseUpdateService.StagedUpdateResult staged)
+    {
+        if (!staged.Success
+            || string.IsNullOrWhiteSpace(staged.PayloadDirectory)
+            || string.IsNullOrWhiteSpace(staged.StagingRoot)
+            || staged.Manifest is null)
+            return;
+
+        var cfg = _configStore.Load();
+        cfg.StagedUpdateVersion = staged.Manifest.Version;
+        cfg.StagedUpdateSha256 = staged.Manifest.Sha256;
+        cfg.StagedPayloadDirectory = staged.PayloadDirectory;
+        cfg.StagedRootDirectory = staged.StagingRoot;
+        _configStore.Save(cfg);
+    }
+
+    private void ClearStagedUpdateConfig(bool deleteFiles)
+    {
+        var cfg = _configStore.Load();
+        if (deleteFiles && !string.IsNullOrWhiteSpace(cfg.StagedRootDirectory))
+        {
+            try
+            {
+                if (Directory.Exists(cfg.StagedRootDirectory))
+                    Directory.Delete(cfg.StagedRootDirectory, recursive: true);
+            }
+            catch
+            {
+                // A locked temp folder is harmless; the updater retries cleanup.
+            }
+        }
+
+        cfg.StagedUpdateVersion = null;
+        cfg.StagedUpdateSha256 = null;
+        cfg.StagedPayloadDirectory = null;
+        cfg.StagedRootDirectory = null;
+        _configStore.Save(cfg);
+        _stagedUpdate = null;
+    }
+
+    private bool StagedUpdateMatches(ReleaseManifestDto manifest)
+    {
+        if (_stagedUpdate is not { Success: true } staged
+            || staged.Manifest is null
+            || string.IsNullOrWhiteSpace(staged.PayloadDirectory))
+            return false;
+        return string.Equals(staged.Manifest.Version?.Trim(), manifest.Version?.Trim(), StringComparison.OrdinalIgnoreCase)
+            && string.Equals(staged.Manifest.Sha256?.Trim(), manifest.Sha256?.Trim(), StringComparison.OrdinalIgnoreCase)
+            && File.Exists(Path.Combine(staged.PayloadDirectory, StagedControllerExecutableName));
+    }
+
+    private void RestoreStagedUpdateState()
+    {
+        if (_stagedUpdate is not null)
+            return;
+        if (TryRestoreStagedUpdateFromConfig(out var staged, out var manifest))
+        {
+            _stagedUpdate = staged;
+            _pendingUpdateManifest ??= manifest;
+        }
+    }
+
+    internal void InitializePersistedUpdateState()
+    {
+        var cfg = _configStore.Load();
+        if (!string.IsNullOrWhiteSpace(cfg.StagedUpdateVersion)
+            && ReleaseVersionComparer.Compare(cfg.StagedUpdateVersion, GetCurrentAppVersion()) <= 0)
+        {
+            // The restart already applied this payload. Clear the stale reference before
+            // it can masquerade as a pending update.
+            ClearStagedUpdateConfig(deleteFiles: true);
+        }
+
+        RestoreStagedUpdateState();
+        UpdateApplyButtonPresentation();
+    }
+
+    internal void ShowPostUpdateConfirmation(string? version)
+    {
+        if (string.IsNullOrWhiteSpace(version))
+            return;
+
+        // Keep the "updated successfully" confirmation visible long enough to read.
+        _lastActivityToastText = null;
+        _activityToastTimer?.Stop();
+        SetActivityStatus($"App updated successfully to v{version.Trim()} and is up to date.");
+        if (_activityToastTimer is not null)
+        {
+            _activityToastTimer.Stop();
+            _activityToastTimer.Interval = TimeSpan.FromSeconds(7);
+            _activityToastTimer.Start();
+        }
+    }
+
+    private void UpdateApplyButtonPresentation()
+    {
+        if (ApplyUpdateButton is null)
+            return;
+        var stagedReady = _pendingUpdateManifest is not null && StagedUpdateMatches(_pendingUpdateManifest);
+        ApplyUpdateButton.Content = stagedReady ? "Restart to Update" : "Download Update";
+    }
+
+    private void ShowStagedUpdateReady(ReleaseManifestDto manifest)
+    {
+        _pendingUpdateManifest = manifest;
+        SetApplyUpdateAvailability(true);
+        UpdateApplyButtonPresentation();
+        UpdateProgressBar.Value = 100;
+        UpdateStatusText.Text = $"Update v{manifest.Version} is downloaded and ready. Restart to apply.";
+        UpdateReleaseNotesText.Text = manifest.ReleaseNotes ?? string.Empty;
+    }
+
     private void StartPeriodicUpdateChecks()
     {
         if (_updatePollTimer is null)
@@ -138,6 +295,12 @@ public partial class MainWindow
         if (!check.UpdateAvailable || check.Manifest is null || string.IsNullOrWhiteSpace(check.LatestVersion)
             || ReleaseVersionComparer.Compare(check.LatestVersion, currentVersion) <= 0)
         {
+            if (_stagedUpdate is not null
+                && (string.IsNullOrWhiteSpace(check.LatestVersion)
+                    || ReleaseVersionComparer.Compare(check.LatestVersion, currentVersion) <= 0))
+            {
+                ClearStagedUpdateConfig(deleteFiles: true);
+            }
             _pendingUpdateManifest = null;
             if (!isBackgroundCheck)
             {
@@ -149,12 +312,25 @@ public partial class MainWindow
             return;
         }
 
+        RestoreStagedUpdateState();
+        var stagedMatches = StagedUpdateMatches(check.Manifest);
+        if (!stagedMatches && _stagedUpdate is not null)
+            ClearStagedUpdateConfig(deleteFiles: true);
+
         _pendingUpdateManifest = check.Manifest;
         SetApplyUpdateAvailability(true);
-        UpdateStatusText.Text = $"Update available: v{check.Manifest.Version} (installed: v{currentVersion}). Click Update Now to install.";
-        UpdateReleaseNotesText.Text = check.Manifest.ReleaseNotes ?? string.Empty;
-        if (!isBackgroundCheck)
-            UpdateProgressBar.Value = 0;
+        if (stagedMatches)
+        {
+            ShowStagedUpdateReady(check.Manifest);
+        }
+        else
+        {
+            UpdateApplyButtonPresentation();
+            UpdateStatusText.Text = $"Update available: v{check.Manifest.Version} (installed: v{currentVersion}). Click Download Update to install.";
+            UpdateReleaseNotesText.Text = check.Manifest.ReleaseNotes ?? string.Empty;
+            if (!isBackgroundCheck)
+                UpdateProgressBar.Value = 0;
+        }
 
         if (_adminVm.IsSignedIn && _recordedUpdateNotificationVersions.Add(check.LatestVersion))
         {
@@ -210,13 +386,22 @@ public partial class MainWindow
         HideApplicationUpdateBanner();
         NavigateToSection(AdminNavSection.Settings);
         Dispatcher.BeginInvoke(() => SoftwareUpdatesCard?.BringIntoView(), DispatcherPriority.Background);
-        if (checkIfMissing && _pendingUpdateManifest is null && !_updateCheckInProgress && !_updateApplyInProgress)
+        RestoreStagedUpdateState();
+        if (checkIfMissing && !_updateCheckInProgress && !_updateApplyInProgress)
             _ = CheckUpdatesAsync(explicitUrl: UpdateFeedUrlBox.Text);
         else if (_pendingUpdateManifest is not null)
         {
             SetApplyUpdateAvailability(true); ApplyUpdateButton.IsEnabled = !_updateApplyInProgress;
-            UpdateStatusText.Text = $"Update available: v{_pendingUpdateManifest.Version}. Click Update Now to install.";
-            UpdateReleaseNotesText.Text = _pendingUpdateManifest.ReleaseNotes ?? string.Empty;
+            if (StagedUpdateMatches(_pendingUpdateManifest))
+            {
+                ShowStagedUpdateReady(_pendingUpdateManifest);
+            }
+            else
+            {
+                UpdateApplyButtonPresentation();
+                UpdateStatusText.Text = $"Update available: v{_pendingUpdateManifest.Version}. Click Download Update to install.";
+                UpdateReleaseNotesText.Text = _pendingUpdateManifest.ReleaseNotes ?? string.Empty;
+            }
         }
     }
 
@@ -251,6 +436,7 @@ public partial class MainWindow
         if (_updateCheckInProgress || _updateApplyInProgress)
             return;
         _updateCheckInProgress = true;
+        RestoreStagedUpdateState();
 
         var trimmedBox = explicitUrl?.Trim() ?? string.Empty;
         var cfg = _configStore.Load();
@@ -276,8 +462,15 @@ public partial class MainWindow
 
             if (!check.UpdateAvailable)
             {
+                if (_stagedUpdate is not null
+                    && (string.IsNullOrWhiteSpace(check.LatestVersion)
+                        || ReleaseVersionComparer.Compare(check.LatestVersion, currentVersion) <= 0))
+                {
+                    ClearStagedUpdateConfig(deleteFiles: true);
+                }
                 _pendingUpdateManifest = null;
                 SetApplyUpdateAvailability(false);
+                UpdateApplyButtonPresentation();
                 UpdateProgressBar.Value = 0;
                 if (!string.IsNullOrWhiteSpace(check.LatestVersion)
                     && ReleaseVersionComparer.Compare(currentVersion, check.LatestVersion) >= 0)
@@ -309,6 +502,7 @@ public partial class MainWindow
             CheckUpdatesButton.IsEnabled = true;
             CheckUpdatesButton.Style = (Style)FindResource("SecondaryButtonStyle");
             SetApplyUpdateAvailability(_pendingUpdateManifest is not null);
+            UpdateApplyButtonPresentation();
             ApplyUpdateButton.Style = (Style)FindResource("SecondaryButtonStyle");
             _updateCheckInProgress = false;
         }
@@ -333,16 +527,16 @@ public partial class MainWindow
 
     private async Task ApplyUpdateButton_ClickCoreAsync(object sender, RoutedEventArgs e)
     {
-        if (_updateApplyInProgress || _updateCheckInProgress || _pendingUpdateManifest is null)
+        if (_updateApplyInProgress || _updateCheckInProgress)
             return;
 
-        if (_stagedUpdate is { Success: true } stagedReady
-            && string.Equals(
-                stagedReady.Manifest?.Version,
-                _pendingUpdateManifest.Version,
-                StringComparison.OrdinalIgnoreCase)
-            && !string.IsNullOrWhiteSpace(stagedReady.PayloadDirectory))
+        RestoreStagedUpdateState();
+        if (_pendingUpdateManifest is null)
+            return;
+
+        if (_stagedUpdate is { Success: true } stagedReady && StagedUpdateMatches(_pendingUpdateManifest))
         {
+            ShowStagedUpdateReady(_pendingUpdateManifest);
             if (RestartUpdateDialog.Show(this, _pendingUpdateManifest.Version))
                 ApplyStagedUpdateAndShutdown(stagedReady, _pendingUpdateManifest.Version);
             return;
@@ -383,8 +577,8 @@ public partial class MainWindow
             }
 
             _stagedUpdate = staged;
-            UpdateProgressBar.Value = 100;
-            UpdateStatusText.Text = $"Update {_pendingUpdateManifest.Version} downloaded. Restart to apply.";
+            PersistStagedUpdate(staged);
+            ShowStagedUpdateReady(_pendingUpdateManifest);
             if (RestartUpdateDialog.Show(this, _pendingUpdateManifest.Version))
                 ApplyStagedUpdateAndShutdown(staged, _pendingUpdateManifest.Version);
         }
@@ -401,6 +595,7 @@ public partial class MainWindow
             CheckUpdatesButton.IsEnabled = true;
             CheckUpdatesButton.Style = (Style)FindResource("SecondaryButtonStyle");
             SetApplyUpdateAvailability(_pendingUpdateManifest is not null);
+            UpdateApplyButtonPresentation();
             ApplyUpdateButton.Style = (Style)FindResource("SecondaryButtonStyle");
         }
     }

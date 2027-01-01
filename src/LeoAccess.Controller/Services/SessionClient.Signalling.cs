@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Reflection;
 using System.Threading.Channels;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 using LeoAccess.Contracts.Authentication;
@@ -390,9 +391,25 @@ public sealed partial class SessionClient
             {
                 await _hubConnection!.InvokeAsync("ForwardRemoteInput", orderedInput, ct);
             }
-            else
+            else if (orderedInput.Kind is RemoteInputEventKind.MouseMoveAbsolute or RemoteInputEventKind.MouseMoveRelative)
             {
                 await _hubConnection!.SendAsync("ForwardRemoteInput", orderedInput, ct);
+            }
+            else
+            {
+                try
+                {
+                    await _hubConnection!.InvokeAsync("ForwardRemoteInput", orderedInput, ct);
+                }
+                catch (HubException ex) when (ex.Message.Contains("not joined", StringComparison.OrdinalIgnoreCase))
+                {
+                    // The hub reconnected but this connection had not rejoined the session
+                    // group yet. Rejoin once, notify the policy resync path, then retry.
+                    if (!await JoinSessionChannelWithRetryAsync(orderedInput.SessionId).ConfigureAwait(false))
+                        throw;
+                    SessionChannelRejoined?.Invoke(orderedInput.SessionId);
+                    await _hubConnection!.InvokeAsync("ForwardRemoteInput", orderedInput, ct);
+                }
             }
         }
         finally
@@ -409,7 +426,8 @@ public sealed partial class SessionClient
         ControlMode mode = ControlMode.Shared,
         bool privacyScreenEnabled = false,
         CancellationToken ct = default,
-        string? emergencyShortcut = null)
+        string? emergencyShortcut = null,
+        long? policySequence = null)
     {
         EnsureAuthenticated();
         await EnsureControlHubConnectedAsync(ct);
@@ -420,6 +438,7 @@ public sealed partial class SessionClient
         _lastControlMode = mode;
         _lastPrivacyScreen = privacyScreenEnabled;
         _lastEmergencyShortcut = emergencyShortcut;
+        var effectivePolicySequence = policySequence ?? AllocateNextControlPolicySequence();
         if (audioChanged)
             RemoteAudioStateChanged?.Invoke(audioEnabled);
         await _hubConnection!.InvokeAsync(
@@ -432,7 +451,8 @@ public sealed partial class SessionClient
                 DateTimeOffset.UtcNow,
                 mode,
                 privacyScreenEnabled,
-                emergencyShortcut),
+                emergencyShortcut,
+                effectivePolicySequence),
             ct);
     }
 

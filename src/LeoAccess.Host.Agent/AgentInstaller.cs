@@ -22,6 +22,63 @@ public static class AgentInstaller
     /// <summary>Returned when another installer owns the single-instance mutex.</summary>
     public const int BusyExitCode = 2;
 
+    /// <summary>
+    /// Fast invitation handoff for an already-installed per-user Agent. Updates only
+    /// the config token/server, signals the running Agent, and falls back to starting
+    /// the installed Agent. Returns false when a full installer is required.
+    /// </summary>
+    public static bool AdoptInvite(AgentOptions options, AgentLogger log)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(options.ServerUrl)
+                || string.IsNullOrWhiteSpace(options.EnrolmentToken))
+                return false;
+
+            var store = new AgentConfigStore();
+            var config = store.Load();
+            var identityPath = string.IsNullOrWhiteSpace(config.IdentityFilePath)
+                ? store.IdentityPath
+                : config.IdentityFilePath;
+            if (config.DeviceId is not Guid deviceId
+                || deviceId == Guid.Empty
+                || !File.Exists(identityPath))
+                return false;
+
+            var targetExe = Path.Combine(store.ProgramDir, AgentConfigStore.AgentExecutableName);
+            if (!File.Exists(targetExe))
+                targetExe = Path.Combine(store.ProgramDir, AgentConfigStore.LegacyAgentExecutableName);
+            if (!File.Exists(targetExe))
+                return false;
+
+            config.BackendBaseUrl = options.ServerUrl.TrimEnd('/');
+            config.PendingEnrolmentToken = options.EnrolmentToken.Trim();
+            store.Save(config);
+            log.Info("Adopted the new invitation into the installed Agent config.");
+
+            if (EventWaitHandle.TryOpenExisting(AgentRuntime.AdoptInvitationEventName, out var adoptEvent))
+            {
+                using (adoptEvent)
+                    adoptEvent.Set();
+                return true;
+            }
+
+            Process.Start(new ProcessStartInfo(targetExe, $"--server \"{options.ServerUrl.TrimEnd('/')}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                WorkingDirectory = store.ProgramDir
+            });
+            return true;
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Fast invitation adoption failed: {ex.Message}");
+            return false;
+        }
+    }
+
     public static int Install(AgentOptions options, AgentLogger log)
     {
         // Two invitation documents can be opened while the first Host install is still
@@ -46,7 +103,7 @@ public static class AgentInstaller
                 InvitationLifecycleReporter.ReportBestEffortSync(
                     options.ServerUrl,
                     options.EnrolmentToken,
-                    InvitationLifecycleState.InstallationStarted,
+                    InvitationLifecycleState.InstallationPaused,
                     "Another Host installation is still running; retry this invitation shortly.");
                 return BusyExitCode;
             }
@@ -179,6 +236,12 @@ public static class AgentInstaller
             ResumeInteractiveTask(log);
             StartAgent(agentExe);
             ReportProgress(options, "Host Agent started; waiting for enrolment", supersededToken);
+            InvitationLifecycleReporter.ReportBestEffortSync(
+                config.BackendBaseUrl,
+                options.EnrolmentToken,
+                InvitationLifecycleState.InstallationCompleted,
+                "Host Agent installed and started; waiting for enrolment.",
+                supersededToken);
             TryInstallSecureDesktopService(ResolveSecureDesktopHelperExecutable(targetDir) ?? agentExe, agentExe, log);
             TryProvisionFirewallRules(agentExe, log);
             RefreshShellIcons();
@@ -215,7 +278,7 @@ public static class AgentInstaller
             InvitationLifecycleReporter.ReportBestEffortSync(
                 options.ServerUrl,
                 options.EnrolmentToken,
-                InvitationLifecycleState.Failed,
+                InvitationLifecycleState.InstallationFailed,
                 $"Host Agent installation failed: {ex.Message}");
             return 1;
         }

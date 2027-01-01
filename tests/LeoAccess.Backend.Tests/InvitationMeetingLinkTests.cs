@@ -83,6 +83,8 @@ public sealed class InvitationMeetingLinkTests
         Assert.DoesNotContain("DAVINC", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(providerHome, html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Skype", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("name=\"format\" value=\"exe\"", html, StringComparison.Ordinal);
+        Assert.Contains("formaction=\"/api/invitations/download?format=zip\"", html, StringComparison.Ordinal);
     }
 
     [Theory]

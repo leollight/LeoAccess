@@ -182,6 +182,7 @@ public sealed class DeviceEntity
     public string DisplayName { get; set; } = string.Empty;
     public string OperatingSystem { get; set; } = string.Empty;
     public string AppVersion { get; set; } = string.Empty;
+    public string? InstalledPackageSha256 { get; set; }
     public DeviceStatus Status { get; set; }
     public bool IsApproved { get; set; }
     public bool IsRevoked { get; set; }
@@ -1037,6 +1038,7 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.DisplayName).HasMaxLength(128).IsRequired();
             e.Property(x => x.OperatingSystem).HasMaxLength(128).IsRequired();
             e.Property(x => x.AppVersion).HasMaxLength(64).IsRequired();
+            e.Property(x => x.InstalledPackageSha256).HasMaxLength(64);
             e.Property(x => x.PreferredEncoder).HasMaxLength(128).IsRequired();
             e.Property(x => x.OwnerEmail).HasMaxLength(256);
             e.Property(x => x.MachineHardwareId).HasMaxLength(128);

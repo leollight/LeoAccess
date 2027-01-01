@@ -47,6 +47,9 @@ public sealed class RemoteShortcutMonitor : IDisposable
     private readonly string? _emergencySignalChannelName;
     private readonly ManualResetEventSlim _ready = new(false);
     private volatile string _modeShortcutText;
+    private volatile string _disconnectShortcutText = "Alt+D";
+    private volatile bool _remoteScreenActive;
+    private volatile bool _shortcutRecordingActive;
     private Thread? _thread;
     private IntPtr _hook;
     private int _threadId;
@@ -115,9 +118,30 @@ public sealed class RemoteShortcutMonitor : IDisposable
 
     public string CurrentShortcut => _modeShortcutText;
 
+    /// <summary>
+    /// Remote shortcuts (mode toggle and disconnect) only fire while the Remote Screen
+    /// or its detached viewer owns the interaction. Settings/Files/Connections are excluded.
+    /// </summary>
+    public void SetRemoteScreenActive(bool active) => _remoteScreenActive = active;
+
+    /// <summary>
+    /// While a shortcut field is being recorded, never intercept the keys being typed.
+    /// </summary>
+    public void SetShortcutRecordingActive(bool active) => _shortcutRecordingActive = active;
+
+    public bool IsRemoteScreenActive => _remoteScreenActive;
+
+    internal bool IsShortcutRecordingActive => _shortcutRecordingActive;
+
     public void UpdateShortcut(string modeShortcut)
     {
         _modeShortcutText = NormalizeShortcut(modeShortcut);
+        PostSyncHotKeys();
+    }
+
+    public void UpdateDisconnectShortcut(string disconnectShortcut)
+    {
+        _disconnectShortcutText = NormalizeShortcut(disconnectShortcut, "Alt+D");
         PostSyncHotKeys();
     }
 
@@ -404,8 +428,9 @@ public sealed class RemoteShortcutMonitor : IDisposable
         var ctrl = _physCtrlLeft || _physCtrlRight || IsDown(ControlShortcutParser.VkControl);
         var shift = _physShiftLeft || _physShiftRight || IsDown(ControlShortcutParser.VkShift);
 
-        if (vk == 0x44 && alt && !ctrl && !shift
-            && (IsForegroundLeoAccess() || _exclusiveModeActive))
+        if (!_shortcutRecordingActive
+            && ControlShortcutParser.Matches(_disconnectShortcutText, vk, alt, ctrl, shift)
+            && ((_remoteScreenActive && IsForegroundLeoAccess()) || _exclusiveModeActive))
         {
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -439,7 +464,7 @@ public sealed class RemoteShortcutMonitor : IDisposable
         // Normal Shared -> Exclusive toggle requires Leo Access in foreground and respects
         // post-emergency anti-bounce cooldown so a release can never double-toggle back to Exclusive.
         var isForeground = isForegroundOverride ?? IsForegroundLeoAccess();
-        if (!_enabled || !isForeground)
+        if (!_enabled || !isForeground || !_remoteScreenActive || _shortcutRecordingActive)
             return false;
 
         if (!ControlShortcutParser.Matches(_modeShortcutText, vk, alt, ctrl, shift))
@@ -534,10 +559,10 @@ public sealed class RemoteShortcutMonitor : IDisposable
         _physWinRight = false;
     }
 
-    private static string NormalizeShortcut(string? shortcut) =>
+    private static string NormalizeShortcut(string? shortcut, string fallback = ControlShortcutParser.DefaultControlShortcut) =>
         ControlShortcutParser.TryParse(shortcut, out _)
             ? shortcut!.Trim()
-            : ControlShortcutParser.DefaultControlShortcut;
+            : fallback;
 
     private static bool IsForegroundLeoAccess()
     {

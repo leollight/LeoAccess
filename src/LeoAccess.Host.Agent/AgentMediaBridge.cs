@@ -54,6 +54,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
     private volatile bool _webRtcHealthy;
     private volatile bool _privacyRequested;
     private ControlMode _controlMode = ControlMode.Shared;
+    private long _lastAppliedPolicySequence = -1;
     private DateTimeOffset _lastControlStateUtc = DateTimeOffset.MinValue;
 
     public AgentMediaBridge(
@@ -80,6 +81,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
         _inputAuthority.PointerMoved += OnPhysicalPointerMoved;
         _inputAuthority.PhysicalActivity += OnPhysicalActivity;
         _inputAuthority.EmergencyReleaseWithReason += reason => _ = RestoreHostInputAfterEmergencyAsync(reason);
+        _inputAuthority.LeaseExpired += reason => _ = RestoreHostInputAfterEmergencyAsync(reason);
         _privacyScreen = new PrivacyScreenController(log);
     }
 
@@ -113,6 +115,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
             _controlActive = false;
             _privacyRequested = false;
             _controlMode = ControlMode.Shared;
+            Interlocked.Exchange(ref _lastAppliedPolicySequence, -1);
             _lastControlStateUtc = DateTimeOffset.UtcNow;
             _lastPointer = _inputAuthority.LastPointer ?? _inputAuthority.GetCurrentPointer();
             StartCursorHeartbeat();
@@ -183,26 +186,27 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                         if (loopback.IsSupported())
                         {
                             audioSource = loopback;
-                            if (_permissions.HasFlag(DevicePermission.CameraAccess))
+                            // The Host microphone is part of the session Audio permission.
+                            // It must not depend on CameraAccess: operators need to hear the
+                            // person at the Host immediately on connect even when the camera
+                            // was never opened.
+                            try
                             {
-                                try
+                                var microphone = new WasapiMicrophoneCaptureSource();
+                                if (microphone.IsSupported())
                                 {
-                                    var microphone = new WasapiMicrophoneCaptureSource();
-                                    if (microphone.IsSupported())
-                                    {
-                                        audioSource = new MixedAudioCaptureSource(loopback, microphone);
-                                        _log.Info("Host audio: mixing WASAPI loopback with the Host microphone.");
-                                    }
-                                    else
-                                    {
-                                        _log.Warn("Host microphone is unavailable; streaming system audio only.");
-                                        await microphone.DisposeAsync();
-                                    }
+                                    audioSource = new MixedAudioCaptureSource(loopback, microphone);
+                                    _log.Info("Host audio: mixing WASAPI loopback with the Host microphone.");
                                 }
-                                catch (Exception ex)
+                                else
                                 {
-                                    _log.Warn($"Host microphone capture is unavailable; streaming system audio only: {ex.Message}");
+                                    _log.Warn("Host microphone is unavailable; streaming system audio only.");
+                                    await microphone.DisposeAsync();
                                 }
+                            }
+                            catch (Exception ex)
+                            {
+                                _log.Warn($"Host microphone capture is unavailable; streaming system audio only: {ex.Message}");
                             }
                         }
                         else
@@ -216,7 +220,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                         _log.Warn($"System audio capture is unavailable: {ex.Message}");
                     }
 
-                    if (audioSource is null && _permissions.HasFlag(DevicePermission.CameraAccess))
+                    if (audioSource is null)
                     {
                         try
                         {
@@ -381,19 +385,27 @@ public sealed class AgentMediaBridge : IAsyncDisposable
         if (state is null || state.SessionId == Guid.Empty || state.SessionId != _sessionId)
             return;
 
+        var requestedSequence = state.PolicySequence;
+        if (requestedSequence is long beforeLockSequence
+            && beforeLockSequence < Interlocked.Read(ref _lastAppliedPolicySequence))
+            return;
+
         if (!string.IsNullOrWhiteSpace(state.EmergencyShortcut))
             _inputAuthority.SetEmergencyShortcut(state.EmergencyShortcut);
 
         var requestedEffectiveMode = state.ControlActive ? state.Mode : ControlMode.Shared;
         var exclusiveRequested = requestedEffectiveMode == ControlMode.Exclusive;
 
-        // Releasing Exclusive Control must NEVER wait behind an in-flight policy/privacy lock.
-        if (!exclusiveRequested)
-            _inputAuthority.SetExclusive(false);
-
         await _policyLock.WaitAsync();
         try
         {
+            var appliedSequence = Interlocked.Read(ref _lastAppliedPolicySequence);
+            if (requestedSequence is long lockedSequence && lockedSequence < appliedSequence)
+                return;
+
+            if (requestedSequence is long acceptedSequence)
+                Interlocked.Exchange(ref _lastAppliedPolicySequence, acceptedSequence);
+
             _lastControlStateUtc = DateTimeOffset.UtcNow;
 
             var error = (string?)null;
@@ -413,26 +425,23 @@ public sealed class AgentMediaBridge : IAsyncDisposable
 
                 var hasInputPermission = _permissions.HasFlag(DevicePermission.ControlMouse)
                     || _permissions.HasFlag(DevicePermission.ControlKeyboard);
-                if (state.PrivacyScreenEnabled)
+
+                // Privacy must be turned OFF on every path that is not a fully enforced,
+                // permissioned Exclusive request. Otherwise releasing Exclusive can leave
+                // the physical display covered by a stale privacy overlay.
+                if (state.PrivacyScreenEnabled && exclusiveEnforced && hasInputPermission)
                 {
-                    if (!exclusiveEnforced)
-                    {
-                        error = AppendError(error, "Host Privacy Screen requires Exclusive Control, which could not be established.");
-                    }
-                    if (!hasInputPermission)
-                    {
-                        error = AppendError(error, "Host Privacy Screen is unavailable: remote control permission is missing.");
-                    }
-                    if (exclusiveEnforced && hasInputPermission)
-                    {
-                        var result = await _privacyScreen!.EnableAsync();
-                        privacyActive = result.Active;
-                        if (!result.Success)
-                            error = AppendError(error, result.Error ?? "Host Privacy Screen could not be enabled.");
-                    }
+                    var result = await _privacyScreen!.EnableAsync();
+                    privacyActive = result.Active;
+                    if (!result.Success)
+                        error = AppendError(error, result.Error ?? "Host Privacy Screen could not be enabled.");
                 }
                 else
                 {
+                    if (state.PrivacyScreenEnabled && !exclusiveEnforced)
+                        error = AppendError(error, "Host Privacy Screen requires Exclusive Control, which could not be established.");
+                    if (state.PrivacyScreenEnabled && !hasInputPermission)
+                        error = AppendError(error, "Host Privacy Screen is unavailable: remote control permission is missing.");
                     await _privacyScreen!.DisableAsync();
                 }
             }
@@ -469,11 +478,50 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                 _controlActive,
                 exclusiveEnforced,
                 privacyActive,
-                error);
+                error,
+                Interlocked.Read(ref _lastAppliedPolicySequence));
         }
         finally
         {
             _policyLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Publishes the Host's authoritative post-reconnect policy. The Controller uses this
+    /// to resync its local control state when the signalling channel was re-established.
+    /// </summary>
+    public async Task PublishCurrentPolicyStateAsync(Guid sessionId)
+    {
+        if (sessionId == Guid.Empty || sessionId != _sessionId)
+            return;
+
+        var acquired = await _policyLock.WaitAsync(TimeSpan.FromSeconds(2));
+        try
+        {
+            _inputAuthority.SetExclusive(false);
+            _controlActive = false;
+            _controlMode = ControlMode.Shared;
+            _privacyRequested = false;
+            if (_privacyScreen is not null)
+                await _privacyScreen.DisableAsync();
+            await ReportPolicyAsync(
+                sessionId,
+                ControlMode.Shared,
+                controlActive: false,
+                exclusiveEnforced: false,
+                privacyScreenActive: false,
+                error: "Signalling reconnected; Host control state reset for resynchronisation.",
+                policySequence: Interlocked.Read(ref _lastAppliedPolicySequence));
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Could not publish post-reconnect policy state: {ex.Message}");
+        }
+        finally
+        {
+            if (acquired)
+                _policyLock.Release();
         }
     }
 
@@ -648,6 +696,7 @@ public sealed class AgentMediaBridge : IAsyncDisposable
             _controlActive = false;
             _privacyRequested = false;
             _controlMode = ControlMode.Shared;
+            Interlocked.Exchange(ref _lastAppliedPolicySequence, -1);
             Interlocked.Increment(ref _sessionEpoch);
         }
     }
@@ -679,7 +728,8 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                     controlActive: false,
                     exclusiveEnforced: false,
                     privacyScreenActive: false,
-                    error: reason);
+                    error: reason,
+                    policySequence: Interlocked.Read(ref _lastAppliedPolicySequence));
             }
         }
         catch (Exception ex)
@@ -846,7 +896,8 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                                 controlActive: false,
                                 exclusiveEnforced: false,
                                 privacyScreenActive: false,
-                                error: "Controller control-state lease timed out; Host input and display were restored.");
+                                error: "Controller control-state lease timed out; Host input and display were restored.",
+                                policySequence: Interlocked.Read(ref _lastAppliedPolicySequence));
                         }
                     }
                     finally
@@ -888,7 +939,8 @@ public sealed class AgentMediaBridge : IAsyncDisposable
         bool controlActive,
         bool exclusiveEnforced,
         bool privacyScreenActive,
-        string? error)
+        string? error,
+        long? policySequence = null)
     {
         try
         {
@@ -899,7 +951,8 @@ public sealed class AgentMediaBridge : IAsyncDisposable
                 exclusiveEnforced,
                 privacyScreenActive,
                 error,
-                DateTimeOffset.UtcNow));
+                DateTimeOffset.UtcNow,
+                policySequence));
         }
         catch (Exception ex)
         {

@@ -465,6 +465,10 @@ namespace LeoAccess.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("FirstObservedNetworkAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("InstalledPackageSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<bool>("IsApproved")
                         .HasColumnType("boolean");
 

@@ -41,7 +41,8 @@ public sealed record DeviceDto(
     string? EnrolmentLinkName = null,
     string? EnrolmentTokenPreview = null,
     Guid? PendingInvitationRequestId = null,
-    bool IsRepeatInvitationApproval = false)
+    bool IsRepeatInvitationApproval = false,
+    string? InstalledPackageSha256 = null)
 {
     /// <summary>Friendly label for the controller Computers list (never serialized).</summary>
     [JsonIgnore]
@@ -216,7 +217,8 @@ public sealed record DeviceRegistrationDto(
     DeviceCapabilitiesDto Capabilities,
     string? MachineHardwareId = null,
     string? ReportedPrivateIp = null,
-    Guid? ExistingDeviceId = null);
+    Guid? ExistingDeviceId = null,
+    string? InstalledPackageSha256 = null);
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum HostInvitationRequestStatus
@@ -333,7 +335,8 @@ public sealed record UpdateDeviceStatusDto(
     bool? IsSessionLocked = null,
     string? Reason = null,
     string? MacAddress = null,
-    string? AppVersion = null);
+    string? AppVersion = null,
+    string? InstalledPackageSha256 = null);
 
 /// <summary>
 /// Wake-on-LAN request sent by the backend to an online Host on the target's LAN. The relay

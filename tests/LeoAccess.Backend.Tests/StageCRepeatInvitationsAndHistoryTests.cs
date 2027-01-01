@@ -44,6 +44,98 @@ public sealed class StageCRepeatInvitationsAndHistoryTests
     }
 
     [Fact]
+    public async Task RepeatInvitation_IsAdoptedImmediately_AndSupersedesPriorInvitation()
+    {
+        await using var factory = new BackendTestFactory(turnConfigured: false);
+        using var adminClient = factory.CreateClient();
+        using var anonClient = factory.CreateClient();
+
+        var setupRes = await adminClient.PostAsJsonAsync(
+            "/api/auth/setup",
+            new AdminSetupRequestDto("admin-immediate@leoaccess.local", "Immediate Admin", "StrongPass#2026!"),
+            WebJson);
+        setupRes.EnsureSuccessStatusCode();
+        var auth = (await setupRes.Content.ReadFromJsonAsync<LoginResponseDto>(WebJson))!;
+        adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+
+        var inv1 = (await (await adminClient.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto(
+            TargetDeviceName: "IMMEDIATE-HOST",
+            ExpiresInMinutes: 60,
+            AutoApprove: true,
+            EnableUnattended: true,
+            GrantedPermissions: DevicePermissionBundles.FullStealth,
+            LinkName: "Initial"))).Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
+
+        var (key1, pub1) = CreateKeyPair();
+        using var k1 = key1;
+        var caps = new DeviceCapabilitiesDto(1, true, true, "VP8", false, true);
+        var enrol1 = await anonClient.PostAsJsonAsync("/api/devices/enrol", new DeviceRegistrationDto(
+            "IMMEDIATE-HOST", "Windows 11", "1.1.6", pub1, inv1.RawToken, caps,
+            MachineHardwareId: "hw-immediate-001"), WebJson);
+        Assert.Equal(HttpStatusCode.Created, enrol1.StatusCode);
+        var device = (await enrol1.Content.ReadFromJsonAsync<DeviceDto>(WebJson))!;
+        Assert.True(device.IsApproved);
+
+        var inv2 = (await (await adminClient.PostAsJsonAsync("/api/invitations", new CreateInvitationRequestDto(
+            TargetDeviceName: "IMMEDIATE-HOST",
+            ExpiresInMinutes: 60,
+            AutoApprove: true,
+            EnableUnattended: true,
+            GrantedPermissions: DevicePermissionBundles.StandardRemoteControl,
+            LinkKind: InvitationLinkKind.MicrosoftTeams,
+            LinkName: "Teams Meeting"))).Content.ReadFromJsonAsync<InvitationCreatedDto>(WebJson))!;
+
+        var (key2, pub2) = CreateKeyPair();
+        using var k2 = key2;
+        var enrol2 = await anonClient.PostAsJsonAsync("/api/devices/enrol", new DeviceRegistrationDto(
+            "IMMEDIATE-HOST", "Windows 11", "1.1.7", pub2, inv2.RawToken, caps,
+            MachineHardwareId: "hw-immediate-001", ExistingDeviceId: device.Id), WebJson);
+        Assert.Equal(HttpStatusCode.Created, enrol2.StatusCode);
+        var adopted = (await enrol2.Content.ReadFromJsonAsync<DeviceDto>(WebJson))!;
+
+        Assert.Equal(device.Id, adopted.Id);
+        Assert.True(adopted.IsApproved);
+        Assert.False(adopted.IsRepeatInvitationApproval);
+        Assert.Null(adopted.PendingInvitationRequestId);
+        Assert.Equal("Teams Meeting", adopted.DisplayName);
+        Assert.Equal(DevicePermissionBundles.StandardRemoteControl, adopted.ConsentedPermissions);
+
+        var pending = await adminClient.GetFromJsonAsync<List<DeviceDto>>("/api/devices/pending-invitation-requests", WebJson);
+        Assert.Empty(pending!);
+
+        var history = await adminClient.GetFromJsonAsync<List<HostInvitationRequestDto>>(
+            $"/api/devices/{device.Id}/invitation-history", WebJson);
+        Assert.NotNull(history);
+        Assert.Contains(history!, h => h.EnrolmentTokenId == inv2.Invitation.Id && h.Status == HostInvitationRequestStatus.Approved);
+        Assert.DoesNotContain(history!, h => h.Status == HostInvitationRequestStatus.PendingApproval && h.EnrolmentTokenId == inv2.Invitation.Id);
+
+        // The newly adopted key authenticates; the old key remains valid so a running
+        // Host never drops offline during the hand-off.
+        Assert.Equal(HttpStatusCode.OK, await TryAuthenticateDeviceAsync(anonClient, device.Id, k2));
+        Assert.Equal(HttpStatusCode.OK, await TryAuthenticateDeviceAsync(anonClient, device.Id, k1));
+
+        // Renaming the Host propagates to invitation history and summary rows for the
+        // same DeviceId without changing the identity.
+        var renameRes = await adminClient.PatchAsJsonAsync(
+            $"/api/devices/{device.Id}/rename",
+            new RenameDeviceRequestDto("RENAMED-IMMEDIATE-HOST"),
+            WebJson);
+        Assert.Equal(HttpStatusCode.OK, renameRes.StatusCode);
+        var renamed = (await renameRes.Content.ReadFromJsonAsync<DeviceDto>(WebJson))!;
+        Assert.Equal("RENAMED-IMMEDIATE-HOST", renamed.DisplayName);
+        Assert.Equal(device.Id, renamed.Id);
+
+        var renamedHistory = await adminClient.GetFromJsonAsync<List<HostInvitationRequestDto>>(
+            $"/api/devices/{device.Id}/invitation-history", WebJson);
+        Assert.All(renamedHistory!, h => Assert.Equal("RENAMED-IMMEDIATE-HOST", h.DisplayName));
+
+        var renamedInvitations = await adminClient.GetFromJsonAsync<List<InvitationSummaryDto>>(
+            "/api/invitations", WebJson);
+        Assert.Contains(renamedInvitations!,
+            i => i.Id == inv2.Invitation.Id && i.TargetDeviceName == "RENAMED-IMMEDIATE-HOST");
+    }
+
+    [Fact]
     public async Task RepeatInvitation_StaysSeparateWhilePending_RejectKeepsActiveHost_ApproveReplacesAndPreservesFiles()
     {
         await using var factory = new BackendTestFactory(turnConfigured: false);

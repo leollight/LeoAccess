@@ -2885,6 +2885,7 @@ public sealed class ControllerAdminViewModel : INotifyPropertyChanged
         foreach (var d in _allDevices.Where(d =>
                      d.IsCurrentlyOnline
                      && d.IsApproved
+                     && !d.IsRevoked
                      && IsVisibleHostForCaller(d)))
         {
             var isConnectedSession = _activeRemoteScreenDeviceId == d.Id;

@@ -462,6 +462,9 @@ public sealed class ControllerUpdateAndShortcutScopeTests
             directory!.FullName, "src", "LeoAccess.Controller", "MainWindow.xaml"));
         Assert.Contains("Text=\"Awaiting Approval\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("Text=\"Waiting Approval\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Text=\"Online Now\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Text=\"Approved Computers\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"OverviewOnlineSection\"", xaml, StringComparison.Ordinal);
         Assert.Contains("x:Name=\"OverviewPendingSection\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Tag=\"SavedComputers\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Tag=\"Online\"", xaml, StringComparison.Ordinal);
@@ -478,7 +481,10 @@ public sealed class ControllerUpdateAndShortcutScopeTests
 
         var code = File.ReadAllText(Path.Combine(
             directory.FullName, "src", "LeoAccess.Controller", "MainWindow.xaml.cs"));
-        Assert.Contains("OpenDevicesWithFilter(\"Online\")", code, StringComparison.Ordinal);
+        Assert.DoesNotContain("OpenDevicesWithFilter(\"Online\")", code, StringComparison.Ordinal);
+        Assert.Contains("OverviewOnlineSection.BringIntoView", code, StringComparison.Ordinal);
+        Assert.Contains("BlinkOnlineNowSectionAsync", code, StringComparison.Ordinal);
+        Assert.Contains("SuccessGlow", code, StringComparison.Ordinal);
         Assert.Contains("OpenDevicesWithFilter(\"Offline\")", code, StringComparison.Ordinal);
         Assert.Contains("OpenDevicesWithFilter(\"Active\")", code, StringComparison.Ordinal);
         Assert.Contains("OpenActiveInvitations", code, StringComparison.Ordinal);

@@ -625,11 +625,11 @@
                             </Grid.ColumnDefinitions>
 
                             <!-- Quick Connect Online Computers -->
-                            <Border Grid.Column="0" Style="{StaticResource SectionCardStyle}" Margin="0,0,10,0">
+                            <Border x:Name="OverviewOnlineSection" Grid.Column="0" Style="{StaticResource SectionCardStyle}" Margin="0,0,10,0">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,10">
                                         <Button DockPanel.Dock="Right" Content="View All Computers" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" Tag="Devices" Click="NavButton_Click"/>
-                                        <TextBlock Text="Approved Computers" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Online Now" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                     </DockPanel>
                                     <controls:CenteredDataGrid x:Name="OverviewOnlineDevicesList" Height="220" Style="{StaticResource AppDataGridStyle}" SelectionKeyPath="Id" SelectionChanged="OverviewOnlineDevicesList_SelectionChanged" MouseDoubleClick="OverviewOnlineDevicesList_MouseDoubleClick">
                                         <DataGrid.Columns>

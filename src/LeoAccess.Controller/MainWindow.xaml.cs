@@ -4078,7 +4078,12 @@ public partial class MainWindow : Window
                 OpenDevicesWithFilter("All");
                 break;
             case "Online":
-                OpenDevicesWithFilter("Online");
+                NavigateToSection(AdminNavSection.Overview);
+                Dispatcher.BeginInvoke(() =>
+                {
+                    OverviewOnlineSection.BringIntoView();
+                    BlinkOnlineNowSectionAsync();
+                }, DispatcherPriority.Background);
                 break;
             case "Offline":
                 OpenDevicesWithFilter("Offline");
@@ -4128,6 +4133,37 @@ public partial class MainWindow : Window
                 string.Equals(candidate.Content as string, content, StringComparison.OrdinalIgnoreCase));
         if (item is not null)
             combo.SelectedItem = item;
+    }
+
+    private async void BlinkOnlineNowSectionAsync()
+    {
+        var originalBorder = OverviewOnlineSection.BorderBrush;
+        var originalEffect = OverviewOnlineSection.Effect;
+        try
+        {
+            OverviewOnlineSection.BorderBrush =
+                TryFindResource("SuccessBorderBrush") as Brush ?? originalBorder;
+            OverviewOnlineSection.Effect =
+                TryFindResource("SuccessGlow") as System.Windows.Media.Effects.Effect;
+            var blink = new DoubleAnimation(1, 0.45, TimeSpan.FromMilliseconds(220))
+            {
+                AutoReverse = true,
+                RepeatBehavior = new RepeatBehavior(3)
+            };
+            OverviewOnlineSection.BeginAnimation(OpacityProperty, blink);
+            await Task.Delay(TimeSpan.FromMilliseconds(1600));
+        }
+        catch
+        {
+            // A navigation away during the highlight must not surface a UI exception.
+        }
+        finally
+        {
+            OverviewOnlineSection.BeginAnimation(OpacityProperty, null);
+            OverviewOnlineSection.Opacity = 1;
+            OverviewOnlineSection.BorderBrush = originalBorder;
+            OverviewOnlineSection.Effect = originalEffect;
+        }
     }
 
     private async void BlinkAwaitingApprovalSectionAsync()

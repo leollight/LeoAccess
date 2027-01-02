@@ -62,6 +62,8 @@ Controller-only release for the verified UX fixes. Backend remains
 - Before: 28 GB used, 17 GB available, 63%.
 - After safe cleanup: 8.4 GB used, 36 GB available, 20%.
 - After the deployment rollback backup: 9.4 GB used, 35 GB available, 22%.
+- After removing the deploy staging directory: 8.9 GB used, 36 GB
+  available, 21%.
 - Full removed-path list:
   `docs/deployments/Cleanup-2026-01-02-1.1.16.63.md`.
 

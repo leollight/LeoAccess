@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using LeoAccess.Controller.Services;
 using LeoAccess.Media.WebRtc;
 
@@ -21,6 +23,17 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        // WPF's default word-wise double-click is surprising in search, nickname,
+        // filename and invitation fields. Select the entire editable value instead;
+        // single-click caret placement and drag selection remain unchanged.
+        EventManager.RegisterClassHandler(
+            typeof(TextBox),
+            UIElement.PreviewMouseLeftButtonDownEvent,
+            new MouseButtonEventHandler(SelectAllOnDoubleClick));
+        EventManager.RegisterClassHandler(
+            typeof(PasswordBox),
+            UIElement.PreviewMouseLeftButtonDownEvent,
+            new MouseButtonEventHandler(SelectAllOnDoubleClick));
         _ = StartAsync(e).ContinueWith(
             task =>
             {
@@ -40,6 +53,26 @@ public partial class App : Application
             CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted,
             TaskScheduler.Default);
+    }
+
+    private static void SelectAllOnDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount != 2)
+            return;
+
+        switch (sender)
+        {
+            case TextBox textBox when !textBox.AcceptsReturn && !textBox.IsReadOnly:
+                textBox.Focus();
+                textBox.SelectAll();
+                e.Handled = true;
+                break;
+            case PasswordBox passwordBox:
+                passwordBox.Focus();
+                passwordBox.SelectAll();
+                e.Handled = true;
+                break;
+        }
     }
 
     internal static bool IsFatalDispatcherException(Exception exception)

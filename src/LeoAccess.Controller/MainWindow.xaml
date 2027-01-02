@@ -225,7 +225,7 @@
                                                     <Button x:Name="AuthActivationEmailButton" Content="&#x2709;  Email Admin" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" Click="AuthActivationEmailButton_Click"/>
                                                     <Button x:Name="AuthActivationWhatsAppButton" Background="#25D366" BorderBrush="#1DA851" Foreground="White" FontWeight="SemiBold" Padding="14,7" Cursor="Hand" Click="AuthActivationWhatsAppButton_Click">
                                                         <StackPanel Orientation="Horizontal">
-                                                            <TextBlock Text="&#xE8AD;" FontFamily="Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                            <controls:WhatsAppIcon Width="16" Height="16" VerticalAlignment="Center" Margin="0,0,6,0"/>
                                                             <TextBlock Text="WhatsApp" VerticalAlignment="Center"/>
                                                         </StackPanel>
                                                     </Button>
@@ -939,7 +939,7 @@
                                     <TextBox x:Name="GallerySearchBox" Style="{StaticResource ModernSearchBoxStyle}" Width="240" Margin="0,0,8,0"
                                              Tag="Search file name, host, or date..."
                                              TextChanged="GallerySearchBox_TextChanged" ToolTip="Search file name, host or date"/>
-                                    <Button Content="Open Folder" Style="{StaticResource SecondaryButtonStyle}" Click="GalleryOpenFolderButton_Click"/>
+                                    <Button x:Name="GalleryOpenFolderButton" Content="Open Folder" Style="{StaticResource SecondaryButtonStyle}" Click="GalleryOpenFolderButton_Click"/>
                                 </StackPanel>
                                 <TextBlock Text="Gallery" FontSize="14.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                             </DockPanel>
@@ -1474,7 +1474,7 @@
                                     <Border Style="{StaticResource SectionCardStyle}">
                                         <StackPanel>
                                             <DockPanel Margin="0,0,0,6">
-                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                                <StackPanel x:Name="AdminHostActionsPanel" DockPanel.Dock="Right" Orientation="Horizontal" Visibility="Collapsed">
                                                     <Button x:Name="AdminConnectControllerHostButton" Content="Connect to Host" Style="{StaticResource PrimaryButtonStyle}" Padding="8,3" Margin="0,0,6,0" Click="AdminConnectControllerHostButton_Click"/>
                                                     <Button x:Name="AdminRevokeControllerHostButton" Content="Revoke Host" Style="{StaticResource DangerButtonStyle}" Padding="8,3" Click="AdminRevokeControllerHostButton_Click"/>
                                                 </StackPanel>
@@ -1782,45 +1782,45 @@
                                         <RowDefinition Height="Auto"/>
                                     </Grid.RowDefinitions>
 
-                                    <Border x:Name="ControlModeShortcutCard" Grid.Row="0" Grid.Column="0" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
+                                    <Border x:Name="ControlModeShortcutCard" Grid.Row="0" Grid.Column="0" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="#2563EB" BorderThickness="3,1,1,1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
                                         <StackPanel>
-                                            <TextBlock Text="Switch control mode" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            <TextBlock Text="Switch control mode" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                             <TextBox x:Name="ControlModeShortcutBox" MinWidth="150" Height="34" HorizontalAlignment="Stretch" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="ControlModeShortcutBox_PreviewKeyDown"/>
                                         </StackPanel>
                                     </Border>
-                                    <Border x:Name="ExitFullScreenShortcutCard" Grid.Row="0" Grid.Column="1" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
+                                    <Border x:Name="ExitFullScreenShortcutCard" Grid.Row="0" Grid.Column="1" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="#7C3AED" BorderThickness="3,1,1,1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
                                         <StackPanel>
-                                            <TextBlock Text="Exit full screen" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            <TextBlock Text="Exit full screen" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                             <TextBox x:Name="ExitFullScreenShortcutBox" MinWidth="150" Height="34" HorizontalAlignment="Stretch" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="ExitFullScreenShortcutBox_PreviewKeyDown"/>
                                         </StackPanel>
                                     </Border>
-                                    <Border x:Name="PrivacyModeShortcutCard" Grid.Row="0" Grid.Column="2" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
+                                    <Border x:Name="PrivacyModeShortcutCard" Grid.Row="0" Grid.Column="2" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="#0EA5E9" BorderThickness="3,1,1,1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
                                         <StackPanel>
-                                            <TextBlock Text="Toggle Privacy Mode" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            <TextBlock Text="Toggle Privacy Mode" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                             <TextBox x:Name="PrivacyModeShortcutBox" MinWidth="150" Height="34" HorizontalAlignment="Stretch" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="PrivacyModeShortcutBox_PreviewKeyDown"/>
                                         </StackPanel>
                                     </Border>
-                                    <Border x:Name="AudioToggleShortcutCard" Grid.Row="1" Grid.Column="0" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
+                                    <Border x:Name="AudioToggleShortcutCard" Grid.Row="1" Grid.Column="0" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="#16A34A" BorderThickness="3,1,1,1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
                                         <StackPanel>
-                                            <TextBlock Text="Audio on/off" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            <TextBlock Text="Audio on/off" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                             <TextBox x:Name="AudioToggleShortcutBox" MinWidth="150" Height="34" HorizontalAlignment="Stretch" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="AudioToggleShortcutBox_PreviewKeyDown"/>
                                         </StackPanel>
                                     </Border>
-                                    <Border x:Name="MicrophoneToggleShortcutCard" Grid.Row="1" Grid.Column="1" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
+                                    <Border x:Name="MicrophoneToggleShortcutCard" Grid.Row="1" Grid.Column="1" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="#F59E0B" BorderThickness="3,1,1,1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
                                         <StackPanel>
-                                            <TextBlock Text="Microphone on/off" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            <TextBlock Text="Microphone on/off" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                             <TextBox x:Name="MicrophoneToggleShortcutBox" MinWidth="150" Height="34" HorizontalAlignment="Stretch" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="MicrophoneToggleShortcutBox_PreviewKeyDown"/>
                                         </StackPanel>
                                     </Border>
-                                    <Border x:Name="CameraToggleShortcutCard" Grid.Row="1" Grid.Column="2" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
+                                    <Border x:Name="CameraToggleShortcutCard" Grid.Row="1" Grid.Column="2" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="#EC4899" BorderThickness="3,1,1,1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
                                         <StackPanel>
-                                            <TextBlock Text="Camera on/off" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            <TextBlock Text="Camera on/off" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                             <TextBox x:Name="CameraToggleShortcutBox" MinWidth="150" Height="34" HorizontalAlignment="Stretch" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination" PreviewKeyDown="CameraToggleShortcutBox_PreviewKeyDown"/>
                                         </StackPanel>
                                     </Border>
-                                    <Border x:Name="DisconnectShortcutCard" Grid.Row="2" Grid.Column="0" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
+                                    <Border x:Name="DisconnectShortcutCard" Grid.Row="2" Grid.Column="0" Background="{DynamicResource SubtleSurfaceBrush}" BorderBrush="#DC2626" BorderThickness="3,1,1,1" CornerRadius="8" Padding="10,8" Margin="0,0,10,10" Cursor="Hand" ToolTip="Drag this box onto another shortcut box to swap positions">
                                         <StackPanel>
-                                            <TextBlock Text="Disconnect session" FontSize="11" Foreground="{DynamicResource MutedTextBrush}"/>
+                                            <TextBlock Text="Disconnect session" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                             <TextBox x:Name="DisconnectShortcutBox" Text="Alt+D" MinWidth="150" Height="34" HorizontalAlignment="Stretch" Margin="0,3,0,0" IsReadOnly="True" IsReadOnlyCaretVisible="False" ToolTip="Click here, then press the key combination. Works on the Remote Screen or while a detached viewer is active." PreviewKeyDown="DisconnectShortcutBox_PreviewKeyDown"/>
                                         </StackPanel>
                                     </Border>
@@ -2118,8 +2118,25 @@
                             <Border Grid.Column="0" Style="{StaticResource SectionCardStyle}" Margin="0,0,10,0">
                                 <StackPanel>
                                     <TextBlock Text="Quick Fixes" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8"/>
-                                    <TextBlock FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" LineHeight="20"
-                                               Text="1. Computer unavailable: check the Host state and that the Windows PC is powered on and online.&#x0a;2. Cannot click or type: move the pointer into the remote screen; input activates automatically. Move it out to return to local control. The configured shortcut switches Shared/Exclusive Control without ending the view.&#x0a;3. Camera or microphone unavailable: choose Camera and confirm the combined Camera &amp; Audio permission is allowed.&#x0a;4. Privacy Mode: switch it on from the Remote Screen or detached viewer. It switches to Exclusive Control and freezes the physical Host display; switch it off or disconnect to restore the display.&#x0a;5. Disconnect shortcut: press Alt+D to end the remote session from anywhere, including when the main window or remote viewer is minimised.&#x0a;6. Local PC: select it in the Remote Screen Host dropdown. The first Connect may ask to download the Host agent; progress appears at the top.&#x0a;7. Top Up: use Top Up on Overview, then Email Admin or WhatsApp. Your username is filled in automatically."/>
+                                    <TextBlock FontSize="12.5" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" LineHeight="20">
+                                        <Run Text="1. Computer unavailable: check the Host state and that the Windows PC is powered on and online."/>
+                                        <LineBreak/>
+                                        <Run Text="2. Cannot click or type: move the pointer into the remote screen; input activates automatically. Move it out to return to local control. The configured shortcut switches Shared/Exclusive Control without ending the view."/>
+                                        <LineBreak/>
+                                        <Run Text="3. Camera or microphone unavailable: choose Camera and confirm the combined Camera &amp; Audio permission is allowed."/>
+                                        <LineBreak/>
+                                        <Run Text="4. Privacy Mode: switch it on from the Remote Screen or detached viewer. It switches to Exclusive Control and freezes the physical Host display; switch it off or disconnect to restore the display."/>
+                                        <LineBreak/>
+                                        <Run Text="5. Disconnect shortcut: press Alt+D to end the remote session from anywhere, including when the main window or remote viewer is minimised."/>
+                                        <LineBreak/>
+                                        <Run Text="6. Local PC: select it in the Remote Screen Host dropdown. The first Connect may ask to download the Host agent; progress appears at the top."/>
+                                        <LineBreak/>
+                                        <Run Text="7. Top Up: use Top Up on Overview, then Email Admin or "/>
+                                        <InlineUIContainer BaselineAlignment="Center">
+                                            <controls:WhatsAppIcon Width="14" Height="14" Margin="0,0,2,0" VerticalAlignment="Center"/>
+                                        </InlineUIContainer>
+                                        <Run Text="WhatsApp. Your username is filled in automatically."/>
+                                    </TextBlock>
                                 </StackPanel>
                             </Border>
 
@@ -2155,7 +2172,7 @@
                                         <Button x:Name="ContactAdminButton" Content="&#x2709;  Email Administrator" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,0" Click="ContactAdminButton_Click"/>
                                         <Button x:Name="ContactAdminWhatsAppButton" Background="#25D366" BorderBrush="#1DA851" Foreground="White" FontWeight="SemiBold" Padding="14,7" Cursor="Hand" Click="ContactAdminWhatsAppButton_Click">
                                             <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="&#xE8AD;" FontFamily="Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                <controls:WhatsAppIcon Width="16" Height="16" VerticalAlignment="Center" Margin="0,0,6,0"/>
                                                 <TextBlock Text="WhatsApp" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </Button>
@@ -2285,7 +2302,7 @@
                                     </StackPanel>
                                     <StackPanel Grid.Column="2">
                                         <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
-                                            <TextBlock Text="&#xE8AD;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="#16A34A" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                            <controls:WhatsAppIcon Width="15" Height="15" VerticalAlignment="Center" Margin="0,0,5,0"/>
                                             <TextBlock Text="WhatsApp Number" FontSize="11" Foreground="#16A34A" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                         </StackPanel>
                                         <TextBox x:Name="AdministratorContactWhatsAppBox" HorizontalAlignment="Stretch" Height="34" ToolTip="WhatsApp number including country code"/>
@@ -2325,12 +2342,6 @@
                                 <controls:CenteredDataGrid x:Name="AdminFundingAuditGrid" Height="190" Style="{StaticResource AppDataGridStyle}" SelectionKeyPath="Id" SelectionChanged="AdminFundingAuditGrid_SelectionChanged"
                                                            SelectionMode="Extended" SelectionUnit="FullRow" ClipboardCopyMode="IncludeHeader">
                                     <DataGrid.Columns>
-                                        <DataGridTemplateColumn Width="34" CanUserSort="False" CanUserResize="False" CanUserReorder="False"
-                                                                CellTemplate="{StaticResource RowSelectionCheckBoxCell}">
-                                            <DataGridTemplateColumn.Header>
-                                                <Border Width="30" Height="16" Background="Transparent" IsHitTestVisible="False"/>
-                                            </DataGridTemplateColumn.Header>
-                                        </DataGridTemplateColumn>
                                         <controls:CenteredTextColumn Header="Recipient" Binding="{Binding RecipientDisplay}" Width="1.7*"/>
                                         <controls:CenteredTextColumn Header="Admin" Binding="{Binding AdminDisplay}" Width="1.7*"/>
                                         <controls:CenteredTextColumn Header="Amount" Binding="{Binding AmountDisplay}" Width="*">
@@ -2348,7 +2359,21 @@
                                         <controls:CenteredTextColumn Header="Reference" Binding="{Binding ReferenceDisplay}" Width="1.1*"/>
                                         <controls:CenteredTextColumn Header="Date" Binding="{Binding DateDisplay}" Width="*"/>
                                         <controls:CenteredTextColumn Header="Time" Binding="{Binding TimeDisplay}" Width="0.9*"/>
-                                        <controls:CenteredTextColumn Header="Status" Binding="{Binding StatusDisplay}" Width="1.4*"/>
+                                        <controls:CenteredTextColumn Header="Status" Binding="{Binding StatusDisplay}" Width="1.4*">
+                                            <controls:CenteredTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="TextAlignment" Value="Center"/>
+                                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                                    <Setter Property="TextWrapping" Value="Wrap"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsReversed}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
+                                                            <Setter Property="FontWeight" Value="SemiBold"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </controls:CenteredTextColumn.ElementStyle>
+                                        </controls:CenteredTextColumn>
                                     </DataGrid.Columns>
                                 </controls:CenteredDataGrid>
                                 <TextBlock x:Name="AdminFundingAuditStatusText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="2,8,0,0" TextWrapping="Wrap"/>

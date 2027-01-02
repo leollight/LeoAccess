@@ -195,6 +195,9 @@ public partial class MainWindow : Window
     private string? _invitePreviewDocumentPath;
     private Guid? _invitePreviewLoadedId;
     private Guid? _invitePreviewLoadingId;
+    private int _invitePreviewLoadVersion;
+    private int _invitePreviewNavigationVersion;
+    private Guid? _invitationEditorLoadedId;
     private int _invitationEditorLoadVersion;
     private string? _pendingFundingIdempotencyKey;
     private DispatcherTimer? _activityToastTimer;
@@ -2092,7 +2095,9 @@ public partial class MainWindow : Window
 
         if (FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
             || FindVisualParent<System.Windows.Controls.Primitives.TextBoxBase>(source) is not null
-            || FindVisualParent<ComboBox>(source) is not null)
+            || FindVisualParent<ComboBox>(source) is not null
+            || FindVisualParent<ComboBoxItem>(source) is not null
+            || FindVisualParent<System.Windows.Controls.Primitives.Popup>(source) is not null)
         {
             return;
         }
@@ -2208,6 +2213,8 @@ public partial class MainWindow : Window
         if (FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
             || FindVisualParent<System.Windows.Controls.Primitives.TextBoxBase>(source) is not null
             || FindVisualParent<ComboBox>(source) is not null
+            || FindVisualParent<ComboBoxItem>(source) is not null
+            || FindVisualParent<System.Windows.Controls.Primitives.Popup>(source) is not null
             || FindVisualParent<CheckBox>(source) is not null)
         {
             return;
@@ -2354,7 +2361,8 @@ public partial class MainWindow : Window
     private bool IsInsideProtectedDetailPanel(DependencyObject source) =>
         IsVisualWithin(source, HostDetailsPanel)
         || IsVisualWithin(source, AccountDetailsPanel)
-        || IsVisualWithin(source, InvitationPreviewCard);
+        || IsVisualWithin(source, InvitationPreviewCard)
+        || IsVisualWithin(source, InvitationCreateColumn);
 
     private static bool IsVisualWithin(DependencyObject source, DependencyObject? ancestor)
     {
@@ -3670,18 +3678,24 @@ public partial class MainWindow : Window
         RecordShortcut(CameraToggleShortcutBox, e);
 
     private Border? _shortcutCardDragSource;
+    private Border? _shortcutCardDragPlaceholder;
+    private Border? _shortcutCardDragHover;
+    private Grid? _shortcutCardLayoutGrid;
     private Point _shortcutCardDragStartPoint;
+    private Point _shortcutCardDragPointerOffset;
+    private Point _shortcutCardDragBaseOrigin;
+    private bool _shortcutCardDragActive;
+    private readonly Dictionary<Border, (int Row, int Column)> _shortcutCardDragBaseCells = new();
 
     private void AttachShortcutCardDragSwap()
     {
         foreach (var card in ShortcutCards())
         {
-            card.AllowDrop = true;
+            card.AllowDrop = false;
             card.PreviewMouseLeftButtonDown += ShortcutCard_PreviewMouseLeftButtonDown;
             card.PreviewMouseMove += ShortcutCard_PreviewMouseMove;
             card.PreviewMouseLeftButtonUp += ShortcutCard_PreviewMouseLeftButtonUp;
-            card.DragOver += ShortcutCard_DragOver;
-            card.Drop += ShortcutCard_Drop;
+            card.LostMouseCapture += ShortcutCard_LostMouseCapture;
         }
     }
 
@@ -3750,12 +3764,16 @@ public partial class MainWindow : Window
 
     private void ShortcutCard_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        if (e.ChangedButton != MouseButton.Left)
+            return;
         if (FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(e.OriginalSource as DependencyObject) is not null)
             return;
         if (sender is not Border card)
             return;
+
         _shortcutCardDragSource = card;
         _shortcutCardDragStartPoint = e.GetPosition(this);
+        _shortcutCardDragPointerOffset = e.GetPosition(card);
     }
 
     private void ShortcutCard_PreviewMouseMove(object sender, MouseEventArgs e)
@@ -3767,64 +3785,192 @@ public partial class MainWindow : Window
             return;
         }
 
-        var position = e.GetPosition(this);
-        if (Math.Abs(position.X - _shortcutCardDragStartPoint.X) < SystemParameters.MinimumHorizontalDragDistance
-            && Math.Abs(position.Y - _shortcutCardDragStartPoint.Y) < SystemParameters.MinimumVerticalDragDistance)
+        if (!_shortcutCardDragActive)
         {
-            return;
-        }
-
-        var source = _shortcutCardDragSource;
-        _shortcutCardDragSource = null;
-        e.Handled = true;
-        try
-        {
-            DragDrop.DoDragDrop(source, new DataObject(typeof(Border), source), DragDropEffects.Move);
-        }
-        catch
-        {
-            // Drag cancellation must leave the existing layout unchanged.
-        }
-    }
-
-    private void ShortcutCard_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e) =>
-        _shortcutCardDragSource = null;
-
-    private void ShortcutCard_DragOver(object sender, DragEventArgs e)
-    {
-        e.Effects = e.Data.GetDataPresent(typeof(Border)) ? DragDropEffects.Move : DragDropEffects.None;
-        e.Handled = true;
-    }
-
-    private void ShortcutCard_Drop(object sender, DragEventArgs e)
-    {
-        if (sender is Border target
-            && e.Data.GetData(typeof(Border)) is Border source
-            && !ReferenceEquals(source, target))
-        {
-            var grid = FindVisualParent<Grid>(source) ?? FindVisualParent<Grid>(target);
-            var sourceFrom = grid is null ? default : source.TranslatePoint(new Point(0, 0), grid);
-            var targetFrom = grid is null ? default : target.TranslatePoint(new Point(0, 0), grid);
-
-            var sourceRow = Grid.GetRow(source);
-            var sourceColumn = Grid.GetColumn(source);
-            Grid.SetRow(source, Grid.GetRow(target));
-            Grid.SetColumn(source, Grid.GetColumn(target));
-            Grid.SetRow(target, sourceRow);
-            Grid.SetColumn(target, sourceColumn);
-
-            if (grid is not null)
+            var position = e.GetPosition(this);
+            if (Math.Abs(position.X - _shortcutCardDragStartPoint.X) < SystemParameters.MinimumHorizontalDragDistance
+                && Math.Abs(position.Y - _shortcutCardDragStartPoint.Y) < SystemParameters.MinimumVerticalDragDistance)
             {
-                grid.UpdateLayout();
-                AnimateShortcutCardSwap(source, grid, sourceFrom);
-                AnimateShortcutCardSwap(target, grid, targetFrom);
+                return;
             }
 
+            BeginShortcutCardDrag();
+            if (!_shortcutCardDragActive)
+                return;
+        }
+
+        e.Handled = true;
+        UpdateShortcutCardDrag(_shortcutCardLayoutGrid is { } layoutGrid
+            ? e.GetPosition(layoutGrid)
+            : e.GetPosition(this));
+    }
+
+    private void BeginShortcutCardDrag()
+    {
+        var source = _shortcutCardDragSource;
+        if (source is null || _shortcutCardLayoutGrid is not null)
+            return;
+
+        var grid = source.Parent as Grid ?? FindVisualParent<Grid>(source);
+        if (grid is null)
+            return;
+
+        _shortcutCardLayoutGrid = grid;
+        _shortcutCardDragActive = true;
+        _shortcutCardDragBaseCells.Clear();
+        foreach (var card in ShortcutCards())
+            _shortcutCardDragBaseCells[card] = (Grid.GetRow(card), Grid.GetColumn(card));
+
+        _shortcutCardDragBaseOrigin = source.TranslatePoint(new Point(0, 0), grid);
+        Panel.SetZIndex(source, 1000);
+        source.Opacity = 0.94;
+        source.RenderTransform = new TranslateTransform();
+        source.CaptureMouse();
+        _shortcutCardDragPlaceholder = CreateShortcutDragPlaceholder(source);
+        grid.Children.Add(_shortcutCardDragPlaceholder);
+    }
+
+    private static Border CreateShortcutDragPlaceholder(Border source)
+    {
+        var accent = new SolidColorBrush(Color.FromRgb(37, 99, 235));
+        accent.Freeze();
+        var shape = new System.Windows.Shapes.Rectangle
+        {
+            Stroke = accent,
+            StrokeThickness = 1.5,
+            StrokeDashArray = new DoubleCollection { 4, 3 },
+            RadiusX = 8,
+            RadiusY = 8,
+            Fill = new SolidColorBrush(Color.FromArgb(28, 37, 99, 235))
+        };
+        var placeholder = new Border
+        {
+            Child = shape,
+            Background = Brushes.Transparent,
+            IsHitTestVisible = false,
+            Margin = source.Margin,
+            CornerRadius = new CornerRadius(8)
+        };
+        Grid.SetRow(placeholder, Grid.GetRow(source));
+        Grid.SetColumn(placeholder, Grid.GetColumn(source));
+        Panel.SetZIndex(placeholder, 0);
+        return placeholder;
+    }
+
+    private void UpdateShortcutCardDrag(Point pointer)
+    {
+        var source = _shortcutCardDragSource;
+        var grid = _shortcutCardLayoutGrid;
+        if (source is null || grid is null || _shortcutCardDragPlaceholder is null)
+            return;
+
+        var offsetX = pointer.X - _shortcutCardDragBaseOrigin.X - _shortcutCardDragPointerOffset.X;
+        var offsetY = pointer.Y - _shortcutCardDragBaseOrigin.Y - _shortcutCardDragPointerOffset.Y;
+        if (source.RenderTransform is TranslateTransform translate)
+        {
+            translate.X = offsetX;
+            translate.Y = offsetY;
+        }
+
+        var hit = grid.InputHitTest(pointer) as DependencyObject;
+        var hover = hit is null
+            ? null
+            : ShortcutCards()
+                .FirstOrDefault(card => !ReferenceEquals(card, source) && IsVisualWithin(hit, card));
+        if (!ReferenceEquals(hover, _shortcutCardDragHover))
+        {
+            _shortcutCardDragHover = hover;
+            PreviewShortcutCardDrop(hover);
+        }
+    }
+
+    private void PreviewShortcutCardDrop(Border? hover)
+    {
+        var source = _shortcutCardDragSource;
+        var grid = _shortcutCardLayoutGrid;
+        var placeholder = _shortcutCardDragPlaceholder;
+        if (source is null || grid is null || placeholder is null)
+            return;
+
+        var positions = ShortcutCards()
+            .Where(card => !ReferenceEquals(card, source))
+            .ToDictionary(card => card, card => card.TranslatePoint(new Point(0, 0), grid));
+
+        var sourceCell = _shortcutCardDragBaseCells[source];
+        foreach (var card in ShortcutCards())
+        {
+            if (ReferenceEquals(card, source))
+                continue;
+            var cell = ReferenceEquals(card, hover)
+                ? sourceCell
+                : _shortcutCardDragBaseCells[card];
+            Grid.SetRow(card, cell.Row);
+            Grid.SetColumn(card, cell.Column);
+        }
+
+        var placeholderCell = hover is not null
+            ? _shortcutCardDragBaseCells[hover]
+            : sourceCell;
+        Grid.SetRow(placeholder, placeholderCell.Row);
+        Grid.SetColumn(placeholder, placeholderCell.Column);
+        grid.UpdateLayout();
+
+        foreach (var pair in positions)
+            AnimateShortcutCardSwap(pair.Key, grid, pair.Value);
+    }
+
+    private void ShortcutCard_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_shortcutCardDragActive)
+            CompleteShortcutCardDrag();
+        _shortcutCardDragSource = null;
+    }
+
+    private void ShortcutCard_LostMouseCapture(object sender, MouseEventArgs e)
+    {
+        if (_shortcutCardDragActive)
+            CompleteShortcutCardDrag();
+    }
+
+    private void CompleteShortcutCardDrag()
+    {
+        var source = _shortcutCardDragSource;
+        var grid = _shortcutCardLayoutGrid;
+        var placeholder = _shortcutCardDragPlaceholder;
+        var hover = _shortcutCardDragHover;
+        if (source is null || grid is null)
+            return;
+
+        _shortcutCardDragActive = false;
+        _shortcutCardLayoutGrid = null;
+        _shortcutCardDragHover = null;
+        _shortcutCardDragPlaceholder = null;
+
+        var currentPosition = source.TranslatePoint(new Point(0, 0), grid);
+        var sourceCell = _shortcutCardDragBaseCells[source];
+        var targetCell = hover is not null
+            ? _shortcutCardDragBaseCells[hover]
+            : sourceCell;
+        Grid.SetRow(source, targetCell.Row);
+        Grid.SetColumn(source, targetCell.Column);
+        grid.UpdateLayout();
+        AnimateShortcutCardSwap(source, grid, currentPosition);
+        source.Opacity = 1;
+
+        if (placeholder is not null)
+            grid.Children.Remove(placeholder);
+
+        try { source.ReleaseMouseCapture(); } catch { }
+        Panel.SetZIndex(source, 0);
+
+        if (hover is not null)
+        {
             PersistShortcutCardOrder();
             ShortcutSettingsStatusText.Foreground = (Brush)FindResource("SuccessBrush");
             ShortcutSettingsStatusText.Text = "Shortcut boxes swapped.";
         }
-        e.Handled = true;
+
+        _shortcutCardDragBaseCells.Clear();
     }
 
     private static void AnimateShortcutCardSwap(Border card, Grid grid, Point oldPosition)
@@ -3835,15 +3981,13 @@ public partial class MainWindow : Window
         if (Math.Abs(offsetX) < 0.5 && Math.Abs(offsetY) < 0.5)
             return;
 
-        // The Grid position has already changed. Slide the card from its old visual
-        // position into the new slot, and slide the other card back the opposite way.
         var transform = new TranslateTransform(offsetX, offsetY);
         card.RenderTransform = transform;
         var oldZIndex = Panel.GetZIndex(card);
         Panel.SetZIndex(card, 20);
 
         var easing = new CubicEase { EasingMode = EasingMode.EaseOut };
-        var duration = TimeSpan.FromMilliseconds(320);
+        var duration = TimeSpan.FromMilliseconds(220);
         var animateX = new DoubleAnimation(0, duration)
         {
             EasingFunction = easing,
@@ -5294,6 +5438,7 @@ public partial class MainWindow : Window
         finally
         {
             _refreshingGallery = false;
+            UpdateGalleryOpenFolderButtonState();
         }
     }
 
@@ -5308,6 +5453,15 @@ public partial class MainWindow : Window
 
     private void GalleryOpenFolderButton_Click(object sender, RoutedEventArgs e)
     {
+        var selected = GalleryItemsList.SelectedItems.OfType<GalleryItem>().ToList();
+        var hostKeys = selected.Select(GalleryHostKey).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (hostKeys.Count > 1)
+        {
+            GalleryStatusText.Text = "Select files from a single host to open its folder.";
+            GalleryStatusText.Foreground = (Brush)FindResource("DangerBrush");
+            return;
+        }
+
         if (_fileProtection.IsGlobalEnabled)
         {
             if (!EnsureFilesUnlocked())
@@ -5321,9 +5475,46 @@ public partial class MainWindow : Window
                 return;
             }
         }
-        var folder = _galleryService.OpenFolder(null);
+
+        string folder;
+        if (selected.Count > 0)
+        {
+            folder = _galleryService.FolderForHost(selected[0].HostId, selected[0].HostName);
+        }
+        else if (_galleryHostFilterId is not null || !string.IsNullOrWhiteSpace(_galleryHostFilter))
+        {
+            folder = _galleryService.FolderForHost(_galleryHostFilterId ?? Guid.Empty, _galleryHostFilter ?? string.Empty);
+        }
+        else
+        {
+            folder = _galleryService.OpenFolder(null);
+        }
+
         Directory.CreateDirectory(folder);
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder) { UseShellExecute = true });
+    }
+
+    private static string GalleryHostKey(GalleryItem item) =>
+        item.HostId != Guid.Empty
+            ? "id:" + item.HostId.ToString("N")
+            : "name:" + (item.HostName ?? string.Empty).Trim();
+
+    private void UpdateGalleryOpenFolderButtonState()
+    {
+        if (GalleryOpenFolderButton is null)
+            return;
+
+        var selected = GalleryItemsList.SelectedItems.OfType<GalleryItem>().ToList();
+        var hostCount = selected.Select(GalleryHostKey).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        var multiHost = hostCount > 1;
+        GalleryOpenFolderButton.IsEnabled = !multiHost;
+        GalleryOpenFolderButton.ToolTip = multiHost
+            ? "Select files from a single host to open its folder"
+            : selected.Count > 0
+                ? "Open the selected Host's Gallery folder"
+                : _galleryHostFilterId is not null || !string.IsNullOrWhiteSpace(_galleryHostFilter)
+                    ? "Open the selected Host's Gallery folder"
+                    : "Open the account Hosts folder";
     }
 
     private bool _suppressFileEncryptionUi;
@@ -5663,6 +5854,7 @@ public partial class MainWindow : Window
         GalleryDeleteButton.IsEnabled = _sessionClient.IsSignedIn && selected.Count > 0;
         GalleryRenameButton.IsEnabled = _sessionClient.IsSignedIn && selected.Count == 1;
         GalleryDeleteButton.Content = selected.Count > 1 ? $"Delete Selected ({selected.Count})" : "Delete File";
+        UpdateGalleryOpenFolderButtonState();
     }
 
     private void GalleryRenameButton_Click(object sender, RoutedEventArgs e)
@@ -7635,13 +7827,21 @@ public partial class MainWindow : Window
             _ => DevicePermissionBundles.StandardControl
         };
         perms = DevicePermissionGroups.Normalize(perms);
-        InvitePermViewScreenCheck.IsChecked = perms.HasFlag(DevicePermission.ViewScreen);
-        InvitePermKeyboardMouseCheck.IsChecked =
-            (perms & DevicePermissionGroups.InputControl) == DevicePermissionGroups.InputControl;
-        InvitePermCameraAudioCheck.IsChecked = DevicePermissionGroups.AllowsCameraAudio(perms);
-        InvitePermKeylogCheck.IsChecked = perms.HasFlag(DevicePermission.KeylogAccess);
-        InvitePermUnlockCheck.IsChecked = perms.HasFlag(DevicePermission.RemoteUnlock);
-        ApplyInvitePermissionCeiling(_invitePermissionBaseCeiling);
+        _suppressInvitationPermissionUi = true;
+        try
+        {
+            InvitePermViewScreenCheck.IsChecked = perms.HasFlag(DevicePermission.ViewScreen);
+            InvitePermKeyboardMouseCheck.IsChecked =
+                (perms & DevicePermissionGroups.InputControl) == DevicePermissionGroups.InputControl;
+            InvitePermCameraAudioCheck.IsChecked = DevicePermissionGroups.AllowsCameraAudio(perms);
+            InvitePermKeylogCheck.IsChecked = perms.HasFlag(DevicePermission.KeylogAccess);
+            InvitePermUnlockCheck.IsChecked = perms.HasFlag(DevicePermission.RemoteUnlock);
+            ApplyInvitePermissionCeiling(_invitePermissionBaseCeiling);
+        }
+        finally
+        {
+            _suppressInvitationPermissionUi = false;
+        }
         UpdateSelectedInvitationDirtyState();
     }
 
@@ -7889,6 +8089,8 @@ public partial class MainWindow : Window
 
     private void CloseInvitationDocumentPreview()
     {
+        _invitePreviewLoadVersion++;
+        _invitePreviewNavigationVersion = -1;
         _invitePreviewLoadedId = null;
         _invitePreviewLoadingId = null;
         _invitePreviewDocumentPath = null;
@@ -7916,6 +8118,16 @@ public partial class MainWindow : Window
     private void OnInvitePreviewNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
         if (_invitePreviewLoadingId is not Guid invitationId)
+            return;
+        if (_invitePreviewNavigationVersion < 0
+            || _invitePreviewNavigationVersion != _invitePreviewLoadVersion
+            || _selectedInvitationId != invitationId)
+        {
+            return;
+        }
+
+        var source = InviteDocumentPreviewWebView.CoreWebView2?.Source ?? string.Empty;
+        if (source.StartsWith("about:", StringComparison.OrdinalIgnoreCase))
             return;
 
         if (e.IsSuccess)
@@ -7967,16 +8179,41 @@ public partial class MainWindow : Window
             InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
         }
 
+        var loadVersion = ++_invitePreviewLoadVersion;
+        _invitePreviewNavigationVersion = -1;
+        _invitePreviewLoadingId = invitationId;
+
         try
         {
             var pdfBytes = await _adminVm.DownloadInvitationPreviewAsync(invitationId);
+            if (loadVersion != _invitePreviewLoadVersion || _selectedInvitationId != invitationId)
+                return;
+
             var previewDir = Path.Combine(Path.GetTempPath(), "LeoAccessInvitePreview");
             Directory.CreateDirectory(previewDir);
-            var previewPath = Path.Combine(previewDir, $"{invitationId:N}.pdf");
+            CleanupInvitationPreviewFiles(previewDir, invitationId, currentPath: null);
+            // A unique file per load guarantees a real document navigation. Reusing one
+            // path with a #fragment lets Chromium treat reopen as a same-document jump
+            // and skip NavigationCompleted.
+            var previewPath = Path.Combine(previewDir, $"{invitationId:N}_{loadVersion}.pdf");
             await File.WriteAllBytesAsync(previewPath, pdfBytes);
+            if (loadVersion != _invitePreviewLoadVersion || _selectedInvitationId != invitationId)
+            {
+                TryDeleteInvitationPreviewFile(previewPath);
+                return;
+            }
+
             await EnsureInvitationPreviewWebViewAsync();
+            if (loadVersion != _invitePreviewLoadVersion || _selectedInvitationId != invitationId)
+            {
+                TryDeleteInvitationPreviewFile(previewPath);
+                return;
+            }
+
             _invitePreviewDocumentPath = previewPath;
             _invitePreviewLoadingId = invitationId;
+            _invitePreviewNavigationVersion = loadVersion;
+            CleanupInvitationPreviewFiles(previewDir, invitationId, previewPath);
             // Chromium's PDF viewer honours these parameters; they keep the document fitted
             // inside the panel without its own zoom controls or side pane.
             var uri = new Uri(previewPath).AbsoluteUri + "#toolbar=0&navpanes=0&view=FitH&zoom=page-width";
@@ -7984,12 +8221,44 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            if (loadVersion != _invitePreviewLoadVersion || _selectedInvitationId != invitationId)
+                return;
+
             InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
             InviteDocumentPreviewPlaceholderText.Text =
                 $"The generated document preview could not be opened. {UserFriendlyErrorMapper.ToFriendlyMessage(ex)}";
             InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
             OpenInvitationPreviewButton.Visibility = Visibility.Visible;
         }
+    }
+
+    private static void CleanupInvitationPreviewFiles(string previewDir, Guid invitationId, string? currentPath)
+    {
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(previewDir, $"{invitationId:N}*.pdf"))
+            {
+                if (currentPath is not null
+                    && string.Equals(Path.GetFullPath(file), Path.GetFullPath(currentPath), StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                if (currentPath is null
+                    || !string.Equals(Path.GetFullPath(file), Path.GetFullPath(currentPath), StringComparison.OrdinalIgnoreCase))
+                {
+                    TryDeleteInvitationPreviewFile(file);
+                }
+            }
+        }
+        catch
+        {
+            // Best-effort temp cleanup; an open WebView2 file lock just retries next load.
+        }
+    }
+
+    private static void TryDeleteInvitationPreviewFile(string path)
+    {
+        try { File.Delete(path); } catch { }
     }
 
     private void ClearInvitationComposerFields()
@@ -8020,9 +8289,12 @@ public partial class MainWindow : Window
     private void ClearInvitationPreview()
     {
         _selectedInvitationId = null;
+        _invitationEditorLoadedId = null;
         _invitePreviewDocumentPath = null;
         _invitePreviewLoadedId = null;
         _invitePreviewLoadingId = null;
+        _invitePreviewLoadVersion++;
+        _invitePreviewNavigationVersion = -1;
         if (CloseInvitationPreviewButton is not null)
             CloseInvitationPreviewButton.Visibility = Visibility.Collapsed;
         InviteDocumentLinkPanel.Visibility = Visibility.Collapsed;
@@ -8808,11 +9080,17 @@ public partial class MainWindow : Window
             _selectedInvitationIsConnection = false;
             _selectedInvitationLinkKey = link.Id.ToString("N");
             _selectedInvitationLinkIndex = InvitationLinksGrid.SelectedIndex;
-            // Repopulate even when the same row is re-selected: a background chrome
-            // refresh can replace the preview with the latest-created invitation, and
-            // the selected row must always win. Preserve the grid's visual position
-            // rather than a raw scroll offset: expanding/collapsing the preview above
-            // it changes the content height.
+            // A background refresh re-selects the same row. Never rebuild the editor
+            // or collapse the open document preview in that case; otherwise the
+            // Invitations preview auto-closes and unsaved edits are overwritten.
+            if (_invitationEditorLoadedId == link.Id && _selectedInvitationId == link.Id)
+            {
+                UpdateAllInvitationSelectionIndicators();
+                return;
+            }
+
+            // Preserve the grid's visual position rather than a raw scroll offset:
+            // expanding/collapsing the preview above it changes the content height.
             var anchor = CaptureInvitationLinksAnchor();
             var loadTask = PopulateInvitationEditorAsync(link, isConnection: false);
             RestoreInvitationLinksAnchor(anchor);
@@ -8863,67 +9141,68 @@ public partial class MainWindow : Window
         // Rapid row switching (and live refresh) can leave several GetInvitationLinkAsync
         // responses in flight. Only the newest selection may write to the editor.
         var loadVersion = ++_invitationEditorLoadVersion;
+        var previousInvitationId = _invitationEditorLoadedId;
         _suppressInvitationPermissionUi = true;
         try
         {
-        var previousInvitationId = _selectedInvitationId;
-        _selectedInvitationId = invitation.Id;
-        _selectedInvitationKind = invitation.LinkKind;
-        ApplyCreateInvitationKindUi(invitation.LinkKind);
-        ShowInvitationPreviewKind(invitation.LinkKind);
-        InviteLinkEmptyHintText.Visibility = Visibility.Collapsed;
-        if (previousInvitationId != invitation.Id)
-            GeneratedInviteLinkBox.Text = string.Empty;
-        InviteBuildSuccessText.Visibility = Visibility.Collapsed;
-        InviteBuildProgressPanel.Visibility = Visibility.Collapsed;
+            _selectedInvitationId = invitation.Id;
+            _selectedInvitationKind = invitation.LinkKind;
+            ApplyCreateInvitationKindUi(invitation.LinkKind);
+            ShowInvitationPreviewKind(invitation.LinkKind);
+            InviteLinkEmptyHintText.Visibility = Visibility.Collapsed;
+            if (previousInvitationId != invitation.Id)
+                GeneratedInviteLinkBox.Text = string.Empty;
+            InviteBuildSuccessText.Visibility = Visibility.Collapsed;
+            InviteBuildProgressPanel.Visibility = Visibility.Collapsed;
 
-        ApplySelectedInvitationPermissions(invitation);
-        InviteAutoApproveCheck.IsChecked = invitation.AutoApprove;
-        InviteAutoApproveCheck.IsEnabled = !isConnection;
-        var expiryDays = Math.Max(1, (int)Math.Ceiling((invitation.ExpiresAt - DateTimeOffset.UtcNow).TotalDays));
-        InviteExpiryDaysBox.Text = expiryDays.ToString();
-        _invitationExpirySnapshot = expiryDays.ToString();
-        InvitationLinkEditSavePanel.Visibility = isConnection ? Visibility.Collapsed : Visibility.Visible;
-        InvitationLinkEditSavePanel.IsEnabled = !isConnection
-            && !invitation.IsExpired
-            && !string.Equals(invitation.Status, "Revoked", StringComparison.OrdinalIgnoreCase);
-        SaveInvitationLinkPermissionsButton.Visibility = Visibility.Collapsed;
-        InvitationPermissionStatusText.Text = isConnection
-            ? "Permissions are fixed for an existing connection. Create a new invitation to change them."
-            : "Changes apply only to future connections through this link.";
+            ApplySelectedInvitationPermissions(invitation);
+            InviteAutoApproveCheck.IsChecked = invitation.AutoApprove;
+            InviteAutoApproveCheck.IsEnabled = !isConnection;
+            var expiryDays = Math.Max(1, (int)Math.Ceiling((invitation.ExpiresAt - DateTimeOffset.UtcNow).TotalDays));
+            InviteExpiryDaysBox.Text = expiryDays.ToString();
+            _invitationExpirySnapshot = expiryDays.ToString();
+            InvitationLinkEditSavePanel.Visibility = isConnection ? Visibility.Collapsed : Visibility.Visible;
+            InvitationLinkEditSavePanel.IsEnabled = !isConnection
+                && !invitation.IsExpired
+                && !string.Equals(invitation.Status, "Revoked", StringComparison.OrdinalIgnoreCase);
+            SaveInvitationLinkPermissionsButton.Visibility = Visibility.Collapsed;
+            InvitationPermissionStatusText.Text = isConnection
+                ? "Permissions are fixed for an existing connection. Create a new invitation to change them."
+                : "Changes apply only to future connections through this link.";
 
-        var isMeeting = InvitationLinkKinds.IsMeeting(invitation.LinkKind);
-        if (isMeeting)
-        {
-            InviteMeetingLinkNameBox.Text = invitation.LinkNameDisplay;
-            _invitationNameSnapshot = InviteMeetingLinkNameBox.Text;
-            InviteMeetingStatusText.Text = $"{invitation.LinkTypeDisplay} link. Editing preserves this type.";
-            InviteMeetingStatusText.Foreground = (Brush)FindResource("MutedTextBrush");
-            InviteMeetingStatusText.Visibility = Visibility.Visible;
-            InviteDocNameBox.Text = string.Empty;
-            InviteDocumentLinkPanel.Visibility = Visibility.Collapsed;
-            InviteMeetingLinkPanel.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            InviteDocNameBox.Text = invitation.HasDocument
-                ? invitation.DocumentNameDisplay
-                : invitation.LinkNameDisplay;
-            _invitationNameSnapshot = InviteDocNameBox.Text;
-            InviteMeetingStatusText.Visibility = Visibility.Collapsed;
-            InviteMeetingLinkPanel.Visibility = Visibility.Collapsed;
-            InviteDocumentLinkPanel.Visibility = Visibility.Visible;
-        }
+            var isMeeting = InvitationLinkKinds.IsMeeting(invitation.LinkKind);
+            if (isMeeting)
+            {
+                InviteMeetingLinkNameBox.Text = invitation.LinkNameDisplay;
+                _invitationNameSnapshot = InviteMeetingLinkNameBox.Text;
+                InviteMeetingStatusText.Text = $"{invitation.LinkTypeDisplay} link. Editing preserves this type.";
+                InviteMeetingStatusText.Foreground = (Brush)FindResource("MutedTextBrush");
+                InviteMeetingStatusText.Visibility = Visibility.Visible;
+                InviteDocNameBox.Text = string.Empty;
+                InviteDocumentLinkPanel.Visibility = Visibility.Collapsed;
+                InviteMeetingLinkPanel.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                InviteDocNameBox.Text = invitation.HasDocument
+                    ? invitation.DocumentNameDisplay
+                    : invitation.LinkNameDisplay;
+                _invitationNameSnapshot = InviteDocNameBox.Text;
+                InviteMeetingStatusText.Visibility = Visibility.Collapsed;
+                InviteMeetingLinkPanel.Visibility = Visibility.Collapsed;
+                InviteDocumentLinkPanel.Visibility = Visibility.Visible;
+            }
 
-        // An existing invitation keeps its document/provider fixed. Only a link's name,
-        // permissions and expiry can be edited for future connections.
-        InviteDocNameBox.IsReadOnly = isConnection;
-        InviteMeetingLinkNameBox.IsReadOnly = isConnection;
-        InviteExpiryDaysBox.IsReadOnly = isConnection;
-        InviteMeetingProviderCombo.IsEnabled = false;
-        ChooseInviteDocumentButton.IsEnabled = false;
-        ClearInviteDocumentButton.IsEnabled = false;
-        SaveInvitationLinkPermissionsButton.Visibility = Visibility.Collapsed;
+            // An existing invitation keeps its document/provider fixed. Only a link's name,
+            // permissions and expiry can be edited for future connections.
+            InviteDocNameBox.IsReadOnly = isConnection;
+            InviteMeetingLinkNameBox.IsReadOnly = isConnection;
+            InviteExpiryDaysBox.IsReadOnly = isConnection;
+            InviteMeetingProviderCombo.IsEnabled = false;
+            ChooseInviteDocumentButton.IsEnabled = false;
+            ClearInviteDocumentButton.IsEnabled = false;
+            SaveInvitationLinkPermissionsButton.Visibility = Visibility.Collapsed;
+            _invitationEditorLoadedId = invitation.Id;
         }
         finally
         {
@@ -8996,27 +9275,39 @@ public partial class MainWindow : Window
                     // the old "Format: DOCM | Expires: ..." line duplicated expiry and
                     // made the panel look busy.
                     DownloadDocmMetaText.Text = string.Empty;
-                    // Selecting a link must never open the PDF. Preview is an explicit action;
-                    // this keeps list selection and the download panel stable.
-                    _invitePreviewLoadedId = null;
-                    _invitePreviewLoadingId = null;
-                    InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
-                    InviteDocumentPreviewBorder.Visibility = Visibility.Collapsed;
-                    if (unusable)
+                    // Only a different invitation resets the preview. The same row being
+                    // re-selected by a background refresh must keep the open document.
+                    if (previousInvitationId != invitation.Id)
                     {
-                        OpenInvitationPreviewButton.Visibility = Visibility.Collapsed;
-                        InviteDocumentPreviewPlaceholderText.Text = expired
-                            ? "This invitation has expired. The document preview and download are disabled."
-                            : "This invitation has been revoked. The document preview and download are disabled.";
+                        _invitePreviewLoadVersion++;
+                        _invitePreviewLoadedId = null;
+                        _invitePreviewLoadingId = null;
+                        InviteDocumentPreviewWebView.Visibility = Visibility.Collapsed;
+                        InviteDocumentPreviewBorder.Visibility = Visibility.Collapsed;
                     }
-                    else
+                    var previewStillOpen = !unusable
+                        && previousInvitationId == invitation.Id
+                        && _invitePreviewLoadedId == invitation.Id
+                        && _invitePreviewDocumentPath is { Length: > 0 } openPreviewPath
+                        && File.Exists(openPreviewPath);
+                    if (!previewStillOpen)
                     {
-                        OpenInvitationPreviewButton.Visibility = Visibility.Visible;
-                        OpenInvitationPreviewButton.IsEnabled = true;
-                        InviteDocumentPreviewPlaceholderText.Text =
-                            "Click Preview Document to open the generated document.";
+                        if (unusable)
+                        {
+                            OpenInvitationPreviewButton.Visibility = Visibility.Collapsed;
+                            InviteDocumentPreviewPlaceholderText.Text = expired
+                                ? "This invitation has expired. The document preview and download are disabled."
+                                : "This invitation has been revoked. The document preview and download are disabled.";
+                        }
+                        else
+                        {
+                            OpenInvitationPreviewButton.Visibility = Visibility.Visible;
+                            OpenInvitationPreviewButton.IsEnabled = true;
+                            InviteDocumentPreviewPlaceholderText.Text =
+                                "Click Preview Document to open the generated document.";
+                        }
+                        InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
                     }
-                    InviteDocumentPreviewPlaceholderText.Visibility = Visibility.Visible;
                 }
                 else
                 {
@@ -9661,6 +9952,8 @@ public partial class MainWindow : Window
             _adminVm.SelectedAccountCreditHistory.Clear();
             SelectedUserHostsList.ItemsSource = null;
             SelectedHostDetailsText.Text = "Select a Host to inspect its details.";
+            if (AdminHostActionsPanel is not null)
+                AdminHostActionsPanel.Visibility = Visibility.Collapsed;
             LoadAccountPermissionEditor(null);
             return;
         }
@@ -9702,6 +9995,12 @@ public partial class MainWindow : Window
         AccountsEmptyText.Visibility = Visibility.Collapsed;
         _selectedUserId = u.Id;
         _selectedUserIndex = UsersList.SelectedIndex;
+        // Never leave the previous account's Host actions visible while the
+        // newly selected account's Hosts are still loading.
+        SelectedUserHostsList.ItemsSource = null;
+        SelectedHostDetailsText.Text = "Select a Host to inspect its details.";
+        if (AdminHostActionsPanel is not null)
+            AdminHostActionsPanel.Visibility = Visibility.Collapsed;
         UserActionStatusText.Text = string.Empty;
         _pendingFundingIdempotencyKey = null;
         FundAmountBox.Text = "5";
@@ -9843,6 +10142,13 @@ public partial class MainWindow : Window
 
     private void SelectedUserHostsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (AdminHostActionsPanel is not null)
+        {
+            AdminHostActionsPanel.Visibility = SelectedUserHostsList.SelectedItem is DeviceDto
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
         if (SelectedUserHostsList.SelectedItem is not DeviceDto host)
         {
             SelectedHostDetailsText.Text = "Select a Host to inspect its details.";
@@ -9923,6 +10229,8 @@ public partial class MainWindow : Window
             AccountDetailsPanel.Visibility = Visibility.Collapsed;
             AccountsEmptyText.Visibility = Visibility.Visible;
             SelectedUserHostsList.ItemsSource = null;
+            if (AdminHostActionsPanel is not null)
+                AdminHostActionsPanel.Visibility = Visibility.Collapsed;
             await _adminVm.RefreshAllAsync();
         }
         catch (OperationCanceledException)
@@ -11389,6 +11697,45 @@ public partial class MainWindow : Window
         await OpenCameraWindowAsync(host);
     }
 
+    private Rect? LoadSavedCameraFloatingBounds()
+    {
+        try
+        {
+            var config = _configStore.Load();
+            if (config.CameraFloatingLeft is double left
+                && config.CameraFloatingTop is double top
+                && config.CameraFloatingWidth is double width
+                && config.CameraFloatingHeight is double height
+                && width >= 300
+                && height >= 220)
+            {
+                return new Rect(left, top, width, height);
+            }
+        }
+        catch
+        {
+            // A damaged config must never prevent the camera from opening.
+        }
+        return null;
+    }
+
+    private void PersistCameraFloatingBounds(Rect bounds)
+    {
+        try
+        {
+            var config = _configStore.Load();
+            config.CameraFloatingLeft = bounds.Left;
+            config.CameraFloatingTop = bounds.Top;
+            config.CameraFloatingWidth = bounds.Width;
+            config.CameraFloatingHeight = bounds.Height;
+            _configStore.Save(config);
+        }
+        catch
+        {
+            // Bounds are cosmetic; never crash an active camera session.
+        }
+    }
+
     private async Task OpenCameraWindowAsync(DeviceDto host)
     {
         if (_activeCameraWindow is { IsVisible: true } existing)
@@ -11417,7 +11764,13 @@ public partial class MainWindow : Window
             if (_isClosing || _activeSessionId is null)
                 return;
 
-            var camera = new CameraWindow(_adminVm, host, enableLiveAudio: true, _galleryService);
+            var camera = new CameraWindow(
+                _adminVm,
+                host,
+                enableLiveAudio: true,
+                gallery: _galleryService,
+                savedFloatingBounds: LoadSavedCameraFloatingBounds(),
+                persistFloatingBounds: PersistCameraFloatingBounds);
             camera.SetMainWindow(this);
             camera.Owner = null;
             camera.Topmost = true;

@@ -277,6 +277,65 @@ public sealed class StageBCameraLifecycleTests
         });
     }
 
+    [Fact]
+    public async Task CameraWindow_RestoresPersistedFloatingBounds()
+    {
+        await RunOnStaAsync(() =>
+        {
+            var temp = Path.Combine(Path.GetTempPath(), $"leoaccess-cambounds-{Guid.NewGuid():N}.json");
+            var store = new ControllerConfigStore(temp);
+            var client = new SessionClient(store);
+            var device = new DeviceDto(
+                Id: Guid.NewGuid(),
+                DisplayName: "CAM-BOUNDS-PC",
+                OperatingSystem: "Windows 11",
+                AppVersion: "1.1.9.5",
+                PublicKeyFingerprint: "fp-bounds",
+                Status: DeviceStatus.InSession,
+                IsApproved: true,
+                IsRevoked: false,
+                UnattendedAccessEnabled: true,
+                RegisteredAt: DateTimeOffset.UtcNow,
+                LastOnlineAt: DateTimeOffset.UtcNow,
+                Capabilities: new DeviceCapabilitiesDto(1, true, true, "VP8", false, true),
+                OwnerUserId: Guid.NewGuid(),
+                OwnerEmail: "owner@example.com",
+                MachineHardwareId: "hw-bounds",
+                EffectivePermissions: DevicePermissionBundles.StandardRemoteControl,
+                ConsentedPermissions: DevicePermissionBundles.StandardRemoteControl);
+            var vm = new ControllerAdminViewModel(
+                client,
+                new NoopClipboard(),
+                new AlwaysConfirm(),
+                new StubStepUp(),
+                a => _ = Dispatcher.CurrentDispatcher.BeginInvoke(a));
+
+            var saved = new Rect(160, 120, 480, 360);
+            var camWindow = new CameraWindow(
+                vm,
+                device,
+                enableLiveAudio: false,
+                savedFloatingBounds: saved,
+                persistFloatingBounds: _ => { });
+            try
+            {
+                Assert.True(camWindow.IsFloatingPreview);
+                Assert.Equal(saved.Width, camWindow.Width);
+                Assert.Equal(saved.Height, camWindow.Height);
+                Assert.Equal(saved.Left, camWindow.Left);
+                Assert.Equal(saved.Top, camWindow.Top);
+            }
+            finally
+            {
+                camWindow.Close();
+                try { File.Delete(temp); } catch { }
+                try { File.Delete(temp + ".key.dat"); } catch { }
+            }
+
+            return Task.CompletedTask;
+        });
+    }
+
     private static void SetField(object instance, string name, object value) =>
         (instance.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
          ?? throw new InvalidOperationException($"Field {name} not found.")).SetValue(instance, value);

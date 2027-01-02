@@ -44,6 +44,11 @@ public sealed class ControllerConfiguration
     public string MicrophoneToggleShortcut { get; set; } = "Alt+V";
     public string CameraToggleShortcut { get; set; } = "Alt+C";
     public string DisconnectShortcut { get; set; } = "Alt+D";
+    /// <summary>Last floating camera window bounds, restored across camera sessions.</summary>
+    public double? CameraFloatingLeft { get; set; }
+    public double? CameraFloatingTop { get; set; }
+    public double? CameraFloatingWidth { get; set; }
+    public double? CameraFloatingHeight { get; set; }
     public string[] ShortcutCardOrder { get; set; } =
     [
         "ControlMode", "ExitFullScreen", "PrivacyMode",

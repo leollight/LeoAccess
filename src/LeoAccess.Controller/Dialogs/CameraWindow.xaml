@@ -10,9 +10,10 @@
         WindowStyle="None"
         ResizeMode="CanResize"
         WindowStartupLocation="Manual"
-        Background="{DynamicResource AppBackgroundBrush}">
+        Background="{DynamicResource AppBackgroundBrush}"
+        PreviewMouseLeftButtonDown="CameraWindow_PreviewMouseLeftButtonDown">
     <shell:WindowChrome.WindowChrome>
-        <shell:WindowChrome CaptionHeight="38" ResizeBorderThickness="6"
+        <shell:WindowChrome CaptionHeight="0" ResizeBorderThickness="6"
                             GlassFrameThickness="0" CornerRadius="0"
                             UseAeroCaptionButtons="False"/>
     </shell:WindowChrome.WindowChrome>
@@ -24,7 +25,7 @@
         </ResourceDictionary>
     </Window.Resources>
 
-    <Grid x:Name="RootCameraGrid" Margin="8">
+    <Grid x:Name="RootCameraGrid" Margin="8" Background="Transparent">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -47,8 +48,7 @@
             </StackPanel>
         </DockPanel>
 
-        <Grid x:Name="CameraToolbarPanel" Grid.Row="1" Margin="0,0,0,8"
-              shell:WindowChrome.IsHitTestVisibleInChrome="True">
+        <Grid x:Name="CameraToolbarPanel" Grid.Row="1" Margin="0,0,0,8" Background="Transparent">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>

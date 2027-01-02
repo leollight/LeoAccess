@@ -2,8 +2,11 @@ using System.IO;
 using LeoAccess.Controller;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Media.Media3D;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using LeoAccess.Contracts.Authentication;
@@ -27,9 +30,65 @@ public partial class CameraWindow : Window
     private bool _isFullScreenMaximized;
     private Rect _floatingRestoreBounds = new(0, 0, 440, 330);
     private Window? _mainWindow;
+    private readonly Action<Rect>? _persistFloatingBounds;
+    private readonly DispatcherTimer _floatingBoundsSaveTimer;
+    private bool _hasFloatingRestoreBounds;
 
     public bool IsFloatingPreview => _floatingPreview;
     public bool IsFullScreenMaximized => _isFullScreenMaximized;
+
+    private void CameraWindow_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount != 1
+            || _isFullScreenMaximized
+            || e.OriginalSource is not DependencyObject source)
+        {
+            return;
+        }
+
+        // Keep the 6px WindowChrome resize border and every toolbar control interactive.
+        var point = e.GetPosition(this);
+        if (point.X < 6 || point.Y < 6
+            || point.X > ActualWidth - 6 || point.Y > ActualHeight - 6)
+        {
+            return;
+        }
+
+        if (FindVisualParent<ButtonBase>(source) is not null
+            || FindVisualParent<TextBoxBase>(source) is not null
+            || FindVisualParent<ComboBox>(source) is not null
+            || FindVisualParent<Slider>(source) is not null
+            || FindVisualParent<Thumb>(source) is not null
+            || FindVisualParent<ScrollBar>(source) is not null
+            || FindVisualParent<CheckBox>(source) is not null)
+        {
+            return;
+        }
+
+        try
+        {
+            DragMove();
+            ScheduleFloatingBoundsSave();
+            e.Handled = true;
+        }
+        catch (InvalidOperationException)
+        {
+            // A mouse-up or state transition can end the drag before DragMove starts.
+        }
+    }
+
+    private static T? FindVisualParent<T>(DependencyObject? current) where T : DependencyObject
+    {
+        while (current is not null)
+        {
+            if (current is T match)
+                return match;
+            current = current is Visual or Visual3D
+                ? VisualTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
+        }
+        return null;
+    }
 
     /// <summary>Minimises the camera into its live floating window without ending the peer.</summary>
     public void MinimizeToFloating()
@@ -82,9 +141,33 @@ public partial class CameraWindow : Window
         ControllerAdminViewModel adminVm,
         DeviceDto device,
         bool enableLiveAudio = true,
-        LocalGalleryService? gallery = null)
+        LocalGalleryService? gallery = null,
+        Rect? savedFloatingBounds = null,
+        Action<Rect>? persistFloatingBounds = null)
     {
         InitializeComponent();
+        _persistFloatingBounds = persistFloatingBounds;
+        if (savedFloatingBounds is Rect saved)
+        {
+            _floatingRestoreBounds = NormalizeFloatingBounds(saved);
+            _hasFloatingRestoreBounds = true;
+        }
+        _floatingBoundsSaveTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(400)
+        };
+        _floatingBoundsSaveTimer.Tick += (_, _) =>
+        {
+            _floatingBoundsSaveTimer.Stop();
+            PersistFloatingBounds();
+        };
+        LocationChanged += (_, _) => ScheduleFloatingBoundsSave();
+        SizeChanged += (_, _) => ScheduleFloatingBoundsSave();
+        Closed += (_, _) =>
+        {
+            _floatingBoundsSaveTimer.Stop();
+            PersistFloatingBounds();
+        };
         CaptureExclusion.Exclude(this);
         StateChanged += CameraWindow_StateChanged;
         KeyDown += CameraWindow_KeyDown;
@@ -1202,8 +1285,64 @@ public partial class CameraWindow : Window
             EnterFloatingPreview();
     }
 
+    private static Rect NormalizeFloatingBounds(Rect bounds)
+    {
+        var screen = new Rect(
+            SystemParameters.VirtualScreenLeft,
+            SystemParameters.VirtualScreenTop,
+            Math.Max(300, SystemParameters.VirtualScreenWidth),
+            Math.Max(220, SystemParameters.VirtualScreenHeight));
+        var width = Math.Clamp(bounds.Width, 300, Math.Max(300, screen.Width));
+        var height = Math.Clamp(bounds.Height, 220, Math.Max(220, screen.Height));
+        var left = Math.Clamp(bounds.Left, screen.Left - width + 120, Math.Max(screen.Left - width + 120, screen.Right - 120));
+        var top = Math.Clamp(bounds.Top, screen.Top, Math.Max(screen.Top, screen.Bottom - 80));
+        return new Rect(left, top, width, height);
+    }
+
+    private void ScheduleFloatingBoundsSave()
+    {
+        if (!_floatingPreview
+            || _isFullScreenMaximized
+            || WindowState != WindowState.Normal
+            || !IsVisible
+            || ActualWidth < 300
+            || ActualHeight < 220)
+        {
+            return;
+        }
+
+        _floatingRestoreBounds = new Rect(Left, Top, ActualWidth, ActualHeight);
+        _hasFloatingRestoreBounds = true;
+        _floatingBoundsSaveTimer.Stop();
+        _floatingBoundsSaveTimer.Start();
+    }
+
+    private void PersistFloatingBounds()
+    {
+        if (_persistFloatingBounds is null
+            || !_hasFloatingRestoreBounds
+            || _floatingRestoreBounds.Width < 300
+            || _floatingRestoreBounds.Height < 220)
+        {
+            return;
+        }
+
+        _persistFloatingBounds(_floatingRestoreBounds);
+    }
+
     private void PositionFloatingOverMainWindow()
     {
+        if (_hasFloatingRestoreBounds)
+        {
+            var saved = NormalizeFloatingBounds(_floatingRestoreBounds);
+            _floatingRestoreBounds = saved;
+            Left = saved.Left;
+            Top = saved.Top;
+            Width = saved.Width;
+            Height = saved.Height;
+            return;
+        }
+
         var area = SystemParameters.WorkArea;
         var targetWidth = Width > 0 && !double.IsNaN(Width) ? Width : 440;
         var targetHeight = Height > 0 && !double.IsNaN(Height) ? Height : 330;
@@ -1245,9 +1384,10 @@ public partial class CameraWindow : Window
         FloatingToolbarPanel.Visibility = Visibility.Collapsed;
         MinWidth = 300;
         MinHeight = 220;
-        Width = 440;
-        Height = 330;
+        Width = _hasFloatingRestoreBounds ? _floatingRestoreBounds.Width : 440;
+        Height = _hasFloatingRestoreBounds ? _floatingRestoreBounds.Height : 330;
         PositionFloatingOverMainWindow();
+        _hasFloatingRestoreBounds = true;
         UpdateMaximizeButtonsVisual();
         if (activateWindow && IsVisible)
             Activate();
@@ -1274,7 +1414,10 @@ public partial class CameraWindow : Window
             return;
 
         if (WindowState == WindowState.Normal && Width > 0 && Height > 0)
+        {
             _floatingRestoreBounds = new Rect(Left, Top, Width, Height);
+            _hasFloatingRestoreBounds = true;
+        }
 
         _isFullScreenMaximized = true;
         _floatingPreview = false;
@@ -1312,10 +1455,15 @@ public partial class CameraWindow : Window
         FloatingToolbarPanel.Visibility = Visibility.Collapsed;
         MinWidth = 300;
         MinHeight = 220;
-        Width = _floatingRestoreBounds.Width >= 300 ? _floatingRestoreBounds.Width : 440;
-        Height = _floatingRestoreBounds.Height >= 220 ? _floatingRestoreBounds.Height : 330;
-        Left = _floatingRestoreBounds.Left;
-        Top = _floatingRestoreBounds.Top;
+        var bounds = _hasFloatingRestoreBounds
+            ? NormalizeFloatingBounds(_floatingRestoreBounds)
+            : new Rect(Left, Top, 440, 330);
+        _floatingRestoreBounds = bounds;
+        _hasFloatingRestoreBounds = true;
+        Width = bounds.Width;
+        Height = bounds.Height;
+        Left = bounds.Left;
+        Top = bounds.Top;
         UpdateMaximizeButtonsVisual();
         if (IsVisible)
             Activate();

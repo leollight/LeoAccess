@@ -4,11 +4,11 @@
     <Company>DAVINCII</Company>
     <Authors>DAVINCII</Authors>
     <Copyright>Copyright © DAVINCII</Copyright>
-    <VersionPrefix>1.1.16.60</VersionPrefix>
+    <VersionPrefix>1.1.16.63</VersionPrefix>
     <VersionSuffix></VersionSuffix>
-    <AssemblyVersion>1.1.16.60</AssemblyVersion>
-    <FileVersion>1.1.16.60</FileVersion>
-    <InformationalVersion>1.1.16.60</InformationalVersion>
+    <AssemblyVersion>1.1.16.63</AssemblyVersion>
+    <FileVersion>1.1.16.63</FileVersion>
+    <InformationalVersion>1.1.16.63</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 </Project>

@@ -596,6 +596,10 @@ public sealed class HostControlPolicyTests
                 "CameraToggle", "ControlMode", "ExitFullScreen", "PrivacyMode",
                 "AudioToggle", "MicrophoneToggle", "Disconnect"
             ];
+            config.CameraFloatingLeft = 240.5;
+            config.CameraFloatingTop = 180.25;
+            config.CameraFloatingWidth = 520;
+            config.CameraFloatingHeight = 390;
             store.Save(config);
 
             var reloaded = store.Load();
@@ -603,6 +607,10 @@ public sealed class HostControlPolicyTests
             Assert.Equal("Alt+F12", reloaded.ControlModeShortcut);
             Assert.Equal("Ctrl+F9", reloaded.AudioToggleShortcut);
             Assert.Equal("CameraToggle", reloaded.ShortcutCardOrder[0]);
+            Assert.Equal(240.5, reloaded.CameraFloatingLeft);
+            Assert.Equal(180.25, reloaded.CameraFloatingTop);
+            Assert.Equal(520, reloaded.CameraFloatingWidth);
+            Assert.Equal(390, reloaded.CameraFloatingHeight);
             Assert.Null(typeof(LeoAccess.Controller.Services.ControllerConfiguration)
                 .GetProperty("EmergencyReleaseShortcut"));
         }

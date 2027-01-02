@@ -3019,7 +3019,10 @@ public sealed class DevicesController : ControllerBase
             cancellationToken: cancellationToken);
 
         await _db.SaveChangesAsync(cancellationToken);
-        var dto = EntityMappers.ToDto(device, presence: _tracker.GetDevicePresence(device.Id));
+        var dto = EntityMappers.ToDto(
+            device,
+            presence: _tracker.GetDevicePresence(device.Id),
+            hasActiveConnection: _tracker.HasActiveDeviceConnection(device.Id));
         await _notifier.NotifyDeviceUpdatedAsync(dto, cancellationToken);
         if (request.Status is DeviceStatus.Online or DeviceStatus.InSession)
             await SyncInvitationLifecycleForDeviceAsync(device, now, cancellationToken);

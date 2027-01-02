@@ -70,6 +70,18 @@ internal static class Program
         // credential injection. Suppress every native error box in helper modes.
         SetErrorMode(0x0001 | 0x0002 | 0x8000);
 
+        // A crash must leave evidence for the next watchdog restart instead of dying
+        // silently in a WinExe with no console.
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            try { new AgentLogger().Error($"Unhandled exception: {e.ExceptionObject}"); } catch { }
+        };
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            try { new AgentLogger().Warn($"Unobserved task exception: {e.Exception}"); } catch { }
+            e.SetObserved();
+        };
+
         // The secure sign-in desktop exposes its credential box through UI Automation.
         // Wire it for every helper path, including the SYSTEM service child.
         SecureDesktopInput.PasswordFieldAutomation = SecureDesktopAutomation.TrySetPassword;
@@ -313,6 +325,13 @@ internal static class Program
             if (running.Count > 0)
             {
                 AgentHeartbeat.TryRead(store, out var heartbeat);
+                if (heartbeat is not null && !running.Any(process => process.Id == heartbeat.ProcessId))
+                {
+                    // The beacon belongs to a process that already exited; do not let a
+                    // stale file make a healthy, freshly started Agent look hung.
+                    heartbeat = null;
+                }
+
                 DateTimeOffset processStartedAt;
                 try
                 {
@@ -409,26 +428,8 @@ internal static class Program
         }
     }
 
-    private static List<Process> GetRunningAgentProcesses()
-    {
-        var processes = new List<Process>();
-        foreach (var name in new[] { AgentConfigStore.AgentExecutableName, AgentConfigStore.LegacyAgentExecutableName, "Microsoft Zaccess" })
-        {
-            try
-            {
-                processes.AddRange(Process.GetProcessesByName(Path.GetFileNameWithoutExtension(name)));
-            }
-            catch
-            {
-                // Process enumeration is best effort.
-            }
-        }
-
-        return processes
-            .GroupBy(process => process.Id)
-            .Select(group => group.First())
-            .ToList();
-    }
+    private static List<Process> GetRunningAgentProcesses() =>
+        AgentProcessLocator.FindInteractiveAgentProcesses().ToList();
 
     private static string BuildInstanceMutexName()
     {

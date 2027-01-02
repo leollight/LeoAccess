@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 
@@ -40,125 +41,128 @@ public static class HostUpdateLauncher
         var backupExe = string.IsNullOrWhiteSpace(backupExecutablePath)
             ? $"{targetExe}.backup-{Guid.NewGuid():N}"
             : Path.GetFullPath(backupExecutablePath);
+        var payloadHelper = Path.Combine(payload, "Helper");
         var payloadIcon = Path.Combine(payload, "Assets", "blank.ico");
-        var targetAssets = Path.Combine(target, "Assets");
-        var targetIcon = Path.Combine(targetAssets, "blank.ico");
         var safeServerUrl = NormalizeServerUrl(serverUrl);
-        var relaunchArgs = safeServerUrl is null
+        // $null (not an empty array) so Start-Process is never given an empty
+        // -ArgumentList, which PowerShell rejects.
+        var launchArgs = safeServerUrl is null
+            ? "$null"
+            : $"@('--server', '{PowerShellEscape(safeServerUrl)}')";
+        var recoveryState = string.IsNullOrWhiteSpace(recoveryStatePath)
             ? string.Empty
-            : $" --server \"{Escape(safeServerUrl)}\"";
+            : PowerShellEscape(Path.GetFullPath(recoveryStatePath));
+        var recoveryScript = string.IsNullOrWhiteSpace(recoveryScriptPath)
+            ? string.Empty
+            : PowerShellEscape(Path.GetFullPath(recoveryScriptPath));
+        var pin = string.IsNullOrWhiteSpace(packageSha256) || packageSha256.Trim().Length != 64
+            ? string.Empty
+            : packageSha256.Trim();
 
         var script = new StringBuilder();
-        script.AppendLine("@echo off");
-        script.AppendLine("setlocal");
-        // The per-minute watchdog and the logon task used to start a second agent
-        // while the single-file bundle was still extracting, producing 0xc0000142.
-        // Pause the watchdog for the whole file swap and the first agent start.
-        script.AppendLine("schtasks /End /TN \"Zaccess Agent Watchdog\" >nul 2>&1");
-        script.AppendLine("schtasks /Change /TN \"Zaccess Agent Watchdog\" /DISABLE >nul 2>&1");
-        script.AppendLine("schtasks /End /TN \"LeoAccess Host Agent Watchdog\" >nul 2>&1");
-        script.AppendLine("schtasks /Change /TN \"LeoAccess Host Agent Watchdog\" /DISABLE >nul 2>&1");
-        script.AppendLine("schtasks /End /TN \"LeoAccessInteractiveAgent\" >nul 2>&1");
-        script.AppendLine("schtasks /Change /TN \"LeoAccessInteractiveAgent\" /DISABLE >nul 2>&1");
-        script.AppendLine("set waitTries=0");
-        script.AppendLine(":wait_for_exit");
-        script.AppendLine($"tasklist /FI \"PID eq {processId}\" /NH 2>nul | find \"{processId}\" >nul");
-        script.AppendLine("if not errorlevel 1 (");
-        script.AppendLine("  set /a waitTries+=1");
-        script.AppendLine("  if %waitTries% GEQ 30 (taskkill /F /PID " + processId + " >nul 2>&1 & timeout /t 2 /nobreak >nul & goto swap_start)");
-        script.AppendLine("  timeout /t 1 /nobreak >nul");
-        script.AppendLine("  goto wait_for_exit");
-        script.AppendLine(")");
-        script.AppendLine(":swap_start");
-        script.AppendLine($"if exist \"{Escape(targetExe)}\" move /y \"{Escape(targetExe)}\" \"{Escape(backupExe)}\" >nul 2>&1");
-        script.AppendLine($"if exist \"{Escape(targetExe)}\" goto rollback");
-        script.AppendLine($"copy /y \"{Escape(payloadExe)}\" \"{Escape(targetExe)}\" >nul 2>&1");
-        script.AppendLine("if errorlevel 1 goto rollback");
-        script.AppendLine($"if not exist \"{Escape(targetExe)}\" goto rollback");
-        // Stage the framework-dependent secure-desktop helper beside the Agent.
-        // The elevated helper installer replaces the live Helper folder only
-        // after stopping the SYSTEM service, so locked DLLs never block the swap.
-        var payloadHelper = Path.Combine(payload, "Helper");
-        if (Directory.Exists(payloadHelper))
-        {
-            var targetHelperNext = Path.Combine(target, "Helper.next");
-            script.AppendLine($"if exist \"{Escape(targetHelperNext)}\" rmdir /s /q \"{Escape(targetHelperNext)}\" >nul 2>&1");
-            script.AppendLine($"xcopy /e /i /y /q \"{Escape(payloadHelper)}\" \"{Escape(targetHelperNext)}\" >nul 2>&1");
-        }
-        if (File.Exists(payloadIcon))
-        {
-            script.AppendLine($"if not exist \"{Escape(targetAssets)}\" mkdir \"{Escape(targetAssets)}\" >nul 2>&1");
-            script.AppendLine($"copy /y \"{Escape(payloadIcon)}\" \"{Escape(targetIcon)}\" >nul 2>&1");
-        }
-        // Copy every other staged payload file, except the Helper directory which
-        // is promoted separately through Helper.next during the service refresh.
-        if (Directory.Exists(payload))
-        {
-            foreach (var stagedFile in Directory.EnumerateFiles(payload, "*", SearchOption.AllDirectories))
-            {
-                var relative = Path.GetRelativePath(payload, stagedFile);
-                if (relative.StartsWith("Helper" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
-                    || relative.Equals("Helper", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(Path.GetFullPath(stagedFile), Path.GetFullPath(payloadExe), StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(Path.GetFullPath(stagedFile), Path.GetFullPath(payloadIcon), StringComparison.OrdinalIgnoreCase))
-                    continue;
-                var destination = Path.Combine(target, relative);
-                var destinationDir = Path.GetDirectoryName(destination);
-                if (!string.IsNullOrWhiteSpace(destinationDir))
-                    script.AppendLine($"if not exist \"{Escape(destinationDir)}\" mkdir \"{Escape(destinationDir)}\" >nul 2>&1");
-                script.AppendLine($"copy /y \"{Escape(stagedFile)}\" \"{Escape(destination)}\" >nul 2>&1");
-            }
-        }
-        // Warm the single-file bundle, but never wait forever. Older updaters used an
-        // unbounded `start /wait --bundle-warmup`; if extraction stalled, the watchdog
-        // stayed disabled and the Host never came back online. Bound the warm-up and
-        // always fall through to the real start/verification below.
-        script.AppendLine($"start \"\" /b \"{Escape(targetExe)}\" --bundle-warmup");
-        script.AppendLine("timeout /t 30 /nobreak >nul");
-        script.AppendLine($"taskkill /F /IM \"{Escape(executableName)}\" >nul 2>&1");
-        script.AppendLine("timeout /t 2 /nobreak >nul");
-        script.AppendLine($"start \"\" \"{Escape(targetExe)}\"{relaunchArgs}");
-        script.AppendLine("timeout /t 45 /nobreak >nul");
-        script.AppendLine($"tasklist /FI \"IMAGENAME eq {Escape(executableName)}\" /NH 2>nul | find /I \"{Escape(executableName)}\" >nul");
-        script.AppendLine("if errorlevel 1 goto rollback");
-        // Only discard the previous good binary after the replacement is confirmed running.
-        script.AppendLine($"if exist \"{Escape(backupExe)}\" del /f /q \"{Escape(backupExe)}\" >nul 2>&1");
-        if (!string.IsNullOrWhiteSpace(packageSha256) && packageSha256.Trim().Length == 64)
-            script.AppendLine($"echo {Escape(packageSha256.Trim())}> \"{Escape(Path.Combine(target, "agent-pin.txt"))}\"");
-        if (!string.IsNullOrWhiteSpace(recoveryStatePath))
-            script.AppendLine($"if exist \"{Escape(recoveryStatePath)}\" del /f /q \"{Escape(recoveryStatePath)}\" >nul 2>&1");
-        script.AppendLine("schtasks /Delete /F /TN \"LeoAccessHostUpdateRecovery\" >nul 2>&1");
-        if (!string.IsNullOrWhiteSpace(recoveryScriptPath))
-            script.AppendLine($"if exist \"{Escape(recoveryScriptPath)}\" del /f /q \"{Escape(recoveryScriptPath)}\" >nul 2>&1");
-        script.AppendLine("schtasks /Change /TN \"Zaccess Agent Watchdog\" /ENABLE >nul 2>&1");
-        script.AppendLine("schtasks /Change /TN \"LeoAccess Host Agent Watchdog\" /ENABLE >nul 2>&1");
-        script.AppendLine("schtasks /Change /TN \"LeoAccessInteractiveAgent\" /ENABLE >nul 2>&1");
-        script.AppendLine("ie4uinit.exe -show >nul 2>&1");
-        script.AppendLine($"if exist \"{Escape(staging)}\" rmdir /s /q \"{Escape(staging)}\" >nul 2>&1");
-        script.AppendLine("schtasks /Delete /F /TN \"LeoAccessHostUpdate\" >nul 2>&1");
-        script.AppendLine("del \"%~f0\" >nul 2>&1");
-        script.AppendLine("exit /b 0");
-        script.AppendLine(":rollback");
-        // A failed post-start check may leave the new process running and locking the
-        // target executable, so stop it before restoring the previous good binary.
-        script.AppendLine($"taskkill /F /IM \"{Escape(executableName)}\" >nul 2>&1");
-        script.AppendLine("timeout /t 2 /nobreak >nul");
-        script.AppendLine($"if exist \"{Escape(Path.Combine(target, "Helper.next"))}\" rmdir /s /q \"{Escape(Path.Combine(target, "Helper.next"))}\" >nul 2>&1");
-        script.AppendLine($"if exist \"{Escape(backupExe)}\" move /y \"{Escape(backupExe)}\" \"{Escape(targetExe)}\" >nul 2>&1");
-        script.AppendLine($"if exist \"{Escape(targetExe)}\" start \"\" \"{Escape(targetExe)}\"{relaunchArgs}");
-        if (!string.IsNullOrWhiteSpace(recoveryStatePath))
-            script.AppendLine($"if exist \"{Escape(recoveryStatePath)}\" del /f /q \"{Escape(recoveryStatePath)}\" >nul 2>&1");
-        script.AppendLine("schtasks /Delete /F /TN \"LeoAccessHostUpdateRecovery\" >nul 2>&1");
-        if (!string.IsNullOrWhiteSpace(recoveryScriptPath))
-            script.AppendLine($"if exist \"{Escape(recoveryScriptPath)}\" del /f /q \"{Escape(recoveryScriptPath)}\" >nul 2>&1");
-        script.AppendLine("schtasks /Change /TN \"Zaccess Agent Watchdog\" /ENABLE >nul 2>&1");
-        script.AppendLine("schtasks /Change /TN \"LeoAccess Host Agent Watchdog\" /ENABLE >nul 2>&1");
-        script.AppendLine("schtasks /Change /TN \"LeoAccessInteractiveAgent\" /ENABLE >nul 2>&1");
-        script.AppendLine("ie4uinit.exe -show >nul 2>&1");
-        script.AppendLine($"if exist \"{Escape(staging)}\" rmdir /s /q \"{Escape(staging)}\" >nul 2>&1");
-        script.AppendLine("schtasks /Delete /F /TN \"LeoAccessHostUpdate\" >nul 2>&1");
-        script.AppendLine("del \"%~f0\" >nul 2>&1");
-        script.AppendLine("exit /b 1");
+        script.AppendLine("$ErrorActionPreference = 'Stop'");
+        script.AppendLine($"$targetDir = '{PowerShellEscape(target)}'");
+        script.AppendLine($"$targetExe = '{PowerShellEscape(targetExe)}'");
+        script.AppendLine($"$payloadDir = '{PowerShellEscape(payload)}'");
+        script.AppendLine($"$payloadExe = '{PowerShellEscape(payloadExe)}'");
+        script.AppendLine($"$staging = '{PowerShellEscape(staging)}'");
+        script.AppendLine($"$backupExe = '{PowerShellEscape(backupExe)}'");
+        script.AppendLine($"$oldPid = {processId}");
+        script.AppendLine($"$recoveryState = '{recoveryState}'");
+        script.AppendLine($"$recoveryScript = '{recoveryScript}'");
+        script.AppendLine($"$pin = '{PowerShellEscape(pin)}'");
+        script.AppendLine($"$launchArgs = {launchArgs}");
+        script.AppendLine("$heartbeat = Join-Path $env:LOCALAPPDATA 'LeoAccess\\agent-heartbeat.json'");
+        script.AppendLine("$updateLock = Join-Path $env:LOCALAPPDATA 'LeoAccess\\host-update.lock'");
+        script.AppendLine("function Touch-UpdateLock { try { Set-Content -LiteralPath $updateLock -Value ([DateTimeOffset]::UtcNow.ToString('o')) -ErrorAction SilentlyContinue } catch { } }");
+        script.AppendLine("$taskNames = @('Zaccess Agent Watchdog', 'LeoAccess Host Agent Watchdog', 'LeoAccessInteractiveAgent', 'LeoAccess Host Recovery Watchdog')");
+        script.AppendLine("function Enable-Supervision {");
+        script.AppendLine("  foreach ($name in $taskNames) { & schtasks.exe /Change /TN $name /ENABLE *> $null }");
+        script.AppendLine("  & schtasks.exe /Run /TN 'Zaccess Agent Watchdog' *> $null");
+        script.AppendLine("}");
+        script.AppendLine("function Disable-Supervision {");
+        script.AppendLine("  foreach ($name in $taskNames) { & schtasks.exe /End /TN $name *> $null; & schtasks.exe /Change /TN $name /DISABLE *> $null }");
+        script.AppendLine("}");
+        script.AppendLine("function Stop-TargetProcess {");
+        script.AppendLine("  param([int]$id)");
+        script.AppendLine("  if ($id -gt 0) { $p = Get-Process -Id $id -ErrorAction SilentlyContinue; if ($p) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue; try { $p.WaitForExit(5000) | Out-Null } catch { } } }");
+        script.AppendLine("}");
+        script.AppendLine("$updated = $false");
+        script.AppendLine("try {");
+        script.AppendLine("  Touch-UpdateLock");
+        script.AppendLine("  Disable-Supervision");
+        script.AppendLine("  $deadline = (Get-Date).AddSeconds(30)");
+        script.AppendLine("  while ((Get-Process -Id $oldPid -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }");
+        script.AppendLine("  if (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) { Stop-TargetProcess $oldPid }");
+        script.AppendLine("  if (Test-Path -LiteralPath $targetExe) { Move-Item -LiteralPath $targetExe -Destination $backupExe -Force }");
+        script.AppendLine("  if (Test-Path -LiteralPath $targetExe) { throw 'The installed Agent is still locked.' }");
+        script.AppendLine("  Copy-Item -LiteralPath $payloadExe -Destination $targetExe -Force");
+        script.AppendLine("  foreach ($file in Get-ChildItem -LiteralPath $payloadDir -Recurse -File) {");
+        script.AppendLine("    $relative = $file.FullName.Substring($payloadDir.Length).TrimStart('\\', '/')");
+        script.AppendLine("    if ($relative -eq 'Helper' -or $relative.StartsWith('Helper\\') -or $relative -eq 'Assets\\blank.ico') { continue }");
+        script.AppendLine("    $destination = Join-Path $targetDir $relative");
+        script.AppendLine("    $directory = Split-Path -Parent $destination");
+        script.AppendLine("    if ($directory) { New-Item -ItemType Directory -Force -Path $directory | Out-Null }");
+        script.AppendLine("    Copy-Item -LiteralPath $file.FullName -Destination $destination -Force");
+        script.AppendLine("  }");
+        script.AppendLine($"  if (Test-Path -LiteralPath '{PowerShellEscape(payloadHelper)}') {{");
+        script.AppendLine("    $helperNext = Join-Path $targetDir 'Helper.next'");
+        script.AppendLine("    if (Test-Path -LiteralPath $helperNext) { Remove-Item -LiteralPath $helperNext -Recurse -Force }");
+        script.AppendLine($"    Copy-Item -LiteralPath '{PowerShellEscape(payloadHelper)}' -Destination $helperNext -Recurse -Force");
+        script.AppendLine("  }");
+        script.AppendLine($"  if (Test-Path -LiteralPath '{PowerShellEscape(payloadIcon)}') {{");
+        script.AppendLine("    New-Item -ItemType Directory -Force -Path (Join-Path $targetDir 'Assets') | Out-Null");
+        script.AppendLine($"    Copy-Item -LiteralPath '{PowerShellEscape(payloadIcon)}' -Destination (Join-Path $targetDir 'Assets\\blank.ico') -Force");
+        script.AppendLine("  }");
+        script.AppendLine("  $warm = Start-Process -FilePath $targetExe -ArgumentList '--bundle-warmup' -WindowStyle Hidden -PassThru");
+        script.AppendLine("  if (-not $warm.WaitForExit(45000)) { Stop-Process -Id $warm.Id -Force -ErrorAction SilentlyContinue }");
+        script.AppendLine("  $startArgs = @{ FilePath = $targetExe; WindowStyle = 'Hidden'; PassThru = $true }");
+        script.AppendLine("  if ($launchArgs) { $startArgs['ArgumentList'] = $launchArgs }");
+        script.AppendLine("  $new = Start-Process @startArgs");
+        script.AppendLine("  $started = [DateTimeOffset]::UtcNow");
+        script.AppendLine("  $verified = $false");
+        script.AppendLine("  Touch-UpdateLock");
+        script.AppendLine("  for ($i = 0; $i -lt 90; $i++) {");
+        script.AppendLine("    Touch-UpdateLock");
+        script.AppendLine("    Start-Sleep -Seconds 1");
+        script.AppendLine("    $new.Refresh()");
+        script.AppendLine("    if ($new.HasExited) { break }");
+        script.AppendLine("    if (Test-Path -LiteralPath $heartbeat) {");
+        script.AppendLine("      try {");
+        script.AppendLine("        $h = Get-Content -LiteralPath $heartbeat -Raw | ConvertFrom-Json");
+        script.AppendLine("        $at = [DateTimeOffset]$h.At");
+        script.AppendLine("        $ack = if ($h.LastServerAckAt) { [DateTimeOffset]$h.LastServerAckAt } else { $null }");
+        script.AppendLine("        if ($at -gt $started.AddSeconds(-2) -and $ack -and $ack -gt $started.AddSeconds(-2)) { $verified = $true; break }");
+        script.AppendLine("      } catch { }");
+        script.AppendLine("    }");
+        script.AppendLine("  }");
+        script.AppendLine("  if (-not $verified) { throw 'The updated Agent did not produce a fresh server-acknowledged heartbeat.' }");
+        script.AppendLine("  if (Test-Path -LiteralPath $backupExe) { Remove-Item -LiteralPath $backupExe -Force }");
+        script.AppendLine("  if ($pin.Length -eq 64) { Set-Content -LiteralPath (Join-Path $targetDir 'agent-pin.txt') -Value $pin -Encoding ASCII }");
+        script.AppendLine("  $updated = $true");
+        script.AppendLine("} catch {");
+        script.AppendLine("  $failure = $_");
+        script.AppendLine("  Touch-UpdateLock");
+        script.AppendLine("  try {");
+        script.AppendLine("    Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($targetExe)) -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $targetExe } | Stop-Process -Force -ErrorAction SilentlyContinue");
+        script.AppendLine("    if (Test-Path -LiteralPath $targetExe) { Remove-Item -LiteralPath $targetExe -Force }");
+        script.AppendLine("    if (Test-Path -LiteralPath $backupExe) { Move-Item -LiteralPath $backupExe -Destination $targetExe -Force }");
+        script.AppendLine("    if (Test-Path -LiteralPath $targetExe) { $restoreArgs = @{ FilePath = $targetExe; WindowStyle = 'Hidden' }; if ($launchArgs) { $restoreArgs['ArgumentList'] = $launchArgs }; Start-Process @restoreArgs }");
+        script.AppendLine("  } catch { }");
+        script.AppendLine("  Write-Output $failure");
+        script.AppendLine("} finally {");
+        script.AppendLine("  Enable-Supervision");
+        // Run recovery before deleting its script; the recovery script removes itself.
+        script.AppendLine("  if (-not $updated -and $recoveryScript -and (Test-Path -LiteralPath $recoveryScript)) { & powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $recoveryScript -Force }");
+        script.AppendLine("  if ($recoveryState) { Remove-Item -LiteralPath $recoveryState -Force -ErrorAction SilentlyContinue }");
+        script.AppendLine("  if ($recoveryScript) { Remove-Item -LiteralPath $recoveryScript -Force -ErrorAction SilentlyContinue }");
+        script.AppendLine("  & schtasks.exe /Delete /F /TN 'LeoAccessHostUpdateRecovery' *> $null");
+        script.AppendLine("  & schtasks.exe /Delete /F /TN 'LeoAccessHostUpdate' *> $null");
+        script.AppendLine("  if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }");
+        script.AppendLine("  Remove-Item -LiteralPath $updateLock -Force -ErrorAction SilentlyContinue");
+        script.AppendLine("  Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue");
+        script.AppendLine("}");
+        script.AppendLine("if ($updated) { exit 0 } else { exit 1 }");
         return script.ToString();
     }
 
@@ -177,26 +181,43 @@ public static class HostUpdateLauncher
         var targetExe = Path.Combine(target, executableName);
         var backupExe = Path.GetFullPath(backupExecutablePath);
         var safeServerUrl = NormalizeServerUrl(serverUrl);
-        var relaunchArgs = safeServerUrl is null
-            ? string.Empty
-            : $" --server \"{Escape(safeServerUrl)}\"";
+        // $null (not an empty array) so Start-Process is never given an empty
+        // -ArgumentList, which PowerShell rejects.
+        var launchArgs = safeServerUrl is null
+            ? "$null"
+            : $"@('--server', '{PowerShellEscape(safeServerUrl)}')";
 
         var script = new StringBuilder();
-        script.AppendLine("@echo off");
-        script.AppendLine("setlocal");
-        script.AppendLine($"tasklist /FI \"IMAGENAME eq {Escape(executableName)}\" /NH 2>nul | find /I \"{Escape(executableName)}\" >nul");
-        script.AppendLine("if not errorlevel 1 goto running");
-        script.AppendLine($"if exist \"{Escape(targetExe)}\" del /f /q \"{Escape(targetExe)}\" >nul 2>&1");
-        script.AppendLine($"if exist \"{Escape(backupExe)}\" move /y \"{Escape(backupExe)}\" \"{Escape(targetExe)}\" >nul 2>&1");
-        script.AppendLine($"if exist \"{Escape(targetExe)}\" start \"\" \"{Escape(targetExe)}\"{relaunchArgs}");
-        script.AppendLine(":running");
-        script.AppendLine("schtasks /Change /TN \"Zaccess Agent Watchdog\" /ENABLE >nul 2>&1");
-        script.AppendLine("schtasks /Change /TN \"LeoAccess Host Agent Watchdog\" /ENABLE >nul 2>&1");
-        script.AppendLine("schtasks /Run /TN \"Zaccess Agent Watchdog\" >nul 2>&1");
-        script.AppendLine("schtasks /Run /TN \"LeoAccess Host Agent Watchdog\" >nul 2>&1");
-        script.AppendLine("schtasks /Delete /F /TN \"LeoAccessHostUpdateRecovery\" >nul 2>&1");
-        script.AppendLine("del \"%~f0\" >nul 2>&1");
-        script.AppendLine("exit /b 0");
+        // -Force is used by the updater's own finally block, where the updater task
+        // is still "Running" and would otherwise skip recovery.
+        script.AppendLine("param([switch]$Force)");
+        script.AppendLine("$ErrorActionPreference = 'SilentlyContinue'");
+        script.AppendLine($"$targetExe = '{PowerShellEscape(targetExe)}'");
+        script.AppendLine($"$backupExe = '{PowerShellEscape(backupExe)}'");
+        script.AppendLine($"$launchArgs = {launchArgs}");
+        script.AppendLine("$taskNames = @('Zaccess Agent Watchdog', 'LeoAccess Host Agent Watchdog', 'LeoAccessInteractiveAgent', 'LeoAccess Host Recovery Watchdog')");
+        script.AppendLine("function Enable-Supervision {");
+        script.AppendLine("  foreach ($name in $taskNames) { & schtasks.exe /Change /TN $name /ENABLE *> $null }");
+        script.AppendLine("  & schtasks.exe /Run /TN 'Zaccess Agent Watchdog' *> $null");
+        script.AppendLine("}");
+        script.AppendLine("if (-not $Force) {");
+        // Never race a still-running updater: it owns the swap and heartbeat check.
+        script.AppendLine("  try { $q = & schtasks.exe /Query /TN 'LeoAccessHostUpdate' /FO LIST 2>$null; if ($q -match 'Running') { exit 0 } } catch { }");
+        script.AppendLine("  $updateLock = Join-Path $env:LOCALAPPDATA 'LeoAccess\\host-update.lock'");
+        script.AppendLine("  if (Test-Path -LiteralPath $updateLock) { try { $age = ((Get-Date).ToUniversalTime() - ([DateTimeOffset](Get-Content -LiteralPath $updateLock -Raw)).ToUniversalTime()).TotalSeconds; if ($age -ge 0 -and $age -lt 240) { exit 0 } } catch { } }");
+        script.AppendLine("}");
+        script.AppendLine("$process = Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($targetExe)) -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -eq $targetExe } catch { $false } }");
+        script.AppendLine("if (-not $process) {");
+        script.AppendLine("  if (Test-Path -LiteralPath $backupExe) {");
+        script.AppendLine("    if (Test-Path -LiteralPath $targetExe) { Remove-Item -LiteralPath $targetExe -Force }");
+        script.AppendLine("    Move-Item -LiteralPath $backupExe -Destination $targetExe -Force");
+        script.AppendLine("  }");
+        script.AppendLine("  if (Test-Path -LiteralPath $targetExe) { $restoreArgs = @{ FilePath = $targetExe; WindowStyle = 'Hidden' }; if ($launchArgs) { $restoreArgs['ArgumentList'] = $launchArgs }; Start-Process @restoreArgs }");
+        script.AppendLine("}");
+        script.AppendLine("Enable-Supervision");
+        script.AppendLine("& schtasks.exe /Delete /F /TN 'LeoAccessHostUpdateRecovery' *> $null");
+        script.AppendLine("Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue");
+        script.AppendLine("exit 0");
         return script.ToString();
     }
 
@@ -224,10 +245,30 @@ public static class HostUpdateLauncher
             var script = BuildPermanentRecoveryWatchdogScript(targetDir, executableName, serverUrl, statePath);
             File.WriteAllText(scriptPath, script, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
-            var action = $"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"";
-            var arguments =
-                $"/Create /F /TN \"{RecoveryTaskName}\" /SC MINUTE /MO 1 /IT /TR \"{action}\"";
-            return RunProcess("schtasks.exe", arguments) == 0;
+            // The task command points at this fixed script path, so an existing
+            // registration needs no replacement. Replacing a task while its previous
+            // instance is running can fail and would abort an otherwise healthy update.
+            if (ScheduledTaskRegistration.Exists(RecoveryTaskName))
+            {
+                ScheduledTaskRegistration.Enable(RecoveryTaskName);
+                return true;
+            }
+
+            var arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"";
+            var created = ScheduledTaskRegistration.CreateOrUpdate(
+                RecoveryTaskName,
+                new ScheduledTaskDefinition(
+                    "Restores the Zaccess Host Agent if an update leaves it missing, hung or offline.",
+                    "powershell.exe",
+                    arguments,
+                    root,
+                    LogonTrigger: true,
+                    MinuteTrigger: true,
+                    OneShotStartAt: null,
+                    ExecutionTimeLimit: TimeSpan.Zero,
+                    RunAsSystem: false,
+                    HighestAvailable: IsProcessElevated()));
+            return created && ScheduledTaskRegistration.Exists(RecoveryTaskName);
         }
         catch
         {
@@ -243,29 +284,80 @@ public static class HostUpdateLauncher
     {
         var target = Path.GetFullPath(Path.Combine(targetProgramDirectory, executableName));
         var safeServerUrl = NormalizeServerUrl(serverUrl) ?? string.Empty;
-        var psTarget = PowerShellEscape(target);
-        var psState = PowerShellEscape(Path.GetFullPath(statePath));
-        var psServer = PowerShellEscape(safeServerUrl);
+        var launchArgs = safeServerUrl.Length == 0
+            ? "$null"
+            : $"@('--server', '{PowerShellEscape(safeServerUrl)}')";
+        var heartbeat = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "LeoAccess",
+            "agent-heartbeat.json");
         return $$"""
 $ErrorActionPreference = 'SilentlyContinue'
-$target = '{{psTarget}}'
-$statePath = '{{psState}}'
-$procName = [IO.Path]::GetFileNameWithoutExtension($target)
-if (Get-Process -Name $procName -ErrorAction SilentlyContinue) { exit 0 }
+$target = '{{PowerShellEscape(target)}}'
+$statePath = '{{PowerShellEscape(Path.GetFullPath(statePath))}}'
+$heartbeat = '{{PowerShellEscape(heartbeat)}}'
+$updateLock = Join-Path $env:LOCALAPPDATA 'LeoAccess\host-update.lock'
+$launchArgs = {{launchArgs}}
+$taskNames = @('Zaccess Agent Watchdog', 'LeoAccess Host Agent Watchdog', 'LeoAccessInteractiveAgent', 'LeoAccess Host Recovery Watchdog')
+function Enable-Supervision {
+  foreach ($name in $taskNames) { & schtasks.exe /Change /TN $name /ENABLE *> $null }
+  & schtasks.exe /Run /TN 'Zaccess Agent Watchdog' *> $null
+}
+function Get-TargetProcesses {
+  Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($target)) -ErrorAction SilentlyContinue |
+    Where-Object { try { $_.Path -eq $target } catch { $false } }
+}
+Enable-Supervision
 
 $started = $null
 $backup = $null
 if (Test-Path -LiteralPath $statePath) {
   try {
     $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
-    if ($state.StartedUtc) { $started = [datetime]$state.StartedUtc }
+    if ($state.StartedUtc) { $started = [DateTimeOffset]$state.StartedUtc }
     if ($state.BackupExe) { $backup = [string]$state.BackupExe }
   } catch { }
 }
-# Give the updater time to finish copying/warming before restoring the old binary.
-if ($started -ne $null -and ((Get-Date).ToUniversalTime() - $started.ToUniversalTime()).TotalSeconds -lt 180) { exit 0 }
+function Test-UpdateRunning {
+  try {
+    $query = & schtasks.exe /Query /TN 'LeoAccessHostUpdate' /FO LIST 2>$null
+    return [bool]($query -match 'Running')
+  } catch { return $false }
+}
+# A live updater task owns the swap; never restore the backup underneath it.
+if (Test-UpdateRunning) { exit 0 }
+# The updater refreshes this lock while it copies/verifies. Fallback updaters have
+# no scheduled task, so the lock is their only protection.
+if (Test-Path -LiteralPath $updateLock) {
+  try {
+    $lockAge = ((Get-Date).ToUniversalTime() - ([DateTimeOffset](Get-Content -LiteralPath $updateLock -Raw)).ToUniversalTime()).TotalSeconds
+    if ($lockAge -ge 0 -and $lockAge -lt 240) { exit 0 }
+  } catch { }
+}
+# No lock and no task: bounded state-file grace period.
+if ($started -and ((Get-Date).ToUniversalTime() - $started.ToUniversalTime()).TotalSeconds -lt 300) {
+  exit 0
+}
 
-if ([string]::IsNullOrWhiteSpace($backup) -or -not (Test-Path -LiteralPath $backup)) {
+$processes = @(Get-TargetProcesses)
+$heartbeatFresh = $false
+if (Test-Path -LiteralPath $heartbeat) {
+  try {
+    $h = Get-Content -LiteralPath $heartbeat -Raw | ConvertFrom-Json
+    if ($h.At) {
+      $age = ((Get-Date).ToUniversalTime() - ([DateTimeOffset]$h.At).ToUniversalTime()).TotalSeconds
+      $heartbeatFresh = $age -ge 0 -and $age -lt 180
+    }
+  } catch { }
+}
+if ($processes.Count -gt 0 -and $heartbeatFresh) { exit 0 }
+
+foreach ($process in $processes) {
+  try { Stop-Process -Id $process.Id -Force } catch { }
+}
+Start-Sleep -Seconds 1
+
+if (-not $backup) {
   $parent = Split-Path -Parent $target
   $leaf = Split-Path -Leaf $target
   $candidate = Get-ChildItem -LiteralPath $parent -Filter ($leaf + '.backup-*') -ErrorAction SilentlyContinue |
@@ -274,16 +366,14 @@ if ([string]::IsNullOrWhiteSpace($backup) -or -not (Test-Path -LiteralPath $back
 }
 
 if ($backup -and (Test-Path -LiteralPath $backup)) {
-  Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
-  Move-Item -LiteralPath $backup -Destination $target -Force -ErrorAction SilentlyContinue
+  if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }
+  Move-Item -LiteralPath $backup -Destination $target -Force
 }
 
 if (Test-Path -LiteralPath $target) {
-  if ('{{psServer}}'.Length -gt 0) {
-    Start-Process -FilePath $target -ArgumentList '--server', '{{psServer}}' -WindowStyle Hidden
-  } else {
-    Start-Process -FilePath $target -WindowStyle Hidden
-  }
+  $startArgs = @{ FilePath = $target; WindowStyle = 'Hidden' }
+  if ($launchArgs) { $startArgs['ArgumentList'] = $launchArgs }
+  Start-Process @startArgs
 }
 Remove-Item -LiteralPath $statePath -Force -ErrorAction SilentlyContinue
 exit 0
@@ -291,6 +381,24 @@ exit 0
     }
 
     private static string PowerShellEscape(string value) => value.Replace("'", "''");
+
+    /// <summary>
+    /// Task Scheduler denies non-elevated callers a HighestAvailable principal
+    /// ("Access is denied"). The updater runs as the interactive user, so only ask for
+    /// highest privileges when the process already has them.
+    /// </summary>
+    private static bool IsProcessElevated()
+    {
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     public static void Launch(
         string payloadDirectory,
@@ -301,7 +409,7 @@ exit 0
         string? serverUrl = null,
         string? packageSha256 = null)
     {
-        var scriptPath = Path.Combine(Path.GetTempPath(), $"LeoAccess-HostUpdate-{Guid.NewGuid():N}.cmd");
+        var scriptPath = Path.Combine(Path.GetTempPath(), $"LeoAccess-HostUpdate-{Guid.NewGuid():N}.ps1");
         var normalizedTargetDir = Path.GetFullPath(targetProgramDirectory).TrimEnd('\\', '/');
         var backupExe = Path.Combine(normalizedTargetDir, executableName) + $".backup-{Guid.NewGuid():N}";
         var recoveryStatePath = Path.Combine(
@@ -328,7 +436,7 @@ exit 0
 
         try
         {
-            recoveryScriptPath = Path.Combine(Path.GetTempPath(), $"LeoAccess-HostUpdateRecovery-{Guid.NewGuid():N}.cmd");
+            recoveryScriptPath = Path.Combine(Path.GetTempPath(), $"LeoAccess-HostUpdateRecovery-{Guid.NewGuid():N}.ps1");
             var recoveryContent = BuildRecoveryScript(
                 normalizedTargetDir,
                 executableName,
@@ -336,7 +444,7 @@ exit 0
                 serverUrl);
             File.WriteAllText(
                 recoveryScriptPath,
-                "chcp 65001 >nul\r\n" + recoveryContent,
+                recoveryContent,
                 new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             TryScheduleRecovery(recoveryScriptPath);
         }
@@ -357,20 +465,20 @@ exit 0
             recoveryStatePath,
             packageSha256);
 
-        // UTF-8 without BOM + chcp keeps non-ASCII profile paths intact.
-        File.WriteAllText(scriptPath, "chcp 65001 >nul\r\n" + scriptContent, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        // UTF-8 without BOM keeps non-ASCII profile paths intact for PowerShell.
+        File.WriteAllText(scriptPath, scriptContent, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
         // Run the swap outside the Agent's process tree. The script ends the
         // watchdog task, and the running Agent is often a child of that task; a
-        // plain cmd.exe child would be killed with the task before it can swap
+        // plain powershell child would be killed with the task before it can swap
         // the executable. Task Scheduler owns the updater independently.
         if (TryLaunchScheduledUpdater(scriptPath))
             return;
 
         Process.Start(new ProcessStartInfo
         {
-            FileName = "cmd.exe",
-            Arguments = $"/d /c \"\"{scriptPath}\"\"",
+            FileName = "powershell.exe",
+            Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"",
             UseShellExecute = false,
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden
@@ -382,11 +490,19 @@ exit 0
         const string taskName = "LeoAccessHostUpdateRecovery";
         try
         {
-            var runAt = DateTime.Now.AddMinutes(5);
-            var action = $"cmd.exe /c \"{recoveryScriptPath}\"";
-            var args =
-                $"/Create /F /TN \"{taskName}\" /SC ONCE /ST {runAt:HH:mm} /SD {runAt:MM/dd/yyyy} /IT /TR \"{action}\"";
-            return RunProcess("schtasks.exe", args) == 0;
+            return ScheduledTaskRegistration.CreateOrUpdate(
+                taskName,
+                new ScheduledTaskDefinition(
+                    "One-shot recovery for a stalled Zaccess Host update.",
+                    "powershell.exe",
+                    $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{recoveryScriptPath}\"",
+                    Path.GetDirectoryName(recoveryScriptPath),
+                    LogonTrigger: false,
+                    MinuteTrigger: false,
+                    OneShotStartAt: DateTimeOffset.Now.AddMinutes(5),
+                    ExecutionTimeLimit: TimeSpan.FromMinutes(15),
+                    RunAsSystem: false,
+                    HighestAvailable: IsProcessElevated()));
         }
         catch
         {
@@ -399,14 +515,23 @@ exit 0
         const string taskName = "LeoAccessHostUpdate";
         try
         {
-            var action = $"cmd.exe /c \"{scriptPath}\"";
-            var create = RunProcess(
-                "schtasks.exe",
-                $"/Create /F /TN \"{taskName}\" /SC ONCE /ST 00:00 /IT /TR \"{action}\"");
-            if (create != 0)
+            var created = ScheduledTaskRegistration.CreateOrUpdate(
+                taskName,
+                new ScheduledTaskDefinition(
+                    "Swaps a staged Zaccess Host Agent package and verifies its heartbeat.",
+                    "powershell.exe",
+                    $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"",
+                    Path.GetDirectoryName(scriptPath),
+                    LogonTrigger: false,
+                    MinuteTrigger: false,
+                    OneShotStartAt: DateTimeOffset.Now.AddSeconds(5),
+                    ExecutionTimeLimit: TimeSpan.FromMinutes(15),
+                    RunAsSystem: false,
+                    HighestAvailable: IsProcessElevated()));
+            if (!created)
                 return false;
 
-            return RunProcess("schtasks.exe", $"/Run /TN \"{taskName}\"") == 0;
+            return ScheduledTaskRegistration.Run(taskName);
         }
         catch
         {

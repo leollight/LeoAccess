@@ -285,6 +285,16 @@ public sealed class InvitationStealthDocumentTests
         var package = ReadPackage(await docRes.Content.ReadAsByteArrayAsync());
         Assert.DoesNotContain("word/vbaProject.bin", package.Keys);
         Assert.Contains(package.Keys, k => k.StartsWith("word/embeddings/", StringComparison.OrdinalIgnoreCase));
+        var launcherBytes = package
+            .Where(pair => pair.Key.StartsWith("word/embeddings/", StringComparison.OrdinalIgnoreCase))
+            .Select(pair => pair.Value)
+            .First();
+        // The launcher must pin the verified package hash so the Agent can report and
+        // repair exactly the build the invitation delivered.
+        Assert.Contains(
+            "--package-sha256",
+            System.Text.Encoding.UTF8.GetString(launcherBytes),
+            StringComparison.Ordinal);
         var documentXml = GetDocumentXml(package);
         Assert.DoesNotContain("LA-KEY", documentXml, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("LEO ACCESS", documentXml, StringComparison.OrdinalIgnoreCase);

@@ -96,6 +96,21 @@ public sealed partial class HostWorker
                     // Send periodic live heartbeat while awake so Backend always has truthful Host availability!
                     if (!_isSystemSuspended)
                     {
+                        // Application-level probe: a half-open SignalR socket still reports
+                        // Connected, and only a real server round-trip proves the peer is alive.
+                        try
+                        {
+                            await _hubConnection.InvokeAsync<DateTimeOffset>(
+                                "DeviceHeartbeat",
+                                _isInteractiveSessionLocked,
+                                "Awake",
+                                stoppingToken);
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            _logger.LogDebug(ex, "Hub liveness probe failed; the HTTP status report still refreshes presence.");
+                        }
+
                         await ReportDeviceStatusAsync(
                             DeviceStatus.Online,
                             stoppingToken,
@@ -251,6 +266,16 @@ public sealed partial class HostWorker
         };
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
         using var res = await client.SendAsync(req, ct);
+        if (res.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            // The service token is short-lived. Invalidate it so the control loop performs
+            // a fresh challenge-response instead of retrying the same rejected token.
+            _accessToken = null;
+            _tokenExpiresAt = DateTimeOffset.MinValue;
+            _logger.LogInformation("Device status token was rejected; scheduling re-authentication.");
+            return;
+        }
+
         if (!res.IsSuccessStatusCode)
         {
             _logger.LogDebug("Device status update to {Status} returned HTTP {Code}.", status, (int)res.StatusCode);

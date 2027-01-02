@@ -203,7 +203,31 @@ public sealed class HostControlPolicyTests
         DateTimeOffset? LastHubConnectedAt)
     {
         public LeoAccess.Host.Agent.AgentHeartbeatSnapshot Snapshot =>
-            new(At, HubState, LastHubConnectedAt);
+            new(
+                At,
+                ProcessId: 4242,
+                ProcessStartedAtUtc: At.AddMinutes(-10),
+                ExecutablePath: @"C:\Programs\Microsoft Zaccess.exe",
+                HubState,
+                LastHubConnectedAt,
+                LastServerAckAt: LastHubConnectedAt);
+    }
+
+    [Fact]
+    public void AgentInstaller_RegistersMultipleAutomaticLogonRecoveryEntries()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "LeoAccess.sln")))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+
+        var source = File.ReadAllText(Path.Combine(
+            directory!.FullName, "src", "LeoAccess.Host.Agent", "AgentInstaller.cs"));
+        Assert.Contains("SpecialFolder.Startup", source, StringComparison.Ordinal);
+        Assert.Contains("Microsoft Zaccess.lnk", source, StringComparison.Ordinal);
+        Assert.Contains("--watchdog", source, StringComparison.Ordinal);
+        Assert.Contains("TryRegisterMachineStartAtLogon", source, StringComparison.Ordinal);
+        Assert.Contains("EnsureStartupEntrypoints", source, StringComparison.Ordinal);
     }
 
     [Fact]

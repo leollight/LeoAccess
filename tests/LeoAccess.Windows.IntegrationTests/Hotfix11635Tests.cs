@@ -172,7 +172,7 @@ public sealed class Hotfix11635Tests
                 processId: 4242);
 
             Assert.Contains("Helper.next", script);
-            Assert.Contains("xcopy", script);
+            Assert.Contains("Copy-Item -LiteralPath", script);
         }
         finally
         {

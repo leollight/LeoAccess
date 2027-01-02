@@ -199,6 +199,10 @@ public static class AgentInstaller
             if (!File.Exists(agentExe))
                 throw new FileNotFoundException("The agent payload is missing Microsoft Zaccess.exe.", agentExe);
 
+            // Pin the invitation's verified package hash so the Agent reports exactly which
+            // build is installed and repair can detect a stale/partial payload.
+            WritePackagePin(targetDir, options.PackageSha256);
+
             // Stealth install: the whole folder and its files are hidden, so the Host leaves
             // only its Control Panel uninstall entry visible. No tray icon, Start Menu
             // shortcut or desktop icon is created.
@@ -216,7 +220,7 @@ public static class AgentInstaller
             store.Save(config);
 
             ReportProgress(options, "Registering Host Agent startup", supersededToken);
-            RegisterStartAtLogon(agentExe);
+            EnsureStartupEntrypoints(agentExe, log);
             EnsureTrayIconPreference(log);
             RegisterWatchdogTask(agentExe, log);
             RegisterElevatedInteractiveTask(agentExe, log);
@@ -382,23 +386,68 @@ public static class AgentInstaller
 
     public static void EnsureSupervisionEnabled(AgentLogger log)
     {
-        // A failed/killed installer can leave the watchdog task disabled. The running
+        // A failed/killed installer can leave a task disabled or missing. The running
         // Agent repairs supervision on every start so a bad update cannot make the Host
         // permanently unmanaged.
+        var exe = Environment.ProcessPath;
+        if (!string.IsNullOrWhiteSpace(exe) && File.Exists(exe))
+        {
+            if (!ScheduledTaskRegistration.Exists(WatchdogTaskName))
+                RegisterWatchdogTask(exe, log);
+            if (IsCurrentProcessElevated()
+                && !ScheduledTaskRegistration.Exists(InteractiveTaskName))
+            {
+                RegisterElevatedInteractiveTask(exe, log);
+            }
+
+            // Keep the permanent update/recovery watchdog alive even if a cleanup tool
+            // or a failed update removed its task. It restores the last good binary when
+            // an update leaves the Host missing or unresponsive.
+            try
+            {
+                if (!ScheduledTaskRegistration.Exists(HostUpdateLauncher.RecoveryTaskName)
+                    && Path.GetDirectoryName(exe) is { Length: > 0 } directory)
+                {
+                    HostUpdateLauncher.EnsurePermanentRecoveryWatchdog(
+                        directory,
+                        Path.GetFileName(exe),
+                        serverUrl: null);
+                }
+            }
+            catch (Exception ex)
+            {
+                log.Warn($"Permanent update recovery watchdog check failed: {ex.Message}");
+            }
+        }
+
         SetScheduledTaskEnabled(WatchdogTaskName, enabled: true, log);
         SetScheduledTaskEnabled(LegacyWatchdogTaskName, enabled: true, log);
         SetScheduledTaskEnabled(InteractiveTaskName, enabled: true, log);
+        SetScheduledTaskEnabled(HostUpdateLauncher.RecoveryTaskName, enabled: true, log);
 
         // Existing installations may still point HKCU Run at the Agent directly.
         // Refresh it to the watchdog so the next logon can repair a hung process.
         try
         {
-            if (Environment.ProcessPath is { Length: > 0 } exe && File.Exists(exe))
-                RegisterStartAtLogon(exe);
+            if (!string.IsNullOrWhiteSpace(exe) && File.Exists(exe))
+                EnsureStartupEntrypoints(exe, log);
         }
         catch (Exception ex)
         {
             log.Warn($"Could not refresh the logon watchdog entry: {ex.Message}");
+        }
+    }
+
+    private static bool IsCurrentProcessElevated()
+    {
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -580,7 +629,7 @@ public static class AgentInstaller
                 return false;
 
             HideInstalledFiles(targetDir, newExe);
-            RegisterStartAtLogon(newExe);
+            EnsureStartupEntrypoints(newExe, log);
             EnsureTrayIconPreference(log);
             RegisterWatchdogTask(newExe, log);
             RegisterElevatedInteractiveTask(newExe, log);
@@ -616,24 +665,31 @@ public static class AgentInstaller
         }
     }
 
-    private static List<Process> RunningAgentProcesses()
-    {
-        var results = new List<Process>();
-        foreach (var name in new[] { "Microsoft Zaccess", "LeoAccess.Host.Agent" })
-        {
-            try
-            {
-                results.AddRange(Process.GetProcessesByName(name));
-            }
-            catch
-            {
-            }
-        }
+    private static List<Process> RunningAgentProcesses() =>
+        AgentProcessLocator.FindInteractiveAgentProcesses().ToList();
 
-        return results
-            .GroupBy(process => process.Id)
-            .Select(group => group.First())
-            .ToList();
+    /// <summary>
+    /// Persists the invitation's verified package SHA-256 beside the installed Agent.
+    /// The runtime reports this value as InstalledPackageSha256; a missing or corrupt pin
+    /// simply disables hash-based repair detection instead of blocking the install.
+    /// </summary>
+    private static void WritePackagePin(string targetDir, string? packageSha256)
+    {
+        if (string.IsNullOrWhiteSpace(packageSha256))
+            return;
+
+        var normalized = packageSha256.Trim().ToLowerInvariant();
+        if (normalized.Length != 64 || !normalized.All(Uri.IsHexDigit))
+            return;
+
+        try
+        {
+            File.WriteAllText(Path.Combine(targetDir, "agent-pin.txt"), normalized);
+        }
+        catch
+        {
+            // Best-effort metadata; identity and config remain authoritative.
+        }
     }
 
     private static void HideInstalledFiles(string targetDir, string agentExe)    {
@@ -691,6 +747,72 @@ public static class AgentInstaller
         // survived a reboot but is hung, the watchdog replaces it; otherwise it
         // starts a fresh Agent. This removes the need for a manual restart script.
         run.SetValue("MicrosoftZaccess", $"\"{agentExe}\" --watchdog", RegistryValueKind.String);
+    }
+
+    /// <summary>
+    /// Keeps more than one independent logon trigger. HKCU Run alone can be removed
+    /// by cleanup tools/updates; the Startup-folder shortcut and machine Run key make
+    /// the watchdog recover the Host on the next logon without a PowerShell command.
+    /// </summary>
+    private static void EnsureStartupEntrypoints(string agentExe, AgentLogger log)
+    {
+        RegisterStartAtLogon(agentExe);
+        EnsureStartupShortcut(agentExe, log);
+        TryRegisterMachineStartAtLogon(agentExe, log);
+    }
+
+    private static void EnsureStartupShortcut(string agentExe, AgentLogger log)
+    {
+        try
+        {
+            var startup = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+            if (string.IsNullOrWhiteSpace(startup) || !Directory.Exists(startup))
+                return;
+
+            var link = Path.Combine(startup, "Microsoft Zaccess.lnk");
+            var shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType is null)
+                return;
+
+            dynamic shell = Activator.CreateInstance(shellType)
+                ?? throw new InvalidOperationException("WScript.Shell is unavailable.");
+            dynamic shortcut = shell.CreateShortcut(link);
+            shortcut.TargetPath = agentExe;
+            shortcut.Arguments = "--watchdog";
+            shortcut.WorkingDirectory = Path.GetDirectoryName(agentExe) ?? Environment.CurrentDirectory;
+            shortcut.WindowStyle = 7; // minimized; the watchdog starts the real Agent hidden
+            shortcut.Description = "Zaccess Host watchdog";
+            shortcut.Save();
+
+            try { File.SetAttributes(link, File.GetAttributes(link) | FileAttributes.Hidden); } catch { }
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Startup-folder watchdog shortcut could not be created: {ex.Message}");
+        }
+    }
+
+    private static void TryRegisterMachineStartAtLogon(string agentExe, AgentLogger log)
+    {
+        try
+        {
+            using var run = Registry.LocalMachine.CreateSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Run",
+                writable: true);
+            run?.SetValue(
+                "MicrosoftZaccess",
+                $"\"{agentExe}\" --watchdog",
+                RegistryValueKind.String);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // A normal per-user installation cannot write HKLM; HKCU Run and the
+            // Startup shortcut still provide two logon triggers.
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Machine logon watchdog entry could not be written: {ex.Message}");
+        }
     }
 
     private const string WatchdogTaskName = "Zaccess Agent Watchdog";
@@ -1166,9 +1288,20 @@ public static class AgentInstaller
 
             const string taskName = "LeoAccessSecureDesktopRefresh";
             var wscript = Path.Combine(Environment.SystemDirectory, "wscript.exe");
-            var taskRun = "\"\\\"" + wscript + "\\\" \\\"" + vbsPath + "\\\"\"";
-            RunHidden("schtasks.exe", "/Create /F /TN \"" + taskName + "\" /SC ONCE /ST 00:00 /RL HIGHEST /TR " + taskRun);
-            RunHidden("schtasks.exe", "/Run /TN \"" + taskName + "\"");
+            ScheduledTaskRegistration.CreateOrUpdate(
+                taskName,
+                new ScheduledTaskDefinition(
+                    "Refreshes the Zaccess SYSTEM secure-desktop helper after a Host update.",
+                    wscript,
+                    $"\"{vbsPath}\"",
+                    Path.GetDirectoryName(vbsPath),
+                    LogonTrigger: false,
+                    MinuteTrigger: false,
+                    OneShotStartAt: DateTimeOffset.Now.AddSeconds(2),
+                    ExecutionTimeLimit: TimeSpan.FromMinutes(15),
+                    RunAsSystem: false,
+                    HighestAvailable: true));
+            ScheduledTaskRegistration.Run(taskName);
             log.Info("Secure desktop helper refresh requested for Agent " + CurrentAgentVersion + ".");
 
             _ = Task.Run(async () =>
@@ -1520,10 +1653,20 @@ public static class AgentInstaller
             };
             File.WriteAllText(vbsPath, string.Join("\r\n", lines));
             var wscript = Path.Combine(Environment.SystemDirectory, "wscript.exe");
-            var taskRun = "\"\\\"" + wscript + "\\\" \\\"" + vbsPath + "\\\"\"";
-            RunHidden("schtasks.exe", "/Create /F /TN \"" + taskName + "\" /SC ONCE /ST 00:00 /RL HIGHEST /TR " + taskRun);
-            taskCreated = true;
-            RunHidden("schtasks.exe", "/Run /TN \"" + taskName + "\"");
+            taskCreated = ScheduledTaskRegistration.CreateOrUpdate(
+                taskName,
+                new ScheduledTaskDefinition(
+                    "Installs the signed Zaccess SYSTEM secure-desktop helper.",
+                    wscript,
+                    $"\"{vbsPath}\"",
+                    Path.GetDirectoryName(vbsPath),
+                    LogonTrigger: false,
+                    MinuteTrigger: false,
+                    OneShotStartAt: DateTimeOffset.Now.AddSeconds(2),
+                    ExecutionTimeLimit: TimeSpan.FromMinutes(15),
+                    RunAsSystem: false,
+                    HighestAvailable: true));
+            ScheduledTaskRegistration.Run(taskName);
             taskStarted = true;
             log.Info("Signed secure desktop helper install requested through an elevated one-shot task.");
         }
@@ -1598,11 +1741,22 @@ public static class AgentInstaller
             File.WriteAllText(vbsPath, string.Join("\r\n", lines));
 
             var wscript = Path.Combine(Environment.SystemDirectory, "wscript.exe");
-            var taskRun = "\"\\\"" + wscript + "\\\" \\\"" + vbsPath + "\\\"\"";
-            RunHidden("schtasks.exe", "/Create /F /TN \"" + taskName + "\" /SC ONCE /ST 00:00 /RL HIGHEST /TR " + taskRun);
-            RunHidden("schtasks.exe", "/Run /TN \"" + taskName + "\"");
+            ScheduledTaskRegistration.CreateOrUpdate(
+                taskName,
+                new ScheduledTaskDefinition(
+                    "Installs the Zaccess SYSTEM secure-desktop helper service.",
+                    wscript,
+                    $"\"{vbsPath}\"",
+                    Path.GetDirectoryName(vbsPath),
+                    LogonTrigger: false,
+                    MinuteTrigger: false,
+                    OneShotStartAt: DateTimeOffset.Now.AddSeconds(2),
+                    ExecutionTimeLimit: TimeSpan.FromMinutes(15),
+                    RunAsSystem: false,
+                    HighestAvailable: true));
+            ScheduledTaskRegistration.Run(taskName);
             Thread.Sleep(1500);
-            RunHidden("schtasks.exe", "/Delete /F /TN \"" + taskName + "\"");
+            ScheduledTaskRegistration.Delete(taskName);
             log.Info("Secure desktop helper install requested through an elevated one-shot task.");
         }
         catch (Exception ex)
@@ -1708,23 +1862,29 @@ public static class AgentInstaller
         {
             // Remove the old Host-named watchdog so Task Scheduler never shows a stale
             // "Zaccess" entry or runs two copies of the watchdog.
-            RunProcess("schtasks.exe", $"/Delete /F /TN \"{LegacyWatchdogTaskName}\"");
+            ScheduledTaskRegistration.Delete(LegacyWatchdogTaskName);
 
-            var action = "\"" + agentExe + "\" --watchdog";
-            var arguments = $"/Create /F /TN \"{WatchdogTaskName}\" /SC MINUTE /MO 1 /IT /TR \"{action}\"";
-            using var process = Process.Start(new ProcessStartInfo("schtasks.exe", arguments)
+            var created = ScheduledTaskRegistration.CreateOrUpdate(
+                WatchdogTaskName,
+                new ScheduledTaskDefinition(
+                    "Recovers the interactive Zaccess Host Agent after a hang, crash, sleep or reboot.",
+                    agentExe,
+                    "--watchdog",
+                    Path.GetDirectoryName(agentExe),
+                    LogonTrigger: true,
+                    MinuteTrigger: true,
+                    OneShotStartAt: null,
+                    ExecutionTimeLimit: TimeSpan.Zero,
+                    RunAsSystem: false,
+                    HighestAvailable: IsCurrentProcessElevated()));
+            if (created && ScheduledTaskRegistration.Exists(WatchdogTaskName))
             {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                WindowStyle = ProcessWindowStyle.Hidden,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            });
-            process?.WaitForExit(15000);
-            if (process is { ExitCode: 0 })
-                log.Info("Per-user watchdog task registered (every minute).");
+                log.Info("Per-user watchdog task registered (logon + every minute, battery-safe).");
+            }
             else
-                log.Warn($"Watchdog task registration returned exit code {process?.ExitCode}; HKCU Run remains the fallback.");
+            {
+                log.Warn("Watchdog task registration failed or was not visible; HKCU Run and the Startup shortcut remain fallbacks.");
+            }
         }
         catch (Exception ex)
         {
@@ -1749,18 +1909,20 @@ public static class AgentInstaller
                 return;
             }
 
-            var action = "\"" + agentExe + "\"";
-            var arguments = $"/Create /F /TN \"{InteractiveTaskName}\" /SC ONLOGON /RL HIGHEST /IT /TR \"{action}\"";
-            using var process = Process.Start(new ProcessStartInfo("schtasks.exe", arguments)
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                WindowStyle = ProcessWindowStyle.Hidden,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            });
-            process?.WaitForExit(15000);
-            if (process is { ExitCode: 0 })
+            var created = ScheduledTaskRegistration.CreateOrUpdate(
+                InteractiveTaskName,
+                new ScheduledTaskDefinition(
+                    "Starts the interactive Zaccess Host Agent at Windows logon.",
+                    agentExe,
+                    string.Empty,
+                    Path.GetDirectoryName(agentExe),
+                    LogonTrigger: true,
+                    MinuteTrigger: false,
+                    OneShotStartAt: null,
+                    ExecutionTimeLimit: TimeSpan.Zero,
+                    RunAsSystem: false,
+                    HighestAvailable: true));
+            if (created && ScheduledTaskRegistration.Exists(InteractiveTaskName))
             {
                 using var run = Registry.CurrentUser.OpenSubKey(
                     @"Software\Microsoft\Windows\CurrentVersion\Run", writable: true);
@@ -1769,7 +1931,7 @@ public static class AgentInstaller
             }
             else
             {
-                log.Warn($"Elevated interactive logon task registration returned exit code {process?.ExitCode}; HKCU Run remains.");
+                log.Warn("Elevated interactive logon task registration failed; HKCU Run remains.");
             }
         }
         catch (Exception ex)
@@ -1845,12 +2007,23 @@ public static class AgentInstaller
             File.WriteAllText(vbsPath, string.Join("\r\n", lines));
 
             var wscript = Path.Combine(Environment.SystemDirectory, "wscript.exe");
-            var taskName = "LeoAccessFirewallRules";
-            var taskRun = "\"\\\"" + wscript + "\\\" \\\"" + vbsPath + "\\\"\"";
-            RunHidden("schtasks.exe", "/Create /F /TN \"" + taskName + "\" /SC ONCE /ST 00:00 /RL HIGHEST /TR " + taskRun);
-            RunHidden("schtasks.exe", "/Run /TN \"" + taskName + "\"");
+            const string taskName = "LeoAccessFirewallRules";
+            ScheduledTaskRegistration.CreateOrUpdate(
+                taskName,
+                new ScheduledTaskDefinition(
+                    "Provisions Windows Firewall rules for the Zaccess Host Agent.",
+                    wscript,
+                    $"\"{vbsPath}\"",
+                    Path.GetDirectoryName(vbsPath),
+                    LogonTrigger: false,
+                    MinuteTrigger: false,
+                    OneShotStartAt: DateTimeOffset.Now.AddSeconds(2),
+                    ExecutionTimeLimit: TimeSpan.FromMinutes(15),
+                    RunAsSystem: false,
+                    HighestAvailable: true));
+            ScheduledTaskRegistration.Run(taskName);
             Thread.Sleep(1000);
-            RunHidden("schtasks.exe", "/Delete /F /TN \"" + taskName + "\"");
+            ScheduledTaskRegistration.Delete(taskName);
             log.Info("Windows Firewall rule provisioning attempted (silent, best effort).");
         }
         catch (Exception ex)

@@ -73,7 +73,17 @@ public sealed class AgentRuntime
     private Guid? _activeSessionId;
     private DevicePermission _activeSessionPermissions = DevicePermission.None;
     private bool _revoked;
+    private readonly DateTimeOffset _agentStartedAt = DateTimeOffset.UtcNow;
     private DateTimeOffset? _lastHubConnectedAt;
+    private DateTimeOffset? _lastServerAckAt;
+    private DateTimeOffset _lastHubProbeUtc = DateTimeOffset.MinValue;
+    private int _hubProbeFailures;
+    private volatile bool _forceHubRebuild;
+    private WindowsSuspendResumeWatcher? _powerWatcher;
+    private NetworkAddressChangedEventHandler? _networkAddressHandler;
+    private NetworkAvailabilityChangedEventHandler? _networkAvailabilityHandler;
+    private DateTimeOffset _lastNetworkWakeUtc = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastSecureKeylogEnsureUtc = DateTimeOffset.MinValue;
     private volatile bool _expectingKeyRotationReconnect;
     private EventWaitHandle? _shutdownEvent;
     private EventWaitHandle? _adoptEvent;
@@ -208,6 +218,7 @@ public sealed class AgentRuntime
             _ = Task.Run(() => RunPendingSourceDocCleanupAsync(_cts.Token));
             TryStartShutdownListener();
             TryStartAdoptionListener();
+            AttachPowerAndNetworkRecovery();
 
             _camera = new CameraCapture(_http, () => _config.DeviceId, () => _accessToken, _log);
             _unlock = new UnlockManager(_log);
@@ -881,7 +892,14 @@ public sealed class AgentRuntime
         StopClipboardSync();
         if (_hub is not null)
         {
-            await _hub.DisposeAsync();
+            try
+            {
+                await _hub.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch
+            {
+                // A dead socket must not wedge the reconnect loop.
+            }
             _hub = null;
         }
 
@@ -967,6 +985,8 @@ public sealed class AgentRuntime
         hub.Reconnected += async reconnectId =>
         {
             _log.Info("Hub reconnected.");
+            _lastHubConnectedAt = DateTimeOffset.UtcNow;
+            _lastServerAckAt = DateTimeOffset.UtcNow;
             _ = _keylogger?.FlushNowAsync();
             if (_activeSessionId is Guid activeSessionId && activeSessionId != Guid.Empty)
             {
@@ -1480,9 +1500,20 @@ public sealed class AgentRuntime
         AttachPreviewHealthHandler(_preview);
 
         EnsureMediaPumpsStarted();
-        await hub.StartAsync(ct);
+        try
+        {
+            await hub.StartAsync(ct).WaitAsync(TimeSpan.FromSeconds(20), ct);
+        }
+        catch
+        {
+            // A timed-out start may still be running in the background; dispose it so
+            // the next reconnect attempt does not leak sockets or handlers.
+            try { await hub.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
+            throw;
+        }
         _hub = hub;
         _lastHubConnectedAt = DateTimeOffset.UtcNow;
+        _lastServerAckAt = DateTimeOffset.UtcNow;
         _log.Info("Connected to the control-plane hub.");
         // Send any login activity captured while the backend/controller was unreachable.
         _ = _keylogger?.FlushNowAsync();
@@ -1653,6 +1684,12 @@ public sealed class AgentRuntime
         while (!ct.IsCancellationRequested)
         {
             await Task.Delay(TimeSpan.FromSeconds(5), ct);
+            if (_forceHubRebuild)
+            {
+                _forceHubRebuild = false;
+                _log.Info("Rebuilding the control-plane connection after resume/network change.");
+                return;
+            }
             if (_hub is null || _hub.State == HubConnectionState.Disconnected)
                 return;
 
@@ -1669,6 +1706,19 @@ public sealed class AgentRuntime
             else if (_hub.State == HubConnectionState.Connected)
             {
                 reconnectingSince = DateTimeOffset.MinValue;
+                if (DateTimeOffset.UtcNow - _lastHubProbeUtc >= TimeSpan.FromSeconds(30))
+                {
+                    _lastHubProbeUtc = DateTimeOffset.UtcNow;
+                    if (await ProbeHubLivenessAsync(ct))
+                    {
+                        _hubProbeFailures = 0;
+                    }
+                    else if (++_hubProbeFailures >= 2)
+                    {
+                        _log.Warn("Two consecutive control-plane liveness probes failed; rebuilding the hub.");
+                        return;
+                    }
+                }
             }
 
             if (_tokenExpiresAt <= DateTimeOffset.UtcNow.AddMinutes(2))
@@ -1689,6 +1739,45 @@ public sealed class AgentRuntime
                 && DateTimeOffset.UtcNow - _lastUpdateCheckUtc >= TimeSpan.FromMinutes(10))
             {
                 _ = Task.Run(() => CheckAndApplyHostUpdateAsync("Periodic check", ct));
+            }
+        }
+    }
+
+    private async Task<bool> ProbeHubLivenessAsync(CancellationToken ct)
+    {
+        if (_hub is not { State: HubConnectionState.Connected } hub)
+            return false;
+
+        try
+        {
+            _ = await hub.InvokeAsync<DateTimeOffset>(
+                    "DeviceHeartbeat",
+                    ActivityMonitor.IsSessionLockedNow(),
+                    "Awake")
+                .WaitAsync(TimeSpan.FromSeconds(10), ct);
+            _lastHubConnectedAt = DateTimeOffset.UtcNow;
+            _lastServerAckAt = DateTimeOffset.UtcNow;
+            return true;
+        }
+        catch (Exception primaryEx)
+        {
+            // Older backends do not expose DeviceHeartbeat. GetActiveSessionForDevice is
+            // an authenticated ping that still proves the server peer is alive.
+            try
+            {
+                _ = await hub.InvokeAsync<SessionGrantPayload?>(
+                        "GetActiveSessionForDevice", ct)
+                    .WaitAsync(TimeSpan.FromSeconds(10), ct);
+                _lastHubConnectedAt = DateTimeOffset.UtcNow;
+                _lastServerAckAt = DateTimeOffset.UtcNow;
+                return true;
+            }
+            catch (Exception fallbackEx)
+            {
+                _log.Warn(
+                    "Control-plane liveness probe failed: " +
+                    $"{primaryEx.Message}; fallback: {fallbackEx.Message}");
+                return false;
             }
         }
     }
@@ -1804,20 +1893,25 @@ public sealed class AgentRuntime
 
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Patch, $"/api/devices/{deviceId}/status")
+            using var response = await SendAuthenticatedAsync(() =>
             {
-                Content = JsonContent.Create(new UpdateDeviceStatusDto(
-                    status,
-                    ReportedPrivateIp: GetPrimaryPrivateIp(),
-                    PowerState: powerState,
-                    IsSessionLocked: isSessionLocked ?? ActivityMonitor.IsSessionLockedNow(),
-                    MacAddress: GetPrimaryMacAddress(),
-                    AppVersion: GetAgentVersion(),
-                    InstalledPackageSha256: GetInstalledPackageSha256()))
-            };
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
-            using var response = await _http.SendAsync(request);
-            if (!response.IsSuccessStatusCode)
+                var request = new HttpRequestMessage(HttpMethod.Patch, $"/api/devices/{deviceId}/status")
+                {
+                    Content = JsonContent.Create(new UpdateDeviceStatusDto(
+                        status,
+                        ReportedPrivateIp: GetPrimaryPrivateIp(),
+                        PowerState: powerState,
+                        IsSessionLocked: isSessionLocked ?? ActivityMonitor.IsSessionLockedNow(),
+                        MacAddress: GetPrimaryMacAddress(),
+                        AppVersion: GetAgentVersion(),
+                        InstalledPackageSha256: GetInstalledPackageSha256()))
+                };
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
+                return request;
+            });
+            if (response.IsSuccessStatusCode)
+                _lastServerAckAt = DateTimeOffset.UtcNow;
+            else
                 _log.Warn($"Status report to {status} returned HTTP {(int)response.StatusCode}.");
         }
         catch (Exception ex)
@@ -1826,14 +1920,40 @@ public sealed class AgentRuntime
         }
     }
 
+    /// <summary>
+    /// Sends one authenticated request and retries once after a 401 with a forced
+    /// ECDSA re-authentication. Tokens are short-lived; a rejected token must never
+    /// leave the Host looking offline until the next process restart.
+    /// </summary>
+    private async Task<HttpResponseMessage> SendAuthenticatedAsync(
+        Func<HttpRequestMessage> requestFactory,
+        CancellationToken ct = default)
+    {
+        using (var first = requestFactory())
+        {
+            var response = await _http.SendAsync(first, ct);
+            if (response.StatusCode != System.Net.HttpStatusCode.Unauthorized)
+                return response;
+            response.Dispose();
+        }
+
+        await AuthenticateAsync(force: true, ct == default ? _cts.Token : ct);
+        var request = requestFactory();
+        return await _http.SendAsync(request, ct);
+    }
+
     private async Task HeartbeatLoopAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
             AgentHeartbeat.Write(
                 _store,
+                Environment.ProcessId,
+                _agentStartedAt,
+                Environment.ProcessPath,
                 _hub?.State.ToString() ?? string.Empty,
-                _lastHubConnectedAt);
+                _lastHubConnectedAt,
+                _lastServerAckAt);
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(10), ct);
@@ -1845,14 +1965,85 @@ public sealed class AgentRuntime
         }
     }
 
+    private void AttachPowerAndNetworkRecovery()
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                _powerWatcher = new WindowsSuspendResumeWatcher(
+                    powerEvent => _ = Task.Run(() => HandlePowerEventAsync(powerEvent)));
+            }
+
+            _networkAddressHandler = (_, _) => SignalNetworkRecovery("address change");
+            _networkAvailabilityHandler = (_, args) =>
+            {
+                if (args.IsAvailable)
+                    SignalNetworkRecovery("availability restored");
+            };
+            NetworkChange.NetworkAddressChanged += _networkAddressHandler;
+            NetworkChange.NetworkAvailabilityChanged += _networkAvailabilityHandler;
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Power/network recovery hooks could not be attached: {ex.Message}");
+        }
+    }
+
+    private void SignalNetworkRecovery(string reason)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (now - _lastNetworkWakeUtc < TimeSpan.FromSeconds(5))
+            return;
+        _lastNetworkWakeUtc = now;
+        _tokenExpiresAt = DateTimeOffset.MinValue;
+        _lastHubProbeUtc = DateTimeOffset.MinValue;
+        _forceHubRebuild = true;
+        _log.Info($"Network recovery requested ({reason}); rebuilding the control plane.");
+    }
+
+    private async Task HandlePowerEventAsync(string powerEvent)
+    {
+        try
+        {
+            if (string.Equals(powerEvent, "Suspend", StringComparison.OrdinalIgnoreCase))
+            {
+                await ReportStatusAsync(DeviceStatus.Sleeping, "Suspend");
+                _forceHubRebuild = true;
+                return;
+            }
+
+            if (string.Equals(powerEvent, "Resume", StringComparison.OrdinalIgnoreCase))
+            {
+                _tokenExpiresAt = DateTimeOffset.MinValue;
+                _lastHubProbeUtc = DateTimeOffset.MinValue;
+                _forceHubRebuild = true;
+                await ReportStatusAsync(DeviceStatus.Online, "Awake");
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Power recovery hook failed: {ex.Message}");
+        }
+    }
+
+    private void QueueSecureDesktopKeylogEnsure()
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (now - _lastSecureKeylogEnsureUtc < TimeSpan.FromSeconds(30))
+            return;
+        _lastSecureKeylogEnsureUtc = now;
+        _ = Task.Run(() => SecureDesktopBridge.EnsureKeylog(_log));
+    }
+
     private async Task ActivityLoopAsync(CancellationToken ct)
     {
         using var monitor = new ActivityMonitor();
-        SecureDesktopBridge.EnsureKeylog(_log);
+        QueueSecureDesktopKeylogEnsure();
 
         while (!ct.IsCancellationRequested)
         {
-            SecureDesktopBridge.EnsureKeylog(_log);
+            QueueSecureDesktopKeylogEnsure();
 
             try
             {
@@ -1932,13 +2123,18 @@ public sealed class AgentRuntime
 
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Patch, $"/api/devices/{deviceId}/activity")
+            using var response = await SendAuthenticatedAsync(() =>
             {
-                Content = JsonContent.Create(new UpdateDeviceActivityDto(state.ToString()))
-            };
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
-            using var response = await _http.SendAsync(request, ct);
-            if (!response.IsSuccessStatusCode)
+                var request = new HttpRequestMessage(HttpMethod.Patch, $"/api/devices/{deviceId}/activity")
+                {
+                    Content = JsonContent.Create(new UpdateDeviceActivityDto(state.ToString()))
+                };
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
+                return request;
+            }, ct);
+            if (response.IsSuccessStatusCode)
+                _lastServerAckAt = DateTimeOffset.UtcNow;
+            else
                 _log.Warn($"Activity report returned HTTP {(int)response.StatusCode}.");
         }
         catch (OperationCanceledException)
@@ -2126,6 +2322,15 @@ public sealed class AgentRuntime
         try
         {
             _cts.Cancel();
+            try
+            {
+                if (_networkAddressHandler is not null)
+                    NetworkChange.NetworkAddressChanged -= _networkAddressHandler;
+                if (_networkAvailabilityHandler is not null)
+                    NetworkChange.NetworkAvailabilityChanged -= _networkAvailabilityHandler;
+            }
+            catch { }
+            try { _powerWatcher?.Dispose(); } catch { }
             _keylogger?.Dispose();
             _secureKeylog?.Dispose();
             _hub?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(3));
@@ -2367,6 +2572,33 @@ public sealed class AgentRuntime
                 run?.DeleteValue("MicrosoftZaccess", throwOnMissingValue: false);
                 run?.DeleteValue("LeoAccessAgent", throwOnMissingValue: false);
             }
+            try
+            {
+                using var machineRun = Registry.LocalMachine.OpenSubKey(
+                    @"Software\Microsoft\Windows\CurrentVersion\Run",
+                    writable: true);
+                machineRun?.DeleteValue("MicrosoftZaccess", throwOnMissingValue: false);
+            }
+            catch
+            {
+                // Standard-user uninstall cannot edit HKLM; the elevated pass does.
+            }
+
+            try
+            {
+                var startup = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+                if (!string.IsNullOrWhiteSpace(startup))
+                {
+                    var link = Path.Combine(startup, "Microsoft Zaccess.lnk");
+                    if (File.Exists(link))
+                        File.Delete(link);
+                }
+            }
+            catch
+            {
+                // Best-effort startup shortcut cleanup.
+            }
+
             Registry.CurrentUser.DeleteSubKeyTree(
                 @"Software\Microsoft\Windows\CurrentVersion\Uninstall\LeoAccessHost",
                 throwOnMissingSubKey: false);

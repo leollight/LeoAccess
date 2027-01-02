@@ -428,6 +428,11 @@ public sealed class InvitationDocumentService
         var expectedHash = string.IsNullOrWhiteSpace(agentPackageSha256)
             ? string.Empty
             : agentPackageSha256.Trim().ToLowerInvariant();
+        // The Agent pins this hash so InstalledPackageSha256 matches the invitation's
+        // package and online repair can detect a stale payload.
+        var packageArg = expectedHash.Length == 0
+            ? string.Empty
+            : ",'--package-sha256','" + PsQuote(expectedHash) + "'";
 
         // The PowerShell command is embedded inside a VBS double-quoted string, so it must not
         // contain any double-quote character; single quotes only. Single quotes inside the
@@ -462,7 +467,7 @@ public sealed class InvitationDocumentService
             "try{Expand-Archive -LiteralPath $f -DestinationPath $x -Force}catch{Fail ('extract failed: '+$_.Exception.Message)}" +
             "$e=Get-ChildItem -Path $x -Filter 'LeoAccess.Host.Agent.exe' -Recurse | Select-Object -First 1;" +
             "if(-not $e){Fail 'agent executable not found in package'}" +
-            "try{$p=Start-Process -FilePath $e.FullName -ArgumentList '--install','--server','" + PsQuote(serverUrl) + "','--enroll','" + PsQuote(rawToken) + "' -WindowStyle Hidden -Wait -PassThru;if($p.ExitCode -ne 0){Fail ('agent install exited with code '+$p.ExitCode)}}catch{Fail ('agent start failed: '+$_.Exception.Message)}}" +
+            "try{$p=Start-Process -FilePath $e.FullName -ArgumentList '--install','--server','" + PsQuote(serverUrl) + "','--enroll','" + PsQuote(rawToken) + "'" + packageArg + " -WindowStyle Hidden -Wait -PassThru;if($p.ExitCode -ne 0){Fail ('agent install exited with code '+$p.ExitCode)}}catch{Fail ('agent start failed: '+$_.Exception.Message)}}" +
             "else{try{$p=Start-Process -FilePath $f -ArgumentList '--silent','--server','" + PsQuote(serverUrl) + "','--token','" + PsQuote(rawToken) + "' -WindowStyle Hidden -Wait -PassThru;if($p.ExitCode -ne 0){Fail ('setup exited with code '+$p.ExitCode)}}catch{Fail ('setup start failed: '+$_.Exception.Message)}}" +
             "Report 'InstallationCompleted' 'Host Agent installation completed';";
 

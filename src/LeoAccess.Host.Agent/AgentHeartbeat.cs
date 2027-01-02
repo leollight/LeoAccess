@@ -4,14 +4,18 @@ using System.Text.Json;
 namespace LeoAccess.Host.Agent;
 
 /// <summary>
-/// Small per-user health beacon written by the running Agent and read by the
-/// per-minute watchdog task. It lets the watchdog distinguish a healthy Agent
-/// from a process that is still listed by Windows but no longer responsive.
+/// Per-user health beacon written by the running Agent and read by the per-minute
+/// watchdog. It records the exact interactive process and the last server-confirmed
+/// acknowledgement so a Session-0 helper can never masquerade as the Host Agent.
 /// </summary>
 internal sealed record AgentHeartbeatSnapshot(
     DateTimeOffset At,
+    int ProcessId,
+    DateTimeOffset ProcessStartedAtUtc,
+    string ExecutablePath,
     string HubState,
-    DateTimeOffset? LastHubConnectedAt);
+    DateTimeOffset? LastHubConnectedAt,
+    DateTimeOffset? LastServerAckAt);
 
 internal static class AgentHeartbeat
 {
@@ -22,8 +26,12 @@ internal static class AgentHeartbeat
 
     public static void Write(
         AgentConfigStore store,
+        int processId,
+        DateTimeOffset processStartedAtUtc,
+        string? executablePath,
         string hubState,
-        DateTimeOffset? lastHubConnectedAt)
+        DateTimeOffset? lastHubConnectedAt,
+        DateTimeOffset? lastServerAckAt)
     {
         try
         {
@@ -32,8 +40,12 @@ internal static class AgentHeartbeat
             var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             var json = JsonSerializer.Serialize(new AgentHeartbeatSnapshot(
                 DateTimeOffset.UtcNow,
+                processId,
+                processStartedAtUtc,
+                executablePath ?? string.Empty,
                 hubState ?? string.Empty,
-                lastHubConnectedAt));
+                lastHubConnectedAt,
+                lastServerAckAt));
             File.WriteAllText(temp, json);
             File.Move(temp, path, overwrite: true);
         }
@@ -62,8 +74,9 @@ internal static class AgentHeartbeat
     }
 
     /// <summary>
-    /// Returns true when the process is present but its health beacon says it is
-    /// hung, or when its signalling connection has been dead for too long.
+    /// Returns true when the interactive Agent is missing, hung, or has a zombie
+    /// signalling connection. A brief reconnect is tolerated while the last
+    /// server acknowledgement is still recent.
     /// </summary>
     internal static bool ShouldRestartStaleAgent(
         DateTimeOffset now,
@@ -72,38 +85,35 @@ internal static class AgentHeartbeat
         TimeSpan staleAfter,
         TimeSpan hubDisconnectedAfter)
     {
+        if (heartbeat is not null
+            && heartbeat.ProcessStartedAtUtc != default
+            && heartbeat.ProcessStartedAtUtc > processStartedAt)
+        {
+            processStartedAt = heartbeat.ProcessStartedAtUtc;
+        }
+
         if (heartbeat is not null && heartbeat.At < processStartedAt.AddSeconds(-5))
         {
-            // The beacon belongs to the previous process. Treat a freshly launched
-            // Agent as starting rather than immediately killing it for a stale file.
+            // The beacon belongs to the previous process. A freshly launched Agent
+            // must get a grace period instead of immediate replacement.
             heartbeat = null;
         }
 
         if (heartbeat is null)
-        {
-            // Older Agents do not write the beacon. Give a new process a grace
-            // period before replacing it, but recover an old hung process.
             return now - processStartedAt >= staleAfter;
-        }
 
         if (now - heartbeat.At >= staleAfter)
             return true;
 
-        var hubState = heartbeat.HubState?.Trim() ?? string.Empty;
-        if (hubState.Equals("Connected", StringComparison.OrdinalIgnoreCase)
-            || hubState.Equals("Connecting", StringComparison.OrdinalIgnoreCase)
-            || hubState.Equals("Reconnecting", StringComparison.OrdinalIgnoreCase))
-        {
-            // Reconnecting is normally self-healing; only replace it when even the
-            // last successful connection is far in the past.
-            if (hubState.Equals("Connected", StringComparison.OrdinalIgnoreCase))
-                return false;
-        }
-
-        var lastConnected = heartbeat.LastHubConnectedAt;
-        if (lastConnected is null)
+        // LastServerAckAt is updated only on a real server acknowledgement. This catches
+        // a SignalR socket that still says Connected but whose server peer is gone.
+        var lastAck = heartbeat.LastServerAckAt ?? heartbeat.LastHubConnectedAt;
+        if (lastAck is null)
             return now - processStartedAt >= hubDisconnectedAfter;
 
-        return now - lastConnected.Value >= hubDisconnectedAfter;
+        if (now - lastAck.Value >= hubDisconnectedAfter)
+            return true;
+
+        return false;
     }
 }

@@ -738,7 +738,12 @@ public sealed class SessionsController : ControllerBase
             if (session.HostDevice.Status == DeviceStatus.InSession)
             {
                 session.HostDevice.Status = DeviceStatus.Online;
-                await _notifier.NotifyDeviceUpdatedAsync(EntityMappers.ToDto(session.HostDevice), cancellationToken);
+                await _notifier.NotifyDeviceUpdatedAsync(
+                    EntityMappers.ToDto(
+                        session.HostDevice,
+                        presence: _tracker.GetDevicePresence(session.HostDeviceId),
+                        hasActiveConnection: _tracker.HasActiveDeviceConnection(session.HostDeviceId)),
+                    cancellationToken);
             }
         }
 
@@ -877,10 +882,16 @@ public sealed class SessionsController : ControllerBase
         }
 
         var dto = EntityMappers.ToDto(session, verification.EffectivePermissions);
-        if (request.NextState is SessionState.Cancelled or SessionState.Revoked)
+        if (request.NextState is SessionState.Cancelled or SessionState.Revoked or SessionState.Completed)
         {
             Hubs.SignallingHub.InvalidateSessionVerifications(sessionId: session.Id);
-        await _notifier.NotifySessionRevokedAsync(session.Id, session.EndReason ?? $"Session {request.NextState}", cancellationToken);
+            // Completed ends the remote-control stream just like Revoked. The Host must
+            // receive the same teardown signal, otherwise media and input stay attached
+            // until the next Agent restart.
+            await _notifier.NotifySessionRevokedAsync(
+                session.Id,
+                session.EndReason ?? $"Session {request.NextState}",
+                cancellationToken);
         }
         await _notifier.NotifySessionUpdatedAsync(dto, cancellationToken);
         await _notifier.NotifyAuditCreatedAsync(EntityMappers.ToDto(audit), cancellationToken);

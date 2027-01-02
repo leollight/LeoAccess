@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -20,6 +21,8 @@ public sealed class AgentOptions
     public string? HandoffFilePath { get; set; }
     public bool AdoptInvite { get; set; }
     public bool ElevatedAttempt { get; set; }
+    /// <summary>SHA-256 of the invitation's Host package, pinned for update verification.</summary>
+    public string? PackageSha256 { get; set; }
 
     public static AgentOptions Parse(string[] args)
     {
@@ -63,6 +66,9 @@ public sealed class AgentOptions
                     break;
                 case "--elevated-attempt":
                     options.ElevatedAttempt = true;
+                    break;
+                case "--package-sha256":
+                    options.PackageSha256 = i + 1 < args.Length ? args[++i] : null;
                     break;
             }
         }
@@ -251,6 +257,185 @@ public sealed class AgentConfigStore
         Directory.CreateDirectory(RootDir);
         Directory.CreateDirectory(SecretsDir);
         Directory.CreateDirectory(LogDir);
+    }
+}
+
+/// <summary>
+/// Finds only the interactive, per-user Host Agent. The SYSTEM secure-desktop
+/// helper ships as <c>LeoAccess.Host.Agent.exe</c> under ProgramData, so matching
+/// by image name alone makes the watchdog believe a dead Agent is still running and
+/// makes the installer kill the SYSTEM helper. Session, path and helper-root checks
+/// keep the two processes strictly apart.
+/// </summary>
+internal static class AgentProcessLocator
+{
+    private static readonly string[] CandidateNames =
+    {
+        "Microsoft Zaccess",
+        "LeoAccess.Host.Agent"
+    };
+
+    public static IReadOnlyList<Process> FindInteractiveAgentProcesses(
+        string? expectedExecutablePath = null,
+        bool includeCurrentProcess = false)
+    {
+        var current = Process.GetCurrentProcess();
+        var sessionId = current.SessionId;
+        var expected = NormalizePath(expectedExecutablePath);
+        var helperRoot = NormalizeDirectory(AgentInstaller.GetSecureDesktopHelperRoot());
+        var store = new AgentConfigStore();
+        var programDir = NormalizeDirectory(store.ProgramDir);
+        // Pre-1.3.x installs ran the Agent from %LOCALAPPDATA%\Programs\LeoAccess.
+        var legacyProgramDir = NormalizeDirectory(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Programs",
+            "LeoAccess"));
+
+        var results = new List<Process>();
+        foreach (var name in CandidateNames)
+        {
+            Process[] candidates;
+            try
+            {
+                candidates = Process.GetProcessesByName(name);
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var process in candidates)
+            {
+                try
+                {
+                    if (!includeCurrentProcess && process.Id == current.Id)
+                    {
+                        process.Dispose();
+                        continue;
+                    }
+
+                    if (process.SessionId != sessionId)
+                    {
+                        process.Dispose();
+                        continue;
+                    }
+
+                    var path = TryGetExecutablePath(process);
+                    if (path is not null && helperRoot is not null && IsUnder(path, helperRoot))
+                    {
+                        process.Dispose();
+                        continue;
+                    }
+
+                    if (expected is not null
+                        && !string.Equals(path, expected, StringComparison.OrdinalIgnoreCase)
+                        && !(path is null && string.Equals(name, "Microsoft Zaccess", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        process.Dispose();
+                        continue;
+                    }
+
+                    var inKnownInstallDirectory =
+                        (programDir is not null && IsUnder(path ?? string.Empty, programDir))
+                        || (legacyProgramDir is not null && IsUnder(path ?? string.Empty, legacyProgramDir));
+                    if (path is not null
+                        && !inKnownInstallDirectory
+                        && !string.Equals(path, expected, StringComparison.OrdinalIgnoreCase))
+                    {
+                        process.Dispose();
+                        continue;
+                    }
+
+                    results.Add(process);
+                }
+                catch
+                {
+                    try { process.Dispose(); } catch { }
+                }
+            }
+        }
+
+        return results
+            .GroupBy(process => process.Id)
+            .Select(group => group.First())
+            .ToList();
+    }
+
+    public static bool IsInteractiveAgentPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return false;
+
+        try
+        {
+            var full = Path.GetFullPath(path);
+            var helperRoot = NormalizeDirectory(AgentInstaller.GetSecureDesktopHelperRoot());
+            if (helperRoot is not null && IsUnder(full, helperRoot))
+                return false;
+
+            var store = new AgentConfigStore();
+            var programDir = NormalizeDirectory(store.ProgramDir);
+            var legacyProgramDir = NormalizeDirectory(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Programs",
+                "LeoAccess"));
+            var fileName = Path.GetFileName(full);
+            if (!string.Equals(fileName, AgentConfigStore.AgentExecutableName, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(fileName, AgentConfigStore.LegacyAgentExecutableName, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            return (programDir is null || IsUnder(full, programDir))
+                || (legacyProgramDir is not null && IsUnder(full, legacyProgramDir));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string? TryGetExecutablePath(Process process)
+    {
+        try
+        {
+            return NormalizePath(process.MainModule?.FileName);
+        }
+        catch
+        {
+            // Access is denied for an elevated process. The caller falls back to the
+            // stealth image name, which the SYSTEM helper never uses.
+            return null;
+        }
+    }
+
+    private static string? NormalizePath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return null;
+        try
+        {
+            return Path.GetFullPath(path.Trim());
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? NormalizeDirectory(string? path)
+    {
+        var normalized = NormalizePath(path);
+        return normalized?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+    }
+
+    private static bool IsUnder(string path, string directory)
+    {
+        var full = NormalizePath(path);
+        if (full is null)
+            return false;
+        return full.StartsWith(directory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(full, directory, StringComparison.OrdinalIgnoreCase);
     }
 }
 

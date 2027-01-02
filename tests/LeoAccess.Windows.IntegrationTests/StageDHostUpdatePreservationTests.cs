@@ -69,11 +69,13 @@ public sealed class StageDHostUpdatePreservationTests
                 processId: 4242,
                 serverUrl: "https://server.leoaccess.test",
                 packageSha256: new string('a', 64));
-            Assert.Contains("--server \"https://server.leoaccess.test\"", script);
+            Assert.Contains("'--server', 'https://server.leoaccess.test'", script);
             Assert.Contains(programDir, script);
-            Assert.Contains(":rollback", script);
+            Assert.Contains("$backupExe", script);
+            Assert.Contains("Move-Item -LiteralPath $backupExe -Destination $targetExe", script);
             Assert.Contains("LeoAccessInteractiveAgent", script);
-            Assert.Contains("taskkill /F /PID 4242", script);
+            Assert.Contains("$oldPid = 4242", script);
+            Assert.Contains("Stop-Process -Id $id -Force", script);
             Assert.Contains("agent-pin.txt", script);
 
             // 4. A non-HTTPS or malformed server URL is dropped rather than passed
@@ -118,7 +120,7 @@ public sealed class StageDHostUpdatePreservationTests
                 "LeoAccess.Host.Agent.exe",
                 processId: 4242,
                 serverUrl: "https://server.leoaccess.test/leo");
-            Assert.Contains("--server \"https://server.leoaccess.test/leo\"", pathScript);
+            Assert.Contains("'--server', 'https://server.leoaccess.test/leo'", pathScript);
         }
         finally
         {
@@ -189,11 +191,12 @@ public sealed class StageDHostUpdatePreservationTests
                 backupExecutablePath: backupExe);
 
             Assert.Contains("--bundle-warmup", script);
-            Assert.Contains("timeout /t 30", script);
-            Assert.Contains("timeout /t 45", script);
+            Assert.Contains("WaitForExit(45000)", script);
+            Assert.Contains("AddSeconds(30)", script);
+            Assert.Contains("LastServerAckAt", script);
             Assert.Contains("LeoAccessHostUpdateRecovery", script);
-            var verifyIndex = script.IndexOf("tasklist /FI \"IMAGENAME eq LeoAccess.Host.Agent.exe\"", StringComparison.Ordinal);
-            var backupDeleteIndex = script.IndexOf($"if exist \"{backupExe}\" del", StringComparison.Ordinal);
+            var verifyIndex = script.IndexOf("$verified = $false", StringComparison.Ordinal);
+            var backupDeleteIndex = script.IndexOf("Remove-Item -LiteralPath $backupExe -Force", StringComparison.Ordinal);
             Assert.True(verifyIndex >= 0);
             Assert.True(backupDeleteIndex > verifyIndex);
 
@@ -202,8 +205,8 @@ public sealed class StageDHostUpdatePreservationTests
                 "LeoAccess.Host.Agent.exe",
                 backupExe,
                 "https://server.leoaccess.test");
-            Assert.Contains("move /y", recovery);
-            Assert.Contains("--server \"https://server.leoaccess.test\"", recovery);
+            Assert.Contains("Move-Item -LiteralPath $backupExe -Destination $targetExe", recovery);
+            Assert.Contains("'--server', 'https://server.leoaccess.test'", recovery);
             Assert.Contains("LeoAccessHostUpdateRecovery", recovery);
         }
         finally
@@ -238,7 +241,8 @@ public sealed class StageDHostUpdatePreservationTests
                 processId: 4242,
                 serverUrl: "https://server.leoaccess.test");
 
-            Assert.Contains(Path.Combine(machineHostDir, "Assets", "blank.ico"), script);
+            Assert.Contains(Path.Combine(payloadDir, "Assets", "blank.ico"), script);
+            Assert.Contains("Assets\\blank.ico", script);
         }
         finally
         {

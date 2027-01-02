@@ -151,7 +151,10 @@ public sealed class SignallingHub : Hub
                         }
                         await _db.SaveChangesAsync(Context.ConnectionAborted);
                         await _notifier.NotifyDeviceUpdatedAsync(
-                            EntityMappers.ToDto(device, presence: _tracker.GetDevicePresence(deviceId)),
+                            EntityMappers.ToDto(
+                                device,
+                                presence: _tracker.GetDevicePresence(deviceId),
+                                hasActiveConnection: true),
                             Context.ConnectionAborted);
 
                         // Reconcile the enrolling invitation to Active as soon as the approved Host connects.
@@ -481,6 +484,54 @@ public sealed class SignallingHub : Hub
         _tracker.RemoveSessionMembership(Context.ConnectionId, sessionId);
         SessionVerifications.TryRemove((Context.ConnectionId, sessionId), out _);
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, SessionGroupName(sessionId));
+    }
+
+    /// <summary>
+    /// Lightweight application-level liveness probe. A SignalR socket can be half-open
+    /// while still reporting Connected; this call proves the server peer is alive and
+    /// refreshes presence/LastSeen for the Host.
+    /// </summary>
+    public async Task<DateTimeOffset> DeviceHeartbeat(bool isSessionLocked, string? powerState)
+    {
+        await EnsureDeviceConnectionValidAsync();
+
+        var participantType = Context.User?.FindFirst("participant_type")?.Value;
+        var deviceClaim = Context.User?.FindFirst("device_id")?.Value;
+        if (!string.Equals(participantType, "device", StringComparison.OrdinalIgnoreCase)
+            || !Guid.TryParse(deviceClaim, out var deviceId)
+            || deviceId == Guid.Empty)
+        {
+            throw new HubException("Only an authenticated Host device can send a heartbeat.");
+        }
+
+        var device = await _db.Devices.FirstOrDefaultAsync(
+            d => d.Id == deviceId,
+            Context.ConnectionAborted);
+        if (device is null || !device.IsApproved || device.IsRevoked)
+            throw new HubException("Device is not an approved Host.");
+
+        var now = DateTimeOffset.UtcNow;
+        var status = device.Status == DeviceStatus.InSession
+            ? DeviceStatus.InSession
+            : DeviceStatus.Online;
+        device.Status = status;
+        device.LastSeenAt = now;
+        device.LastOnlineAt = now;
+        _tracker.RecordDeviceHeartbeat(
+            device.Id,
+            status,
+            powerState,
+            isSessionLocked,
+            "Host hub heartbeat.",
+            now);
+        await _db.SaveChangesAsync(Context.ConnectionAborted);
+        await _notifier.NotifyDeviceUpdatedAsync(
+            EntityMappers.ToDto(
+                device,
+                presence: _tracker.GetDevicePresence(device.Id),
+                hasActiveConnection: true),
+            Context.ConnectionAborted);
+        return now;
     }
 
     /// <summary>

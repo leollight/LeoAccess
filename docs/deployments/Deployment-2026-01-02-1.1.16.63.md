@@ -49,6 +49,8 @@ Controller-only release for the verified UX fixes. Backend remains
 - Backend: **207 passed, 4 skipped**.
 - Public Controller feed, update ZIP hash and setup ZIP hash verified after
   deployment.
+- Production release gate passed for backend `1.1.16.62`, Controller
+  `1.1.16.63`, and Host `1.3.118`.
 - `/api/health` remained healthy with database ready.
 
 ## Local Controller

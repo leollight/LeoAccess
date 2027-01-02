@@ -3083,9 +3083,10 @@ public sealed class AgentRuntime
             if (missingBinary || missingAsset)
                 _log.Warn($"Host self-repair detected missing artifact (binary={missingBinary}, asset={missingAsset}).");
 
-            // Re-promote Helper.next and repair the secure-desktop service/task state.
-            AgentInstaller.EnsureSecureDesktopServiceCurrent(_log);
+            // Repair supervision (and purge legacy VBS one-shots) first, then schedule
+            // the current secure-desktop helper refresh.
             AgentInstaller.EnsureSupervisionEnabled(_log);
+            AgentInstaller.EnsureSecureDesktopServiceCurrent(_log);
 
             await CheckAndApplyHostUpdateAsync(
                 missingBinary || missingAsset ? "Local self-repair (missing artifact)" : "Periodic self-repair",

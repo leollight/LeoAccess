@@ -7,6 +7,23 @@ using LeoAccess.Media.Input;
 namespace LeoAccess.Media.Windows;
 
 /// <summary>
+/// Thrown when a Win32 input call fails. <see cref="Win32Error"/> lets the Agent distinguish
+/// UIPI <c>ERROR_ACCESS_DENIED (5)</c> from unrelated desktop/teardown failures.
+/// </summary>
+public sealed class Win32InputException : Exception
+{
+    public const int ErrorAccessDenied = 5;
+
+    public Win32InputException(string message, int win32Error)
+        : base(message)
+    {
+        Win32Error = win32Error;
+    }
+
+    public int Win32Error { get; }
+}
+
+/// <summary>
 /// Isolated Win32 SendInput executor running inside the interactive user desktop session.
 /// Accurately detects Session 0 and locked/Winlogon/UAC desktops as inaccessible.
 /// </summary>
@@ -224,7 +241,7 @@ public sealed class Win32SendInputExecutor : IWin32InputExecutor
         if (sent == 0)
         {
             var err = Marshal.GetLastWin32Error();
-            throw new InvalidOperationException($"Win32 SendInput failed with error 0x{err:X8}.");
+            throw new Win32InputException($"Win32 SendInput failed with error 0x{err:X8}.", err);
         }
     }
 

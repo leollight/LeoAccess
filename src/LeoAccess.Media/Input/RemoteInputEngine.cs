@@ -788,5 +788,9 @@ public sealed class RemoteInputSessionGuard : IInputInjector, IAsyncDisposable
         await Task.WhenAny(_queueWorkerTask, Task.Delay(TimeSpan.FromSeconds(1))).ConfigureAwait(false);
         _queueGate.Dispose();
         _disposeCts.Dispose();
+        if (_executor is IDisposable disposableExecutor)
+        {
+            try { disposableExecutor.Dispose(); } catch { }
+        }
     }
 }

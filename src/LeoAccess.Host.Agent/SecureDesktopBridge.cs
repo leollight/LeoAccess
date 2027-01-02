@@ -16,10 +16,15 @@ internal static class SecureDesktopBridge
     private static bool _lastReportedResult;
 
     /// <summary>
-    /// Starts the SYSTEM input pump on the secure (UAC) desktop. The pump listens on the
-    /// per-session pipe created by <see cref="SecureDesktopInputPump.PipeNameForSession"/>.
+    /// Starts the SYSTEM input pump on the requested desktop (Winlogon for UAC, or Default
+    /// for the UIPI fallback). The pump listens on the per-session/per-desktop pipe created
+    /// by <see cref="SecureDesktopInputPump.PipeNameForSession"/>.
     /// </summary>
-    public static bool EnsureInputPump(int sessionId, string pipeName, string authToken)
+    public static bool EnsureInputPump(
+        int sessionId,
+        string pipeName,
+        string authToken,
+        string desktopName = "Winlogon")
     {
         lock (Sync)
         {
@@ -27,7 +32,12 @@ internal static class SecureDesktopBridge
             {
                 var payload = Convert.ToBase64String(Encoding.UTF8.GetBytes(pipeName));
                 var token = Convert.ToBase64String(Encoding.UTF8.GetBytes(authToken));
-                var response = SecureDesktopPipeClient.Send($"INPUT {sessionId} Winlogon {payload} {token}");
+                // Keep the legacy 3-part Winlogon command for older helper builds;
+                // only the new Default-desktop pump needs the explicit desktop name.
+                var command = string.Equals(desktopName, "Winlogon", StringComparison.OrdinalIgnoreCase)
+                    ? $"INPUT {sessionId} {payload} {token}"
+                    : $"INPUT {sessionId} {desktopName} {payload} {token}";
+                var response = SecureDesktopPipeClient.Send(command);
                 return response is not null
                     && response.StartsWith("OK", StringComparison.OrdinalIgnoreCase);
             }

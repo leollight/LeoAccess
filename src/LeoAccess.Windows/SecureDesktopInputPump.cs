@@ -38,7 +38,13 @@ public static class SecureDesktopInputPump
     private const uint KeyUp = 0x0002;
     private const uint KeyUnicode = 0x0004;
 
-    public static string PipeNameForSession(int sessionId) => $"LeoAccess.SecureInput.{sessionId}";
+    public static string PipeNameForSession(int sessionId, string desktopName = "Winlogon")
+    {
+        var desktop = string.Equals(desktopName, "Default", StringComparison.OrdinalIgnoreCase)
+            ? "Default"
+            : "Winlogon";
+        return $"LeoAccess.SecureInput.{sessionId}.{desktop}";
+    }
 
     /// <summary>Runs inside the helper process created on the secure desktop.</summary>
     public static int Run(string pipeName, string authToken)

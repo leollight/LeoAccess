@@ -386,6 +386,10 @@ public static class AgentInstaller
 
     public static void EnsureSupervisionEnabled(AgentLogger log)
     {
+        // Remove stale VBS artifacts and their one-shot tasks left by older builds
+        // before they can run again. This runs before any new refresh task is scheduled.
+        CleanupLegacyScriptArtifacts(deleteTasks: true, log);
+
         // A failed/killed installer can leave a task disabled or missing. The running
         // Agent repairs supervision on every start so a bad update cannot make the Host
         // permanently unmanaged.
@@ -448,6 +452,62 @@ public static class AgentInstaller
         catch
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Removes scripts and one-shot tasks left by 1.3.117 and earlier. Those tasks used
+    /// wscript.exe and could display an elevated Windows Script Host error dialog over the
+    /// Host desktop when a generated VBS line was malformed.
+    /// </summary>
+    internal static void CleanupLegacyScriptArtifacts(bool deleteTasks, AgentLogger? log = null)
+    {
+        // Delete the task registrations first so a scheduled legacy script cannot fire
+        // again between deleting its file and deleting the task.
+        if (deleteTasks)
+        {
+            foreach (var task in new[]
+                     {
+                         SecureDesktopRefreshTaskName,
+                         SecureDesktopHelperInstallTaskName,
+                         SecureDesktopInstallTaskName,
+                         FirewallRulesTaskName
+                     })
+            {
+                try
+                {
+                    // Only remove the old wscript/VBS actions. The console-free Agent
+                    // CLI tasks use the same names and must survive cleanup.
+                    if (ScheduledTaskRegistration.UsesWscript(task))
+                        ScheduledTaskRegistration.Delete(task);
+                }
+                catch
+                {
+                    // Best effort.
+                }
+            }
+        }
+
+        foreach (var pattern in new[]
+                 {
+                     "leoaccess-sd-refresh-*.vbs",
+                     "leoaccess-helper-*.vbs",
+                     "leoaccess-unlock-*.vbs",
+                     "leoaccess-fw-*.vbs"
+                 })
+        {
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(Path.GetTempPath(), pattern))
+                {
+                    try { File.Delete(file); }
+                    catch (Exception ex) { log?.Warn($"Could not remove legacy script '{file}': {ex.Message}"); }
+                }
+            }
+            catch
+            {
+                // TEMP may be unavailable or redirected.
+            }
         }
     }
 
@@ -819,6 +879,10 @@ public static class AgentInstaller
     private const string LegacyWatchdogTaskName = "LeoAccess Host Agent Watchdog";
     public const string InteractiveTaskName = "LeoAccessInteractiveAgent";
     private const string SecureDesktopServiceName = "LeoAccessSecureDesktop";
+    private const string SecureDesktopRefreshTaskName = "LeoAccessSecureDesktopRefresh";
+    private const string SecureDesktopHelperInstallTaskName = "LeoAccessSecureDesktopHelperInstall";
+    private const string SecureDesktopInstallTaskName = "LeoAccessSecureDesktopInstall";
+    private const string FirewallRulesTaskName = "LeoAccessFirewallRules";
     private static readonly string SecureDesktopVersionMarker = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
         "LeoAccess",
@@ -866,13 +930,12 @@ public static class AgentInstaller
                 var principal = new WindowsPrincipal(identity);
                 if (principal.IsInRole(WindowsBuiltInRole.Administrator))
                 {
-                    InstallSecureDesktopServiceDirect(binPath, log);
-                    SecureDesktopClientTrust.TryWriteManifest(clientExe);
+                    InstallSecureDesktopServiceDirect(binPath, clientExe, log);
                     return;
                 }
             }
 
-            InstallSecureDesktopServiceElevated(binPath, clientExe, log);
+            InstallSecureDesktopServiceElevated(helperExe, clientExe, log);
         }
         catch (Exception ex)
         {
@@ -1195,6 +1258,9 @@ public static class AgentInstaller
         if (string.IsNullOrWhiteSpace(exe))
             return;
 
+        // Purge legacy wscript/VBS one-shots even when the service is already current.
+        CleanupLegacyScriptArtifacts(deleteTasks: true, log);
+
         var agentDirectory = Path.GetDirectoryName(exe);
         var nextHelperDirectory = !string.IsNullOrWhiteSpace(agentDirectory)
             ? Path.Combine(agentDirectory, "Helper.next")
@@ -1243,65 +1309,20 @@ public static class AgentInstaller
 
         try
         {
-            var vbsPath = Path.Combine(Path.GetTempPath(), "leoaccess-sd-refresh-" + Guid.NewGuid().ToString("N") + ".vbs");
-            static string Q(string value) => "\"" + value.Replace("\"", "\"\"") + "\"";
-            var markerDir = Path.GetDirectoryName(SecureDesktopVersionMarker)!;
-            var binPath = "\"" + serviceExe + "\" --secure-desktop-helper --service";
-            var lines = new List<string>
-            {
-                "Option Explicit",
-                "Dim sh, fso, marker",
-                "Set sh = CreateObject(\"WScript.Shell\")"
-            };
-            if (helperUpdatePending)
-            {
-                // The updater staged Helper.next beside the Agent. This elevated
-                // one-shot stops the SYSTEM service, swaps the helper directory,
-                // re-registers the verified Agent hash, and starts the new helper.
-                lines.Add("sh.Run " + Q(
-                    Q(exe) + " --install-secure-desktop-helper") + ", 0, True");
-            }
-            else
-            {
-                if (!manifestTrusted)
-                {
-                    // Bootstrap for Hosts still running the pre-1.3.100 SYSTEM helper:
-                    // the elevated refresh task re-registers the exact installed Agent
-                    // path and its verified hash before the service restart. Future
-                    // updates use REGISTER-CLIENT over the authenticated pipe instead.
-                    lines.Add("sh.Run " + Q(
-                        Q(exe) + " --register-secure-desktop-client " + currentHash) + ", 0, True");
-                }
-
-                lines.Add("sh.Run \"sc.exe stop " + SecureDesktopServiceName + "\", 0, True");
-                lines.Add("WScript.Sleep 2000");
-                lines.Add("sh.Run \"sc.exe config " + SecureDesktopServiceName + " binPath= " + Q(binPath) + " start= auto obj= LocalSystem\", 0, True");
-                lines.Add("sh.Run \"sc.exe start " + SecureDesktopServiceName + "\", 0, True");
-                lines.Add("Set fso = CreateObject(\"Scripting.FileSystemObject\")");
-                lines.Add("If Not fso.FolderExists(" + Q(markerDir) + ") Then fso.CreateFolder(" + Q(markerDir) + ")");
-                lines.Add("Set marker = fso.CreateTextFile(" + Q(SecureDesktopVersionMarker) + ", True)");
-                lines.Add("marker.WriteLine " + Q(expectedMarker));
-                lines.Add("marker.Close");
-            }
-
-            File.WriteAllText(vbsPath, string.Join("\r\n", lines));
-
-            const string taskName = "LeoAccessSecureDesktopRefresh";
-            var wscript = Path.Combine(Environment.SystemDirectory, "wscript.exe");
             ScheduledTaskRegistration.CreateOrUpdate(
-                taskName,
+                SecureDesktopRefreshTaskName,
                 new ScheduledTaskDefinition(
                     "Refreshes the Zaccess SYSTEM secure-desktop helper after a Host update.",
-                    wscript,
-                    $"\"{vbsPath}\"",
-                    Path.GetDirectoryName(vbsPath),
+                    exe,
+                    "--refresh-secure-desktop-service",
+                    Path.GetDirectoryName(exe),
                     LogonTrigger: false,
                     MinuteTrigger: false,
                     OneShotStartAt: DateTimeOffset.Now.AddSeconds(2),
                     ExecutionTimeLimit: TimeSpan.FromMinutes(15),
                     RunAsSystem: false,
                     HighestAvailable: true));
-            ScheduledTaskRegistration.Run(taskName);
+            ScheduledTaskRegistration.Run(SecureDesktopRefreshTaskName);
             log.Info("Secure desktop helper refresh requested for Agent " + CurrentAgentVersion + ".");
 
             _ = Task.Run(async () =>
@@ -1322,6 +1343,76 @@ public static class AgentInstaller
     }
 
     /// <summary>
+    /// Console-free elevated refresh entry point. Runs the exact service swap that the
+    /// old <c>leoaccess-sd-refresh-*.vbs</c> attempted, but directly inside the WinExe
+    /// Agent so a malformed script can never show a Windows Script Host dialog.
+    /// </summary>
+    public static int RefreshSecureDesktopServiceFromCommandLine()
+    {
+        var log = new AgentLogger();
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
+                return 1;
+            var agentDirectory = Path.GetDirectoryName(Path.GetFullPath(exe));
+            if (string.IsNullOrWhiteSpace(agentDirectory))
+                return 1;
+
+            // A staged Helper.next owns the upgrade: reuse the verified installer.
+            if (Directory.Exists(Path.Combine(agentDirectory, "Helper.next")))
+                return InstallSecureDesktopHelperNext(agentDirectory);
+
+            var installedServiceExe = TryGetSecureDesktopServiceExecutable();
+            var serviceExe = IsProgramDataHelperPath(installedServiceExe)
+                ? installedServiceExe!
+                : ResolveSecureDesktopHelperExecutable(agentDirectory) ?? exe;
+
+            if (!SecureDesktopClientTrust.IsTrusted(exe, out _))
+                SecureDesktopClientTrust.TryWriteManifest(exe);
+
+            if (installedServiceExe is not null)
+            {
+                RunProcess("sc.exe", $"stop {SecureDesktopServiceName}");
+                WaitForSecureDesktopServiceState(stopped: true);
+            }
+
+            var binPath = "\"" + serviceExe + "\" --secure-desktop-helper --service";
+            RunProcess("sc.exe",
+                $"config {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem");
+            RunProcess("sc.exe",
+                $"description {SecureDesktopServiceName} \"SYSTEM helper used to unlock the Windows secure desktop (Winlogon) for remote unlock.\"");
+            RunProcess("sc.exe",
+                $"failure {SecureDesktopServiceName} reset= 86400 actions= restart/5000");
+
+            if (!EnsureSecureDesktopServiceRunning())
+            {
+                log.Warn("Secure desktop helper refresh could not start the service.");
+                return 1;
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(SecureDesktopVersionMarker)!);
+            File.WriteAllText(
+                SecureDesktopVersionMarker,
+                CurrentAgentVersion + "|" + ServicePathKey(serviceExe));
+            _ = SecureDesktopPipeClient.PruneCurrentClientHashes(
+                SecureDesktopClientTrust.ComputeSha256(exe));
+            log.Info("Secure desktop helper service refreshed by the elevated Agent CLI.");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Secure desktop helper refresh CLI failed: {ex.Message}");
+            return 1;
+        }
+        finally
+        {
+            try { ScheduledTaskRegistration.Delete(SecureDesktopRefreshTaskName); } catch { }
+            CleanupLegacyScriptArtifacts(deleteTasks: false, log);
+        }
+    }
+
+    /// <summary>
     /// Elevated one-shot used by the Host updater and per-user installer. The
     /// unprivileged Helper.next folder contains a signed manifest for every file;
     /// this method verifies it, copies the payload into the SYSTEM-owned ProgramData
@@ -1329,6 +1420,10 @@ public static class AgentInstaller
     /// </summary>
     public static int InstallSecureDesktopHelperNext(string? agentDirectory = null)
     {
+        // Remove the one-shot registration first so even an early verification
+        // failure cannot leave the elevated task behind.
+        try { ScheduledTaskRegistration.Delete(SecureDesktopHelperInstallTaskName); } catch { }
+
         var resolvedAgentDirectory = string.IsNullOrWhiteSpace(agentDirectory)
             ? Path.GetDirectoryName(Environment.ProcessPath is { Length: > 0 } currentPath
                 ? Path.GetFullPath(currentPath)
@@ -1427,6 +1522,7 @@ public static class AgentInstaller
                 }
             }
 
+            try { ScheduledTaskRegistration.Delete(SecureDesktopHelperInstallTaskName); } catch { }
             return 0;
         }
         catch
@@ -1464,6 +1560,7 @@ public static class AgentInstaller
             }
 
             try { RunProcess("sc.exe", $"start {SecureDesktopServiceName}"); } catch { }
+            try { ScheduledTaskRegistration.Delete(SecureDesktopHelperInstallTaskName); } catch { }
             return 1;
         }
     }
@@ -1630,64 +1727,37 @@ public static class AgentInstaller
 
     private static void InstallSecureDesktopHelperElevated(string agentExe, AgentLogger log)
     {
-        string? vbsPath = null;
-        var taskCreated = false;
-        var taskStarted = false;
-        const string taskName = "LeoAccessSecureDesktopHelperInstall";
         try
         {
-            vbsPath = Path.Combine(Path.GetTempPath(), "leoaccess-helper-" + Guid.NewGuid().ToString("N") + ".vbs");
-            static string Q(string value) => "\"" + value.Replace("\"", "\"\"") + "\"";
-            // The one-shot removes its own task registration and VBS file a few seconds
-            // after wscript exits. No fixed sleep in the caller can race a slow helper
-            // copy, hash verification, or service restart.
-            var cleanup = "cmd.exe /c ping -n 4 127.0.0.1 >nul & schtasks.exe /Delete /F /TN \""
-                + taskName + "\" & del /f /q \"" + vbsPath + "\"";
-            var lines = new[]
-            {
-                "Option Explicit",
-                "Dim sh",
-                "Set sh = CreateObject(\"WScript.Shell\")",
-                "sh.Run " + Q(Q(agentExe) + " --install-secure-desktop-helper") + ", 0, True",
-                "sh.Run " + Q(cleanup) + ", 0, False"
-            };
-            File.WriteAllText(vbsPath, string.Join("\r\n", lines));
-            var wscript = Path.Combine(Environment.SystemDirectory, "wscript.exe");
-            taskCreated = ScheduledTaskRegistration.CreateOrUpdate(
-                taskName,
+            var created = ScheduledTaskRegistration.CreateOrUpdate(
+                SecureDesktopHelperInstallTaskName,
                 new ScheduledTaskDefinition(
                     "Installs the signed Zaccess SYSTEM secure-desktop helper.",
-                    wscript,
-                    $"\"{vbsPath}\"",
-                    Path.GetDirectoryName(vbsPath),
+                    agentExe,
+                    "--install-secure-desktop-helper",
+                    Path.GetDirectoryName(agentExe),
                     LogonTrigger: false,
                     MinuteTrigger: false,
                     OneShotStartAt: DateTimeOffset.Now.AddSeconds(2),
                     ExecutionTimeLimit: TimeSpan.FromMinutes(15),
                     RunAsSystem: false,
                     HighestAvailable: true));
-            ScheduledTaskRegistration.Run(taskName);
-            taskStarted = true;
+            if (!created)
+            {
+                log.Warn("Signed secure desktop helper install task could not be registered.");
+                return;
+            }
+
+            ScheduledTaskRegistration.Run(SecureDesktopHelperInstallTaskName);
             log.Info("Signed secure desktop helper install requested through an elevated one-shot task.");
         }
         catch (Exception ex)
         {
             log.Warn($"Signed secure desktop helper install failed: {ex.Message}");
         }
-        finally
-        {
-            if (!taskStarted)
-            {
-                if (taskCreated)
-                {
-                    try { RunHidden("schtasks.exe", "/Delete /F /TN \"" + taskName + "\""); } catch { }
-                }
-                try { if (vbsPath is not null && File.Exists(vbsPath)) File.Delete(vbsPath); } catch { }
-            }
-        }
     }
 
-    private static void InstallSecureDesktopServiceDirect(string binPath, AgentLogger log)
+    private static bool InstallSecureDesktopServiceDirect(string binPath, string clientExe, AgentLogger log)
     {
         var create = RunProcess("sc.exe",
             $"create {SecureDesktopServiceName} binPath= \"{binPath}\" start= auto obj= LocalSystem DisplayName= \"Zaccess Secure Desktop Helper\"");
@@ -1698,82 +1768,82 @@ public static class AgentInstaller
         RunProcess("sc.exe",
             $"failure {SecureDesktopServiceName} reset= 86400 actions= restart/5000");
         var start = RunProcess("sc.exe", $"start {SecureDesktopServiceName}");
+        SecureDesktopClientTrust.TryWriteManifest(clientExe);
         try
         {
+            var serviceExe = TryGetSecureDesktopServiceExecutable();
+            var marker = CurrentAgentVersion
+                + (serviceExe is not null ? "|" + ServicePathKey(serviceExe) : string.Empty);
             Directory.CreateDirectory(Path.GetDirectoryName(SecureDesktopVersionMarker)!);
-            File.WriteAllText(SecureDesktopVersionMarker, CurrentAgentVersion);
+            File.WriteAllText(SecureDesktopVersionMarker, marker);
         }
         catch
         {
             // The Agent will schedule a refresh on its next start.
         }
+
+        var running = EnsureSecureDesktopServiceRunning();
         log.Info(create == 0
             ? "Secure desktop helper service installed and started (SYSTEM secure unlock)."
-            : $"Secure desktop helper service updated (create={create}, start={start}).");
+            : $"Secure desktop helper service updated (create={create}, start={start}, running={running}).");
+        return running;
     }
 
-    private static void InstallSecureDesktopServiceElevated(string binPath, string clientExe, AgentLogger log)
+    /// <summary>
+    /// Console-free elevated CLI used by the one-shot task. The Agent executable
+    /// performs the service registration directly, so no VBS/wscript dialog is possible.
+    /// </summary>
+    public static int InstallSecureDesktopServiceFromCommandLine(string helperExe, string clientExe)
     {
-        string? vbsPath = null;
-        const string taskName = "LeoAccessSecureDesktopInstall";
+        var log = new AgentLogger();
         try
         {
-            vbsPath = Path.Combine(Path.GetTempPath(), "leoaccess-unlock-" + Guid.NewGuid().ToString("N") + ".vbs");
-            static string Q(string value) => "\"" + value.Replace("\"", "\"\"") + "\"";
-            var lines = new[]
-            {
-                "Option Explicit",
-                "Dim sh",
-                "Set sh = CreateObject(\"WScript.Shell\")",
-                $"sh.Run \"sc.exe create {SecureDesktopServiceName} binPath= {Q(binPath)} start= auto obj= LocalSystem DisplayName= {Q("Zaccess Secure Desktop Helper")}\", 0, True",
-                $"sh.Run \"sc.exe config {SecureDesktopServiceName} binPath= {Q(binPath)} start= auto obj= LocalSystem\", 0, True",
-                $"sh.Run \"sc.exe description {SecureDesktopServiceName} {Q("SYSTEM helper used to unlock the Windows secure desktop (Winlogon) for remote unlock.")}\", 0, True",
-                $"sh.Run \"sc.exe failure {SecureDesktopServiceName} reset= 86400 actions= restart/5000\", 0, True",
-                $"sh.Run \"sc.exe start {SecureDesktopServiceName}\", 0, True",
-                "sh.Run " + Q(Q(clientExe) + " --register-secure-desktop-client " + Q(clientExe)) + ", 0, True",
-                "Dim fso, marker",
-                "Set fso = CreateObject(\"Scripting.FileSystemObject\")",
-                "If Not fso.FolderExists(" + Q(Path.GetDirectoryName(SecureDesktopVersionMarker)!) + ") Then fso.CreateFolder(" + Q(Path.GetDirectoryName(SecureDesktopVersionMarker)!) + ")",
-                "Set marker = fso.CreateTextFile(" + Q(SecureDesktopVersionMarker) + ", True)",
-                "marker.WriteLine " + Q(CurrentAgentVersion),
-                "marker.Close"
-            };
-            File.WriteAllText(vbsPath, string.Join("\r\n", lines));
+            if (!File.Exists(helperExe) || !File.Exists(clientExe))
+                return 1;
+            var binPath = "\"" + Path.GetFullPath(helperExe) + "\" --secure-desktop-helper --service";
+            return InstallSecureDesktopServiceDirect(binPath, Path.GetFullPath(clientExe), log) ? 0 : 1;
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Elevated secure desktop service install CLI failed: {ex.Message}");
+            return 1;
+        }
+        finally
+        {
+            try { ScheduledTaskRegistration.Delete(SecureDesktopInstallTaskName); } catch { }
+            CleanupLegacyScriptArtifacts(deleteTasks: false, log);
+        }
+    }
 
-            var wscript = Path.Combine(Environment.SystemDirectory, "wscript.exe");
-            ScheduledTaskRegistration.CreateOrUpdate(
-                taskName,
+    private static void InstallSecureDesktopServiceElevated(string helperExe, string clientExe, AgentLogger log)
+    {
+        try
+        {
+            var created = ScheduledTaskRegistration.CreateOrUpdate(
+                SecureDesktopInstallTaskName,
                 new ScheduledTaskDefinition(
                     "Installs the Zaccess SYSTEM secure-desktop helper service.",
-                    wscript,
-                    $"\"{vbsPath}\"",
-                    Path.GetDirectoryName(vbsPath),
+                    clientExe,
+                    $"--install-secure-desktop-service \"{helperExe}\" \"{clientExe}\"",
+                    Path.GetDirectoryName(clientExe),
                     LogonTrigger: false,
                     MinuteTrigger: false,
                     OneShotStartAt: DateTimeOffset.Now.AddSeconds(2),
                     ExecutionTimeLimit: TimeSpan.FromMinutes(15),
                     RunAsSystem: false,
                     HighestAvailable: true));
-            ScheduledTaskRegistration.Run(taskName);
-            Thread.Sleep(1500);
-            ScheduledTaskRegistration.Delete(taskName);
+            if (!created)
+            {
+                log.Warn("Elevated secure desktop helper install task could not be registered.");
+                return;
+            }
+
+            ScheduledTaskRegistration.Run(SecureDesktopInstallTaskName);
             log.Info("Secure desktop helper install requested through an elevated one-shot task.");
         }
         catch (Exception ex)
         {
             log.Warn($"Elevated secure desktop helper install failed: {ex.Message}");
-        }
-        finally
-        {
-            try
-            {
-                if (vbsPath is not null && File.Exists(vbsPath))
-                    File.Delete(vbsPath);
-            }
-            catch
-            {
-                // The elevated task may still hold the script briefly.
-            }
         }
     }
 
@@ -1988,59 +2058,69 @@ public static class AgentInstaller
     /// </summary>
     private static void TryProvisionFirewallRules(string agentExe, AgentLogger log)
     {
-        const string ruleName = "Zaccess Agent";
-        const string legacyRuleName = "ZACCESS Agent";
-        string? vbsPath = null;
         try
         {
-            vbsPath = Path.Combine(Path.GetTempPath(), "leoaccess-fw-" + Guid.NewGuid().ToString("N") + ".vbs");
-            var lines = new[]
-            {
-                "Option Explicit",
-                "Dim sh",
-                "Set sh = CreateObject(\"WScript.Shell\")",
-                "sh.Run \"netsh advfirewall firewall delete rule name=\"\"" + legacyRuleName + "\"\"\", 0, True",
-                "sh.Run \"netsh advfirewall firewall delete rule name=\"\"" + ruleName + "\"\"\", 0, True",
-                "sh.Run \"netsh advfirewall firewall add rule name=\"\"" + ruleName + "\"\" dir=in action=allow program=\"\"" + agentExe + "\"\" enable=yes profile=any\", 0, True",
-                "sh.Run \"netsh advfirewall firewall add rule name=\"\"" + ruleName + "\"\" dir=out action=allow program=\"\"" + agentExe + "\"\" enable=yes profile=any\", 0, True"
-            };
-            File.WriteAllText(vbsPath, string.Join("\r\n", lines));
-
-            var wscript = Path.Combine(Environment.SystemDirectory, "wscript.exe");
-            const string taskName = "LeoAccessFirewallRules";
-            ScheduledTaskRegistration.CreateOrUpdate(
-                taskName,
+            var created = ScheduledTaskRegistration.CreateOrUpdate(
+                FirewallRulesTaskName,
                 new ScheduledTaskDefinition(
                     "Provisions Windows Firewall rules for the Zaccess Host Agent.",
-                    wscript,
-                    $"\"{vbsPath}\"",
-                    Path.GetDirectoryName(vbsPath),
+                    agentExe,
+                    $"--provision-firewall-rules \"{agentExe}\"",
+                    Path.GetDirectoryName(agentExe),
                     LogonTrigger: false,
                     MinuteTrigger: false,
                     OneShotStartAt: DateTimeOffset.Now.AddSeconds(2),
                     ExecutionTimeLimit: TimeSpan.FromMinutes(15),
                     RunAsSystem: false,
                     HighestAvailable: true));
-            ScheduledTaskRegistration.Run(taskName);
-            Thread.Sleep(1000);
-            ScheduledTaskRegistration.Delete(taskName);
+            if (!created)
+            {
+                log.Warn("Windows Firewall rule provisioning task could not be registered.");
+                return;
+            }
+
+            ScheduledTaskRegistration.Run(FirewallRulesTaskName);
             log.Info("Windows Firewall rule provisioning attempted (silent, best effort).");
         }
         catch (Exception ex)
         {
             log.Warn($"Firewall rule provisioning skipped: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// Console-free firewall provisioning entry point for the elevated one-shot task.
+    /// </summary>
+    public static int ProvisionFirewallRulesFromCommandLine(string agentExe)
+    {
+        var log = new AgentLogger();
+        const string ruleName = "Zaccess Agent";
+        const string legacyRuleName = "ZACCESS Agent";
+        try
+        {
+            if (!File.Exists(agentExe))
+                return 1;
+
+            RunProcess("netsh.exe",
+                $"advfirewall firewall delete rule name=\"{legacyRuleName}\"");
+            RunProcess("netsh.exe",
+                $"advfirewall firewall delete rule name=\"{ruleName}\"");
+            var inbound = RunProcess("netsh.exe",
+                $"advfirewall firewall add rule name=\"{ruleName}\" dir=in action=allow program=\"{agentExe}\" enable=yes profile=any");
+            var outbound = RunProcess("netsh.exe",
+                $"advfirewall firewall add rule name=\"{ruleName}\" dir=out action=allow program=\"{agentExe}\" enable=yes profile=any");
+            log.Info($"Windows Firewall rule provisioning finished (in={inbound}, out={outbound}).");
+            return inbound == 0 && outbound == 0 ? 0 : 1;
+        }
+        catch (Exception ex)
+        {
+            log.Warn($"Firewall rule provisioning CLI failed: {ex.Message}");
+            return 1;
+        }
         finally
         {
-            try
-            {
-                if (vbsPath is not null && File.Exists(vbsPath))
-                    File.Delete(vbsPath);
-            }
-            catch
-            {
-                // The elevated task may still hold the script briefly; leaving it in TEMP is harmless.
-            }
+            try { ScheduledTaskRegistration.Delete(FirewallRulesTaskName); } catch { }
+            CleanupLegacyScriptArtifacts(deleteTasks: false, log);
         }
     }
 

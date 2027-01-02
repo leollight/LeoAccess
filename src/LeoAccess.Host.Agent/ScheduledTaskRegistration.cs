@@ -146,6 +146,47 @@ internal static class ScheduledTaskRegistration
     public static bool Exists(string taskName) =>
         RunProcess("schtasks.exe", $"/Query /TN \"{taskName}\"") == 0;
 
+    /// <summary>
+    /// True only when the registered action still launches wscript.exe or a .vbs file.
+    /// New console-free Agent CLI tasks therefore survive legacy-artifact cleanup.
+    /// </summary>
+    public static bool UsesWscript(string taskName)
+    {
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(
+                "schtasks.exe",
+                $"/Query /TN \"{taskName}\" /XML")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            if (process is null)
+                return false;
+
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(10000))
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                return false;
+            }
+
+            var output = (stdout.GetAwaiter().GetResult() + stderr.GetAwaiter().GetResult())
+                .Replace("\0", string.Empty);
+            return process.ExitCode == 0
+                && (output.Contains("wscript.exe", StringComparison.OrdinalIgnoreCase)
+                    || output.Contains(".vbs", StringComparison.OrdinalIgnoreCase));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static bool Run(string taskName) =>
         RunProcess("schtasks.exe", $"/Run /TN \"{taskName}\"") == 0;
 

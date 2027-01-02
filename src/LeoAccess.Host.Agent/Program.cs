@@ -99,6 +99,15 @@ internal static class Program
             return AgentInstaller.InstallSecureDesktopHelperNext(helperArgument);
         }
 
+        if (args.Length >= 1 && string.Equals(args[0], "--refresh-secure-desktop-service", StringComparison.OrdinalIgnoreCase))
+            return AgentInstaller.RefreshSecureDesktopServiceFromCommandLine();
+
+        if (args.Length >= 3 && string.Equals(args[0], "--install-secure-desktop-service", StringComparison.OrdinalIgnoreCase))
+            return AgentInstaller.InstallSecureDesktopServiceFromCommandLine(args[1], args[2]);
+
+        if (args.Length >= 2 && string.Equals(args[0], "--provision-firewall-rules", StringComparison.OrdinalIgnoreCase))
+            return AgentInstaller.ProvisionFirewallRulesFromCommandLine(args[1]);
+
         if (args.Length >= 1 && string.Equals(args[0], "--secure-desktop-helper", StringComparison.OrdinalIgnoreCase))
         {
             if (args.Any(argument => string.Equals(argument, "--service", StringComparison.OrdinalIgnoreCase)))

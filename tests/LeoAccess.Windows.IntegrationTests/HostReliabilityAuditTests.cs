@@ -233,7 +233,7 @@ public sealed class HostReliabilityAuditTests
         var legacy = Path.Combine(store.ProgramDir, AgentConfigStore.LegacyAgentExecutableName);
         var helper = Path.Combine(
             AgentInstaller.GetSecureDesktopHelperRoot(),
-            "1.3.117",
+            "1.3.118",
             AgentConfigStore.LegacyAgentExecutableName);
         var foreign = Path.Combine(Path.GetTempPath(), "foreign", AgentConfigStore.AgentExecutableName);
 
